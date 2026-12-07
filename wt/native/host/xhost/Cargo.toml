@@ -1,0 +1,35 @@
+[package]
+name = "xhost"
+description = "The xhost binary: xenora-host's loader and services plus the ported console layer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "xhost"
+path = "../src/main.rs"
+
+[dependencies]
+xenora-host.workspace = true
+victory-hle.workspace = true
+victory-core.workspace = true
+libc = "0.2"
+
+[lints]
+workspace = true
+
+# The window (src/platform.rs): AppKit on the main thread, a CAMetalLayer for
+# the Metal backend in victory-gpu.
+[target.'cfg(target_os = "macos")'.dependencies]
+victory-gpu.workspace = true
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-quartz-core = "0.3"
+objc2-core-foundation = "0.3"
+
+
+# The translated backend (src/translated.rs): FEXCore behind a C interface. arm64 only.
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+fexbridge = { path = "../fexbridge" }

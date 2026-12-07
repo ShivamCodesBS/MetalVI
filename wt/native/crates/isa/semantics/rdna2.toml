@@ -1,0 +1,56 @@
+# Declarative semantic registry for gfx1030 (AMD RDNA 2) instruction forms.
+#
+# Data only: no code strings, no expressions. Every value is a member of a closed
+# vocabulary that crates/isa/generate_semantics.py validates and turns into static
+# Rust tables (crates/isa/src/semantics_gen.rs). Identity, family, opcode and
+# operand facts are cross-checked against the pinned AMD XML snapshot
+# (crates/isa/data/rdna2.jsonl); behaviour comes from the public AMD guide cited
+# per form, never from the mnemonic. See docs/shaders/semantic-registry.md.
+#
+# Independence: the reference interpreter (crates/ref) and the second
+# interpreter (tests/validation/independent_ref.rs) never read these files.
+
+schema = 1
+architecture = "gfx1030"
+# Must equal the "sha256" of the source line in crates/isa/data/rdna2.jsonl.
+source_sha256 = "d671ecbc36543674ab59e9b2feffd56718fd2137e7ad913c314f2e2508b9f4f7"
+# Family files, in this order (forms keep the order they are listed in; each
+# file holds the operand rules and forms of one encoding family, named after it).
+include = [
+  "rdna2/sop2.toml",
+  "rdna2/sopc.toml",
+  "rdna2/sopk.toml",
+  "rdna2/sop1.toml",
+  "rdna2/vop1.toml",
+  "rdna2/vop2.toml",
+  "rdna2/vopc.toml",
+  "rdna2/vop3.toml",
+  "rdna2/sopp.toml",
+]
+
+# Named public documents that spec references point at.
+[documents.guide]
+title = "AMD RDNA 2 Instruction Set Architecture Reference Guide"
+file = "rdna2-shader-instruction-set-architecture.pdf"
+pages = 291
+
+[documents.xml]
+title = "AMD RDNA 2 machine-readable ISA (pinned XML)"
+file = "amdgpu_isa_rdna2.xml"
+
+# Form field meanings (every family file):
+#   name          XML instruction name (stable identity)
+#   family        encoding family; must match the XML base encoding
+#   opcode        XML opcode; must match
+#   variant       Rust enum variant of the typed op
+#   operation     primitive (closed vocabulary in generate_semantics.py OPERATIONS)
+#   signedness    unsigned | signed | bitwise (bitwise iff a logical operation)
+#   carry_in      none | scc | vcc  (implicit scalar or per-lane condition or carry)
+#   width         operand and result width in bits
+#   scc           unchanged | carry_out | borrow | signed_overflow | nonzero | relation | selected_src0
+#   vcc, exec     unchanged (stated, not implied) | lane_mask (Wave32 VOPC compare or VOP2 carry output)
+#                 VOP3A compare variant rows derive sdst_lane_mask from their operand rule.
+#   wave          any | wave32 (wave32 for VOPC compares, VOP1 integer forms and VCC-reading VOP2 forms)
+#   operands      a key of [operand_rules]
+#   spec          references; at least one guide section with a page
+#   verify        evidence required before the form counts as verified

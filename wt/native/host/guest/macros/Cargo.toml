@@ -1,0 +1,11 @@
+[package]
+name = "xh-guest-macros"
+description = "#[guest]: a hand-written guest-callable function for both architectures."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true

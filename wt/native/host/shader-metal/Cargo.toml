@@ -1,0 +1,62 @@
+[package]
+name = "xenora-shader-metal"
+description = "Console shader containers to Metal libraries: victory-shader's DXIL through Apple's Metal Shader Converter (libmetalirconverter, loaded at run time)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "xenora_shader_metal"
+
+[[bin]]
+name = "xsm-validate"
+path = "src/bin/validate.rs"
+
+[[bin]]
+name = "xsm-dis"
+path = "src/bin/dis.rs"
+
+[[bin]]
+name = "xsm-msl"
+path = "src/bin/msl.rs"
+
+[[bin]]
+name = "xsm-diff"
+path = "src/bin/diff.rs"
+
+[[bin]]
+name = "xsm-kdiff"
+path = "src/bin/kdiff.rs"
+
+[[bin]]
+name = "xsm-airtext"
+path = "src/bin/airtext.rs"
+
+[[bin]]
+name = "xsm-ref"
+path = "src/bin/reference.rs"
+
+[dependencies]
+victory-shader.workspace = true
+xenora-host.workspace = true
+blake3.workspace = true
+thiserror.workspace = true
+# Bindings generated from Apple's metal_irconverter.h (the functions are
+# looked up in the dylib at run time) and the port of its runtime header.
+saxaboom = "0.2.0"
+saxaboom-runtime = "0.2.0"
+libloading = "0.8"
+serde_json = "1"
+
+# The validation harness (and `metal`): libraries and pipeline states on the
+# system default device.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-metal = "0.3"
+dispatch2 = "0.3"
+
+[lints]
+workspace = true

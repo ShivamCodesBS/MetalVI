@@ -1,0 +1,50 @@
+# Instructions in game_scarlett_master.exe (TimeDateStamp 0x6af783d4, SizeOfImage 0xb06d000) that
+# Rosetta 2 does not translate and that are replaced in the mapped image before any title
+# code runs (src/patch.rs). The addresses are instruction boundaries of the full disassembly
+# (analysis/re/text.asm, listed by analysis/scripts/trap_sites.py); the bytes are verified at
+# load time and a site that differs is left alone.
+#
+# Kinds: clwb          one `clwb m8` instruction -> a NOP of the same length
+#        clzero-loop   `clzero; add rax,0x40; cmp rax,L; jb <the clzero>` (12 bytes) -> a call
+#                      to a routine that runs the same loop with plain stores
+#        insertq       `insertq xmmD, xmmS, len, idx` (immediate form, field inside the low
+#                      quadword) -> a call to a routine that inserts the field with SSE2
+#
+# Not patched (the trap emulation in src/insn.rs still handles them): 1409 adcx, 1269 adox (their
+# flags cannot be reproduced by one other instruction), 2 monitorx, 2 mwaitx, and the clzero
+# sites that are not the head of the loop above.
+#
+# rva	kind	bytes	text
+27c8f2	insertq	f2440f78cf0800	insertq xmm9, xmm7, 0x8, 0x0
+27e9f1	insertq	f2440f78c71800	insertq xmm8, xmm7, 0x18, 0x0
+2e7ff1	insertq	f20f78c11010	insertq xmm0, xmm1, 0x10, 0x10
+7f1ac9	insertq	f2450f78dc1010	insertq xmm11, xmm12, 0x10, 0x10
+7f1b29	insertq	f20f78e31010	insertq xmm4, xmm3, 0x10, 0x10
+7f1b38	insertq	f20f78eb1010	insertq xmm5, xmm3, 0x10, 0x10
+7f1b44	insertq	f20f78f31010	insertq xmm6, xmm3, 0x10, 0x10
+f75fb3	insertq	f2450f78f51010	insertq xmm14, xmm13, 0x10, 0x10
+f762b7	insertq	f2450f78f51010	insertq xmm14, xmm13, 0x10, 0x10
+f765b5	insertq	f2450f78f51010	insertq xmm14, xmm13, 0x10, 0x10
+f768b0	insertq	f2450f78f51010	insertq xmm14, xmm13, 0x10, 0x10
+269dcb2	insertq	f20f78e51030	insertq xmm4, xmm5, 0x10, 0x30
+32bc150	insertq	f20f78c21010	insertq xmm0, xmm2, 0x10, 0x10
+43d440e	insertq	f20f78c00808	insertq xmm0, xmm0, 0x8, 0x8
+43d491b	insertq	f20f78c00808	insertq xmm0, xmm0, 0x8, 0x8
+455bac7	insertq	f20f78c90810	insertq xmm1, xmm1, 0x8, 0x10
+4e4b680	clwb	660fae31	clwb byte ptr [rcx]
+4e8aa70	clzero-loop	0f01fc4883c0404c39d072f4	clzero; add rax, 0x40; cmp rax, r10; jb -12
+4e8aa90	clzero-loop	0f01fc4883c0404c39d072f4	clzero; add rax, 0x40; cmp rax, r10; jb -12
+4e8aab0	clzero-loop	0f01fc4883c0404c39c872f4	clzero; add rax, 0x40; cmp rax, r9; jb -12
+4e8aad0	clzero-loop	0f01fc4883c0404c39c072f4	clzero; add rax, 0x40; cmp rax, r8; jb -12
+4e8aaf0	clzero-loop	0f01fc4883c0404839d072f4	clzero; add rax, 0x40; cmp rax, rdx; jb -12
+4e8ab2d	clzero-loop	0f01fc4883c0404c39d072f4	clzero; add rax, 0x40; cmp rax, r10; jb -12
+4ecc84a	clwb	66410fae31	clwb byte ptr [r9]
+5084782	insertq	f20f78c00818	insertq xmm0, xmm0, 0x8, 0x18
+50f75f5	clwb	66410fae30	clwb byte ptr [r8]
+532f1b0	clwb	660fae30	clwb byte ptr [rax]
+532f1f0	clwb	660fae30	clwb byte ptr [rax]
+532f230	clwb	660fae30	clwb byte ptr [rax]
+532f280	clwb	660fae30	clwb byte ptr [rax]
+532f2ba	clwb	660fae30	clwb byte ptr [rax]
+546d4a2	insertq	f20f78c00818	insertq xmm0, xmm0, 0x8, 0x18
+55b1811	insertq	f20f78c90818	insertq xmm1, xmm1, 0x8, 0x18

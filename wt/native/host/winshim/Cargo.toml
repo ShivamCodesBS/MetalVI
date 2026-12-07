@@ -1,0 +1,17 @@
+[package]
+name = "xenora-winshim"
+description = "The few windows-sys items the ported console layer (victory/) uses, on top of xenora-host's services."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "winshim"
+path = "src/lib.rs"
+
+[dependencies]
+xenora-host.workspace = true
+
+[lints]
+workspace = true

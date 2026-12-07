@@ -1,0 +1,13 @@
+# The guest is x86-64 and currently runs untranslated inside this process,
+# so the host is built for Intel and executed through Rosetta 2.
+# The CPU seam lives in src/cpu.rs and services/mod.rs.
+[build]
+target = "x86_64-apple-darwin"
+
+# Shrink the 4 GiB __PAGEZERO so the guest can be given addresses below 4 GiB
+# (the console API has "32-bit address" allocation modes).
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-Wl,-pagezero_size,0x10000"]
+
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "target-cpu=native"]

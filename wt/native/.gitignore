@@ -1,0 +1,48 @@
+# Rust and local builds
+/target/
+/experiments/x1/target/
+/build/
+/cmake-build-*/
+/fuzz/target/
+/fuzz/artifacts/
+
+# macOS / Xcode local state
+.DS_Store
+**/xcuserdata/
+*.xcuserstate
+/DerivedData/
+
+# Local environment and diagnostics
+.env
+.env.*
+!.env.example
+*.log
+*.profraw
+*.profdata
+
+# Keep Cargo.lock, source fixtures, reviewed golden files and documentation tracked.
+
+# Local AI agent tooling
+.agents/
+.claude/
+.codex/
+.cursor/
+.gemini/
+
+# Coding-agent session transcripts, which must not be committed at the root
+/session-*.md
+
+# Local gate evidence and intermediate fixture objects
+/artifacts/
+/tests/validation/target/
+
+__pycache__/
+*.pyc
+# Local probe reports and other diagnostics
+/diagnostics/
+
+# Native application build output
+/app/.build/
+
+# The Game Mode bundle make_game_app.sh makes (holds a built binary)
+/CapriGame.app/

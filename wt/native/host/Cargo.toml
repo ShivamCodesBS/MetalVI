@@ -1,0 +1,124 @@
+[package]
+name = "xenora-host"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Local-only host runtime: runs the guest PE directly (x86-64 under Rosetta 2 for now) and reimplements the console's system DLLs."
+
+# The `xhost` binary (src/main.rs) is its own package, `xhost/`: the ported console
+# layer (victory/, winshim/) links against this library, and the binary links both,
+# which one package cannot do without a dependency cycle.
+autobins = false
+
+[lib]
+name = "xenora_host"
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+xh-guest = { path = "guest" }
+
+# Kept out of the upstream workspace on purpose: different target triple, own lockfile.
+# The victory-* members are vendored (see victory/VENDORED.md) and are being ported.
+[workspace]
+resolver = "3"
+default-members = [".", "xhost"]
+# The arm64 backend links a C++ translator built outside this tree: a crate of its own, built
+# only as the arm64 xhost's dependency (or by itself, for its examples).
+exclude = ["fexbridge"]
+members = ["xhost", "winshim", "guest", "guest/macros", "victory/victory-core", "victory/victory-pe", "victory/victory-formats", "victory/victory-pipeline", "victory/victory-game", "victory/victory-shader", "victory/victory-hle", "victory/victory-gpu", "victory/victory-loader", "shader-metal", "shader-metal/census"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+xenora-host = { path = "." }
+xh-guest = { path = "guest" }
+xenora-winshim = { path = "winshim" }
+victory-core = { path = "victory/victory-core" }
+victory-pe = { path = "victory/victory-pe" }
+victory-loader = { path = "victory/victory-loader" }
+victory-hle = { path = "victory/victory-hle" }
+victory-gpu = { path = "victory/victory-gpu" }
+victory-shader = { path = "victory/victory-shader" }
+victory-formats = { path = "victory/victory-formats" }
+victory-pipeline = { path = "victory/victory-pipeline" }
+victory-game = { path = "victory/victory-game" }
+anyhow = "1.0.104"
+thiserror = "2.0.21"
+clap = { version = "4.6.9", features = ["derive"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.2"
+object = { version = "0.41.0", default-features = false, features = ["read_core", "pe", "coff", "archive", "std"] }
+windows-sys = "0.61.2"
+windows = "0.62.2"
+windows-core = "0.62.2"
+blake3 = "1.8.7"
+memchr = "2.8.3"
+zlib-rs = { version = "0.6.8", default-features = false, features = ["std"] }
+walkdir = "2.5.1"
+tempfile = "3.27.0"
+opus-pure = "0.2.4"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+type_complexity = "allow"
+needless_range_loop = "allow"
+undocumented_unsafe_blocks = "allow"
+
+[profile.dev]
+opt-level = 1
+
+# The crates this workspace depends on (objc2 and its frameworks, the hash
+# maps, the decoders) are not being debugged here: optimized, and without
+# debug assertions (objc2 looks up and parses the signature of every method
+# it sends a message to under them: a fifth of the Metal backend's time on
+# the thread that runs the title's lists, by XH_SAMPLE). The Metal backend
+# and the shader crate are optimized too; their own assertions stay.
+[profile.dev.package."*"]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.victory-gpu]
+opt-level = 3
+
+[profile.dev.package.victory-shader]
+opt-level = 3
+
+[profile.dev.package.xenora-shader-metal]
+opt-level = 3
+
+# `cargo build --profile fast --target x86_64-apple-darwin -p xhost`
+# (target/x86_64-apple-darwin/fast/xhost): the debug build's switches and
+# behaviour, compiled for speed. Everything at opt-level 3 (the host crate
+# is at 1 in dev: handles, services, the paced clock), whole-crate codegen
+# (dev's 256 units and incremental builds keep the backend's hot paths from
+# inlining into each other), no overflow checks or debug assertions. The
+# shader crate keeps its assertions: they are part of the shader cache's
+# key (`emit/mod.rs`), and the cache stays valid.
+[profile.fast]
+inherits = "dev"
+opt-level = 3
+debug = 1
+debug-assertions = false
+overflow-checks = false
+incremental = false
+lto = "thin"
+codegen-units = 4
+
+[profile.fast.package.victory-shader]
+debug-assertions = true
+
+[profile.release]
+debug = 1

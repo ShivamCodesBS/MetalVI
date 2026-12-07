@@ -1,0 +1,19 @@
+[package]
+name = "xenora"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+xenora-decoder = { path = "../decoder" }
+xenora-isa = { path = "../isa" }
+xenora-metal = { path = "../metal" }
+xenora-ref = { path = "../ref" }
+xenora-shader = { path = "../shader" }
+xenora-loader = { path = "../loader" }
+xenora-import-gen = { path = "../import-gen" }
+sha2 = "0.10"

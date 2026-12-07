@@ -1,0 +1,19 @@
+# The x86-64 guest backend of a native arm64 host: FEX-Emu's FEXCore (MIT) behind a C
+# interface. arm64 only; not a member of the host's workspace (the host itself still builds
+# for x86_64 and runs under Rosetta). Build and try:
+#   cargo run --release --target aarch64-apple-darwin --example roundtrip
+# FEXCore is built outside cargo: `build-fexcore.sh <dir>` clones FEX at the pinned commit,
+# applies patches/0001-0003 and builds the static libraries; build.rs links them from
+# FEX_SPIKE_DIR=<dir> (default /path/to/GTA/analysis/host/fexcore-spike, the
+# spike's tree, which has 0001 and 0002 only).
+[package]
+name = "fexbridge"
+version = "0.0.1"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+[workspace]
+
+[profile.release]
+debug = 1

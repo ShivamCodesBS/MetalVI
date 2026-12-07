@@ -1,0 +1,65 @@
+# The lean wireframe view's list, derived by analysis/host/draw_run/lean.py from n1.gpu-flow.tsv
+# (90 world frames, first scene): 40 of 795 compute programs, 19 of 60 target layouts.
+# Rule: left out are compute programs all of whose outputs are textures that nothing kept reads, and
+# target layouts the view does not show none of whose targets anything kept reads. Kept: draws the view
+# shows and what their stages read, indirect records' memory, sources of read backs, every program that
+# writes title memory, every program without an output the flow saw. See lean.py.
+program 04be1ad677ff1627 CS_GenerateDiffusionHierarchy_Upscale
+program 052a2316a03b9ba1 CS_LUT3DBakeColorGradingAdjustments
+program 0560ac646b358460 CS_LUT3DIdentity
+program 2561af9577c47289 ptfx_CS_lightAtlas_Sprite
+program 26b8bbb2e7ae4dc6 CS_SkyView
+program 2c3592e9bbad543f CS_AlphaTransmissionHistoryResolve
+program 34992f2b65a789a5 CS_TemporalResolve1_Alpha
+program 3d002bca51069e01 CS_AlphaTransmissionBlurGaussianX
+program 4763147331717b20 CS_UIOverlayAlphaCompensation
+program 497f59fd986aaebb CS_LUT3DBlend4WithTonalAdjustments
+program 4c0ac499ad613809 CS_BakeLUT_2DBezier_3Segment_LinearShaper
+program 4e296b1885c37b29 CS_CompressBC1Mip0
+program 4edee813f2d43b22 CS_GenerateDiffusionHierarchy_Downscale
+program 51e19585b4753814 CS_MotionBlurDownSampleWithVBD
+program 53bf43a0abccda0e CS_DepthUpscale
+program 545138fdb1d94e1b CS_MultipleScattering
+program 559fb027c6d5b1db CS_AlphaTransmissionDenoise
+program 5741294cf872ffb9 CS_ShadowRevealTilesInitial
+program 5c6224a6bc3a4066 CS_AlphaTransmissionDepthTileGenerationMip1
+program 754e38ca2378a43e CS_Texture2DMipmap4_RG
+program 7879df3c227ee5ad CS_TrailMapClearMipmap0123_compute
+program 8b9483919d8d5e99 CS_CloudMultiScatteringCache
+program 95988cc1e16f1d89 CS_CompressBC3Mip0
+program 9bdd33d77fb8ca0f CS_AlphaTransmissionDepthTileGenerationMip25
+program a133bf0a24aff410 CS_BakeLUT_2DBezier_2Segment_LinearShaper
+program a4b6503d37087340 CS_AerialPerspectiveVolumes
+program a64f464c720ebaed CS_CloudMultiScatteringCache_TimeSliced
+program b0095eb50222e808 ColorDownsampleCS
+program ba2ea928faffd2b0 CS_CompressBC7Mip0
+program c381deaed1adb29e CS_BakeACESWithGamutCompressLUT_QuasiLogShaper
+program cabb87599722e59a ptfx_CS_lightAtlas_NonLocalLights_Sprite
+program cedbff472d562f54 CS_Texture2DMipmap1_RG
+program dc33a831d92addd1 CS_DecorationCopy
+program e4a4da9c0f4d810e CS_AlphaTransmissionDepthTileMipDilate
+program ec40c284fa47807f CS_Accumulate
+program ec982aaadc623a49 CS_DepthCopy
+program f11c3ddeaeb7d602 CS_ShadowRevealTiles
+program f753697c1c03772b CS_AlphaTransmissionBlurGaussianY
+program f76d0645aef65f3a CS_LUT3DBlend4WithBaseLayer
+program fd46520032208bed CS_ComputeLuminanceBilateralGrid
+layout [R10G10B10A2_UNORM 240x135] depth none
+layout [R11G11B10_FLOAT 120x67] depth none
+layout [R11G11B10_FLOAT 15x8] depth none
+layout [R11G11B10_FLOAT 30x16] depth none
+layout [R11G11B10_FLOAT 60x33] depth none
+layout [R11G11B10_FLOAT 7x4] depth none
+layout [R16G16B16A16_FLOAT 120x68] depth none
+layout [R16_FLOAT 240x135] depth none
+layout [R16_UNORM 256x256] depth none
+layout [R8G8B8A8_UNORM 1024x1024] depth none
+layout [R8G8B8A8_UNORM 240x135] depth none
+layout [R8G8_UNORM 1024x1024] depth none
+layout [R8G8_UNORM 2048x2048] depth none
+layout [] depth R16_TYPELESS 128x128
+layout [] depth R16_TYPELESS 1536x1536
+layout [] depth R16_TYPELESS 256x256
+layout [] depth R16_TYPELESS 512x384
+layout [] depth R16_TYPELESS 512x512
+layout [] depth R16_TYPELESS 768x768

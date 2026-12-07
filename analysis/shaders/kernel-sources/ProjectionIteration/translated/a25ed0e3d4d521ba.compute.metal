@@ -1,0 +1,374 @@
+#include <metal_stdlib>
+using namespace metal;
+struct _U4 { uint x, y, z, w; };
+struct _Buf { device uchar *p; ulong tex; ulong meta; };
+template <typename T> struct _Tex { ulong va; T t; ulong meta; };
+struct _Smp { sampler s; ulong tex; ulong meta; };
+#define _BUF(i) (reinterpret_cast<constant _Buf *>(_rh + ulong(i) * 24ul))
+#define _TEX(T, i) (reinterpret_cast<constant _Tex<T> *>(_rh + ulong(i) * 24ul)->t)
+#define _SMP(i) (reinterpret_cast<constant _Smp *>(_sh + ulong(i) * 24ul)->s)
+static inline _U4 _u4(uint4 u) { return _U4{u.x, u.y, u.z, u.w}; }
+static inline _U4 _f4(float4 f) { return _u4(as_type<uint4>(f)); }
+static inline uint _ld(device uchar *p, uint o) { return *reinterpret_cast<device uint *>(p + (o & ~3u)); }
+static inline void _st(device uchar *p, uint o, uint v) { *reinterpret_cast<device uint *>(p + (o & ~3u)) = v; }
+// A checked access never branches (a branch a lane in a loop costs the whole wave): past
+// the view's end a load reads through the null address and a store goes to address 1024,
+// as the converter's checked accesses do (read off its AIR; both are harmless on Apple GPUs).
+static inline uint _ldc(device uchar *p, ulong len, uint o) { uint i = o >> 2; device uint *q = (i < (uint(len) >> 2)) ? reinterpret_cast<device uint *>(p) + i : reinterpret_cast<device uint *>(0ul); return *q; }
+static inline void _stc(device uchar *p, ulong len, uint o, uint v) { uint i = o >> 2; device uint *q = (i < (uint(len) >> 2)) ? reinterpret_cast<device uint *>(p) + i : reinterpret_cast<device uint *>(1024ul); *q = v; }
+static inline uint _cas(device atomic_uint *a, uint expected, uint desired) {
+    uint old = expected;
+    while (!atomic_compare_exchange_weak_explicit(a, &old, desired, memory_order_relaxed, memory_order_relaxed) && old == expected) {}
+    return old;
+}
+static inline uint _fbl(uint x) { return x == 0u ? 0xffffffffu : ctz(x); }
+static inline uint _fbh(uint x) { return x == 0u ? 0xffffffffu : clz(x); }
+static inline uint _fbs(uint x) { uint y = int(x) < 0 ? ~x : x; return y == 0u ? 0xffffffffu : clz(y); }
+static inline uint _dot4s(uint acc, uint a, uint b) { int4 p = int4(as_type<char4>(a)) * int4(as_type<char4>(b)); return acc + uint(p.x + p.y + p.z + p.w); }
+static inline uint _dot4u(uint acc, uint a, uint b) { uint4 p = uint4(as_type<uchar4>(a)) * uint4(as_type<uchar4>(b)); return acc + p.x + p.y + p.z + p.w; }
+typedef texture3d<float, access::read_write> _T3fw;
+struct _AB {
+    uint ud[8];
+};
+[[kernel]] void main0(
+    uint3 _lid [[thread_position_in_threadgroup]],
+    uint3 _gid [[threadgroup_position_in_grid]],
+    constant uchar *_rh [[buffer(0)]],
+    constant uchar *_sh [[buffer(1)]],
+    constant _AB &_ab [[buffer(2)]])
+{
+    threadgroup uint _l0[257];
+    uint v3;
+    uint v4;
+    uint v5;
+    uint v11;
+    uint v18;
+    uint v45;
+    uint v46;
+    uint v48;
+    uint v53;
+    uint v63;
+    uint v67;
+    uint v75;
+    uint v80;
+    uint v83;
+    float v84;
+    uint v93;
+    uint v94;
+    uint v0 = _gid.x;
+    uint v1 = _gid.y;
+    uint v2 = _gid.z;
+    v3 = _lid.x;
+    v4 = _lid.y;
+    v5 = _lid.z;
+    bool v6 = (3u > v4);
+    bool v7 = (2u > v4);
+    _U4 v10 = _U4{_ab.ud[4], _ab.ud[5], _ab.ud[6], _ab.ud[7]};
+    v11 = v10.y;
+    uint v13 = uint(v2 << 2u);
+    uint v15 = (v6 ? 4294967295u : 4u);
+    bool v16 = (0u == v4);
+    uint v17 = uint(v11 + 64u);
+    v18 = uint(v17 >> 5u);
+    uint v37 = uint(v0 << 2u);
+    uint v40 = uint(v1 << 2u);
+    uint v42 = (v7 ? v3 : v15);
+    uint v43 = (v16 ? 4294967295u : 4u);
+    uint v44 = uint(v5 + v13);
+    v45 = uint(v44 + 1u);
+    v46 = uint(v37 | 1u);
+    v48 = uint(v13 | 1u);
+    uint v51 = uint(v42 << 1u);
+    uint v52 = (v7 ? v43 : v3);
+    v53 = uint(v40 | 1u);
+    uint v55 = uint(v46 + v42);
+    uint v56 = uint(v48 + v5);
+    uint v58 = uint(v42 << 2u);
+    uint v59 = uint(v58 + v51);
+    uint v60 = uint(v53 + v52);
+    uint v62 = uint(v3 << 1u);
+    v63 = uint(1u + v4);
+    uint v64 = uint(v52 + v59);
+    uint v66 = uint(v3 << 2u);
+    v67 = uint(v66 + v62);
+    uint v69 = uint(v64 << 1u);
+    uint v70 = uint(v63 + v67);
+    uint v72 = uint(v64 << 2u);
+    uint v73 = uint(v72 + v69);
+    uint v74 = uint(v4 + v40);
+    v75 = uint(v74 + 1u);
+    uint v76 = uint(v5 + v73);
+    uint v78 = uint(v76 << 2u);
+    uint v79 = uint(v3 + v37);
+    v80 = uint(v79 + 1u);
+    _TEX(_T3fw, v18).fence();
+    _U4 v81 = _f4(_TEX(_T3fw, v18).read(uint3(v80, v75, v45), 0u));
+    float v82 = as_type<float>(v81.x);
+    v83 = as_type<uint>(v82);
+    v84 = as_type<float>(v81.y);
+    _TEX(_T3fw, v18).fence();
+    _U4 v86 = _f4(_TEX(_T3fw, v18).read(uint3(v55, v60, v56), 0u));
+    float v87 = as_type<float>(v86.x);
+    uint v88 = as_type<uint>(v87);
+    uint v90 = uint(v70 << 1u);
+    uint v92 = uint(v70 << 2u);
+    v93 = uint(v92 + v90);
+    v94 = uint(36u + v93);
+    uint v95 = uint(v5 + v94);
+    uint v97 = uint(v95 << 2u);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint v99 = uint(v97 + 4u);
+    uint v100 = uint(v99 >> 2u);
+    _l0[v100] = v83;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint v104 = uint(v78 + 172u);
+    uint v105 = uint(v104 >> 2u);
+    _l0[v105] = v88;
+    bool v108 = (2u > v5);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (v108) {
+        bool v110 = (0u == v5);
+        uint v111 = uint(v46 + v3);
+        uint v112 = uint(v53 + v4);
+        uint v114 = (v110 ? 4294967295u : 4u);
+        uint v115 = uint(v48 + v114);
+        uint v116 = uint(v114 + v94);
+        uint v118 = uint(v116 << 2u);
+        _TEX(_T3fw, v18).fence();
+        _U4 v123 = _f4(_TEX(_T3fw, v18).read(uint3(v111, v112, v115), 0u));
+        float v124 = as_type<float>(v123.x);
+        uint v125 = as_type<uint>(v124);
+        uint v126 = uint(v118 + 4u);
+        uint v127 = uint(v126 >> 2u);
+        _l0[v127] = v125;
+    } else {
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint v138 = uint(v83 >> 23u);
+    uint v139 = uint(v138 & 255u);
+    uint v140 = uint(v83 & 8388607u);
+    uint v141 = uint(v83 >> 31u);
+    bool v142 = (v139 == 0u);
+    bool v143 = (v139 == 255u);
+    bool v144 = (v140 == 0u);
+    uint v145 = uint(v83 & 4194304u);
+    bool v146 = (v145 != 0u);
+    uint v147 = (v144 ? 6u : 7u);
+    uint v148 = (v142 ? v147 : 8u);
+    uint v149 = (v143 ? 9u : v148);
+    uint v150 = uint(11u - v149);
+    bool v151 = (v141 != 0u);
+    uint v152 = (v151 ? v150 : v149);
+    uint v153 = (v146 ? 1u : 0u);
+    bool v154 = (v144 != true);
+    bool v155 = (v154 && v143);
+    uint v156 = (v155 ? v153 : v152);
+    uint v157 = uint(3u >> v156);
+    uint v158 = uint(v157 & 1u);
+    bool v159 = (v158 != 0u);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (v159) {
+    } else {
+        uint v162 = uint(v11 >> 5u);
+        uint v168 = uint(v11 + 32u);
+        uint v169 = uint(v168 >> 5u);
+        uint v192 = uint(6u + v67);
+        uint v194 = uint(v4 + v192);
+        uint v197 = uint(v63 + v192);
+        _TEX(_T3fw, v169).fence();
+        _U4 v198 = _f4(_TEX(_T3fw, v169).read(uint3(v80, v75, v45), 0u));
+        float v199 = as_type<float>(v198.y);
+        uint v205 = uint(v194 << 1u);
+        uint v207 = uint(v197 << 1u);
+        uint v208 = uint(v5 + v93);
+        uint v210 = uint(v208 << 2u);
+        uint v212 = uint(v194 << 2u);
+        uint v213 = uint(v212 + v205);
+        uint v215 = uint(v197 << 2u);
+        uint v216 = uint(v215 + v207);
+        uint v217 = uint(v210 + 4u);
+        uint v218 = uint(v217 >> 2u);
+        uint v220 = _l0[v218];
+        uint v221 = uint(v210 + 292u);
+        uint v222 = uint(v221 >> 2u);
+        uint v224 = _l0[v222];
+        uint v225 = uint(v5 + v213);
+        uint v227 = uint(v225 << 2u);
+        uint v228 = uint(v5 + v216);
+        uint v230 = uint(v228 << 2u);
+        uint v231 = uint(v227 + 4u);
+        uint v232 = uint(v231 >> 2u);
+        uint v234 = _l0[v232];
+        uint v235 = uint(v227 + 52u);
+        uint v236 = uint(v235 >> 2u);
+        uint v238 = _l0[v236];
+        uint v240 = uint(v230 >> 2u);
+        uint v242 = _l0[v240];
+        uint v243 = uint(v230 + 8u);
+        uint v244 = uint(v243 >> 2u);
+        uint v246 = _l0[v244];
+        uint v249 = uint(v220 >> 23u);
+        uint v250 = uint(v249 & 255u);
+        uint v251 = uint(v220 & 8388607u);
+        uint v252 = uint(v220 >> 31u);
+        bool v253 = (v250 == 0u);
+        bool v254 = (v250 == 255u);
+        bool v255 = (v251 == 0u);
+        uint v256 = uint(v220 & 4194304u);
+        bool v257 = (v256 != 0u);
+        uint v258 = (v255 ? 6u : 7u);
+        uint v259 = (v253 ? v258 : 8u);
+        uint v260 = (v254 ? 9u : v259);
+        uint v261 = uint(11u - v260);
+        bool v262 = (v252 != 0u);
+        uint v263 = (v262 ? v261 : v260);
+        uint v264 = (v257 ? 1u : 0u);
+        bool v265 = (v255 != true);
+        bool v266 = (v265 && v254);
+        uint v267 = (v266 ? v264 : v263);
+        uint v268 = uint(3u >> v267);
+        uint v269 = uint(v268 & 1u);
+        bool v270 = (v269 != 0u);
+        uint v273 = uint(v224 >> 23u);
+        uint v274 = uint(v273 & 255u);
+        uint v275 = uint(v224 & 8388607u);
+        uint v276 = uint(v224 >> 31u);
+        bool v277 = (v274 == 0u);
+        bool v278 = (v274 == 255u);
+        bool v279 = (v275 == 0u);
+        uint v280 = uint(v224 & 4194304u);
+        bool v281 = (v280 != 0u);
+        uint v282 = (v279 ? 6u : 7u);
+        uint v283 = (v277 ? v282 : 8u);
+        uint v284 = (v278 ? 9u : v283);
+        uint v285 = uint(11u - v284);
+        bool v286 = (v276 != 0u);
+        uint v287 = (v286 ? v285 : v284);
+        uint v288 = (v281 ? 1u : 0u);
+        bool v289 = (v279 != true);
+        bool v290 = (v289 && v278);
+        uint v291 = (v290 ? v288 : v287);
+        uint v292 = uint(3u >> v291);
+        uint v293 = uint(v292 & 1u);
+        bool v294 = (v293 != 0u);
+        uint v296 = (v270 ? v83 : v220);
+        uint v298 = (v294 ? v83 : v224);
+        uint v301 = uint(v238 >> 23u);
+        uint v302 = uint(v301 & 255u);
+        uint v303 = uint(v238 & 8388607u);
+        uint v304 = uint(v238 >> 31u);
+        bool v305 = (v302 == 0u);
+        bool v306 = (v302 == 255u);
+        bool v307 = (v303 == 0u);
+        uint v308 = uint(v238 & 4194304u);
+        bool v309 = (v308 != 0u);
+        uint v310 = (v307 ? 6u : 7u);
+        uint v311 = (v305 ? v310 : 8u);
+        uint v312 = (v306 ? 9u : v311);
+        uint v313 = uint(11u - v312);
+        bool v314 = (v304 != 0u);
+        uint v315 = (v314 ? v313 : v312);
+        uint v316 = (v309 ? 1u : 0u);
+        bool v317 = (v307 != true);
+        bool v318 = (v317 && v306);
+        uint v319 = (v318 ? v316 : v315);
+        uint v320 = uint(3u >> v319);
+        uint v321 = uint(v320 & 1u);
+        bool v322 = (v321 != 0u);
+        constant _Buf *_b1 = _BUF(v162);
+        _U4 v324 = _U4{_ld(_b1->p, 168u), 0u, 0u, 0u};
+        float v325 = as_type<float>(v324.x);
+        float v327 = as_type<float>(v298);
+        float v328 = as_type<float>(v296);
+        float v329 = (v327 + v328);
+        uint v332 = (v322 ? v83 : v238);
+        uint v335 = uint(v234 >> 23u);
+        uint v336 = uint(v335 & 255u);
+        uint v337 = uint(v234 & 8388607u);
+        uint v338 = uint(v234 >> 31u);
+        bool v339 = (v336 == 0u);
+        bool v340 = (v336 == 255u);
+        bool v341 = (v337 == 0u);
+        uint v342 = uint(v234 & 4194304u);
+        bool v343 = (v342 != 0u);
+        uint v344 = (v341 ? 6u : 7u);
+        uint v345 = (v339 ? v344 : 8u);
+        uint v346 = (v340 ? 9u : v345);
+        uint v347 = uint(11u - v346);
+        bool v348 = (v338 != 0u);
+        uint v349 = (v348 ? v347 : v346);
+        uint v350 = (v343 ? 1u : 0u);
+        bool v351 = (v341 != true);
+        bool v352 = (v351 && v340);
+        uint v353 = (v352 ? v350 : v349);
+        uint v354 = uint(3u >> v353);
+        uint v355 = uint(v354 & 1u);
+        bool v356 = (v355 != 0u);
+        float v357 = as_type<float>(v332);
+        float v358 = (v329 + v357);
+        uint v361 = (v356 ? v83 : v234);
+        uint v364 = uint(v246 >> 23u);
+        uint v365 = uint(v364 & 255u);
+        uint v366 = uint(v246 & 8388607u);
+        uint v367 = uint(v246 >> 31u);
+        bool v368 = (v365 == 0u);
+        bool v369 = (v365 == 255u);
+        bool v370 = (v366 == 0u);
+        uint v371 = uint(v246 & 4194304u);
+        bool v372 = (v371 != 0u);
+        uint v373 = (v370 ? 6u : 7u);
+        uint v374 = (v368 ? v373 : 8u);
+        uint v375 = (v369 ? 9u : v374);
+        uint v376 = uint(11u - v375);
+        bool v377 = (v367 != 0u);
+        uint v378 = (v377 ? v376 : v375);
+        uint v379 = (v372 ? 1u : 0u);
+        bool v380 = (v370 != true);
+        bool v381 = (v380 && v369);
+        uint v382 = (v381 ? v379 : v378);
+        uint v383 = uint(3u >> v382);
+        uint v384 = uint(v383 & 1u);
+        bool v385 = (v384 != 0u);
+        float v386 = as_type<float>(v361);
+        float v387 = (v358 + v386);
+        uint v390 = (v385 ? v83 : v246);
+        uint v393 = uint(v242 >> 23u);
+        uint v394 = uint(v393 & 255u);
+        uint v395 = uint(v242 & 8388607u);
+        uint v396 = uint(v242 >> 31u);
+        bool v397 = (v394 == 0u);
+        bool v398 = (v394 == 255u);
+        bool v399 = (v395 == 0u);
+        uint v400 = uint(v242 & 4194304u);
+        bool v401 = (v400 != 0u);
+        uint v402 = (v399 ? 6u : 7u);
+        uint v403 = (v397 ? v402 : 8u);
+        uint v404 = (v398 ? 9u : v403);
+        uint v405 = uint(11u - v404);
+        bool v406 = (v396 != 0u);
+        uint v407 = (v406 ? v405 : v404);
+        uint v408 = (v401 ? 1u : 0u);
+        bool v409 = (v399 != true);
+        bool v410 = (v409 && v398);
+        uint v411 = (v410 ? v408 : v407);
+        uint v412 = uint(3u >> v411);
+        uint v413 = uint(v412 & 1u);
+        bool v414 = (v413 != 0u);
+        float v415 = as_type<float>(v390);
+        float v416 = (v387 + v415);
+        uint v419 = (v414 ? v83 : v242);
+        float v422 = (v325 * v325);
+        bool v423 = (v325 == 0.0f);
+        float v426 = (v423 ? 0.0f : v422);
+        float v428 = as_type<float>(v419);
+        float v429 = (v416 + v428);
+        float v431 = (-0.0f - v426);
+        float v433 = fma(v431, v84, v429);
+        float v436 = (0.16666667f * v433);
+        bool v438 = (v433 == 0.0f);
+        float v440 = (v438 ? 0.0f : v436);
+        _TEX(_T3fw, v169).write(float4(v440, v199, v440, v440), uint3(v80, v75, v45));
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    return;
+}

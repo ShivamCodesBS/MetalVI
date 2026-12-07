@@ -1,0 +1,12 @@
+[package]
+name = "xh-guest"
+description = "The guest calling convention where the guest's code is translated: frames, argument marshalling, stubs. Shared by the host's services and the vendored console-API crates."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc = "0.2"
+xh-guest-macros = { path = "macros" }

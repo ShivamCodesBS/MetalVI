@@ -1,0 +1,174 @@
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -79,6 +79,7 @@
+ #include <xxhash.h>
+ 
+ namespace FEXCore::Context {
++void (*XenoraNoCodeHook)(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP) = nullptr;
+ ContextImpl::ContextImpl(const FEXCore::HostFeatures& Features)
+   : HostFeatures {Features}
+   , CPUID {this}
+@@ -928,6 +929,11 @@
+   auto [CompiledCode, DebugData, StartAddr, Length, NeedsAddGuestCodeRanges] = CompileCode(Thread, GuestRIP, MaxInst);
+   auto CodePtr = CompiledCode.EntryPoints[GuestRIP];
+   if (CodePtr == nullptr) {
++    // (xenora) No code for the block (an instruction the dispatcher refused, a feature flag
++    // off): the dispatcher would jump to host address 0. The embedder says why and ends.
++    if (XenoraNoCodeHook) {
++      XenoraNoCodeHook(Thread, GuestRIP);
++    }
+     return 0;
+   } else if (!DebugData) {
+     // DebugData wasn't populated, indicating another thread raced us for compiling this block
+@@ -1042,6 +1048,11 @@
+   auto [CompiledCode, DebugData, StartAddr, Length, _] = CompileCode(Thread, GuestRIP, 1);
+   auto CodePtr = CompiledCode.EntryPoints[GuestRIP];
+   if (CodePtr == nullptr) {
++    // (xenora) No code for the block (an instruction the dispatcher refused, a feature flag
++    // off): the dispatcher would jump to host address 0. The embedder says why and ends.
++    if (XenoraNoCodeHook) {
++      XenoraNoCodeHook(Thread, GuestRIP);
++    }
+     return 0;
+   }
+ 
+diff --git a/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp b/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
+--- a/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
+@@ -224,6 +224,15 @@
+     mrs(GetReg(Node), ARMEmitter::SystemRegister::TPIDRRO_EL0);
+     return;
+   }
++#if defined(__APPLE__)
++  // (xenora) macOS has no getcpu and its system calls take their number in x16, so the Linux
++  // path below would run an arbitrary system call. A stable per-thread "processor" instead,
++  // as the x86-64 host gives: from the TEB's thread id (GS base + 0x48; ids step by 4), 0..15.
++  ldr(GetReg(Node).X(), STATE, offsetof(FEXCore::Core::CpuStateFrame, State.gs_cached));
++  ldr(GetReg(Node).W(), GetReg(Node).X(), 0x48);
++  ubfx(ARMEmitter::Size::i64Bit, GetReg(Node), GetReg(Node), 2, 4);
++  return;
++#endif
+ #ifdef _WIN32
+   else {
+     // If on Windows and TPIDRRO isn't supported (like in wine), then this is a programming error.
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.h b/FEXCore/Source/Interface/Core/LookupCache.h
+--- a/FEXCore/Source/Interface/Core/LookupCache.h
++++ b/FEXCore/Source/Interface/Core/LookupCache.h
+@@ -463,7 +463,9 @@
+   // Start with 8k entries in L1 to give 128KB of L1 cache to each thread.
+   // Max out at 1 million entries to give each thread 16MB of L1 cache maximum.
+   constexpr static size_t MIN_L1_ENTRIES = 8 * 1024;        // Must be a power of 2
+-  constexpr static size_t MAX_L1_ENTRIES = 1 * 1024 * 1024; // Must be a power of 2
++  // (xenora: 128 Ki entries, 2 MiB a thread at most instead of 16: the title has about 90
++  // threads on a 16 GiB machine; the L1 grows only for threads that miss it often.)
++  constexpr static size_t MAX_L1_ENTRIES = 128 * 1024; // Must be a power of 2
+ 
+   constexpr static size_t CODE_SIZE = 128 * 1024 * 1024;
+   constexpr static size_t SIZE_PER_PAGE = FEXCore::Utils::FEX_PAGE_SIZE * sizeof(LookupCacheEntry);
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -5199,6 +5199,32 @@
+   StoreGPRRegister(X86State::REG_RAX, Counter.CounterLow);
+   StoreGPRRegister(X86State::REG_RCX, ID);
+   StoreGPRRegister(X86State::REG_RDX, Counter.CounterHigh);
++}
++
++// (xenora) MWAITX: to the SyscallHandler with rip on the instruction and no register touched
++// (unlike SYSCALL, RCX and R11 stay); the handler recognises the bytes and steps over them.
++void OpDispatchBuilder::MWAITXOp(OpcodeArgs) {
++  CalculateDeferredFlags();
++  const auto GPRSize = GetGPROpSize();
++  auto NewRIP = GetRelocatedPC(Op, -Op->InstSize);
++  _StoreContextGPR(GPRSize, NewRIP, offsetof(FEXCore::Core::CPUState, rip));
++  FlushRegisterCache();
++  _Syscall();
++}
++
++// (xenora) RDPRU: ECX 0 (MPERF) and 1 (APERF) read the cycle counter into EDX:EAX with CF=1;
++// any other ECX gives 0 with CF=0. OF, SF, ZF, AF, PF are cleared. Both "counters" tick
++// together, so APERF/MPERF reads as nominal frequency (as on the x86-64 host).
++void OpDispatchBuilder::RDPRUOp(OpcodeArgs) {
++  auto Counter = _CycleCounter(false);
++  auto ECX = LoadGPRRegister(X86State::REG_RCX, OpSize::i32Bit);
++  auto Value = _Select(OpSize::i32Bit, OpSize::i64Bit, CondClass::ULT, ECX, Constant(2), Counter, Constant(0));
++  auto Ok = _Select(OpSize::i32Bit, OpSize::i64Bit, CondClass::ULT, ECX, Constant(2), Constant(1), Constant(0));
++  StoreGPRRegister(X86State::REG_RAX, _Bfe(OpSize::i64Bit, 32, 0, Value));
++  StoreGPRRegister(X86State::REG_RDX, _Bfe(OpSize::i64Bit, 32, 32, Value));
++  ZeroNZCV();
++  ZeroPF_AF();
++  SetCFDirect(Ok);
+ }
+ 
+ void OpDispatchBuilder::RDPIDOp(OpcodeArgs) {
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+@@ -842,6 +842,8 @@
+   void UMWaitOp(OpcodeArgs);
+   void CLZeroOp(OpcodeArgs);
+   void RDTSCPOp(OpcodeArgs);
++  void MWAITXOp(OpcodeArgs);
++  void RDPRUOp(OpcodeArgs);
+   void RDPIDOp(OpcodeArgs);
+ 
+   void Prefetch(OpcodeArgs, bool ForStore, bool Stream, uint8_t Level);
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher/SecondaryModRMTables.h b/FEXCore/Source/Interface/Core/OpcodeDispatcher/SecondaryModRMTables.h
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher/SecondaryModRMTables.h
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher/SecondaryModRMTables.h
+@@ -20,9 +20,12 @@
+ 
+   // REG /7
+   {((4 << 3) | 1), 1, &OpDispatchBuilder::RDTSCPOp},
+-  // (xenora: MONITORX and MWAITX do nothing: the waiter's loop re-checks its condition.)
+-  {((4 << 3) | 2), 2, &OpDispatchBuilder::NOPOp},
++  // (xenora: MONITORX records nothing; MWAITX goes to the embedder's SyscallHandler, which
++  // finds `0f 01 fb` at rip and waits a little: the waiter's loop re-checks its condition.)
++  {((4 << 3) | 2), 1, &OpDispatchBuilder::NOPOp},
++  {((4 << 3) | 3), 1, &OpDispatchBuilder::MWAITXOp},
+   {((4 << 3) | 4), 1, &OpDispatchBuilder::CLZeroOp},
++  {((4 << 3) | 5), 1, &OpDispatchBuilder::RDPRUOp},
+ };
+ 
+ } // namespace FEXCore::IR
+diff --git a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+--- a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
++++ b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+@@ -79,6 +79,10 @@
+   }
+ #endif
+ 
++  // (xenora) A run's log tells how often translated code was thrown away and how large the
++  // buffer got: each new buffer starts empty, and an older one stays alive (resident) until
++  // every thread that ran code in it has moved to the new one.
++  LogMan::Msg::IFmt("xenora: a new code buffer of {} MiB", Size >> 20);
+   auto Buffer = fextl::make_shared<CodeBuffer>(Size, NameJITBuffers);
+ 
+   Latest = Buffer;
+diff --git a/FEXCore/Source/Interface/Core/X86Tables/SecondaryModRMTables.cpp b/FEXCore/Source/Interface/Core/X86Tables/SecondaryModRMTables.cpp
+--- a/FEXCore/Source/Interface/Core/X86Tables/SecondaryModRMTables.cpp
++++ b/FEXCore/Source/Interface/Core/X86Tables/SecondaryModRMTables.cpp
+@@ -75,7 +75,8 @@
+     {((4 << 3) | 2), 1, X86InstInfo{"MONITORX", TYPE_INST,    FLAGS_NONE, 0}},
+     {((4 << 3) | 3), 1, X86InstInfo{"MWAITX",   TYPE_INST,    FLAGS_NONE, 0}},
+     {((4 << 3) | 4), 1, X86InstInfo{"CLZERO",   TYPE_INST,    GenFlagsSameSize(SIZE_64BITDEF) | FLAGS_DEBUG_MEM_ACCESS, 0}},
+-    {((4 << 3) | 5), 1, X86InstInfo{"",         TYPE_INVALID, FLAGS_NONE, 0}},
++    // (xenora: RDPRU, AMD Zen 2; ECX 0 MPERF, 1 APERF.)
++    {((4 << 3) | 5), 1, X86InstInfo{"RDPRU",    TYPE_INST,    FLAGS_NONE, 0}},
+     {((4 << 3) | 6), 1, X86InstInfo{"",         TYPE_INVALID, FLAGS_NONE, 0}},
+     {((4 << 3) | 7), 1, X86InstInfo{"",         TYPE_INVALID, FLAGS_NONE, 0}},
+   };
+diff --git a/FEXCore/include/FEXCore/Core/Context.h b/FEXCore/include/FEXCore/Core/Context.h
+--- a/FEXCore/include/FEXCore/Core/Context.h
++++ b/FEXCore/include/FEXCore/Core/Context.h
+@@ -46,6 +46,9 @@
+ 
+ using ExitHandler = std::function<void(Core::InternalThreadState* Thread)>;
+ 
++// (xenora) Called when a block yields no code at all, before the dispatcher would jump to 0.
++FEX_DEFAULT_VISIBILITY extern void (*XenoraNoCodeHook)(Core::InternalThreadState* Thread, uint64_t GuestRIP);
++
+ class Context {
+ public:
+   virtual ~Context() = default;
