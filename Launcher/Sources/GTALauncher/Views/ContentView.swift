@@ -117,7 +117,7 @@ struct ContentView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Capri")
+                    Text("MetalVI (Capri)")
                         .font(.system(size: 15, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
                     Text("Metal Launcher")

@@ -49,11 +49,11 @@ struct OnboardingView: View {
                     }
                 }
 
-                Text("Welcome to Capri")
+                Text("Welcome to MetalVI (Capri)")
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
 
-                Text("Point Capri to your Scarlett dump folder. We'll verify `game_scarlett_master.exe`, core `.rpf` archives, and `data/`. The Metal host (`xhost`) and shader converter are built right into this app — no Rust or Xcode needed.")
+                Text("Point MetalVI (Capri) to your Scarlett dump folder. We'll verify `game_scarlett_master.exe`, core `.rpf` archives, and `data/`. The Metal host (`xhost`) and shader converter are built right into this app — no Rust or Xcode needed.")
                     .font(.system(size: 13))
                     .foregroundStyle(.white.opacity(0.72))
                     .multilineTextAlignment(.center)
@@ -219,7 +219,7 @@ struct OnboardingView: View {
                     appState.showOnboarding = false
                 } label: {
                     HStack(spacing: 8) {
-                        Text("Enter Capri")
+                        Text("Enter MetalVI")
                             .font(.system(size: 14, weight: .bold, design: .rounded))
                         Image(systemName: "arrow.right")
                             .font(.system(size: 13, weight: .bold))

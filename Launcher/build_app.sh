@@ -3,9 +3,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-APP_NAME="Capri"
+APP_NAME="MetalVI (Capri)"
 APP_BUNDLE="$ROOT_DIR/$APP_NAME.app"
-EXECUTABLE_NAME="Capri"
+EXECUTABLE_NAME="MetalVI"
 SWIFT_PRODUCT_NAME="GTALauncher"
 
 # What this bundle must not carry: anything that names the machine it was built on or its
@@ -185,7 +185,7 @@ GIT_BRANCH="$(git -C "$XHOST_WT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || 
 echo "${GIT_BRANCH}@${GIT_REV} ($(date '+%Y-%m-%d'))" > "$RUNTIME_DIR/build_info.txt"
 
 # Generate AppIcon.icns from Capri Sunset Arch logo (and embed CapriLogo.png for in-app sidebar/onboarding)
-LOGO_SRC="$SCRIPT_DIR/Assets/CapriLogo.png"
+LOGO_SRC="$SCRIPT_DIR/Assets/MetalVILogo.png"
 [ -f "$LOGO_SRC" ] || LOGO_SRC="$ROOT_DIR/xbs_logo_480.png"
 ICON_PLIST_ENTRY=""
 if [ -f "$LOGO_SRC" ]; then
@@ -278,7 +278,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundleExecutable</key>
     <string>$EXECUTABLE_NAME</string>
     <key>CFBundleIdentifier</key>
-    <string>com.local.capri.launcher</string>
+    <string>com.shivamcodesbs.metalvi</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
