@@ -74,6 +74,18 @@ fn resolve_list_path(raw: Option<&str>, cache_dir: Option<&std::path::Path>, sta
     }
 }
 
+fn reserve(taken: &AtomicU64, cap: u64, entries: &[Entry]) -> (Vec<Entry>, usize) {
+    let mut current = taken.load(Relaxed);
+    loop {
+        let available = cap.saturating_sub(current).min(usize::MAX as u64) as usize;
+        let allowed = entries.len().min(available);
+        match taken.compare_exchange_weak(current, current + allowed as u64, Relaxed, Relaxed) {
+            Ok(_) => return (entries.iter().take(allowed).copied().collect(), entries.len() - allowed),
+            Err(now) => current = now,
+        }
+    }
+}
+
 fn list() -> Option<&'static List> {
     static LIST: OnceLock<Option<List>> = OnceLock::new();
     static WRITER: std::sync::Once = std::sync::Once::new();
@@ -221,8 +233,8 @@ pub(crate) fn note(key: u64, entry: Entry) {
     list.fresh.lock().unwrap_or_else(|e| e.into_inner()).push((key, entry));
 }
 
-/// What the file of the earlier runs lists for the pipeline `key`, less the
-/// states past this run's cap.
+/// What the file of the earlier runs lists for the pipeline `key`, up to the
+/// remaining budget for this run's prebuild cap.
 pub(crate) fn listed(key: u64) -> Vec<Entry> {
     let Some(list) = list() else { return Vec::new() };
     let entries = list.known.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned().unwrap_or_default();
@@ -232,12 +244,9 @@ pub(crate) fn listed(key: u64) -> Vec<Entry> {
     static CAP: OnceLock<u64> = OnceLock::new();
     static TAKEN: AtomicU64 = AtomicU64::new(0);
     let cap = *CAP.get_or_init(|| std::env::var("XH_GPU_DRAWN_PREBUILD_MAX").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(10_000));
-    let before = TAKEN.fetch_add(entries.len() as u64, Relaxed);
-    if before >= cap {
-        PREBUILD_CAPPED.fetch_add(entries.len() as u64, Relaxed);
-        return Vec::new();
-    }
-    entries
+    let (allowed, capped) = reserve(&TAKEN, cap, &entries);
+    PREBUILD_CAPPED.fetch_add(capped as u64, Relaxed);
+    allowed
 }
 
 /// The list's counts, for the stats (a line of its own, only with the list
@@ -302,6 +311,41 @@ mod tests {
         assert_ne!(a, key(&d(Some(g.clone())), [("mesh", "aab"), ("pixel", "b")].into_iter()));
         assert_ne!(a, key(&d(Some(other)), [("mesh", "aa"), ("pixel", "bb")].into_iter()));
         assert_ne!(a, key(&d(None), [("mesh", "aa"), ("pixel", "bb")].into_iter()));
+    }
+
+    #[test]
+    fn prebuild_budget_never_exceeds_cap_and_returns_partial_batch() {
+        let taken = AtomicU64::new(0);
+        let cap = 5;
+        let batch = [Entry::Compute, Entry::Compute, Entry::Compute];
+        let (first, first_capped) = reserve(&taken, cap, &batch);
+        let (second, second_capped) = reserve(&taken, cap, &batch);
+        let (third, third_capped) = reserve(&taken, cap, &[Entry::Compute]);
+
+        assert_eq!(first.len(), 3);
+        assert_eq!(first_capped, 0);
+        assert_eq!(second.len(), 2);
+        assert_eq!(second_capped, 1);
+        assert!(third.is_empty());
+        assert_eq!(third_capped, 1);
+        assert_eq!(taken.load(Relaxed), cap);
+    }
+
+    #[test]
+    fn prebuild_budget_handles_zero_and_exact_cap() {
+        let taken = AtomicU64::new(0);
+        let (none, capped) = reserve(&taken, 0, &[Entry::Compute]);
+        assert!(none.is_empty());
+        assert_eq!(capped, 1);
+
+        let entries = [Entry::Compute, Entry::Compute];
+        let (all, capped) = reserve(&taken, 2, &entries);
+        assert_eq!(all, entries);
+        assert_eq!(capped, 0);
+        let (none, capped) = reserve(&taken, 2, &entries);
+        assert!(none.is_empty());
+        assert_eq!(capped, 2);
+        assert_eq!(taken.load(Relaxed), 2);
     }
 
     #[test]
