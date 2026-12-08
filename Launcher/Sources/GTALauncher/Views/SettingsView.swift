@@ -118,7 +118,7 @@ struct SettingsView: View {
             .padding(.vertical, 8)
             .glassCard(cornerRadius: 12, tintOpacity: 0.25)
 
-            // Presets + Export/Import Profile
+            // Presets
             Menu {
                 ForEach(EnvCatalog.presets) { preset in
                     Button {
@@ -126,17 +126,6 @@ struct SettingsView: View {
                     } label: {
                         Text("\(preset.name) — \(preset.subtitle)")
                     }
-                }
-                Divider()
-                Button {
-                    exportProfileJSON()
-                } label: {
-                    Label("Export Profile (.json)…", systemImage: "square.and.arrow.up")
-                }
-                Button {
-                    importProfileJSON()
-                } label: {
-                    Label("Import Profile (.json)…", systemImage: "square.and.arrow.down")
                 }
             } label: {
                 Label("Presets", systemImage: "wand.and.stars")
@@ -405,45 +394,28 @@ struct SettingsView: View {
             }
 
         case .renderScale:
-            // Dropdown of exact 128-px-aligned render scales for the chosen output resolution.
+            // With the upscaler off the game renders at the screen resolution: nothing to choose.
             let native = DisplayInfo.isNative(appState.envValue(for: "XH_GPU_UPSCALER"))
-            let output = DisplayInfo.outputSize(appState.envValue(for: "XH_TITLE_OUTPUT"))
-            let upscaler = appState.envValue(for: "XH_GPU_UPSCALER")
-            let consoleMode = appState.envValue(for: "XH_CONSOLE_MODE")
             let scale = native ? 1.0 : DisplayInfo.renderScale(current)
-            let choices = DisplayInfo.alignedRenderScaleChoices(
-                output: output,
-                current: current,
-                upscaler: upscaler,
-                consoleMode: consoleMode
-            )
-            let warning = DisplayInfo.renderScaleWarning(
-                output: output,
-                scale: scale,
-                upscaler: upscaler,
-                consoleMode: consoleMode
-            )
-            VStack(alignment: .trailing, spacing: 4) {
-                Picker("", selection: Binding(
-                    get: { current },
-                    set: { appState.setEnvValue($0, for: def.key) }
-                )) {
-                    ForEach(choices, id: \.value) { choice in
-                        Text(choice.label).tag(choice.value)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(width: 220)
+            let inside = DisplayInfo.renderSize(output: DisplayInfo.outputSize(appState.envValue(for: "XH_TITLE_OUTPUT")), scale: scale)
+            HStack(spacing: 8) {
+                Slider(
+                    value: Binding(
+                        get: { scale },
+                        set: { appState.setEnvValue(String(format: "%.2f", $0), for: def.key) }
+                    ),
+                    in: 0.34...1.0,
+                    step: 0.01
+                )
+                .frame(width: 120)
                 .disabled(native)
                 .opacity(native ? 0.45 : 1.0)
 
-                if let warning {
-                    Label(warning, systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.yellow)
-                        .frame(maxWidth: 260, alignment: .trailing)
-                }
+                Text("\(Int((scale * 100).rounded()))% · \(inside.width)x\(inside.height)")
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(width: 112, alignment: .trailing)
+                    .help(native ? "The upscaler is off: the game renders at the screen resolution." : "Rendered inside at \(inside.width)x\(inside.height), then brought up to the screen resolution by the upscaler.")
             }
 
         case .text(let placeholder):
@@ -653,16 +625,6 @@ struct SettingsView: View {
                         .disabled(appState.validationReport?.isPlayable != true || appState.warmup != nil || appState.isLaunching)
                 }
 
-                Toggle("Auto-prewarm shaders on launcher start when needed", isOn: $appState.config.autoPrewarmOnLaunch)
-                    .toggleStyle(.switch)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.88))
-
-                Toggle("Auto-launch game when shaders are prewarmed", isOn: $appState.config.autoLaunchAfterWarmup)
-                    .toggleStyle(.switch)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.88))
-
                 Divider().overlay(Color.white.opacity(0.08))
 
                 // Launch Behavior
@@ -821,49 +783,5 @@ struct SettingsView: View {
         .padding(24)
         .frame(width: 400)
         .background(AmbientBackdropView(splashImage: appState.splashImage))
-    }
-
-    // MARK: - Profile Export / Import
-    private struct ShareableProfile: Codable {
-        var renderMode: RenderMode
-        var envValues: [String: String]
-        var customEnvVars: [CustomEnvVar]
-    }
-
-    private func exportProfileJSON() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "capri-profile.json"
-        panel.title = "Export Capri Settings Profile"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let profile = ShareableProfile(
-            renderMode: appState.config.renderMode,
-            envValues: appState.config.envValues,
-            customEnvVars: appState.config.customEnvVars
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(profile), (try? data.write(to: url, options: .atomic)) != nil {
-            appState.showBanner("Profile exported", detail: url.lastPathComponent, isError: false)
-        } else {
-            appState.showBanner("Export failed", detail: "Could not write \(url.lastPathComponent).", isError: true)
-        }
-    }
-
-    private func importProfileJSON() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
-        panel.allowsMultipleSelection = false
-        panel.title = "Import Capri Settings Profile"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let data = try? Data(contentsOf: url),
-              let profile = try? JSONDecoder().decode(ShareableProfile.self, from: data) else {
-            appState.showBanner("Import failed", detail: "Invalid Capri profile JSON.", isError: true)
-            return
-        }
-        appState.config.renderMode = profile.renderMode
-        appState.config.envValues = profile.envValues
-        appState.config.customEnvVars = profile.customEnvVars
-        appState.showBanner("Profile imported", detail: "Loaded \(profile.envValues.count) settings from \(url.lastPathComponent).", isError: false)
     }
 }

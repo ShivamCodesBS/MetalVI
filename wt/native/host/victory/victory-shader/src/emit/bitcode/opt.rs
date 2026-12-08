@@ -31,13 +31,11 @@
 //! the translation and so of the shader cache's key.
 
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 
 use super::{
-    Attr, Bin, Cast, Const, Func, FxHashMap, FxHasher, Inst, MdDef, Module, Op, Term, Ty, TypeDef,
-    V, for_each_operand, pred, successors,
+    Attr, Bin, Cast, Const, Func, MdDef, Module, Op, Term, Ty, TypeDef, V, for_each_operand, pred,
+    successors,
 };
-use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_STRIDES};
 
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
@@ -62,15 +60,12 @@ pub const FIRST: u32 = 32;
 /// the yard's frame replayed turn by turn, dispatches and draws 18.47 -> 18.45
 /// ms (12 loops) and 18.23 -> 18.16 (5 loops): the driver joins the loads.
 pub const WIDE: u32 = 64;
-/// One read for one place of a buffer the program cannot change, over the
-/// blocks above it (ported from CNF-larp `bitcode::opt::FIXED`).
-pub const FIXED: u32 = 128;
 /// The passes over the module.
-pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED;
+pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS;
 /// Every pass.
 pub const ALL: u32 = MODULE | FIRST | WIDE;
 /// The passes that run when nothing says which: every one but [`WIDE`],
-/// which no card has shown a gain for yet (`VICTORY_SHADER_OPT=255` asks
+/// which no card has shown a gain for yet (`VICTORY_SHADER_OPT=127` asks
 /// for it).
 pub const DEFAULT: u32 = ALL & !WIDE;
 
@@ -94,213 +89,17 @@ pub(crate) struct Usage {
     pub atomic64: bool,
 }
 
-const EMPTY_SLOT: u32 = u32::MAX;
-
-#[derive(Debug)]
-enum Lookup {
-    Hit(V),
-    Inserted(u64),
-    Unkeyable,
-}
-
-/// Open-addressed hash set of instruction indices (`u32`) keyed by structural
-/// value-numbering equality over `insts` and `types`, with backward-shift
-/// deletion (zero tombstones, zero `Key`/`Vec<V>` heap allocations; ported from CNF-larp).
-#[derive(Default)]
-struct InstSet {
-    slots: Vec<(u64, u32)>,
-    len: usize,
-}
-
-#[inline]
-fn inst_key_hash(insts: &[Inst], types: &[TypeDef], i: u32) -> Option<u64> {
-    let inst = &insts[i as usize];
-    let mut h = FxHasher::default();
-    match &inst.op {
-        Op::Bin(op, a, b) => {
-            let commutes = matches!(op, Bin::Add | Bin::Mul | Bin::And | Bin::Or | Bin::Xor)
-                && matches!(types[inst.ty.0 as usize], TypeDef::Int(_));
-            let (a, b) = if commutes && b < a { (*b, *a) } else { (*a, *b) };
-            h.add(0);
-            h.add(u64::from(*op as u8));
-            a.hash(&mut h);
-            b.hash(&mut h);
-        }
-        Op::Cast(op, v) => {
-            h.add(1);
-            h.add(u64::from(*op as u8));
-            h.add(u64::from(inst.ty.0));
-            v.hash(&mut h);
-        }
-        Op::Cmp(p, a, b) => {
-            h.add(2);
-            h.add(u64::from(*p));
-            a.hash(&mut h);
-            b.hash(&mut h);
-        }
-        Op::Select(c, t, f) => {
-            h.add(3);
-            c.hash(&mut h);
-            t.hash(&mut h);
-            f.hash(&mut h);
-        }
-        Op::Extract(a, n) => {
-            h.add(4);
-            a.hash(&mut h);
-            h.add(u64::from(*n));
-        }
-        Op::Call(f, args) => {
-            h.add(5);
-            h.add(u64::from(*f));
-            h.add(args.len() as u64);
-            for a in args {
-                a.hash(&mut h);
-            }
-        }
-        Op::Gep(ty, p, idx) => {
-            h.add(6);
-            h.add(u64::from(ty.0));
-            p.hash(&mut h);
-            h.add(idx.len() as u64);
-            for x in idx {
-                x.hash(&mut h);
-            }
-        }
-        Op::Load(p) => {
-            h.add(7);
-            p.hash(&mut h);
-        }
-        _ => return None,
-    }
-    Some(h.finish())
-}
-
-#[inline]
-fn inst_key_eq(insts: &[Inst], types: &[TypeDef], a_idx: u32, b_idx: u32) -> bool {
-    let ia = &insts[a_idx as usize];
-    let ib = &insts[b_idx as usize];
-    match (&ia.op, &ib.op) {
-        (Op::Bin(op1, x1, y1), Op::Bin(op2, x2, y2)) => {
-            if op1 != op2 {
-                return false;
-            }
-            let c1 = matches!(op1, Bin::Add | Bin::Mul | Bin::And | Bin::Or | Bin::Xor)
-                && matches!(types[ia.ty.0 as usize], TypeDef::Int(_));
-            let c2 = matches!(op2, Bin::Add | Bin::Mul | Bin::And | Bin::Or | Bin::Xor)
-                && matches!(types[ib.ty.0 as usize], TypeDef::Int(_));
-            let (x1, y1) = if c1 && y1 < x1 { (*y1, *x1) } else { (*x1, *y1) };
-            let (x2, y2) = if c2 && y2 < x2 { (*y2, *x2) } else { (*x2, *y2) };
-            x1 == x2 && y1 == y2
-        }
-        (Op::Cast(op1, v1), Op::Cast(op2, v2)) => op1 == op2 && ia.ty == ib.ty && v1 == v2,
-        (Op::Cmp(p1, x1, y1), Op::Cmp(p2, x2, y2)) => p1 == p2 && x1 == x2 && y1 == y2,
-        (Op::Select(c1, t1, f1), Op::Select(c2, t2, f2)) => c1 == c2 && t1 == t2 && f1 == f2,
-        (Op::Extract(x1, n1), Op::Extract(x2, n2)) => x1 == x2 && n1 == n2,
-        (Op::Call(f1, args1), Op::Call(f2, args2)) => f1 == f2 && args1 == args2,
-        (Op::Gep(ty1, p1, idx1), Op::Gep(ty2, p2, idx2)) => {
-            ty1 == ty2 && p1 == p2 && idx1 == idx2
-        }
-        (Op::Load(p1), Op::Load(p2)) => p1 == p2,
-        _ => false,
-    }
-}
-
-impl InstSet {
-    fn grow(&mut self) {
-        let new_cap = (self.slots.len() * 2).max(16);
-        let mask = new_cap - 1;
-        let mut next = vec![(0u64, EMPTY_SLOT); new_cap];
-        for &(h, cur) in &self.slots {
-            if cur == EMPTY_SLOT {
-                continue;
-            }
-            let mut idx = (h as usize) & mask;
-            while next[idx].1 != EMPTY_SLOT {
-                idx = (idx + 1) & mask;
-            }
-            next[idx] = (h, cur);
-        }
-        self.slots = next;
-    }
-
-    fn get_or_insert(&mut self, insts: &[Inst], types: &[TypeDef], i: u32) -> Lookup {
-        let Some(hash) = inst_key_hash(insts, types, i) else {
-            return Lookup::Unkeyable;
-        };
-        if !self.slots.is_empty() {
-            let mask = self.slots.len() - 1;
-            let mut idx = (hash as usize) & mask;
-            loop {
-                let (h, cur) = self.slots[idx];
-                if cur == EMPTY_SLOT {
-                    if (self.len + 1) * 10 < self.slots.len() * 7 {
-                        self.slots[idx] = (hash, i);
-                        self.len += 1;
-                        return Lookup::Inserted(hash);
-                    }
-                    break;
-                }
-                if h == hash && inst_key_eq(insts, types, cur, i) {
-                    return Lookup::Hit(V::Inst(cur));
-                }
-                idx = (idx + 1) & mask;
-            }
-        }
-        self.grow();
-        let mask = self.slots.len() - 1;
-        let mut idx = (hash as usize) & mask;
-        while self.slots[idx].1 != EMPTY_SLOT {
-            idx = (idx + 1) & mask;
-        }
-        self.slots[idx] = (hash, i);
-        self.len += 1;
-        Lookup::Inserted(hash)
-    }
-
-    fn remove(&mut self, hash: u64, i: u32) {
-        if self.slots.is_empty() {
-            return;
-        }
-        let mask = self.slots.len() - 1;
-        let mut idx = (hash as usize) & mask;
-        loop {
-            let cur = self.slots[idx].1;
-            debug_assert_ne!(cur, EMPTY_SLOT, "InstSet::remove of absent entry");
-            if cur == EMPTY_SLOT {
-                return;
-            }
-            if cur == i {
-                break;
-            }
-            idx = (idx + 1) & mask;
-        }
-        let mut hole = idx;
-        let mut next = (hole + 1) & mask;
-        loop {
-            let (h, cur) = self.slots[next];
-            if cur == EMPTY_SLOT {
-                break;
-            }
-            let ideal = (h as usize) & mask;
-            let dist_hole = hole.wrapping_sub(ideal) & mask;
-            let dist_next = next.wrapping_sub(ideal) & mask;
-            if dist_hole < dist_next {
-                self.slots[hole] = (h, cur);
-                hole = next;
-            }
-            next = (next + 1) & mask;
-        }
-        self.slots[hole] = (0, EMPTY_SLOT);
-        self.len -= 1;
-    }
-
-    #[inline]
-    fn clear(&mut self) {
-        if self.len > 0 {
-            self.slots.fill((0, EMPTY_SLOT));
-            self.len = 0;
-        }
-    }
+/// What makes two instructions without an effect the same value.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Key {
+    Bin(u8, V, V),
+    Cast(u8, Ty, V),
+    Cmp(u8, V, V),
+    Select(V, V, V),
+    Extract(V, u32),
+    Call(u32, Vec<V>),
+    Gep(Ty, V, Vec<V>),
+    Load(V),
 }
 
 /// The blocks reached from the entry, each after the blocks that dominate
@@ -431,15 +230,12 @@ pub(super) fn effect(f: &Func) -> Effect {
 impl Module {
     /// Runs the clean-up passes named in `passes` ([`ALL`]: every one).
     pub(crate) fn optimise(&mut self, passes: u32) {
-        if passes & (FOLD | REUSE | FACTS | LOADS | FIXED) != 0 {
+        if passes & (FOLD | REUSE | FACTS | LOADS) != 0 {
             // Values merged in one round can make two joins the same in
             // the next (a loop's registers that only go round), and a
             // branch that goes one way leaves blocks with one way in.
             for _ in 0..4 {
                 let mut changed = self.merge(passes);
-                if passes & REUSE != 0 {
-                    changed |= self.hoist_loop_invariant(passes);
-                }
                 if passes & FOLD != 0 {
                     changed |= self.prune();
                 }
@@ -475,12 +271,6 @@ impl Module {
             }
         }
         seen
-    }
-
-    /// `(rpo, preds, idom)` from the entry block, for [`super::pairs`].
-    pub(super) fn analyze(&self) -> (Vec<usize>, Vec<Vec<usize>>, Vec<usize>) {
-        let t = self.dominator_tree();
-        (t.order, t.preds, t.idom)
     }
 
     pub(in crate::emit) fn dominator_tree(&self) -> Tree {
@@ -935,215 +725,34 @@ impl Module {
         }
     }
 
-    /// Whether the program holds a store to a buffer or an atomic (texture
-    /// stores change no buffer).
-    fn stores_to_buffers(&self) -> bool {
-        let is_store: Vec<bool> = self
-            .funcs
-            .iter()
-            .map(|f| {
-                let name = f.name.strip_prefix("dx.op.").unwrap_or(&f.name);
-                name.starts_with("bufferStore")
-                    || name.starts_with("rawBufferStore")
-                    || name.starts_with("atomic")
-            })
-            .collect();
-        if !is_store.iter().any(|&s| s) {
-            return false;
-        }
-        self.blocks.iter().flat_map(|blk| &blk.body).any(|&i| {
-            matches!(self.insts[i as usize].op, Op::Call(f, _) if is_store[f as usize])
+    fn key(&self, i: u32) -> Option<Key> {
+        let inst = &self.insts[i as usize];
+        Some(match &inst.op {
+            Op::Bin(op, a, b) => {
+                // Integer sums, products and bit operations whichever way
+                // round; float ones as written (which NaN an operation of
+                // two NaNs gives is the hardware's choice by operand).
+                let commutes = matches!(op, Bin::Add | Bin::Mul | Bin::And | Bin::Or | Bin::Xor)
+                    && self.int_bits(inst.ty).is_some();
+                let (a, b) = if commutes && b < a {
+                    (*b, *a)
+                } else {
+                    (*a, *b)
+                };
+                Key::Bin(*op as u8, a, b)
+            }
+            Op::Cast(op, v) => Key::Cast(*op as u8, inst.ty, *v),
+            Op::Cmp(p, a, b) => Key::Cmp(*p, *a, *b),
+            Op::Select(c, t, f) => Key::Select(*c, *t, *f),
+            Op::Extract(a, n) => Key::Extract(*a, *n),
+            Op::Call(f, args) => Key::Call(*f, args.clone()),
+            Op::Gep(ty, p, idx) => Key::Gep(*ty, *p, idx.clone()),
+            Op::Load(p) => Key::Load(*p),
+            _ => return None,
         })
     }
 
-    fn fixed_funcs(&self) -> (Vec<bool>, Option<u32>, Option<u32>) {
-        let mut buf_load = Vec::with_capacity(self.funcs.len());
-        let mut annotate = None;
-        let mut binding = None;
-        for (idx, f) in self.funcs.iter().enumerate() {
-            let name = f.name.as_str();
-            let short = name.strip_prefix("dx.op.").unwrap_or(name);
-            buf_load.push(short.starts_with("rawBufferLoad") || short.starts_with("bufferLoad"));
-            if name == "dx.op.annotateHandle" {
-                annotate = Some(idx as u32);
-            } else if name == "dx.op.createHandleFromBinding" {
-                binding = Some(idx as u32);
-            }
-        }
-        (buf_load, annotate, binding)
-    }
-
-    /// [`FIXED`]: whether `i` reads a buffer the program cannot change:
-    /// any buffer read where the program stores to none (`every`), else a
-    /// read of the host's own read-only strides table (`SLOT_STRIDES`).
-    fn fixed_read(
-        &self,
-        i: u32,
-        every: bool,
-        ff: &(Vec<bool>, Option<u32>, Option<u32>),
-    ) -> bool {
-        let call = |v: V, expected_fn: Option<u32>| -> Option<&[V]> {
-            let target = expected_fn?;
-            let V::Inst(a) = v else { return None };
-            let Op::Call(f, args) = &self.insts[a as usize].op else {
-                return None;
-            };
-            (*f == target).then_some(&args[..])
-        };
-        let Op::Call(f, args) = &self.insts[i as usize].op else {
-            return false;
-        };
-        if !ff.0[*f as usize] {
-            return false;
-        }
-        if every {
-            return true;
-        }
-        let binding = || -> Option<bool> {
-            let annotated = call(*args.get(1)?, ff.1)?;
-            let created = call(*annotated.get(1)?, ff.2)?;
-            let V::Const(c) = *created.get(1)? else {
-                return None;
-            };
-            let Const::Aggregate(fields) = &self.consts[c as usize].1 else {
-                return None;
-            };
-            let field = |n: usize| match self.consts[*fields.get(n)? as usize].1 {
-                Const::Int(x) => Some(x as u64 & 0xffff_ffff),
-                _ => None,
-            };
-            Some(
-                field(0)? == u64::from(SLOT_STRIDES)
-                    && field(2)? == u64::from(ROOT_CBV_SPACE)
-                    && field(3)? == 0,
-            )
-        };
-        binding().unwrap_or(false)
-    }
-
-    /// Natural-loop LICM: hoists loop-invariant `Effect::Pure` (and `FIXED`
-    /// read-only buffer load) instructions out of every loop block guaranteed
-    /// to execute on every iteration (dominating all back-edge sources) into a
-    /// single-successor preheader (`Term::Br(header)`), iterating to fixed point.
-    fn hoist_loop_invariant(&mut self, passes: u32) -> bool {
-        let nb = self.blocks.len();
-        if nb < 2 {
-            return false;
-        }
-        let effects = self.effects();
-        let tree = self.dominator_tree();
-        let fixed = (passes & FIXED != 0).then(|| (!self.stores_to_buffers(), self.fixed_funcs()));
-        let dominates = |a: usize, mut b: usize| -> bool {
-            loop {
-                if b == a {
-                    return true;
-                }
-                if b == 0 || b == usize::MAX {
-                    return false;
-                }
-                b = tree.idom[b];
-            }
-        };
-        let mut def_block = vec![usize::MAX; self.insts.len()];
-        for (b, block) in self.blocks.iter().enumerate() {
-            for &i in &block.phis {
-                def_block[i as usize] = b;
-            }
-            for &i in &block.body {
-                def_block[i as usize] = b;
-            }
-        }
-        let mut hoisted = false;
-        for &h in &tree.order {
-            if h == 0 {
-                continue;
-            }
-            let back: Vec<usize> = tree.preds[h]
-                .iter()
-                .copied()
-                .filter(|&u| dominates(h, u))
-                .collect();
-            if back.is_empty() {
-                continue;
-            }
-            let mut in_loop = vec![false; nb];
-            in_loop[h] = true;
-            let mut stack = back.clone();
-            while let Some(u) = stack.pop() {
-                if !in_loop[u] {
-                    in_loop[u] = true;
-                    for &p in &tree.preds[u] {
-                        if !in_loop[p] {
-                            stack.push(p);
-                        }
-                    }
-                }
-            }
-            let mut pre: Option<usize> = None;
-            let mut ok_pre = true;
-            for &p in &tree.preds[h] {
-                if !in_loop[p] {
-                    match pre {
-                        None => pre = Some(p),
-                        Some(prev) if prev == p => {}
-                        Some(_) => {
-                            ok_pre = false;
-                            break;
-                        }
-                    }
-                }
-            }
-            let Some(pre) = pre.filter(|_| ok_pre) else {
-                continue;
-            };
-            if !matches!(self.blocks[pre].term, Some(Term::Br(t)) if t == h) {
-                continue;
-            }
-            let must_exec: Vec<usize> = tree
-                .order
-                .iter()
-                .copied()
-                .filter(|&b| in_loop[b] && back.iter().all(|&u| dominates(b, u)))
-                .collect();
-            let mut again = true;
-            while again {
-                again = false;
-                for &b in &must_exec {
-                    let mut keep = Vec::with_capacity(self.blocks[b].body.len());
-                    let body = std::mem::take(&mut self.blocks[b].body);
-                    for i in body {
-                        let hoistable = self.class(&effects, i) == Effect::Pure
-                            || fixed
-                                .as_ref()
-                                .is_some_and(|(every, ff)| self.fixed_read(i, *every, ff));
-                        if hoistable {
-                            let mut invariant = true;
-                            for_each_operand(&self.insts[i as usize].op, |v| {
-                                if let V::Inst(op) = v {
-                                    let db = def_block[op as usize];
-                                    if db == usize::MAX || in_loop[db] {
-                                        invariant = false;
-                                    }
-                                }
-                            });
-                            if invariant {
-                                self.blocks[pre].body.push(i);
-                                def_block[i as usize] = pre;
-                                hoisted = true;
-                                again = true;
-                                continue;
-                            }
-                        }
-                        keep.push(i);
-                    }
-                    self.blocks[b].body = keep;
-                }
-            }
-        }
-        hoisted
-    }
-
-    /// [`FOLD`], [`REUSE`], [`FACTS`], [`LOADS`] and [`FIXED`]: one walk over the
+    /// [`FOLD`], [`REUSE`], [`FACTS`] and [`LOADS`]: one walk over the
     /// dominator tree. Returns whether anything changed.
     fn merge(&mut self, passes: u32) -> bool {
         if self.blocks.is_empty() {
@@ -1151,7 +760,6 @@ impl Module {
         }
         let effects = self.effects();
         let tree = self.dominator_tree();
-        let fixed = (passes & FIXED != 0).then(|| (!self.stores_to_buffers(), self.fixed_funcs()));
         let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
         let mut changed = false;
         // Joins of one value: until none is left (one gone can leave
@@ -1192,24 +800,22 @@ impl Module {
         }
         // The values every path to the block being walked has computed
         // (those of the blocks above it in the tree, and its own so far).
-        let mut known = InstSet::default();
-        let mut known_undo: Vec<(u64, u32)> = Vec::new();
+        let mut known: HashMap<Key, V> = HashMap::new();
         // The reads of the block being walked since its last store.
-        let mut read = InstSet::default();
+        let mut read: HashMap<Key, V> = HashMap::new();
         let mut facts = Facts::default();
-        let mut joins: FxHashMap<Vec<(usize, V)>, V> = FxHashMap::default();
         let (yes, no) = (self.bool(true), self.bool(false));
         enum Step {
             Enter(usize),
-            Leave(usize, Learned),
+            Leave(Vec<Key>, Learned),
         }
         let mut steps = vec![Step::Enter(0)];
         while let Some(step) = steps.pop() {
             let b = match step {
                 Step::Enter(b) => b,
-                Step::Leave(known_mark, learned) => {
-                    for (hash, idx) in known_undo.drain(known_mark..) {
-                        known.remove(hash, idx);
+                Step::Leave(keys, learned) => {
+                    for k in keys {
+                        known.remove(&k);
                     }
                     for v in learned.bits {
                         facts.bits.remove(&v);
@@ -1220,7 +826,7 @@ impl Module {
                     continue;
                 }
             };
-            let known_mark = known_undo.len();
+            let mut added = Vec::new();
             // Reached from one block alone, by one side of its branch: the
             // condition is that side's, here and in every block below.
             let mut learned = Learned::default();
@@ -1239,7 +845,7 @@ impl Module {
             read.clear();
             // Two joins of the same values from the same blocks are one.
             if passes & REUSE != 0 && self.blocks[b].phis.len() > 1 {
-                joins.clear();
+                let mut joins: HashMap<Vec<(usize, V)>, V> = HashMap::new();
                 for &p in &self.blocks[b].phis {
                     if repl[p as usize].is_some() {
                         continue;
@@ -1291,33 +897,30 @@ impl Module {
                     continue;
                 }
                 let class = self.class(&effects, i);
-                let unchanging = match class {
-                    Effect::Pure => passes & REUSE != 0,
-                    Effect::Reads => fixed
-                        .as_ref()
-                        .is_some_and(|(every, ff)| self.fixed_read(i, *every, ff)),
-                    _ => false,
-                };
-                if unchanging {
-                    match known.get_or_insert(&self.insts, &self.types, i) {
-                        Lookup::Hit(first) => {
-                            repl[i as usize] = Some(first);
-                            changed = true;
-                            continue;
-                        }
-                        Lookup::Inserted(hash) => known_undo.push((hash, i)),
-                        Lookup::Unkeyable => {}
+                if passes & REUSE != 0
+                    && class == Effect::Pure
+                    && let Some(key) = self.key(i)
+                {
+                    if let Some(&first) = known.get(&key) {
+                        repl[i as usize] = Some(first);
+                        changed = true;
+                        continue;
                     }
+                    known.insert(key.clone(), V::Inst(i));
+                    added.push(key);
                 }
                 // Reads of memory, and wave operations (the same lanes run
                 // the whole block): the block's own earlier one.
                 if passes & LOADS != 0
                     && matches!(class, Effect::Reads | Effect::Lanes)
-                    && let Lookup::Hit(first) = read.get_or_insert(&self.insts, &self.types, i)
+                    && let Some(key) = self.key(i)
                 {
-                    repl[i as usize] = Some(first);
-                    changed = true;
-                    continue;
+                    if let Some(&first) = read.get(&key) {
+                        repl[i as usize] = Some(first);
+                        changed = true;
+                        continue;
+                    }
+                    read.insert(key, V::Inst(i));
                 }
                 if class == Effect::Writes {
                     read.clear();
@@ -1329,7 +932,7 @@ impl Module {
                 let c = known_bit(&facts, resolve(&repl, c));
                 self.blocks[b].term = Some(Term::CondBr(c, t, f));
             }
-            steps.push(Step::Leave(known_mark, learned));
+            steps.push(Step::Leave(added, learned));
             for &c in tree.children[b].iter().rev() {
                 steps.push(Step::Enter(c));
             }
@@ -2623,65 +2226,5 @@ mod tests {
         }
         // The programs are of the wasteful kind: the passes find work.
         assert!(removed > 4000, "{removed} instructions removed");
-    }
-
-    #[test]
-    fn hoists_loop_invariant_pure_chain_to_preheader() {
-        let mut m = Module::default();
-        let void = m.void();
-        let main_ty = m.func_ty(void, vec![]);
-        m.function("main", main_ty, None, true);
-        let i32t = m.int(32);
-
-        // entry (0) -> header (1) -> body (2) -> header (1) / exit (3)
-        let entry = m.new_block();
-        let header = m.new_block();
-        let body = m.new_block();
-        let exit = m.new_block();
-
-        let k1 = m.i32(1);
-        let k7 = m.i32(7);
-        let k10 = m.i32(10);
-        let k42 = m.i32(42);
-        let zero = m.i32(0);
-
-        // Preheader: unconditionally enters header
-        let base = m.bin(entry, Bin::Add, k7, k10);
-        m.terminate(entry, Term::Br(header));
-
-        // Loop counter phi in header
-        let iv = m.phi(header, i32t);
-        // Loop-invariant pure chain inside header and body
-        let inv1 = m.bin(header, Bin::Mul, base, k42);
-        m.terminate(header, Term::Br(body));
-
-        let inv2 = m.bin(body, Bin::Add, inv1, k7);
-        let next = m.bin(body, Bin::Add, iv, k1);
-        let keep_going = m.cmp(body, pred::IULT, next, inv2);
-        m.terminate(body, Term::CondBr(keep_going, header, exit));
-        m.set_phi(iv, vec![(zero, entry), (next, body)]);
-        m.terminate(exit, Term::Ret);
-
-        let V::Inst(inv1_id) = inv1 else { unreachable!() };
-        let V::Inst(inv2_id) = inv2 else { unreachable!() };
-        let V::Inst(next_id) = next else { unreachable!() };
-
-        assert!(m.hoist_loop_invariant(REUSE));
-        assert!(
-            m.blocks[entry].body.contains(&inv1_id),
-            "inv1 should be hoisted to preheader"
-        );
-        assert!(
-            m.blocks[entry].body.contains(&inv2_id),
-            "inv2 (dependent on hoisted inv1) should also be hoisted to preheader"
-        );
-        assert!(
-            !m.blocks[header].body.contains(&inv1_id) && !m.blocks[body].body.contains(&inv2_id),
-            "hoisted instructions must be removed from loop blocks"
-        );
-        assert!(
-            m.blocks[body].body.contains(&next_id),
-            "loop-variant counter update must remain in loop body"
-        );
     }
 }

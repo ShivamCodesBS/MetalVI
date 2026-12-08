@@ -60,13 +60,12 @@ pub(crate) unsafe fn redirect(base: usize, info: &ImageInfo) -> Result<usize> {
         }
         // SAFETY: writable now, and no title code runs yet.
         let code = unsafe { std::slice::from_raw_parts_mut(start as *mut u8, len) };
-        let patched_here = patch(code, start, thunks);
+        patched += patch(code, start, thunks);
         // SAFETY: restoring the protection we changed; flushing our own code.
         unsafe {
             VirtualProtect(start as _, len, old, &mut old);
             FlushInstructionCache(GetCurrentProcess(), start as _, len);
         }
-        patched += patched_here?;
     }
     // SAFETY: see `index_at`; `.data` is writable.
     unsafe { index_at.write(0) };
@@ -75,10 +74,8 @@ pub(crate) unsafe fn redirect(base: usize, info: &ImageInfo) -> Result<usize> {
 }
 
 /// Rewrites each `mov r64, gs:[0x58]` in `code` (at address `at`) as
-/// `call thunks[r]; nop4`. `thunks` must be within 2 GiB of `code`; if a
-/// thunk is out of `rel32` reach, bails before writing that site's bytes
-/// (ported from CNF-larp `5e6f497`).
-fn patch(code: &mut [u8], at: usize, thunks: usize) -> Result<usize> {
+/// `call thunks[r]; nop4`. `thunks` must be within 2 GiB of `code`.
+fn patch(code: &mut [u8], at: usize, thunks: usize) -> usize {
     let mut count = 0;
     let mut i = 0;
     while i + LOAD_LEN <= code.len() {
@@ -96,11 +93,8 @@ fn patch(code: &mut [u8], at: usize, thunks: usize) -> Result<usize> {
             && reg != 4
         {
             let rel = (thunks + reg * THUNK_SIZE) as i64 - (at + i + 5) as i64;
-            let Ok(rel) = i32::try_from(rel) else {
-                bail!("TLS thunk out of rel32 reach");
-            };
             code[i] = 0xE8;
-            code[i + 1..i + 5].copy_from_slice(&rel.to_le_bytes());
+            code[i + 1..i + 5].copy_from_slice(&(rel as i32).to_le_bytes());
             code[i + 5..i + 9].copy_from_slice(&[0x0F, 0x1F, 0x40, 0x00]);
             count += 1;
             i += LOAD_LEN;
@@ -108,7 +102,7 @@ fn patch(code: &mut [u8], at: usize, thunks: usize) -> Result<usize> {
             i += 1;
         }
     }
-    Ok(count)
+    count
 }
 
 /// Fills `block` with one thunk per register: `mov r, gs:[0x58];

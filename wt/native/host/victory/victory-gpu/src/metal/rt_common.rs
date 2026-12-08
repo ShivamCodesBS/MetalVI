@@ -2,39 +2,11 @@
 //! the title's resources by the table offsets its programs load them from, and the formats a
 //! kernel's texture arguments must have. The Metal side is `rt_common.metal`.
 
-use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
-use objc2_foundation::NSError;
-use objc2_metal::{
-    MTLComputePipelineDescriptor, MTLComputePipelineState, MTLDevice as _, MTLFunction,
-    MTLMathMode, MTLPipelineOption, MTLPixelFormat, MTLTexture,
-};
+use objc2_metal::{MTLMathMode, MTLPixelFormat, MTLTexture};
 
 use super::exec::Run;
 use super::heaps::{self, Use};
-use super::{Buffer, Host, Texture};
-
-/// Builds a compute pipeline with exact threadgroup occupancy hints for Apple Silicon:
-/// sets `maxTotalThreadsPerThreadgroup` and `threadGroupSizeIsMultipleOfThreadExecutionWidth`
-/// when `group` is a multiple of 32 (Apple GPU SIMD width), allowing AGX to eliminate
-/// partial-SIMD bounds masks and optimize register allocation.
-pub(super) fn make_compute_pipeline(
-    host: &Host,
-    func: &ProtocolObject<dyn MTLFunction>,
-    group: [u32; 3],
-) -> Result<Retained<ProtocolObject<dyn MTLComputePipelineState>>, Retained<NSError>> {
-    let d = MTLComputePipelineDescriptor::new();
-    d.setComputeFunction(Some(func));
-    let total = (group[0].max(1) as usize) * (group[1].max(1) as usize) * (group[2].max(1) as usize);
-    if total > 0 && total <= 1024 {
-        d.setMaxTotalThreadsPerThreadgroup(total);
-        if total % 32 == 0 {
-            // SAFETY: caller dispatches with fixed `group`, a multiple of Apple Silicon's 32-lane SIMD width.
-            unsafe { d.setThreadGroupSizeIsMultipleOfThreadExecutionWidth(true) };
-        }
-    }
-    host.device.newComputePipelineStateWithDescriptor_options_reflection_error(&d, MTLPipelineOption::None, None)
-}
+use super::{Buffer, Texture};
 
 pub(super) fn is_depth(f: MTLPixelFormat) -> bool {
     matches!(f, MTLPixelFormat::Depth16Unorm | MTLPixelFormat::Depth32Float | MTLPixelFormat::Depth24Unorm_Stencil8 | MTLPixelFormat::Depth32Float_Stencil8)

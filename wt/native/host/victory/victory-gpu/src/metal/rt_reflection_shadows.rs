@@ -59,7 +59,7 @@ fn compile(host: &Host) -> Option<Retained<ProtocolObject<dyn MTLComputePipeline
         }
     };
     let func = lib.newFunctionWithName(&NSString::from_str("cs_raytrace_shadows_mixed"))?;
-    match super::rt_common::make_compute_pipeline(host, &func, GROUP) {
+    match host.device.newComputePipelineStateWithFunction_error(&func) {
         Ok(p) => Some(p),
         Err(e) => {
             eprintln!("[xhost] rt-metal: no pipeline of the reflection shadow kernel: {}", e.localizedDescription());

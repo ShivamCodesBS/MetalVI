@@ -135,12 +135,7 @@ unsafe impl Sync for Kernel {}
 pub(crate) fn make_kernel(device: &ProtocolObject<dyn MTLDevice>) -> Result<Kernel, String> {
     let library = device.newLibraryWithSource_options_error(&NSString::from_str(COPY_KERNEL), None).map_err(|e| e.localizedDescription().to_string())?;
     let function = library.newFunctionWithName(&NSString::from_str("xh_copy_bytes")).ok_or("no function xh_copy_bytes")?;
-    let d = objc2_metal::MTLComputePipelineDescriptor::new();
-    d.setComputeFunction(Some(&function));
-    d.setMaxTotalThreadsPerThreadgroup(64);
-    let state = device
-        .newComputePipelineStateWithDescriptor_options_reflection_error(&d, objc2_metal::MTLPipelineOption::None, None)
-        .map_err(|e| e.localizedDescription().to_string())?;
+    let state = device.newComputePipelineStateWithFunction_error(&function).map_err(|e| e.localizedDescription().to_string())?;
     Ok(Kernel(state))
 }
 

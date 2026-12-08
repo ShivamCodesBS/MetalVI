@@ -45,13 +45,6 @@ pub fn start(game_exe: &Path) {
     title.storage = xenora_host::paths::state_dir().join("D");
     tracing::info!(id = format_args!("{:#x}", title.id), store_id = title.store_id, storage = %title.storage.display(), storage_mb = title.storage_bytes >> 20, "title");
     crate::runtime::set_title(title);
-    if crate::modules::dstorage::cache_on() {
-        let dir = std::env::var_os("XH_DSTORAGE_CACHE_DIR")
-            .filter(|v| !v.is_empty())
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| xenora_host::paths::state_dir().join("dstorage-cache"));
-        crate::modules::dstorage::use_cache(dir);
-    }
     victory_gpu::null::use_event_setter(set_event);
     match console_from_registry() {
         Some(console) => {

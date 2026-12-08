@@ -831,31 +831,10 @@ const UAV_BARRIER: Barrier = Barrier {
 /// Returns the console's barrier "actions" (none).
 #[xh_guest::guest]
 extern "win64" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
-    // Perf: skip BEGIN_ONLY split barriers and pure READ->READ transitions on Metal (cuts ~750/f concurrent barriers and avoids GPU pipeline bubbles).
+    // (For the Metal backend's concurrent compute passes: `Op::Barrier`.)
     #[cfg(target_os = "macos")]
     if count > 0 {
-        let needs_barrier = if barriers.is_null() {
-            true
-        } else {
-            // SAFETY: the title passes `count` contiguous `Barrier` entries.
-            let slice = unsafe { std::slice::from_raw_parts(barriers, count as usize) };
-            // D3D12 write states: RENDER_TARGET | UNORDERED_ACCESS | DEPTH_WRITE | COPY_DEST | RESOLVE_DEST | STREAM_OUT | VIDEO_WRITE | RAYTRACING_AS.
-            const WRITE_BITS: u32 = 0x4 | 0x8 | 0x10 | 0x400 | 0x1000 | 0x10000 | 0x200000 | 0x400000 | 0x800000;
-            slice.iter().any(|b| {
-                if b.kind != 0 {
-                    return true;
-                }
-                if (b.flags & 1) != 0 {
-                    return false; // BEGIN_ONLY split barrier
-                }
-                let before = (b.second >> 32) as u32;
-                let after = b.last as u32;
-                before == 0 || after == 0 || ((before | after) & WRITE_BITS) != 0
-            })
-        };
-        if needs_barrier {
-            rec(this, |_, r| r.push(crate::metal::record::Op::Barrier));
-        }
+        rec(this, |_, r| r.push(crate::metal::record::Op::Barrier));
     }
     #[cfg(windows)]
     if let Some(list) = host_list(this)
@@ -2617,98 +2596,11 @@ fn defer_write(this: This, address: u64, what: Written, bytes: usize) {
     what.write(address as *mut u8, bytes);
 }
 
-/// Whether PIX markers should be decoded into Metal debug groups (`XH_GPU_LABELS=1`).
-fn pix_labels_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("XH_GPU_LABELS").ok().is_some_and(|v| v.trim() == "1"))
-}
-
-/// Decodes a PIX event/marker payload (ANSI `metadata == 2`, UTF-16 `metadata == 1`, or
-/// WinPixEventRuntime v1/v2 inline string) into a clean label string.
-fn decode_pix_label(metadata: u32, data: *const std::ffi::c_void, size: u32) -> Option<String> {
-    if data.is_null() || size == 0 || size > 4096 {
-        return None;
-    }
-    let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) };
-    let text = match metadata {
-        1 => {
-            let units: Vec<u16> = bytes
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .take_while(|&u| u != 0)
-                .collect();
-            String::from_utf16_lossy(&units)
-        }
-        2 => {
-            let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-            String::from_utf8_lossy(&bytes[..end]).into_owned()
-        }
-        _ if bytes.len() >= 24 => {
-            let mut best = String::new();
-            for off in [16usize, 24usize] {
-                if off >= bytes.len() {
-                    continue;
-                }
-                let slice = &bytes[off..];
-                let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
-                let cand = &slice[..end];
-                if cand.len() >= 2 && cand.iter().all(|&b| (0x20..=0x7e).contains(&b)) {
-                    let s = String::from_utf8_lossy(cand).into_owned();
-                    if s.len() > best.len() {
-                        best = s;
-                    }
-                }
-            }
-            best
-        }
-        _ => return None,
-    };
-    let trimmed = text.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
-}
-
-#[xh_guest::guest]
-extern "win64" fn set_marker(this: This, metadata: u32, data: *const std::ffi::c_void, size: u32) {
-    if !pix_labels_on() {
-        return;
-    }
-    if let Some(name) = decode_pix_label(metadata, data, size) {
-        #[cfg(target_os = "macos")]
-        rec(this, |_, r| r.push(crate::metal::record::Op::SetMarker(name)));
-        #[cfg(not(target_os = "macos"))]
-        let _ = (this, name);
-    }
-}
-
-#[xh_guest::guest]
-extern "win64" fn begin_event(this: This, metadata: u32, data: *const std::ffi::c_void, size: u32) {
-    if !pix_labels_on() {
-        return;
-    }
-    if let Some(name) = decode_pix_label(metadata, data, size) {
-        #[cfg(target_os = "macos")]
-        rec(this, |_, r| r.push(crate::metal::record::Op::BeginEvent(name)));
-        #[cfg(not(target_os = "macos"))]
-        let _ = (this, name);
-    }
-}
-
-#[xh_guest::guest]
-extern "win64" fn end_event(this: This) {
-    if !pix_labels_on() {
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    rec(this, |_, r| r.push(crate::metal::record::Op::EndEvent));
-    #[cfg(not(target_os = "macos"))]
-    let _ = this;
-}
-
 /// The list methods by their slot in older titles' lists (the 2020-era
 /// layout): IUnknown 3, object 4, device child 1, list 1, graphics list 96
 /// (59 as on PC, then console ones), then versions 1-6 (6 + 1 + 1 + 11 + 3
 /// + 13): 140 slots.
-const METHODS: [(usize, *const ()); 57] = [
+const METHODS: [(usize, *const ()); 54] = [
     (0, xh_guest::slot!(list_query)),
     (2, xh_guest::slot!(list_release)),
     (7, xh_guest::slot!(object::parent_device)),      // 0x38
@@ -2751,9 +2643,6 @@ const METHODS: [(usize, *const ()); 57] = [
     (52, xh_guest::slot!(clear_rtv)),                 // 0x1a0
     (53, xh_guest::slot!(clear_uav_uint)),            // 0x1a8
     (54, xh_guest::slot!(clear_uav_float)),           // 0x1b0
-    (56, xh_guest::slot!(set_marker)),                // 0x1c0 PIX SetMarker
-    (57, xh_guest::slot!(begin_event)),               // 0x1c8 PIX BeginEvent
-    (58, xh_guest::slot!(end_event)),                 // 0x1d0 PIX EndEvent
     (59, xh_guest::slot!(execute_indirect)),          // 0x1d8 indirect
     (60, xh_guest::slot!(copy_memory)),               // 0x1e0
     (68, xh_guest::slot!(state::depth_bounds)),       // 0x220 depth bounds

@@ -25,14 +25,10 @@
 
 use xenora_host::{cpu, crash, module, registry, services, teb, thunk};
 
-/// Counts the Rust heap by the thread that made each block (`services/memory/census.rs`),
-/// backed by `mimalloc` for lower multi-threaded allocator contention (port CNF-larp `feb3edc`).
+/// Counts the Rust heap by the thread that made each block (`services/memory/census.rs`).
 #[global_allocator]
-static HEAP: services::memory::census::Counting<mimalloc::MiMalloc> =
-    services::memory::census::Counting(mimalloc::MiMalloc);
+static HEAP: services::memory::census::Counting = services::memory::census::Counting;
 
-#[cfg(target_os = "macos")]
-mod overlay;
 #[cfg(target_os = "macos")]
 mod platform;
 // Where the guest's code is translated (a native arm64 host): the translator's glue.
@@ -114,11 +110,6 @@ fn main() {
         eprintln!("usage: xhost <path-to-game-exe>");
         std::process::exit(2);
     };
-    #[cfg(target_os = "macos")]
-    if exe == "--shader-fingerprint" {
-        println!("{}", victory_gpu::metal::shader_fingerprint());
-        return;
-    }
     // Rosetta only reports AVX/AVX2/FMA/BMI in CPUID when this variable is set at
     // process start (it executes those instructions either way), and the guest checks CPUID.
     #[cfg(target_arch = "x86_64")]

@@ -93,10 +93,7 @@ mod tracer_tests;
 #[cfg(all(windows, any(test, feature = "host")))]
 pub mod host;
 mod air;
-mod alike;
-mod counted;
 mod lower;
-mod made;
 mod msl;
 mod own_bits;
 #[cfg(all(test, windows))]
@@ -339,21 +336,7 @@ pub fn translation_fingerprint() -> Vec<u8> {
     out.extend_from_slice(&loop_limit().to_le_bytes());
     out.push(group_sync());
     out.extend_from_slice(&shader_opt().to_le_bytes());
-    if shader_pairs() {
-        out.extend_from_slice(b"pairs");
-    }
     out
-}
-
-/// `XH_SHADER_PAIRS=1`: try lane-pair wave64->wave32 lowering (`bitcode::pairs`)
-/// for eligible LDS-free wave64 compute shaders on 32-wide hosts (Apple Silicon).
-pub fn shader_pairs() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("XH_SHADER_PAIRS")
-            .ok()
-            .is_some_and(|v| matches!(v.trim(), "1" | "on" | "true"))
-    })
 }
 
 /// `VICTORY_SHADER_OPT`'s value; every pass when it is unset or
@@ -452,32 +435,18 @@ pub struct UserData {
 /// a program: with that on for every program, 69 compute programs that
 /// already translated came out changed (`CS_RaytracingResolve`, ...).
 pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
-    let h = u64::from_be_bytes(blake3::hash(container).as_bytes()[..8].try_into().unwrap());
-    // Shadow and raster tile classifiers access packed tile flags through scalar R32_UINT UAV
-    // at table user-data 4, dword 480 (ported from CNF-larp 1903165 / b7a19c6 / eae4837).
-    let uint_buf = matches!(h, 0x9991e29feaa26e3e | 0x67353810417f6c19 | 0x4e9b58cc637d9272)
-        .then_some((4u8, 480u32));
-    // Per-program loop cap (`Darner de329bf`: `CS_ShadowTileBalanceRTCost` `7b2c3c1db2298f44` capped at 1024).
-    let prog_loop = (h == 0x7b2c3c1db2298f44).then_some(1024u32);
-    lower::with_program_loop_limit(prog_loop, || {
-        lower::with_uint_buffer(uint_buf, || match translate_plain(container) {
-            Err(ShaderError::Unsupported { what, .. }) if what == lower::FIRST_HALF => {
-                lower::with_first_half_pairs(|| translate_plain(container))
-            }
-            Err(ShaderError::Unsupported { what, .. }) if what == lower::MASK_ELSEWHERE => {
-                lower::with_mask_ops_on_numbers(|| translate_plain(container))
-            }
-            other => other,
-        })
-    })
-}
-
-thread_local! {
-    static CONTAINER_HASH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    match translate_plain(container) {
+        Err(ShaderError::Unsupported { what, .. }) if what == lower::FIRST_HALF => {
+            lower::with_first_half_pairs(|| translate_plain(container))
+        }
+        Err(ShaderError::Unsupported { what, .. }) if what == lower::MASK_ELSEWHERE => {
+            lower::with_mask_ops_on_numbers(|| translate_plain(container))
+        }
+        other => other,
+    }
 }
 
 fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
-    CONTAINER_HASH.set(u64::from_be_bytes(blake3::hash(container).as_bytes()[..8].try_into().unwrap()));
     let c = Container::parse(container)?;
     let dxil = c
         .part(FourCC::DXIL)
@@ -609,16 +578,6 @@ pub fn emit(
                 Some((p, st, io, res))
             })
         };
-        // Optional lane-pair wave64 -> wave32 (`XH_SHADER_PAIRS=1`, ported from CNF-larp):
-        // each 32-lane host thread executes two console lanes (`n`, `n+32`) with zero
-        // cross-wavegroup barriers or LDS exchanges. Falls back cleanly if refused.
-        if shader_pairs() && native.stage == HwStage::Cs && native.wave64 {
-            if let Ok(paired) = lane_pairs(c, native, p) {
-                if done(&Ok(paired.clone())) {
-                    return Ok(waved(paired));
-                }
-            }
-        }
         let forms = [
             ("without early-outs", form(ir::without_early_outs(p))),
             ("without skips", form(ir::without_skips(p, false))),
@@ -663,7 +622,6 @@ pub fn emit(
         //   dynamic descriptor skips stay guarded) — remaining scene/reflection/glass/GI/hair
         //   wave64 kernels that otherwise split 8x8 tiles into half-waves
         // `=1` turns it on for every program, `=0` off for all.
-        let blake_h = CONTAINER_HASH.get();
         let scene_kernel = matches!(
             c.digest,
             [0x58, 0x1d, 0xab, 0x2c, 0xd8, 0xbc, 0xf2, 0x2e, 0x5c, 0x96, 0x4b, 0x98, 0xe9, 0x03, 0x48, 0xd1]
@@ -683,19 +641,6 @@ pub fn emit(
                 | [0x40, 0xb3, 0x53, 0xb4, 0xa7, 0x49, 0x11, 0x95, 0x69, 0xf7, 0xad, 0x67, 0xd6, 0x7f, 0x29, 0x32]
                 | [0x89, 0xa7, 0xc0, 0xc9, 0x80, 0x1f, 0x34, 0x10, 0x3a, 0xde, 0x39, 0xdf, 0xec, 0x00, 0x47, 0x36]
                 | [0xee, 0x48, 0xbc, 0xb1, 0xaa, 0xc8, 0x5b, 0x7a, 0x51, 0xa6, 0x1c, 0x23, 0x7a, 0x4e, 0x10, 0x4b]
-        ) || matches!(
-            blake_h,
-            // Ported from CNF-larp 3782be1: 9 unreplaced wave64 lighting/reflection/probe/shadow
-            // compute shaders that otherwise fall back to half-wave 8x4 splits on 32-lane hosts:
-            0xbc76_c37f_9fa3_672b // CS_GenerateShadowMasks
-                | 0x12b0_005a_30bc_18a9 // CS_GenerateShadowMasks_Raytraced
-                | 0x40bc_5fd0_52ac_fdf4 // CS_DeferredFallback_Fallback
-                | 0xf8f7_1293_0c60_6707 // CS_DeferredFallback_BVH
-                | 0x294e_7cdd_91eb_d1f1 // CS_DeferredFallback_Voxels
-                | 0xb271_1644_ca55_66cc // CS_Gather
-                | 0x0903_8027_4598_5664 // CS_Gather_Reference
-                | 0xa893_b565_f109_94b2 // CS_ResolveVBuffer_Voxels
-                | 0x55d2_bce9_1ec9_abcc // CS_ClusterLightsWorldSpaceIntensityBased
         );
         let wide_on = std::env::var_os("VICTORY_WAVE_WIDE").map_or(scene_kernel, |v| v == "1");
         // exact first: each host wave on its own where that is exact (the idiom, every
@@ -945,25 +890,6 @@ fn widen(
         }
         wide.extend(more);
     }
-}
-
-/// Lane-pair wave64 -> wave32 lowering (`XH_SHADER_PAIRS=1`, ported from CNF-larp `pairs.rs`).
-fn lane_pairs(
-    c: &Container,
-    native: &NativeProgram,
-    p: &ir::Program,
-) -> Result<(HostShader, Option<u32>), ShaderError> {
-    let per_lane = structure::structure(p)?;
-    let wide: std::collections::HashSet<usize> = (0..p.blocks.len())
-        .filter(|&b| per_lane.wave_any.get(b).copied().flatten().is_some())
-        .collect();
-    let st = structure::structure_wide(p, &wide)?;
-    let io = io::raise_lanes(p, native, Some(&st))?;
-    let res = resource::track(p, &native.layout, native.stage, Some(&st))?;
-    lower::take_needs();
-    let r = lower::with_lane_pairs(|| emit_program(c, native, p, &st, &io, &res));
-    lower::take_needs();
-    r
 }
 
 /// The translated program, and the wave size it requires of the host.
@@ -1381,12 +1307,12 @@ mod tests {
     #[test]
     fn the_clean_up_switch_parses_or_runs_every_pass() {
         let (all, usual) = (super::bitcode::opt::ALL, super::bitcode::opt::DEFAULT);
-        assert_eq!(usual, 191, "the passes of the builds before the wide loads (plus FIXED)");
+        assert_eq!(usual, 63, "the passes of the builds before the wide loads");
         assert_eq!(parse_shader_opt(None), usual);
         assert_eq!(parse_shader_opt(Some("0")), 0);
         assert_eq!(parse_shader_opt(Some(" 1 ")), 1);
         assert_eq!(parse_shader_opt(Some("0x1")), 1);
-        assert_eq!(parse_shader_opt(Some("255")), all);
+        assert_eq!(parse_shader_opt(Some("127")), all);
         assert_eq!(parse_shader_opt(Some("0xffffffff")), all);
         assert_eq!(parse_shader_opt(Some("on")), usual);
     }

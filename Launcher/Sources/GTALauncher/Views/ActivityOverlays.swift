@@ -1,5 +1,3 @@
-import AppKit
-import Combine
 import SwiftUI
 
 /// What covers the window while Capri is busy with something the user started: the game
@@ -9,7 +7,7 @@ struct ActivityOverlays: View {
     @EnvironmentObject var appState: AppState
 
     private var anythingShown: Bool {
-        appState.launchStage != nil || appState.showWarmupPrompt
+        appState.launchStage != nil || appState.warmup != nil || appState.showWarmupPrompt
             || appState.warmupSummary != nil || appState.dataMoveText != nil
     }
 
@@ -26,6 +24,8 @@ struct ActivityOverlays: View {
                 Group {
                     if let stage = appState.launchStage {
                         LaunchCard(stage: stage)
+                    } else if let progress = appState.warmup {
+                        WarmupCard(progress: progress)
                     } else if let text = appState.dataMoveText {
                         BusyCard(title: "Moving Capri's data", text: text)
                     } else if let summary = appState.warmupSummary {
@@ -163,240 +163,93 @@ private struct SweepBar: View {
     }
 }
 
-// MARK: - The shader warm-up (non-blocking bottom bar)
+// MARK: - The shader warm-up
 
-struct WarmupBottomBar: View {
+private struct WarmupCard: View {
     @EnvironmentObject var appState: AppState
     let progress: ShaderWarmupService.Progress
-
-    @ViewState private var isLogExpanded = false
-    @ViewState private var logLines: [String] = []
-    @ViewState private var copiedFeedback = false
-
-    private let refreshTimer = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
-    private static let maxTailLines = 80
-    private static let maxTailBytes: UInt64 = 64 * 1024
-
-    private var logURL: URL {
-        CapriData.warmupURL.appendingPathComponent("warmup.log")
-    }
 
     private var timeText: String {
         guard progress.cap > 0 else { return "" }
         let left = max(0, progress.cap - progress.elapsed)
-        return left >= 60 ? "~\(Int((Double(left) / 60).rounded(.up))) min left" : "\(left)s left"
+        return left >= 60 ? "about \(Int((Double(left) / 60).rounded(.up))) min left" : "\(left) s left"
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if isLogExpanded {
-                logDrawer
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                Divider().overlay(Color.white.opacity(0.12))
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(VicePalette.amber)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(progress.pass > 1 ? "Preparing the game's shaders (start \(progress.pass))" : "Preparing the game's shaders")
+                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text("The opening of the game is running unseen and unheard, so that its shaders are compiled before you play.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
-            HStack(spacing: 14) {
-                HStack(spacing: 8) {
-                    Image(systemName: "flame.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(VicePalette.amber)
-                    Text(progress.pass > 1 ? "Preparing shaders (start \(progress.pass))" : "Preparing shaders")
-                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                }
-                .fixedSize()
-
-                VStack(alignment: .leading, spacing: 4) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.12))
-                            Capsule()
-                                .fill(VicePalette.playGradient)
-                                .frame(width: max(8, geo.size.width * progress.fraction))
-                                .animation(.linear(duration: 1.0), value: progress.fraction)
-                        }
-                    }
-                    .frame(height: 6)
-
-                    HStack(spacing: 8) {
-                        Text(progress.detail)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.78))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        if !progress.note.isEmpty {
-                            Text("• \(progress.note)")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(VicePalette.amber.opacity(0.95))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        Spacer(minLength: 8)
-                        if !timeText.isEmpty {
-                            Text(timeText)
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.6))
-                        }
+            VStack(alignment: .leading, spacing: 7) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.10))
+                        Capsule()
+                            .fill(VicePalette.playGradient)
+                            .frame(width: max(8, geo.size.width * progress.fraction))
+                            .animation(.linear(duration: 1.0), value: progress.fraction)
                     }
                 }
+                .frame(height: 9)
 
-                Toggle("Auto-launch", isOn: $appState.config.autoLaunchAfterWarmup)
-                    .toggleStyle(.checkbox)
+                HStack {
+                    Text(progress.detail)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.88))
+                    Spacer()
+                    Text(timeText)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            }
+
+            if !progress.note.isEmpty {
+                Text(progress.note)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.88))
-                    .fixedSize()
-                    .help("Launch the game automatically when shaders finish prewarming")
+                    .foregroundStyle(VicePalette.amber.opacity(0.95))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        isLogExpanded.toggle()
-                    }
-                    if isLogExpanded {
-                        reloadLog()
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: isLogExpanded ? "chevron.down" : "chevron.up")
-                            .font(.system(size: 10, weight: .bold))
-                        Text(isLogExpanded ? "Hide Log" : "Show Log")
-                            .font(.system(size: 11.5, weight: .semibold))
-                    }
+            // The game's own lines, as a terminal would show them.
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(progress.logLines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .buttonStyle(GlassActionButtonStyle())
-                .help(isLogExpanded ? "Collapse live shader warm-up log" : "Expand live shader warm-up log")
+            }
+            .frame(maxWidth: .infinity, minHeight: 118, alignment: .bottomLeading)
+            .padding(10)
+            .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 10))
+            .textSelection(.enabled)
 
+            HStack {
+                Text("The Mac gets warm and busy meanwhile. You can stop at any time: what is prepared so far is kept.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 12)
                 Button("Stop") { appState.stopWarmup() }
                     .buttonStyle(GlassActionButtonStyle(tint: VicePalette.crimson))
-                    .help("Stop preparing shaders (progress compiled so far is kept)")
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .background(Color.black.opacity(0.55))
-        }
-        .onReceive(refreshTimer) { _ in
-            if isLogExpanded {
-                reloadLog()
             }
         }
-        .onChange(of: progress.elapsed) {
-            if isLogExpanded {
-                reloadLog()
-            }
-        }
-    }
-
-    private var logDrawer: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "terminal.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(VicePalette.cyan)
-                Text("warmup.log")
-                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.88))
-                Text("(\(logLines.count) lines)")
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.48))
-                Spacer()
-
-                Button {
-                    let content = logLines.joined(separator: "\n")
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(content, forType: .string)
-                    copiedFeedback = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                        copiedFeedback = false
-                    }
-                } label: {
-                    Label(copiedFeedback ? "Copied" : "Copy Log", systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .buttonStyle(GlassActionButtonStyle())
-                .disabled(logLines.isEmpty)
-
-                Button {
-                    NSWorkspace.shared.open(logURL)
-                } label: {
-                    Label("Open Log", systemImage: "arrow.up.forward.square")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .buttonStyle(GlassActionButtonStyle())
-                .help("Open \(logURL.path) in the default log viewer")
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 7)
-            .background(Color.black.opacity(0.72))
-
-            Divider().overlay(Color.white.opacity(0.08))
-
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        if logLines.isEmpty {
-                            Text("Waiting for warm-up output…")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.45))
-                                .padding(.vertical, 4)
-                        } else {
-                            ForEach(Array(logLines.enumerated()), id: \.offset) { idx, line in
-                                Text(line)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.86))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .textSelection(.enabled)
-                                    .id(idx)
-                            }
-                        }
-                        Color.clear
-                            .frame(height: 1)
-                            .id("warmup-log-bottom")
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                }
-                .frame(height: 220)
-                .background(Color.black.opacity(0.68))
-                .onChange(of: logLines.count) {
-                    proxy.scrollTo("warmup-log-bottom", anchor: .bottom)
-                }
-                .onChange(of: logLines.last) {
-                    proxy.scrollTo("warmup-log-bottom", anchor: .bottom)
-                }
-                .onAppear {
-                    proxy.scrollTo("warmup-log-bottom", anchor: .bottom)
-                }
-            }
-        }
-    }
-
-    private func reloadLog() {
-        let url = logURL
-        guard let handle = try? FileHandle(forReadingFrom: url) else {
-            logLines = []
-            return
-        }
-        defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
-        let offset = size > Self.maxTailBytes ? size - Self.maxTailBytes : 0
-        try? handle.seek(toOffset: offset)
-        let data = (try? handle.readToEnd()) ?? Data()
-        let raw = String(decoding: data, as: UTF8.self)
-        let cleaned = raw.replacingOccurrences(
-            of: "\u{1B}\\[[0-9;?]*[ -/]*[@-~]",
-            with: "",
-            options: .regularExpression
-        )
-        var lines = cleaned.components(separatedBy: .newlines)
-        if offset > 0 && !lines.isEmpty {
-            lines.removeFirst()
-        }
-        while lines.last?.isEmpty == true {
-            lines.removeLast()
-        }
-        if lines.count > Self.maxTailLines {
-            lines = Array(lines.suffix(Self.maxTailLines))
-        }
-        logLines = lines
+        .padding(24)
+        .frame(width: 640)
+        .glassCard(cornerRadius: 22, tintOpacity: 0.6)
     }
 }
 
@@ -428,11 +281,6 @@ private struct WarmupPromptCard: View {
                 .foregroundStyle(.white.opacity(0.5))
                 .lineLimit(2)
                 .truncationMode(.middle)
-
-            Toggle("Auto-launch game when shaders are prewarmed", isOn: $appState.config.autoLaunchAfterWarmup)
-                .toggleStyle(.checkbox)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.9))
 
             HStack(spacing: 10) {
                 Button("Cancel") { appState.showWarmupPrompt = false }

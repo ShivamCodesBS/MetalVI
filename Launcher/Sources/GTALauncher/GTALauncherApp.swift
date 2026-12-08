@@ -35,7 +35,7 @@ struct GTALauncherApp: App {
     @StateObject private var appState = AppState()
 
     var body: some Scene {
-        WindowGroup("MetalVI (Capri)") {
+        WindowGroup("MetalVI") {
             ContentView()
                 .environmentObject(appState)
                 .preferredColorScheme(.dark)

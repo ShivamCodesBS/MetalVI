@@ -16,10 +16,9 @@ use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{class, msg_send};
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType,
-    MTLRegion, MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
-    MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerState, MTLSize, MTLStorageMode, MTLStoreAction, MTLTexture,
-    MTLTextureDescriptor, MTLTextureUsage,
+    MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
+    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLSamplerDescriptor, MTLSamplerMinMagFilter,
+    MTLSamplerState, MTLStoreAction, MTLTexture, MTLTextureUsage,
 };
 
 use super::Host;
@@ -198,48 +197,6 @@ unsafe impl Send for Scaler {}
 
 static SCALER: Mutex<Option<Scaler>> = Mutex::new(None);
 
-/// `XH_GPU_METALFX_AUTO_EXPOSURE=1` (off by default): MetalFX temporal
-/// auto-exposure blacks out or corrupts frames whenever the HDR color buffer
-/// contains a `+Inf` texel; default to an explicit 1×1 `R16Float` exposure
-/// texture filled with `1.0` (`0x3C00`) unless opted in.
-fn auto_exposure_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("XH_GPU_METALFX_AUTO_EXPOSURE").is_ok_and(|v| v.trim() == "1"))
-}
-
-/// Shared 1×1 `R16Float` texture containing `1.0` (`0x3C00`) for MetalFX
-/// temporal exposure when auto-exposure is disabled.
-fn exposure_one(host: &Host) -> Option<&'static Texture> {
-    static TEX: OnceLock<Option<Texture>> = OnceLock::new();
-    TEX.get_or_init(|| {
-        // SAFETY: valid 1×1 2D R16Float descriptor and 2-byte upload region.
-        unsafe {
-            let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                MTLPixelFormat::R16Float,
-                1,
-                1,
-                false,
-            );
-            d.setStorageMode(MTLStorageMode::Shared);
-            d.setUsage(MTLTextureUsage::ShaderRead);
-            let t = host.device.newTextureWithDescriptor(&d)?;
-            let one: u16 = 0x3C00; // 1.0 in IEEE-754 binary16
-            let region = MTLRegion {
-                origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                size: MTLSize { width: 1, height: 1, depth: 1 },
-            };
-            t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                region,
-                0,
-                std::ptr::NonNull::from(&one).cast(),
-                2,
-            );
-            Some(super::Shared(t))
-        }
-    })
-    .as_ref()
-}
-
 /// MetalFX from `color` (and `depth`, `motion` for the temporal scaler)
 /// into `output`, in `commands` (no encoder open). False if nothing was encoded.
 #[allow(clippy::too_many_arguments)]
@@ -247,8 +204,7 @@ pub(crate) fn upscale(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffe
     let t = |h: &Texture| (h.0.pixelFormat(), h.0.width(), h.0.height());
     let (cw, ch) = (color.0.width(), color.0.height());
     let content = (if up.render[0] == 0 { cw } else { (up.render[0] as usize).min(cw) }, if up.render[1] == 0 { ch } else { (up.render[1] as usize).min(ch) });
-    let auto_exposure = auto_exposure_enabled() && up.exposure == 0 && up.context_flags & (1 << 5) != 0;
-    let key = Key { color: t(color), depth: depth.map(|d| d.0.pixelFormat()), motion: motion.map(|m| m.0.pixelFormat()), output: t(output), content, auto_exposure };
+    let key = Key { color: t(color), depth: depth.map(|d| d.0.pixelFormat()), motion: motion.map(|m| m.0.pixelFormat()), output: t(output), content, auto_exposure: up.exposure == 0 && up.context_flags & (1 << 5) != 0 };
     let mut scaler = SCALER.lock().unwrap_or_else(|e| e.into_inner());
     if scaler.as_ref().is_none_or(|s| s.key != key) {
         let temporal = (depth.is_some() && motion.is_some()).then(|| make_temporal(host, &key)).flatten();
@@ -278,11 +234,6 @@ pub(crate) fn upscale(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffe
             let _: () = msg_send![object, setMotionVectorScaleY: motion_scale[1]];
             let _: () = msg_send![object, setReset: Bool::new(up.reset)];
             let _: () = msg_send![object, setDepthReversed: Bool::new(up.context_flags & (1 << 3) != 0)];
-            if !s.key.auto_exposure
-                && let Some(exp) = exposure_one(host)
-            {
-                let _: () = msg_send![object, setExposureTexture: &*exp.0];
-            }
             if up.pre_exposure > 0.0 {
                 let _: () = msg_send![object, setPreExposure: up.pre_exposure];
             }

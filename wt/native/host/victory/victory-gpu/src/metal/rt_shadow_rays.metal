@@ -464,7 +464,6 @@ kernel void cs_trace_shadow_rays_checkerboard(
             && dot(r.direction, r.direction) > 1.0e-12f;
         if (ray_ok) {
             intersector<triangle_data, instancing> inter;
-            inter.assume_geometry_type(geometry_type::triangle);
             inter.accept_any_intersection(true);
             inter.force_opacity(forced_opacity::opaque);
             inter.set_triangle_cull_mode(triangle_cull_mode::back);

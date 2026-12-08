@@ -25,7 +25,7 @@ struct OnboardingView: View {
         VStack(spacing: 22) {
             // Header
             VStack(spacing: 10) {
-                if let url = Bundle.main.url(forResource: "CapriLogo", withExtension: "png"),
+                if let url = Bundle.main.url(forResource: "MetalVILogo", withExtension: "png"),
                    let logo = NSImage(contentsOf: url) {
                     Image(nsImage: logo)
                         .resizable()
@@ -49,11 +49,11 @@ struct OnboardingView: View {
                     }
                 }
 
-                Text("Welcome to MetalVI (Capri)")
+                Text("Welcome to MetalVI")
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
 
-                Text("Point MetalVI (Capri) to your Scarlett dump folder. We'll verify `game_scarlett_master.exe`, core `.rpf` archives, and `data/`. The Metal host (`xhost`) and shader converter are built right into this app — no Rust or Xcode needed.")
+                Text("Point MetalVI to your Scarlett dump folder. We'll verify `game_scarlett_master.exe`, core `.rpf` archives, and `data/`. The Metal host (`xhost`) and shader converter are built right into this app — no Rust or Xcode needed.")
                     .font(.system(size: 13))
                     .foregroundStyle(.white.opacity(0.72))
                     .multilineTextAlignment(.center)

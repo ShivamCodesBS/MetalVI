@@ -495,18 +495,12 @@ const OP_GET_RESULT: u32 = 2;
 const OP_CANCEL: u32 = 3;
 const OP_CLEANUP: u32 = 4;
 
-#[derive(Default)]
-struct CallState {
-    completing: bool,
-    done: bool,
-}
-
 /// One call in flight, until its result is taken or it fails.
 struct Call {
     provider: Provider,
     context: usize,
     identity: usize,
-    state: Mutex<CallState>,
+    done: Mutex<bool>,
     finished: Condvar,
 }
 
@@ -592,7 +586,7 @@ pub fn XAsyncBegin(
         // behind never reads zero (it holds the result's size). So this is
         // a new block, and the call left behind ends here. A call in flight
         // keeps its address, and a block still holding a result is in use.
-        let over = lock(&left.state).done;
+        let over = *lock(&left.done);
         if !(over && zeroed(block)) {
             return E_INVALIDARG;
         }
@@ -605,7 +599,7 @@ pub fn XAsyncBegin(
         provider,
         context: context as usize,
         identity: identity as usize,
-        state: Mutex::default(),
+        done: Mutex::new(false),
         finished: Condvar::new(),
     });
     lock(&CALLS).insert(block as usize, call.clone());
@@ -686,48 +680,27 @@ extern "win64" fn run_completion(block: *mut c_void, _canceled: bool) {
     }
 }
 
-fn complete_call(call: &Arc<Call>, block: *mut AsyncBlock, result: HRESULT, required_size: usize) {
+fn complete_call(call: &Call, block: *mut AsyncBlock, result: HRESULT, required_size: usize) {
     if result == E_PENDING {
         return;
     }
-    {
-        let mut state = lock(&call.state);
-        if state.completing {
-            return;
-        }
-        state.completing = true;
+    let mut done = lock(&call.done);
+    if *done {
+        return;
     }
     // Read before publishing: once the status is set, the title may free
     // the block.
-    // SAFETY: a block in flight is valid; status stays `E_PENDING` until
-    // published below.
+    // SAFETY: a block in flight is valid.
     let (handle, routine) = unsafe { ((*block).queue, (*block).callback) };
     let (status, size) = words(block);
-    let release_now = result < 0 || required_size == 0;
-    if release_now {
-        // Run cleanup before removing `block` from `CALLS` and publishing
-        // `status` so neither `CALLS` nor `call.state` is held during
-        // `OP_CLEANUP` and `XAsyncGetStatus(_, true)` keeps waiting cleanly.
-        call.provider(OP_CLEANUP, block, 0, std::ptr::null_mut());
+    if result < 0 || required_size == 0 {
+        release(block);
     }
-    {
-        // Hold `CALLS` across removal and `status.store` so no concurrent
-        // `XAsyncGetStatus(block, true)` can miss `block` in `CALLS` while
-        // `status(block)` is still `E_PENDING`.
-        let mut calls = lock(&CALLS);
-        let mut state = lock(&call.state);
-        if release_now
-            && calls
-                .get(&(block as usize))
-                .is_some_and(|cur| Arc::ptr_eq(cur, call))
-        {
-            calls.remove(&(block as usize));
-        }
-        size.store(required_size, Ordering::Release);
-        status.store(result as u32 as usize, Ordering::Release);
-        state.done = true;
-        call.finished.notify_all();
-    }
+    size.store(required_size, Ordering::Release);
+    status.store(result as u32 as usize, Ordering::Release);
+    *done = true;
+    call.finished.notify_all();
+    drop(done);
     if routine.is_some() {
         let task = Task::new(block.cast(), host_callback!(Callback, run_completion));
         match queue(handle) {
@@ -742,8 +715,8 @@ pub fn XAsyncGetStatus(block: *mut AsyncBlock, wait: bool) -> HRESULT {
         return E_INVALIDARG;
     }
     if wait && let Some(call) = call(block) {
-        let state = lock(&call.state);
-        drop(call.finished.wait_while(state, |s| !s.done));
+        let done = lock(&call.done);
+        drop(call.finished.wait_while(done, |d| !*d));
     }
     status(block)
 }
@@ -766,7 +739,7 @@ pub fn XAsyncGetResultSize(block: *mut AsyncBlock, out: *mut usize) -> HRESULT {
 /// provider completed it first. A completed call is left alone.
 pub fn XAsyncCancel(block: *mut AsyncBlock) {
     if let Some(call) = call(block) {
-        if lock(&call.state).completing {
+        if *lock(&call.done) {
             return;
         }
         call.provider(OP_CANCEL, block, 0, std::ptr::null_mut());

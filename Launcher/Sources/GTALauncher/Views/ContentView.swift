@@ -5,21 +5,11 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    glassSidebar
-                    Divider().overlay(Color.white.opacity(0.10))
-                    mainCanvas
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if let progress = appState.warmup {
-                    Divider().overlay(Color.white.opacity(0.14))
-                    WarmupBottomBar(progress: progress)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+            HStack(spacing: 0) {
+                glassSidebar
+                Divider().overlay(Color.white.opacity(0.10))
+                mainCanvas
             }
-            .animation(.easeOut(duration: 0.2), value: appState.warmup != nil)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Floating Toast Banner
@@ -84,7 +74,7 @@ struct ContentView: View {
     }
 
     private var capriBrandImage: NSImage? {
-        if let url = Bundle.main.url(forResource: "CapriLogo", withExtension: "png") {
+        if let url = Bundle.main.url(forResource: "MetalVILogo", withExtension: "png") {
             return NSImage(contentsOf: url)
         }
         return nil
@@ -111,13 +101,13 @@ struct ContentView: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(VicePalette.accentGradient)
                             .frame(width: 36, height: 36)
-                        Text("C")
+                        Text("M")
                             .font(.system(size: 16, weight: .black, design: .rounded))
                             .foregroundStyle(.white)
                     }
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("MetalVI (Capri)")
+                    Text("MetalVI")
                         .font(.system(size: 15, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
                     Text("Metal Launcher")

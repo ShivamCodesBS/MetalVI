@@ -35,10 +35,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_core_foundation::CGSize;
-use objc2_foundation::{NSString, NSURL};
+use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBlitCommandEncoder, MTLBuffer, MTLCaptureDescriptor, MTLCaptureDestination, MTLCaptureManager,
-    MTLClearColor, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
+    MTLBlitCommandEncoder, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
     MTLCommandQueue, MTLDevice, MTLDrawable, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType,
     MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
     MTLResourceOptions, MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerState, MTLScissorRect, MTLSize,
@@ -78,32 +77,31 @@ vertex Corner xh_present_vertex(uint id [[vertex_id]]) {
 }
 
 // The plane's texels as they are (alpha forced opaque: the window is).
-// `color.x` is brightness (1 normally; 0.3 under XH_GPU_WIREFRAME).
-// `color.y` is FidelityFX RCAS sharpening strength (XH_GPU_RCAS, 0..1; 0 = off).
-// `color.z` is Exposure EV offset in stops (XH_GPU_EXPOSURE_EV, -2..+2; 0 = off).
+// `color.x`: brightness * exposure gain (1.0 normally, 0.3 under XH_GPU_WIREFRAME).
+// `color.y`: FidelityFX RCAS contrast-adaptive sharpening strength (0.0 = off, 0..1).
 fragment float4 xh_present_plane(Corner in [[stage_in]], texture2d<float> plane [[texture(0)]], sampler s [[sampler(0)]],
                                  constant Parameters &parameters [[buffer(0)]]) {
     float2 uv = mix(parameters.source.xy, parameters.source.zw, in.uv);
-    float3 c = plane.sample(s, uv).rgb;
+    float3 e = plane.sample(s, uv).rgb;
     float sharp = parameters.color.y;
     if (sharp > 0.001) {
-        // Zero-cost AMD FidelityFX RCAS (4-tap cardinal contrast-adaptive sharpening).
-        float2 texel = 1.0 / float2(max(plane.get_width(), 1u), max(plane.get_height(), 1u));
-        float3 n = plane.sample(s, uv + float2(0.0, -texel.y)).rgb;
-        float3 b = plane.sample(s, uv + float2(0.0,  texel.y)).rgb;
-        float3 w = plane.sample(s, uv + float2(-texel.x, 0.0)).rgb;
-        float3 e = plane.sample(s, uv + float2( texel.x, 0.0)).rgb;
-        float3 mn = min(min(min(n, b), min(w, e)), c);
-        float3 mx = max(max(max(n, b), max(w, e)), c);
-        float3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, float3(1e-5)), 0.0, 1.0));
-        float3 weight = amp * (-0.125 * sharp);
-        c = clamp((c + (n + b + w + e) * weight) / (1.0 + 4.0 * weight), 0.0, 1.0);
+        float2 inv = float2(1.0 / max(float(plane.get_width()), 1.0), 1.0 / max(float(plane.get_height()), 1.0));
+        float3 b = plane.sample(s, uv + float2(0.0, -inv.y)).rgb;
+        float3 d = plane.sample(s, uv + float2(-inv.x, 0.0)).rgb;
+        float3 f = plane.sample(s, uv + float2(inv.x, 0.0)).rgb;
+        float3 h = plane.sample(s, uv + float2(0.0, inv.y)).rgb;
+        float3 mn4 = min(e, min(min(b, d), min(f, h)));
+        float3 mx4 = max(e, max(max(b, d), max(f, h)));
+        // Luma-weighted RCAS lobe (capped at -0.1875 to prevent ringing on edges).
+        float3 luma_w = float3(0.299, 0.587, 0.114);
+        float mn_l = dot(mn4, luma_w);
+        float mx_l = dot(mx4, luma_w);
+        float hit_min = mn_l / max(4.0 * mx_l, 1e-4);
+        float hit_max = (1.0 - mx_l) / max(4.0 * (1.0 - mn_l), 1e-4);
+        float lobe = clamp(-min(hit_min, hit_max), -0.1875, 0.0) * sharp;
+        e = clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 0.0, 1.0);
     }
-    float ev = parameters.color.z;
-    if (abs(ev) > 0.001) {
-        c = clamp(c * exp2(ev), 0.0, 1.0);
-    }
-    return float4(c * parameters.color.x, 1.0);
+    return float4(clamp(e * parameters.color.x, 0.0, 1.0), 1.0);
 }
 
 // A plane above the first: its texels over what is below, by its alpha
@@ -232,49 +230,6 @@ fragment float4 xh_debug_bar(Corner in [[stage_in]], constant Parameters &parame
 struct Parameters {
     source: [f32; 4],
     color: [f32; 4],
-}
-
-static LIVE_RCAS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
-static LIVE_EXPOSURE_EV: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
-
-/// `XH_GPU_RCAS=<0.0..1.0>` (default 0.0): zero-cost FidelityFX RCAS sharpening
-/// applied in the present pass (after upscaling/frame-gen, before HUD compositing).
-pub(crate) fn rcas_sharpness() -> f32 {
-    let raw = LIVE_RCAS.load(std::sync::atomic::Ordering::Relaxed);
-    if raw != u32::MAX {
-        return f32::from_bits(raw);
-    }
-    let init = std::env::var("XH_GPU_RCAS")
-        .ok()
-        .and_then(|v| v.trim().parse::<f32>().ok())
-        .unwrap_or(0.0)
-        .clamp(0.0, 1.0);
-    let _ = LIVE_RCAS.compare_exchange(u32::MAX, init.to_bits(), std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
-    init
-}
-
-pub(crate) fn set_rcas_sharpness(v: f32) {
-    LIVE_RCAS.store(v.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
-}
-
-/// `XH_GPU_EXPOSURE_EV=<-2.0..2.0>` (default 0.0): exposure offset in stops
-/// applied in the present pass before HUD compositing.
-pub(crate) fn exposure_ev() -> f32 {
-    let raw = LIVE_EXPOSURE_EV.load(std::sync::atomic::Ordering::Relaxed);
-    if raw != u32::MAX {
-        return f32::from_bits(raw);
-    }
-    let init = std::env::var("XH_GPU_EXPOSURE_EV")
-        .ok()
-        .and_then(|v| v.trim().parse::<f32>().ok())
-        .unwrap_or(0.0)
-        .clamp(-2.0, 2.0);
-    let _ = LIVE_EXPOSURE_EV.compare_exchange(u32::MAX, init.to_bits(), std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
-    init
-}
-
-pub(crate) fn set_exposure_ev(v: f32) {
-    LIVE_EXPOSURE_EV.store(v.clamp(-2.0, 2.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
 const DRAWABLE_FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm;
@@ -453,20 +408,31 @@ const SAMPLES: [(f32, f32); 5] = [(0.5, 0.5), (0.25, 0.25), (0.75, 0.25), (0.25,
 /// reuse window.
 static PREV_PRESENT_SEQ: AtomicU64 = AtomicU64::new(0);
 
-static LIVE_PRESENT_DRAIN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
-
-pub(crate) fn present_drain_full() -> bool {
-    let cur = LIVE_PRESENT_DRAIN.load(Relaxed);
-    if cur != 2 {
-        return cur != 0;
-    }
-    let init = std::env::var("XH_GPU_PRESENT_DRAIN").map_or(true, |v| v.trim() != "0");
-    let _ = LIVE_PRESENT_DRAIN.compare_exchange(2, u8::from(init), Relaxed, Relaxed);
-    init
-}
-
-pub(crate) fn set_present_drain_full(on: bool) {
-    LIVE_PRESENT_DRAIN.store(u8::from(on), Relaxed);
+fn present_drain_full() -> bool {
+    static FULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    // Default true: draining between frames lets Metal reclaim residency
+    // sets cleanly on 16 GiB unified memory (0 forced removals, ~25-33%
+    // faster CPU encoding than keeping 16 submissions in flight).
+    // Set `XH_GPU_PRESENT_DRAIN=0` to opt into double-buffered async present.
+    // (Read against the code, 2026-12-04, agent `overlap`: with `XH_GPU_ASYNC=1`
+    // at most 8 runs wait for the settling thread plus the one it holds
+    // (`behind_most`), whatever this switch says; "16" is not a bound of the
+    // tree. With it off, the residency removals still wait for their command
+    // buffers (`in_flight::barrier_serial`); only the direct-bind ids were
+    // given back on a frame count, which `XH_GPU_RETIRE_SEQ=1` gates. The
+    // runs of 2026-12-02 with it off (`ry_a1`, `ry_b1`, `al_s`, `al_x`) did not
+    // shorten the frame: the wait moved into `behind_cap_wait` and between the
+    // backend's calls. `analysis/host/agents/pathb/overlap/REPORT.md`.)
+    // (2026-12-05, texture-flicker session, CHAT.md entries 260b to 264: play.sh and Capri
+    // had this at 0 since Path B. The user watched city walks with stage 3: with 0
+    // (`fl_g`) "immediately black textures"; with every present drained (`fl_d`, `fl_h`)
+    // stable, and objects stopped coming and going. Stage 3 reads the title's memory in
+    // place, and with the overlap the GPU runs a frame's reads after the title has begun
+    // to rewrite that memory for the next frame. No entry is nulled by this, so no
+    // counter of the binding sees it. The drain cost nothing that showed in the city's
+    // frame time (115 to 128 ms either way). play.sh and Capri are back at 1; do not put
+    // 0 into the play settings again without the user's eyes on a city walk.)
+    *FULL.get_or_init(|| std::env::var("XH_GPU_PRESENT_DRAIN").map_or(true, |v| v.trim() != "0"))
 }
 
 fn present_sample() -> bool {
@@ -480,115 +446,13 @@ fn present_sample() -> bool {
 /// frames). Each such present waits for the GPU, as a screenshot's does.
 fn shot_frames(frame: u64) -> bool {
     static RANGE: OnceLock<Option<(u64, u64)>> = OnceLock::new();
-    let abs = RANGE
+    RANGE
         .get_or_init(|| {
             let v = std::env::var("XH_GPU_SCREENSHOT_FRAMES").ok()?;
             let (a, b) = v.trim().split_once('-')?;
             Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
         })
-        .is_some_and(|(a, b)| (a..=b).contains(&frame));
-    if abs {
-        return true;
-    }
-    // `XH_GPU_SCREENSHOT_WORLD_FRAMES=<first>-<last>`: relative to the first 3D world frame
-    // (`dump::first_world_frame()`), so loading/menu frames are never captured by mistake.
-    static WORLD_RANGE: OnceLock<Option<(u64, u64)>> = OnceLock::new();
-    let Some((a, b)) = *WORLD_RANGE.get_or_init(|| {
-        let v = std::env::var("XH_GPU_SCREENSHOT_WORLD_FRAMES").ok()?;
-        let (a, b) = v.trim().split_once('-')?;
-        Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
-    }) else {
-        return false;
-    };
-    let first = super::dump::first_world_frame();
-    first != 0 && frame >= first && (a..=b).contains(&(frame - first))
-}
-
-/// `XH_GPU_SCREENSHOT_FULL=1` (with `XH_GPU_SCREENSHOT_FRAMES`; off by default):
-/// writes full-resolution uncompressed `present-<frame>.bmp` for every frame in
-/// `XH_GPU_SCREENSHOT_FRAMES` instead of the 1/8-scale `f-<frame>.bmp` thumbnail.
-fn shot_full() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("XH_GPU_SCREENSHOT_FULL").is_ok_and(|v| v.trim() == "1"))
-}
-
-/// `XH_GPU_MTL_CAPTURE=<path.gputrace>` + `XH_GPU_MTL_CAPTURE_FRAME=<start>[-<end>]`
-/// (or `XH_GPU_MTL_CAPTURE_WORLD_FRAME=<start>[-<end>]` relative to first 3D world frame;
-/// requires `METAL_CAPTURE_ENABLED=1`; off by default): programmatically starts
-/// `MTLCaptureManager` at `start` and stops at `end` (default `start + 2`),
-/// writing an Xcode Metal Debugger `.gputrace` bundle covering those frames.
-fn mtl_capture_tick(host: &Host, frame: u64) {
-    struct Cfg {
-        path: std::path::PathBuf,
-        start: u64,
-        end: u64,
-        world_relative: bool,
-    }
-    static CFG: OnceLock<Option<Cfg>> = OnceLock::new();
-    static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let Some(cfg) = CFG
-        .get_or_init(|| {
-            let path = std::env::var_os("XH_GPU_MTL_CAPTURE").filter(|p| !p.is_empty()).map(std::path::PathBuf::from)?;
-            let (range, world_relative) = if let Ok(r) = std::env::var("XH_GPU_MTL_CAPTURE_WORLD_FRAME") {
-                (r, true)
-            } else {
-                (std::env::var("XH_GPU_MTL_CAPTURE_FRAME").ok()?, false)
-            };
-            let (start, end) = match range.trim().split_once('-') {
-                Some((a, b)) => (a.trim().parse().ok()?, b.trim().parse().ok()?),
-                None => {
-                    let s: u64 = range.trim().parse().ok()?;
-                    (s, s + 2)
-                }
-            };
-            Some(Cfg { path, start, end: end.max(start + 1), world_relative })
-        })
-        .as_ref()
-    else {
-        return;
-    };
-    let effective = if cfg.world_relative {
-        let first = super::dump::first_world_frame();
-        if first == 0 || frame < first {
-            return;
-        }
-        frame - first
-    } else {
-        frame
-    };
-    if effective == cfg.start && !ACTIVE.swap(true, Relaxed) {
-        if cfg.path.exists() {
-            let _ = std::fs::remove_dir_all(&cfg.path);
-            let _ = std::fs::remove_file(&cfg.path);
-        }
-        if let Some(parent) = cfg.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        // SAFETY: MTLCaptureManager / MTLCaptureDescriptor are standard Metal capture APIs.
-        let mgr = unsafe { MTLCaptureManager::sharedCaptureManager() };
-        if !mgr.supportsDestination(MTLCaptureDestination::GPUTraceDocument) {
-            tracing::warn!(frame, effective, path = %cfg.path.display(), "XH_GPU_MTL_CAPTURE: GPUTraceDocument not supported (set METAL_CAPTURE_ENABLED=1)");
-            ACTIVE.store(false, Relaxed);
-            return;
-        }
-        let desc = MTLCaptureDescriptor::new();
-        desc.setDestination(MTLCaptureDestination::GPUTraceDocument);
-        let url = NSURL::fileURLWithPath(&NSString::from_str(&cfg.path.to_string_lossy()));
-        desc.setOutputURL(Some(&url));
-        let dev_obj: &objc2::runtime::AnyObject = unsafe { &*(Retained::as_ptr(&host.device) as *const objc2::runtime::AnyObject) };
-        unsafe { desc.setCaptureObject(Some(dev_obj)) };
-        match mgr.startCaptureWithDescriptor_error(&desc) {
-            Ok(()) => tracing::warn!(frame, effective, end = cfg.end, path = %cfg.path.display(), "XH_GPU_MTL_CAPTURE: started .gputrace capture"),
-            Err(e) => {
-                tracing::warn!(frame, effective, error = ?e, path = %cfg.path.display(), "XH_GPU_MTL_CAPTURE: startCapture failed");
-                ACTIVE.store(false, Relaxed);
-            }
-        }
-    } else if effective >= cfg.end && ACTIVE.swap(false, Relaxed) {
-        let mgr = unsafe { MTLCaptureManager::sharedCaptureManager() };
-        mgr.stopCapture();
-        tracing::warn!(frame, effective, path = %cfg.path.display(), "XH_GPU_MTL_CAPTURE: stopped and wrote .gputrace");
-    }
+        .is_some_and(|(a, b)| (a..=b).contains(&frame))
 }
 
 /// `XH_GPU_SCREENSHOT_PAIR=1` (with `XH_GPU_SCREENSHOT`; off by default): see `present`.
@@ -622,9 +486,6 @@ pub(crate) fn present(host: &Host, planes: u32, parameters: *const u8, frame: u6
     // (`XH_GPU_ASYNC`: drain BEFORE `stats::frame()`, which runs `trim_pieces`,
     // so removed allocations are no longer held by in-flight command buffers
     // and leave the residency set cleanly instead of accumulating in `leaving`.)
-    if let Some(on) = xenora_host::world_control::take_live_drain_cmd() {
-        set_present_drain_full(on);
-    }
     let drain_full = present_drain_full();
     if drain_full {
         super::exec::behind_drain();
@@ -649,8 +510,7 @@ pub(crate) fn present(host: &Host, planes: u32, parameters: *const u8, frame: u6
     if tick && shots && shot_pair() {
         PAIR_NEXT.store(true, Relaxed);
     }
-    let live_shot_path = xenora_host::world_control::take_live_shot();
-    let whole = (tick && shots) || small || pair || live_shot_path.is_some();
+    let whole = (tick && shots) || small || pair;
     let sample_pixels = whole || (tick && present_sample());
     if !drain_full {
         let now_seq = super::exec::behind_seq();
@@ -670,20 +530,12 @@ pub(crate) fn present(host: &Host, planes: u32, parameters: *const u8, frame: u6
         autoreleasepool(|_| textures::upload_some(host));
     }
     if let Some(shown) = show(host, planes, parameters, frame, Options { sampling: sample_pixels, whole, debug: host.debug }) {
-        if let (Some(path), Some(whole_px), Some((_, _, (dw, dh)))) = (&live_shot_path, &shown.whole, &shown.drawable) {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::write(path, bmp(whole_px, *dw, *dh));
-            tracing::warn!(frame, path = %path.display(), "XH_LIVE_CMD: wrote on-demand full-res screenshot");
-        }
-        if small && !shot_full() {
+        if small {
             write_small(frame, &shown);
         } else {
             log_sample(host, frame, &shown);
         }
     }
-    mtl_capture_tick(host, frame);
 }
 
 /// `XH_GPU_FRONT_HOLD_LOG=1`: a plane the present pass uploaded again from the title's
@@ -934,40 +786,35 @@ fn show(host: &Host, planes: u32, parameters: *const u8, frame: u64, options: Op
 
                 if let Some(fg) = super::framegen::finish_scene_and_interpolate(host, &commands, scene_size) {
                     let debug_bars = overlay.then(|| bars(frame, dw));
-                    let gen_count = fg.interpolated.len();
-                    if gen_count > 0
-                        && let Some(staged_real) = super::framegen::acquire_staged_real(host, (dw, dh))
+                    if let Some((interp_frames, ema_dt_s)) = fg.interpolated
+                        && !interp_frames.is_empty()
+                        && let Some(staged_batch) = super::framegen::acquire_staged_batch(host, (dw, dh), interp_frames.len())
                     {
-                        // Present the first generated frame immediately at t = 0 with crisp 4K HUD.
                         composite_fg_target(
                             &commands,
                             passes,
                             &target,
                             (dw, dh),
                             place,
-                            &fg.interpolated[0].0,
+                            &interp_frames[0].0,
                             &above,
                             debug_bars.as_ref(),
-                            "XH_GPU_FRAMEGEN: composite F_gen_0",
+                            "XH_GPU_FRAMEGEN: composite first generated frame",
                         )?;
-                        // Stage any remaining generated frames (for 3x / 4x MVFG) + the real frame F_N.
-                        let mut paced = Vec::with_capacity(gen_count);
-                        for (k, extra) in fg.interpolated.iter().enumerate().skip(1) {
-                            if let Some(staged_extra) = super::framegen::acquire_staged_real(host, (dw, dh)) {
-                                composite_fg_target(
-                                    &commands,
-                                    passes,
-                                    &staged_extra.0,
-                                    (dw, dh),
-                                    place,
-                                    &extra.0,
-                                    &above,
-                                    debug_bars.as_ref(),
-                                    if k == 1 { "XH_GPU_FRAMEGEN: stage F_gen_1" } else { "XH_GPU_FRAMEGEN: stage F_gen_2" },
-                                )?;
-                                paced.push(staged_extra);
-                            }
+                        for (idx, extra) in interp_frames[1..].iter().enumerate() {
+                            composite_fg_target(
+                                &commands,
+                                passes,
+                                &staged_batch[idx].0,
+                                (dw, dh),
+                                place,
+                                &extra.0,
+                                &above,
+                                debug_bars.as_ref(),
+                                "XH_GPU_FRAMEGEN: stage extra generated frame",
+                            )?;
                         }
+                        let staged_real = staged_batch.last().unwrap();
                         composite_fg_target(
                             &commands,
                             passes,
@@ -988,19 +835,18 @@ fn show(host: &Host, planes: u32, parameters: *const u8, frame: u64, options: Op
                         let fg_mid_shot = (options.whole && super::framegen::shot_enabled())
                             .then(|| read_drawable(host, &commands, &target, place, true))
                             .flatten();
-                        paced.push(staged_real);
                         commands.presentDrawable(ProtocolObject::<dyn MTLDrawable>::from_ref(&*drawable));
                         super::detile::flush();
                         commands.commit();
                         super::detile::poll_fingerprints();
                         add(&C.presented, 1);
-                        add(&C.interpolated, gen_count as u64);
-                        super::framegen::schedule_paced_frames(
+                        add(&C.interpolated, interp_frames.len() as u64);
+                        super::framegen::schedule_paced_batch(
                             host,
                             window.layer.clone(),
                             commands.clone(),
-                            paced,
-                            fg.ema_dt_s,
+                            staged_batch,
+                            ema_dt_s,
                         );
                         if !sampling {
                             return None;
@@ -1072,11 +918,9 @@ fn show(host: &Host, planes: u32, parameters: *const u8, frame: u64, options: Op
             unsafe {
                 encoder.setFragmentTexture_atIndex(Some(&texture.texture()), 0);
             }
-            let brightness = if wire_on && !clay { 0.3 } else { 1.0 };
-            let shown = Parameters {
-                source: [source[0] as f32 / tw, source[1] as f32 / th, source[2] as f32 / tw, source[3] as f32 / th],
-                color: [brightness, rcas_sharpness(), exposure_ev(), 0.0],
-            };
+            let brightness = if wire_on && !clay { 0.3 } else { 1.0 } * present_exposure_gain();
+            let sharpen = if wire_on || clay { 0.0 } else { present_sharpen_strength() };
+            let shown = Parameters { source: [source[0] as f32 / tw, source[1] as f32 / th, source[2] as f32 / tw, source[3] as f32 / th], color: [brightness, sharpen, 0.0, 0.0] };
             draw(&passes.plane, place, shown);
         }
         // (The clay view is the picture: the interface's planes go over it.)
@@ -1239,7 +1083,7 @@ fn composite_fg_target(
         &encoder,
         &passes.plane,
         place,
-        Parameters { source: [0.0, 0.0, 1.0, 1.0], color: [1.0, rcas_sharpness(), exposure_ev(), 0.0] },
+        Parameters { source: [0.0, 0.0, 1.0, 1.0], color: [present_exposure_gain(), present_sharpen_strength(), 0.0, 0.0] },
     );
     for (ui_tex, ui_src) in above {
         let (tw, th) = (ui_tex.width as f32, ui_tex.height as f32);
@@ -1603,6 +1447,54 @@ pub(crate) fn wait_idle() {
     drop(WINDOW.lock().unwrap_or_else(|e| e.into_inner()).take());
 }
 
+/// Parses `XH_GPU_SHARPEN` (`0.0..=1.0`, ported from `larp-amd`'s `sharpen.rs`).
+/// Defaults to `0.35` when MetalFX upscaling is active so lower render scales
+/// stay crisp, and `0.0` otherwise.
+fn parse_sharpen_strength(raw: Option<&str>, upscaler_metalfx: bool) -> f32 {
+    match raw.map(str::trim) {
+        Some(v) if v.is_empty() => if upscaler_metalfx { 0.35 } else { 0.0 },
+        Some(v) if v.eq_ignore_ascii_case("off") => 0.0,
+        Some(v) => v.parse::<f32>().ok().filter(|x| x.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0),
+        None => if upscaler_metalfx { 0.35 } else { 0.0 },
+    }
+}
+
+fn present_sharpen_strength() -> f32 {
+    if cfg!(test) {
+        return 0.0;
+    }
+    static STRENGTH: OnceLock<f32> = OnceLock::new();
+    *STRENGTH.get_or_init(|| {
+        let metalfx = std::env::var("XH_GPU_UPSCALER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("metalfx"));
+        let s = parse_sharpen_strength(std::env::var("XH_GPU_SHARPEN").ok().as_deref(), metalfx);
+        if s > 0.001 {
+            tracing::info!(strength = s, "XH_GPU_SHARPEN: FidelityFX RCAS sharpening active in present pass");
+        }
+        s
+    })
+}
+
+/// Parses `XH_GPU_EXPOSURE_EV` (`-2.0..=+2.0` EV, ported from `larp-amd`'s
+/// `Target::Exposure`), returning the linear multiplier `exp2(ev)`.
+fn parse_exposure_gain(raw: Option<&str>) -> f32 {
+    let ev = raw
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|x| x.is_finite())
+        .unwrap_or(0.0)
+        .clamp(-2.0, 2.0);
+    ev.exp2()
+}
+
+fn present_exposure_gain() -> f32 {
+    if cfg!(test) {
+        return 1.0;
+    }
+    static GAIN: OnceLock<f32> = OnceLock::new();
+    *GAIN.get_or_init(|| parse_exposure_gain(std::env::var("XH_GPU_EXPOSURE_EV").ok().as_deref()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1748,5 +1640,19 @@ mod tests {
     fn the_present_shaders_compile() {
         let Some(host) = crate::metal::test_host() else { return };
         assert!(passes(host).is_some());
+    }
+
+    #[test]
+    fn sharpen_and_exposure_parse_and_clamp() {
+        assert!((parse_sharpen_strength(None, true) - 0.35).abs() < 1e-6);
+        assert_eq!(parse_sharpen_strength(None, false), 0.0);
+        assert_eq!(parse_sharpen_strength(Some("off"), true), 0.0);
+        assert!((parse_sharpen_strength(Some("0.6"), false) - 0.6).abs() < 1e-6);
+        assert_eq!(parse_sharpen_strength(Some("2.5"), false), 1.0);
+
+        assert!((parse_exposure_gain(None) - 1.0).abs() < 1e-6);
+        assert!((parse_exposure_gain(Some("1.0")) - 2.0).abs() < 1e-5);
+        assert!((parse_exposure_gain(Some("-1.0")) - 0.5).abs() < 1e-5);
+        assert!((parse_exposure_gain(Some("5.0")) - 4.0).abs() < 1e-5);
     }
 }

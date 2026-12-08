@@ -251,18 +251,8 @@ fn pipelines(host: &Host) -> Option<(Shared<ProtocolObject<dyn MTLComputePipelin
         let lib = host.device.newLibraryWithSource_options_error(&src, None).ok()?;
         let detile_fn = lib.newFunctionWithName(&NSString::from_str("detile_subresource"))?;
         let hash_fn = lib.newFunctionWithName(&NSString::from_str("fingerprint_batch"))?;
-        let detile_desc = objc2_metal::MTLComputePipelineDescriptor::new();
-        detile_desc.setComputeFunction(Some(&detile_fn));
-        detile_desc.setMaxTotalThreadsPerThreadgroup(64);
-        let detile = host
-            .device
-            .newComputePipelineStateWithDescriptor_options_reflection_error(
-                &detile_desc,
-                objc2_metal::MTLPipelineOption::None,
-                None,
-            )
-            .ok()?;
-        let hash = super::rt_common::make_compute_pipeline(host, &hash_fn, [64, 1, 1]).ok()?;
+        let detile = host.device.newComputePipelineStateWithFunction_error(&detile_fn).ok()?;
+        let hash = host.device.newComputePipelineStateWithFunction_error(&hash_fn).ok()?;
         Some(Pipelines { device_ptr: dev_ptr, detile: Shared(detile), hash: Shared(hash) })
     })?;
     let pair = (built.detile.clone(), built.hash.clone());

@@ -3,10 +3,10 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::c_void;
-use std::sync::{Condvar, Mutex};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::object::{self, FENCE, HRESULT, Iid, Object, S_OK, Table, This, guid};
+use crate::object::{self, E_NOTIMPL, FENCE, HRESULT, Iid, Object, S_OK, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
 
 pub(crate) const FENCE_IIDS: [Iid; 5] = [
@@ -37,9 +37,6 @@ struct Fence {
     flags: u32,
     /// Events to set once the value reaches theirs (handles as integers).
     waiters: Mutex<Vec<(u64, usize)>>,
-    /// Signalled whenever [`set`] publishes a new fence value so null-event
-    /// blocking callers of `SetEventOnCompletion` wake without lost signals.
-    changed: Condvar,
 }
 
 fn fence<'a>(this: This) -> &'a Fence {
@@ -61,7 +58,6 @@ pub(crate) extern "win64" fn create(
         value: AtomicU64::new(initial),
         flags,
         waiters: Mutex::new(Vec::new()),
-        changed: Condvar::new(),
     });
     object::hand_out(FENCE, fence, iid, &FENCE_IIDS, out)
 }
@@ -119,12 +115,24 @@ extern "win64" fn set_event_on_completion(this: This, value: u64, event: *mut c_
     #[cfg(all(windows, feature = "diagnostics"))]
     crate::timeline::told("an event asked for", this as usize, value);
     if event.is_null() {
-        // Null event means "block until reached" (port CNF-larp `1a28577`).
-        let _waiters = fence
-            .changed
-            .wait_while(waiters, |_| fence.value.load(Ordering::Acquire) < value)
-            .unwrap_or_else(|e| e.into_inner());
-        return S_OK;
+        // With submissions sent to the card and not waited for
+        // (`crate::host::late`) the signal may be behind them: they are
+        // settled, which sets it.
+        #[cfg(windows)]
+        if crate::host::late() {
+            drop(waiters);
+            crate::queue::before_sync();
+            crate::host::settle_for_fence();
+            if fence.value.load(Ordering::Acquire) >= value {
+                return S_OK;
+            }
+            tracing::warn!(value, "blocking fence wait not implemented");
+            return E_NOTIMPL;
+        }
+        // shortcut: a null event means "block until reached"; nothing can
+        // reach it while no GPU work runs, so fail instead of hanging.
+        tracing::warn!(value, "blocking fence wait not implemented");
+        return E_NOTIMPL;
     }
     waiters.push((value, event as usize));
     S_OK
@@ -136,7 +144,6 @@ pub(crate) fn set(this: This, value: u64) {
     crate::timeline::told("a fence set", this as usize, value);
     let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
     fence.value.store(value, Ordering::Release);
-    fence.changed.notify_all();
     waiters.retain(|&(wanted, event)| {
         let reached = wanted <= value;
         if reached {

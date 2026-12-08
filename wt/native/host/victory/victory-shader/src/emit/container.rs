@@ -362,26 +362,26 @@ pub(crate) fn build(parts: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
 pub(crate) fn hash(data: &[u8]) -> [u8; 16] {
     let len = data.len();
     let left = len % 64;
-    let mut tail = [0u8; 128];
-    let tail_len = if left < 56 {
-        tail[..4].copy_from_slice(&((len as u32) << 3).to_le_bytes());
-        tail[4..4 + left].copy_from_slice(&data[len - left..]);
-        tail[4 + left] = 0x80;
-        tail[60..64].copy_from_slice(&(((len as u32) << 1) | 1).to_le_bytes());
-        64
+    let mut tail = Vec::with_capacity(128);
+    if left < 56 {
+        tail.extend(((len as u32) << 3).to_le_bytes());
+        tail.extend(&data[len - left..]);
+        tail.push(0x80);
+        tail.resize(60, 0);
     } else {
-        tail[..left].copy_from_slice(&data[len - left..]);
-        tail[left] = 0x80;
-        tail[64..68].copy_from_slice(&((len as u32) << 3).to_le_bytes());
-        tail[124..128].copy_from_slice(&(((len as u32) << 1) | 1).to_le_bytes());
-        128
-    };
+        tail.extend(&data[len - left..]);
+        tail.push(0x80);
+        tail.resize(64, 0);
+        tail.extend(((len as u32) << 3).to_le_bytes());
+        tail.resize(124, 0);
+    }
+    tail.extend(((len as u32) << 1 | 1).to_le_bytes());
     let mut state = [0x6745_2301u32, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
     for block in data[..len - left]
         .as_chunks::<64>()
         .0
         .iter()
-        .chain(tail[..tail_len].as_chunks::<64>().0)
+        .chain(tail.as_chunks::<64>().0)
     {
         md5_block(&mut state, block);
     }

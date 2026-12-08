@@ -76,7 +76,6 @@ kernel void cs_laser_light_shadow_rt(
     float3 dir = dir_raw * rsqrt(len2);
 
     intersector<triangle_data, instancing> inter;
-    inter.assume_geometry_type(geometry_type::triangle);
     inter.force_opacity(forced_opacity::opaque);
     inter.set_triangle_cull_mode(triangle_cull_mode::back);
     auto hit = inter.intersect(ray(origin, dir, 0.0f, tmax), scene, 0xd5u);
@@ -170,7 +169,6 @@ kernel void cs_irradiance_shadow_rt(
 
     bool hit_any = false;
     intersector<triangle_data, instancing> inter;
-    inter.assume_geometry_type(geometry_type::triangle);
     inter.accept_any_intersection(true);
 
     // Console ISA (f607780aa8e502d0): both NEAR (0x7d0) and FAR (0xfc8) test
@@ -508,7 +506,6 @@ pub(super) fn try_dispatch(
         super::rt_vbuffer::HASH => Some(super::rt_vbuffer::dispatch(run, record)),
         super::rt_gather_vbuffer::HASH_IRRADIANCE => Some(super::rt_gather_vbuffer::dispatch(run, record, false)),
         super::rt_gather_vbuffer::HASH_PRIMARY => Some(super::rt_gather_vbuffer::dispatch(run, record, true)),
-        super::native_cs::HASH_SORT_RAY_TILES => Some(super::native_cs::dispatch_sort_ray_tiles(run, record)),
         // (The title's raster shadow kernels read the sun rays' image: which one, for the log.
         // They run as the title's programs.)
         "191ecaed66eea3b1" | "1d44a723bdebbf27" | "20b78ee12ecdb57d" | "240cb516c1af0bc3" | "31d703207b51549a" | "466ec41d3f9d24c0"

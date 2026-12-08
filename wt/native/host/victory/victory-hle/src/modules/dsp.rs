@@ -46,14 +46,7 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-#[path = "dsp/rfft.rs"]
-mod rfft;
-#[path = "dsp/convolution.rs"]
-mod convolution;
-
 use fft::{C, Fft};
-
-const BLOCK_SIZE: usize = 1024;
 
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
@@ -120,9 +113,6 @@ pub struct Command {
 }
 
 enum Engine {
-    /// Fast 1024-pt real-FFT partitioned overlap-save convolution for mono 1024-sample streams
-    /// (ported from CNF-larp `63b25ff`).
-    FastConvolve(convolution::ConvolutionState),
     Convolve {
         fft: Fft,
         /// One per channel.
@@ -396,19 +386,6 @@ pub static BLOCKS: AtomicU64 = AtomicU64::new(0);
 fn engine(kind: u32, options: u32, frames: usize, channels: usize, ir: *const f32, ir_floats: usize) -> Engine {
     match kind {
         CONVOLUTION => {
-            if channels == 1 && frames == BLOCK_SIZE && !ir.is_null() {
-                let desc = StreamDesc {
-                    kind,
-                    options,
-                    frames: frames as u32,
-                    channels: channels as u32,
-                    ir_floats: ir_floats as u32,
-                    ir,
-                };
-                if let Some(fast) = convolution::ConvolutionState::from_desc(&desc) {
-                    return Engine::FastConvolve(fast);
-                }
-            }
             let fft = Fft::new(2 * frames);
             let mut scratch = vec![C::ZERO; 2 * frames];
             let stereo_response = channels == 2 && options & STEREO_RESPONSE != 0;
@@ -471,9 +448,6 @@ fn compute(stream: &mut Stream, command: &Command) -> bool {
         )
     };
     match &mut stream.engine {
-        Engine::FastConvolve(conv) => {
-            conv.process(input, output, command.gains);
-        }
         Engine::Convolve {
             fft,
             channels: list,
@@ -590,22 +564,6 @@ pub(crate) fn module() -> HleModule {
             hle_export!(XDspDeactivate),
             hle_export!(XDspSubmitCommand),
         ],
-    }
-}
-
-#[cfg(test)]
-pub(super) fn test_desc(kind: u32, frames: u32, channels: u32, ir: &[f32]) -> StreamDesc {
-    StreamDesc {
-        kind,
-        options: 0,
-        frames,
-        channels,
-        ir_floats: ir.len() as u32,
-        ir: if ir.is_empty() {
-            std::ptr::null()
-        } else {
-            ir.as_ptr()
-        },
     }
 }
 

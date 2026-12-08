@@ -412,65 +412,9 @@ pub(crate) fn describe_texel(p: P, texel: &[u8]) -> String {
     }
 }
 
-/// Converts a D3D12 float clear colour to `MTLClearColor` using D3D11.3
-/// §5.2.3.1 float-to-integer rules for integer render target formats.
-///
-/// Metal's raw full-clear turns `+inf` into `0` on `UINT32`, `-1` into
-/// `0xffffffff`, and `+inf` into `0x80000000` on `SINT32` (corrupting DoF
-/// and bitmask targets). Clamping and truncating before passing to Metal
-/// preserves exact D3D12 semantics across all integer formats.
-pub(crate) fn clear_color(pixel: P, color: [f32; 4]) -> objc2_metal::MTLClearColor {
-    let uint = |c: f32, max: f64| -> f64 {
-        if c.is_nan() || c <= 0.0 {
-            0.0
-        } else {
-            f64::from(c).min(max).trunc()
-        }
-    };
-    let sint = |c: f32, min: f64, max: f64| -> f64 {
-        if c.is_nan() {
-            0.0
-        } else {
-            f64::from(c).clamp(min, max).trunc()
-        }
-    };
-    let channels = match pixel {
-        P::R8Uint | P::RG8Uint | P::RGBA8Uint => color.map(|c| uint(c, u8::MAX as f64)),
-        P::R16Uint | P::RG16Uint | P::RGBA16Uint => color.map(|c| uint(c, u16::MAX as f64)),
-        P::R32Uint | P::RG32Uint | P::RGBA32Uint => color.map(|c| uint(c, u32::MAX as f64)),
-        P::RGB10A2Uint => [uint(color[0], 1023.0), uint(color[1], 1023.0), uint(color[2], 1023.0), uint(color[3], 3.0)],
-        P::R8Sint | P::RG8Sint | P::RGBA8Sint => color.map(|c| sint(c, i8::MIN as f64, i8::MAX as f64)),
-        P::R16Sint | P::RG16Sint | P::RGBA16Sint => color.map(|c| sint(c, i16::MIN as f64, i16::MAX as f64)),
-        P::R32Sint | P::RG32Sint | P::RGBA32Sint => color.map(|c| sint(c, i32::MIN as f64, i32::MAX as f64)),
-        _ => color.map(f64::from),
-    };
-    objc2_metal::MTLClearColor {
-        red: channels[0],
-        green: channels[1],
-        blue: channels[2],
-        alpha: channels[3],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn clear_color_converts_integer_formats_per_d3d11_3() {
-        let u32c = clear_color(P::R32Uint, [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -1.0]);
-        assert_eq!((u32c.red, u32c.green, u32c.blue, u32c.alpha), (u32::MAX as f64, 0.0, 0.0, 0.0));
-
-        let s32c = clear_color(P::R32Sint, [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -42.9]);
-        assert_eq!((s32c.red, s32c.green, s32c.blue, s32c.alpha), (i32::MAX as f64, i32::MIN as f64, 0.0, -42.0));
-
-        let rgb10a2 = clear_color(P::RGB10A2Uint, [2000.5, -5.0, 511.9, f32::INFINITY]);
-        assert_eq!((rgb10a2.red, rgb10a2.green, rgb10a2.blue, rgb10a2.alpha), (1023.0, 0.0, 511.0, 3.0));
-
-        let f32c = clear_color(P::RGBA16Float, [f32::INFINITY, -0.5, 1.25, 0.0]);
-        assert!(f32c.red.is_infinite() && f32c.red.is_sign_positive());
-        assert_eq!((f32c.green, f32c.blue, f32c.alpha), (-0.5, 1.25, 0.0));
-    }
 
     #[test]
     fn every_format_the_layout_library_sizes_has_a_metal_format_or_is_known_missing() {

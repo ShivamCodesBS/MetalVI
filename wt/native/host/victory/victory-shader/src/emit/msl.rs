@@ -443,7 +443,7 @@ struct Top {
 
 type R<T> = Result<T, &'static str>;
 
-pub(super) fn emit(s: &Shader, cfg: &MslConfig) -> R<MslOutput> {
+fn emit(s: &Shader, cfg: &MslConfig) -> R<MslOutput> {
     if s.geometry.is_some() {
         return Err("a geometry stage, which Metal does not have");
     }
@@ -2319,8 +2319,7 @@ impl<'a> Em<'a> {
                             }
                             17..=19 if !depth => {
                                 depth = true;
-                                // DXIL SemanticKind: 17 = Depth, 18 = DepthLessEqual, 19 = DepthGreaterEqual.
-                                let how = ["any", "less", "greater"][usize::from(e.kind) - 17];
+                                let how = ["any", "greater", "less"][usize::from(e.kind) - 17];
                                 let _ = writeln!(out, "    float depth [[depth({how})]];");
                             }
                             20 => out.push_str("    uint stencil [[stencil]];\n"),

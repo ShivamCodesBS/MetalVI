@@ -847,54 +847,14 @@ pub(crate) extern "win64" fn allocation_info(
     out
 }
 
-/// The newer description (`D3D12_RESOURCE_DESC1`, 64 bytes): the plain
-/// description's fields followed by the sampler feedback mip region
-/// (width, height, depth), without the 8-byte trailing padding that
-/// nesting `ResourceDesc` (56 bytes, align 8) would add.
+/// The newer description: the plain one, then a sampler feedback mip
+/// region (width, height, depth).
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
 pub(crate) struct ResourceDesc1 {
-    dimension: u32,
-    alignment: u64,
-    width: u64,
-    height: u32,
-    depth_or_array_size: u16,
-    mip_levels: u16,
-    format: u32,
-    sample_count: u32,
-    sample_quality: u32,
-    layout: u32,
-    flags: u32,
+    desc: ResourceDesc,
     mip_region: [u32; 3],
 }
-const _: () = assert!(size_of::<ResourceDesc1>() == 64);
-
-const SAMPLER_FEEDBACK_MIN_MIP_OPAQUE: u32 = 189;
-const SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE: u32 = 190;
-
-impl ResourceDesc1 {
-    fn as_desc(&self) -> Option<ResourceDesc> {
-        if matches!(
-            self.format,
-            SAMPLER_FEEDBACK_MIN_MIP_OPAQUE | SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE
-        ) {
-            return None;
-        }
-        Some(ResourceDesc {
-            dimension: self.dimension,
-            alignment: self.alignment,
-            width: self.width,
-            height: self.height,
-            depth_or_array_size: self.depth_or_array_size,
-            mip_levels: self.mip_levels,
-            format: self.format,
-            sample_count: self.sample_count,
-            sample_quality: self.sample_quality,
-            layout: self.layout,
-            flags: self.flags,
-        })
-    }
-}
+const _: () = assert!(size_of::<ResourceDesc1>() == 72);
 
 /// Where one resource goes in [`allocation_info2`]'s placement.
 #[repr(C)]
@@ -921,20 +881,7 @@ pub(crate) extern "win64" fn allocation_info2(
         // SAFETY: the title passes `count` descriptions.
         unsafe { std::slice::from_raw_parts(descs, count as usize) }
     };
-    let mut converted = Vec::with_capacity(descs.len());
-    for d in descs {
-        let Some(plain) = d.as_desc() else {
-            let unknown = AllocationInfo {
-                size: u64::MAX,
-                alignment: 0,
-            };
-            // SAFETY: the caller passes room for the value.
-            unsafe { out.write(unknown) };
-            return out;
-        };
-        converted.push(plain);
-    }
-    let total = place(converted.iter(), |i, info| {
+    let total = place(descs.iter().map(|d| &d.desc), |i, info| {
         if !each.is_null() {
             // SAFETY: the title passes room for `count` entries.
             unsafe { each.add(i).write(info) };

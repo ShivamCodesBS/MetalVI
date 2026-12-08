@@ -76,7 +76,7 @@ pub(super) fn compile_source(host: &Host, source: &str, depth_texture: bool) -> 
         }
     };
     let func = lib.newFunctionWithName(&NSString::from_str("cs_rt_distant_shadow_trace32_tiled"))?;
-    match super::rt_common::make_compute_pipeline(host, &func, GROUP) {
+    match host.device.newComputePipelineStateWithFunction_error(&func) {
         Ok(p) => Some(p),
         Err(e) => {
             eprintln!("[xhost] rt-metal: no pipeline of the distant shadow kernel: {}", e.localizedDescription());

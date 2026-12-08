@@ -120,10 +120,6 @@ struct LauncherConfig: Codable {
     /// The runtime build for which the user chose to play without preparing shaders
     /// (`ShaderStore.runtimeIdentity`), so that Play does not ask again for that build.
     var warmupDeclinedFor: String?
-    /// Automatically launch the game as soon as shader prewarming finishes.
-    var autoLaunchAfterWarmup: Bool = true
-    /// Automatically start shader prewarming when the launcher opens if shaders need preparing.
-    var autoPrewarmOnLaunch: Bool = true
 
     init() {}
 
@@ -144,8 +140,6 @@ struct LauncherConfig: Codable {
         lastRun = try? c.decodeIfPresent(RunRecord.self, forKey: .lastRun)
         collectedZips = (try? c.decodeIfPresent([CollectedZipRecord].self, forKey: .collectedZips)) ?? []
         warmupDeclinedFor = try? c.decodeIfPresent(String.self, forKey: .warmupDeclinedFor)
-        autoLaunchAfterWarmup = (try? c.decodeIfPresent(Bool.self, forKey: .autoLaunchAfterWarmup)) ?? true
-        autoPrewarmOnLaunch = (try? c.decodeIfPresent(Bool.self, forKey: .autoPrewarmOnLaunch)) ?? true
     }
 
     /// Capri's settings file, in its data folder (`CapriData`: Application Support unless

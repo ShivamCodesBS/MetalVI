@@ -75,170 +75,12 @@ enum ShaderStore {
         }
     }
 
-    /// What tells one runtime's shader output from another: `xhost --shader-fingerprint`
-    /// (covering `victory-shader` + active `XH_SHADER_*` / `VICTORY_*` switches), cached
-    /// per binary `(size, mtime)` and shader env so unrelated `xhost` rebuilds do not
-    /// trigger re-warming. Falls back to `size-mtime` for older `xhost` binaries.
-    private static let identityLock = NSLock()
-    private static var identityCache: [String: String] = [:]
-
-    static func shaderEnvSubset(from env: [String: String]) -> [String: String] {
-        var out: [String: String] = [:]
-        for (k, v) in env where k.hasPrefix("XH_SHADER_") || k.hasPrefix("VICTORY_") {
-            out[k] = v
-        }
-        return out
-    }
-
-    static func runtimeIdentity(binaryPath: String, environment: [String: String] = [:]) -> String {
+    /// What tells one runtime build from another: the binary's size and date. No path.
+    static func runtimeIdentity(binaryPath: String) -> String {
         let attributes = try? FileManager.default.attributesOfItem(atPath: binaryPath)
         let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
         let date = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let fallback = "\(size)-\(Int(date))"
-        let subset = shaderEnvSubset(from: environment)
-        let envKey = subset.keys.sorted().map { "\($0)=\(subset[$0] ?? "")" }.joined(separator: ";")
-        let cacheKey = "\(binaryPath)|\(fallback)|\(envKey)"
-
-        identityLock.lock()
-        if let cached = identityCache[cacheKey] {
-            identityLock.unlock()
-            return cached
-        }
-        identityLock.unlock()
-
-        let resolved = queryShaderFingerprint(binaryPath: binaryPath, shaderEnv: subset) ?? fallback
-        identityLock.lock()
-        identityCache[cacheKey] = resolved
-        identityLock.unlock()
-        return resolved
-    }
-
-    private static func queryShaderFingerprint(binaryPath: String, shaderEnv: [String: String]) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binaryPath)
-        process.arguments = ["--shader-fingerprint"]
-        var env = ProcessInfo.processInfo.environment
-        for (k, v) in shaderEnv { env[k] = v }
-        process.environment = env
-        let stdout = Pipe()
-        process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        let data = stdout.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0,
-              let line = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              line.count >= 32,
-              line.allSatisfy({ $0.isHexDigit }) else {
-            return nil
-        }
-        return "sf:\(line)"
-    }
-
-    /// Removes superseded shader cache files so `ShaderCache` does not grow without bound
-    /// across `victory-shader` rebuilds:
-    /// - abandoned `pipelines-*.metalar.oversized-*` overflow dumps
-    /// - older versioned fingerprint dirs (`cpu-picks-*`, `tables-closed-*`, `mesh-caps-*`),
-    ///   keeping the newest directory per prefix
-    /// - `.xsm` shader entries strictly older than `olderThan` (when a fresh warmup finishes)
-    /// - oldest `.xsm` entries when total `.xsm` size exceeds `maxBytes` (trimmed to `targetBytes`)
-    @discardableResult
-    static func pruneOldEntries(
-        in cacheDir: URL = CapriData.shaderCacheURL,
-        olderThan cutoff: Date? = nil,
-        maxBytes: UInt64 = 2 * 1024 * 1024 * 1024,
-        targetBytes: UInt64 = 1536 * 1024 * 1024
-    ) -> (removedFiles: Int, freedBytes: UInt64) {
-        let fm = FileManager.default
-        guard let topItems = try? fm.contentsOfDirectory(
-            at: cacheDir,
-            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return (0, 0)
-        }
-
-        var removedFiles = 0
-        var freedBytes: UInt64 = 0
-
-        // 1. Abandoned oversized pipeline archive dumps.
-        for item in topItems {
-            let name = item.lastPathComponent
-            if name.hasPrefix("pipelines-") && name.contains(".metalar.oversized-") {
-                let sz = UInt64((try? item.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-                if (try? fm.removeItem(at: item)) != nil {
-                    removedFiles += 1
-                    freedBytes += sz
-                }
-            }
-        }
-
-        // 2. Superseded versioned fingerprint directories (keep newest per prefix).
-        for prefix in ["cpu-picks-", "tables-closed-", "mesh-caps-"] {
-            let matching = topItems.filter { item in
-                let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                return isDir && item.lastPathComponent.hasPrefix(prefix)
-            }
-            guard matching.count > 1 else { continue }
-            let sorted = matching.sorted { a, b in
-                let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                return da > db
-            }
-            for stale in sorted.dropFirst() {
-                if (try? fm.removeItem(at: stale)) != nil {
-                    removedFiles += 1
-                }
-            }
-        }
-
-        // 3. `.xsm` entries inside two-hex-digit bucket directories (`00`..`ff`).
-        struct XsmEntry {
-            let url: URL
-            let mtime: Date
-            let size: UInt64
-        }
-        var kept: [XsmEntry] = []
-        var totalBytes: UInt64 = 0
-
-        for item in topItems {
-            let name = item.lastPathComponent
-            guard name.count == 2, name.allSatisfy({ $0.isHexDigit }) else { continue }
-            guard let files = try? fm.contentsOfDirectory(
-                at: item,
-                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-            for file in files where file.pathExtension == "xsm" {
-                let vals = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-                let mtime = vals?.contentModificationDate ?? .distantPast
-                let size = UInt64(vals?.fileSize ?? 0)
-                if let cutoff, mtime < cutoff {
-                    if (try? fm.removeItem(at: file)) != nil {
-                        removedFiles += 1
-                        freedBytes += size
-                        continue
-                    }
-                }
-                kept.append(XsmEntry(url: file, mtime: mtime, size: size))
-                totalBytes += size
-            }
-        }
-
-        // 4. Soft size cap: trim oldest `.xsm` files if over `maxBytes`.
-        if totalBytes > maxBytes {
-            kept.sort { $0.mtime < $1.mtime }
-            for entry in kept {
-                if totalBytes <= targetBytes { break }
-                if (try? fm.removeItem(at: entry.url)) != nil {
-                    removedFiles += 1
-                    freedBytes += entry.size
-                    totalBytes = totalBytes > entry.size ? totalBytes - entry.size : 0
-                }
-            }
-        }
-
-        return (removedFiles, freedBytes)
+        return "\(size)-\(Int(date))"
     }
 
     enum State: Equatable {
@@ -258,9 +100,9 @@ enum ShaderStore {
         }
     }
 
-    static func state(binaryPath: String?, environment: [String: String] = [:]) -> State {
+    static func state(binaryPath: String?) -> State {
         guard let marker = marker() else { return .notPrepared }
-        if let binaryPath, marker.runtime != runtimeIdentity(binaryPath: binaryPath, environment: environment) { return .otherRuntime }
+        if let binaryPath, marker.runtime != runtimeIdentity(binaryPath: binaryPath) { return .otherRuntime }
         return marker.finished ? .prepared(marker.preparedAt) : .partly(marker.preparedAt)
     }
 }
@@ -388,9 +230,6 @@ enum ShaderWarmupService {
         env["XH_KEYS"] = keys
         env["XH_STATS"] = "5"
         env["XH_GPU_FRAMEGEN"] = "off"
-        // Headless warm-up has no gameplay frame to protect: let shader workers use P-cores
-        // instead of pinning them to E-cores via XH_QOS_SPLIT.
-        env["XH_QOS_SPLIT"] = "0"
         for key in ["XH_GPU_SCREENSHOT", "XH_GPU_SCREENSHOT_PAIR", "XH_DUMP_THREADS", "XH_GPU_TIMES"] {
             env.removeValue(forKey: key)
         }
@@ -495,22 +334,16 @@ enum ShaderWarmupService {
 
         // A pass counts once the game got far enough to have drawn with its shaders.
         if pipelines > 0 {
-            let previousRuntime = ShaderStore.marker()?.runtime
-            let currentRuntime = ShaderStore.runtimeIdentity(binaryPath: plan.binaryPath, environment: env)
             ShaderStore.write(ShaderStore.Marker(
                 preparedAt: Date(),
                 seconds: seconds,
                 pipelines: pipelines,
-                runtime: currentRuntime,
+                runtime: ShaderStore.runtimeIdentity(binaryPath: plan.binaryPath),
                 finished: ranItsTime,
                 passes: pass,
                 restarts: restarts,
                 lastEnding: ending.isEmpty ? nil : ending
             ))
-            if ranItsTime {
-                let cutoff = (previousRuntime != nil && previousRuntime != currentRuntime) ? began : nil
-                ShaderStore.pruneOldEntries(in: own, olderThan: cutoff)
-            }
         }
         if stoppedByUser { return .stopped(seconds: seconds, pipelines: pipelines) }
         if !ranItsTime {

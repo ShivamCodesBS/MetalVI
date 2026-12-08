@@ -441,27 +441,17 @@ pub(crate) mod in_flight {
         serial
     }
 
-    // Perf: FIFO front-pop avoids full-deque scans on single-queue Metal (cuts ~16k/f status() ObjC calls by >15x).
+    /// Lets go of every finished one, wherever it stands: a command buffer
+    /// held here holds what it was given, so one slow one at the front must
+    /// not keep those behind it (and their memory) alive.
     fn prune(list: &mut std::collections::VecDeque<Entry>) {
-        if list.len() > 64 {
-            if super::retire::counters_on() {
-                super::C.in_flight_status_asks.fetch_add(list.len() as u64, Relaxed);
-            }
-            list.retain(|e| !super::done(objc2_metal::MTLCommandBuffer::status(&*e.1)));
-            return;
+        // (With the overlap counters: Metal status asks made here, `in_flight_status_asks`;
+        // a list that is longer with more work in flight costs more of them at every
+        // commit and residency decision.)
+        if super::retire::counters_on() {
+            super::C.in_flight_status_asks.fetch_add(list.len() as u64, Relaxed);
         }
-        let mut asks = 0u64;
-        while let Some(front) = list.front() {
-            asks += 1;
-            if super::done(objc2_metal::MTLCommandBuffer::status(&*front.1)) {
-                list.pop_front();
-            } else {
-                break;
-            }
-        }
-        if asks > 0 && super::retire::counters_on() {
-            super::C.in_flight_status_asks.fetch_add(asks, Relaxed);
-        }
+        list.retain(|e| !super::done(objc2_metal::MTLCommandBuffer::status(&*e.1)));
     }
 
     /// The number of the last command buffer committed so far.
@@ -687,10 +677,6 @@ impl Run<'_> {
             // `XH_GPU_ENCODER_STATUS=0`: without, and a failed command
             // buffer's report then names no encoder.)
             let descriptor = objc2_metal::MTLCommandBufferDescriptor::new();
-            static UNRETAINED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            if *UNRETAINED.get_or_init(|| std::env::var("XH_GPU_UNRETAINED_CB").is_ok_and(|v| v.trim() == "1")) {
-                descriptor.setRetainedReferences(false);
-            }
             if encoder_status() {
                 descriptor.setErrorOptions(objc2_metal::MTLCommandBufferErrorOption::EncoderExecutionStatus);
             }
@@ -775,12 +761,7 @@ impl Run<'_> {
     /// write are copied into buffers of ours, after everything encoded so far
     /// ([`super::texback`]); [`Run::flush`] lands them in title memory.
     fn record_texture_backs(&mut self) {
-        // Never steal the replay thread's global `texback::PENDING` list from
-        // `xh-gpu-settle`: a run handed to the settler already recorded its own
-        // texture backs in `finish_behind()`. Recording here on the settler
-        // thread would blit mid-encoding / mid-FFT water textures out of order
-        // and drop the replay thread's final copy-back.
-        if SETTLER.get() || !super::texback::pending() {
+        if !super::texback::pending() {
             return;
         }
         let Some(blit) = self.blit_encoder("texture back") else { return };
@@ -800,10 +781,8 @@ impl Run<'_> {
     pub(super) fn flush(&mut self) {
         let _g0 = super::g0::scope(super::g0::FLUSH);
         let caller = std::panic::Location::caller();
-        if !SETTLER.get() {
-            self.record_texture_backs();
-            self.split();
-        }
+        self.record_texture_backs();
+        self.split();
         // (`XH_GPU_ASYNC`: the submissions before this one have run, and
         // their writes are made, before this one's are waited for.)
         behind_drain();
@@ -1217,7 +1196,12 @@ impl Run<'_> {
         attachment.setDepthPlane(target.plane as usize);
         attachment.setLoadAction(MTLLoadAction::Clear);
         attachment.setStoreAction(MTLStoreAction::Store);
-        attachment.setClearColor(super::format::clear_color(target.format, color));
+        attachment.setClearColor(MTLClearColor {
+            red: f64::from(color[0]),
+            green: f64::from(color[1]),
+            blue: f64::from(color[2]),
+            alpha: f64::from(color[3]),
+        });
         self.empty_pass(&pass, super::gputime::Kind::Clear);
         target.texture.host_wrote();
         if !fold_clears() {
@@ -1493,7 +1477,6 @@ impl Run<'_> {
                 }
                 self.end_blit(&blit);
                 to.host_wrote();
-                super::texback::note(to);
                 to.mark_depth_ahead();
                 add(&C.copies_texture_to_texture, 1);
                 if super::flow::on() {
@@ -1544,7 +1527,6 @@ impl Run<'_> {
                 }
                 self.end_blit(&blit);
                 to.host_wrote();
-                super::texback::note(to);
                 add(&C.copies_memory_to_texture, 1);
                 if super::flow::on() {
                     super::flow::copy(&super::flow::memory(*address as u64), &super::flow::texture(to));
@@ -1659,7 +1641,7 @@ impl Run<'_> {
     /// `R32G32B32A32_UINT` becomes a block of BC3: how titles fill
     /// block-compressed textures on the GPU). Metal copies textures of one
     /// format only, so the elements go out to a buffer and in again.
-    fn copy_elements(&mut self, copy: &TextureCopy, from: &HostTexture, (from_level, from_slice): (u32, u32), to: &std::sync::Arc<HostTexture>, (to_level, to_slice): (u32, u32)) {
+    fn copy_elements(&mut self, copy: &TextureCopy, from: &HostTexture, (from_level, from_slice): (u32, u32), to: &HostTexture, (to_level, to_slice): (u32, u32)) {
         let plain = |t: &HostTexture| matches!(t.format.class, Class::Color | Class::Block) && t.format.exact;
         let (Some(bytes), true) = (format::texel_bytes(from.format.metal), format::texel_bytes(from.format.metal) == format::texel_bytes(to.format.metal)) else {
             return not_run("a texture copy between formats of different element sizes");
@@ -1714,7 +1696,6 @@ impl Run<'_> {
         }
         self.end_blit(&blit);
         to.host_wrote();
-        super::texback::note(to);
         add(&C.copies_texture_to_texture, 1);
         add(&C.copies_between_formats, 1);
         if super::flow::on() {
@@ -1772,7 +1753,6 @@ impl Run<'_> {
         attachment.setResolveSlice(dst.slice as usize);
         self.empty_pass(&pass, super::gputime::Kind::Clear);
         dst.texture.host_wrote();
-        super::texback::note(&dst.texture);
         add(&C.resolves, 1);
     }
 
@@ -2359,23 +2339,6 @@ impl Run<'_> {
                 run.writes.push((*address, *what, *bytes))
             }
             Op::Unsupported(what) => stats::unsupported(what),
-            Op::BeginEvent(name) => {
-                if let Some(cmd) = run.commands.as_ref() {
-                    cmd.pushDebugGroup(&objc2_foundation::NSString::from_str(name));
-                }
-            }
-            Op::EndEvent => {
-                if let Some(cmd) = run.commands.as_ref() {
-                    cmd.popDebugGroup();
-                }
-            }
-            Op::SetMarker(name) => {
-                if let Some(cmd) = run.commands.as_ref() {
-                    let s = objc2_foundation::NSString::from_str(name);
-                    cmd.pushDebugGroup(&s);
-                    cmd.popDebugGroup();
-                }
-            }
             Op::Barrier => run.barrier(),
             Op::Upscale(upscale) => {
                 if !run.wireframe {
@@ -2783,37 +2746,25 @@ fn bottom_writes_early(by_address_writes: bool) -> bool {
     !by_address_writes && *EARLY.get_or_init(|| std::env::var("XH_GPU_BOTTOM_WRITES").is_ok_and(|v| v.trim() == "early"))
 }
 
-static LIVE_BEHIND_MOST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
-
 pub(crate) fn behind() -> bool {
     behind_most() != 0
 }
 
-pub(crate) fn behind_most() -> usize {
-    let cur = LIVE_BEHIND_MOST.load(std::sync::atomic::Ordering::Relaxed);
-    if cur != usize::MAX {
-        return cur;
-    }
-    let asked = std::env::var("XH_GPU_ASYNC").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
-    let looked_at = super::gputime::enabled() || super::watch::on() || xenora_host::services::memory::track::on() || small_copies() != 0 || std::env::var_os("XH_GPU_DUMP").is_some();
-    let init = match asked {
-        0 => 0,
-        _ if looked_at => {
-            tracing::warn!("XH_GPU_ASYNC is off: a mode that looks at each submission after it ran is on");
-            0
+fn behind_most() -> usize {
+    static MOST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        let asked = std::env::var("XH_GPU_ASYNC").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+        let looked_at = super::gputime::enabled() || super::watch::on() || xenora_host::services::memory::track::on() || small_copies() != 0 || std::env::var_os("XH_GPU_DUMP").is_some();
+        match asked {
+            0 => 0,
+            _ if looked_at => {
+                tracing::warn!("XH_GPU_ASYNC is off: a mode that looks at each submission after it ran is on");
+                0
+            }
+            1 => 8,
+            n => n,
         }
-        1 => 8,
-        n => n,
-    };
-    let _ = LIVE_BEHIND_MOST.compare_exchange(usize::MAX, init, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
-    init
-}
-
-pub(crate) fn set_behind_most(n: usize) {
-    if n == 0 {
-        behind_drain();
-    }
-    LIVE_BEHIND_MOST.store(n, std::sync::atomic::Ordering::Relaxed);
+    })
 }
 
 /// What is settled behind the title, in order.
@@ -3366,12 +3317,70 @@ fn settler(host: &'static Host) {
             state.dead = keep;
             free.into_iter().map(|(_, dead)| dead).collect()
         };
-        autoreleasepool(|_| drop(dead));
         if let Some(cpu_started) = cpu_started {
             add(&C.settle_cpu_micros, thread_cpu_nanos().saturating_sub(cpu_started) / 1000);
         }
+        // Wake present/fence waiters BEFORE releasing retired Metal objects
+        // (`larp-amd` `LARP_OPT_RELEASE_HELD` / `larp-reaper` pattern).
         BEHIND_CHANGED.notify_all();
+        reap_dead(dead);
     }
+}
+
+/// `XH_GPU_REAPER` (default on; `0`/`off` disables): offloads settled
+/// `MTLBuffer`/`MTLTexture`/`MTLHeap` drops from the GPU settling thread onto
+/// a bounded background E-core reaper thread (`xh-reaper`), ported from
+/// `larp-amd`'s `LARP_OPT_RELEASE_HELD`.
+fn reaper_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !cfg!(test)
+            && std::env::var("XH_GPU_REAPER")
+                .map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false"))
+    })
+}
+
+pub(crate) static REAPED_BATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static REAPED_ITEMS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<Vec<Dead>>> {
+    static TX: std::sync::OnceLock<Option<std::sync::mpsc::SyncSender<Vec<Dead>>>> = std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        if !reaper_on() {
+            return None;
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<Dead>>(64);
+        std::thread::Builder::new()
+            .name("xh-reaper".to_owned())
+            .spawn(move || {
+                xenora_host::services::thread::qos::helper_thread("xh-reaper");
+                while let Ok(batch) = rx.recv() {
+                    let n = batch.len() as u64;
+                    autoreleasepool(|_| drop(batch));
+                    REAPED_BATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    REAPED_ITEMS.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                }
+            })
+            .ok()?;
+        Some(tx)
+    })
+    .as_ref()
+}
+
+fn reap_dead(dead: Vec<Dead>) {
+    if dead.is_empty() {
+        return;
+    }
+    if let Some(tx) = reaper_tx() {
+        match tx.try_send(dead) {
+            Ok(()) => return,
+            Err(std::sync::mpsc::TrySendError::Full(batch) | std::sync::mpsc::TrySendError::Disconnected(batch)) => {
+                autoreleasepool(|_| drop(batch));
+                return;
+            }
+        }
+    }
+    autoreleasepool(|_| drop(dead));
 }
 
 fn run_parts(host: &'static Host, lists: &mut std::collections::VecDeque<Part>, mut past: bool) {

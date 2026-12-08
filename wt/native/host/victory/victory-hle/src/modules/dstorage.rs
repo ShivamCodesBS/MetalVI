@@ -37,8 +37,6 @@ use super::xasync::{E_INVALIDARG, E_NOTIMPL, E_PENDING};
 use super::xgameruntime::{Guid, HRESULT, Methods, Object, S_OK, add_ref, missing, put};
 use crate::{HleModule, hle_export};
 
-mod store;
-
 #[cfg(windows)]
 use super::xmem as mem;
 
@@ -364,9 +362,8 @@ extern "win64" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out:
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
     #[cfg(not(windows))]
     let again = if filed::recording() { file.try_clone().ok() } else { None };
-    let id = store::global().and_then(|_| store::FileId::of(&kept, &file));
     let files = Files::new(file, Io::chosen());
-    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { files, id });
+    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { files });
     #[cfg(not(windows))]
     if let Some(again) = again {
         let _ = filed::REFILL.set(filed_refill);
@@ -493,28 +490,6 @@ static FACTORY_VTABLE: Methods<16> = Methods([
 
 struct File {
     files: Files,
-    id: Option<store::FileId>,
-}
-
-fn file_id(request: &Request) -> Option<&store::FileId> {
-    if request.options & MEMORY_SOURCE != 0 || request.source.is_null() {
-        return None;
-    }
-    // SAFETY: a file object we created; the title keeps it open until the
-    // request completes.
-    unsafe { &*request.source.cast::<Instance<File>>() }.state.id.as_ref()
-}
-
-/// `XH_DSTORAGE_CACHE` (on by default; `0` turns it off): BCPack requests'
-/// decoded bytes are kept in the cache folder across runs and read back instead
-/// of decoded again.
-pub fn cache_on() -> bool {
-    store::enabled()
-}
-
-/// Opens the persistent DirectStorage BCPack decoded-result store in `dir`.
-pub fn use_cache(dir: std::path::PathBuf) {
-    store::open(dir);
 }
 
 /// How files are read (`VICTORY_DSTORAGE_IO`).
@@ -805,9 +780,6 @@ struct Lanes {
     staging: u64,
     /// A start waited for staging space since the last finish.
     starved: bool,
-    /// Blocked minimum-virtual-time winner and its bypass count for HoL fairness
-    /// (ported from CNF-larp `a9a94f5`).
-    blocked: Option<BlockedWinner>,
     /// Weighted round robin: each class's virtual time (bytes × cost), and
     /// the time of the last start; within a class, the lane clock of the
     /// last start.
@@ -821,15 +793,6 @@ struct Lanes {
     /// BCPack bytes written and time spent on them.
     bcpack: (u64, std::time::Duration),
     since: Option<std::time::Instant>,
-}
-
-const MAX_HOL_BYPASS: usize = 4;
-
-#[derive(Clone, Copy)]
-struct BlockedWinner {
-    lane: u64,
-    seq: u64,
-    bypasses: usize,
 }
 
 /// A queue's requests in the scheduler.
@@ -881,7 +844,6 @@ fn scheduler() -> Option<&'static Scheduler> {
                     staged: 0,
                     staging: STAGING,
                     starved: false,
-                    blocked: None,
                     clock: [0; 3],
                     now: 0,
                     lane_now: [0; 3],
@@ -1108,75 +1070,20 @@ impl Lanes {
     /// its lane that has started the fewest bytes, if the staging buffer
     /// has room for it (or nothing else holds any).
     fn start(&mut self) -> Option<Job> {
-        if let Some(blocked) = self.blocked {
-            let still_front = self
-                .lanes
-                .get(&blocked.lane)
-                .and_then(|l| l.reads.front())
-                .is_some_and(|(seq, _)| *seq == blocked.seq);
-            if !still_front {
-                self.blocked = None;
-            }
-        }
-
-        let clock = self.clock;
-        let staged = self.staged;
-        let staging_limit = self.staging;
-        let key = |l: &Lane, seq: u64| (clock[l.class], l.class, l.clock, seq);
-        let fits = |bytes: u64| staged == 0 || staged.saturating_add(bytes) <= staging_limit;
-
-        let (_, winner_id, winner_seq, winner_staging) = self
-            .lanes
-            .iter()
-            .filter_map(|(&id, l)| {
-                let (seq, read) = l.reads.front()?;
-                Some((key(l, *seq), id, *seq, staging_bytes(&read.request)))
-            })
-            .min_by_key(|&(k, _, _, _)| k)?;
-
-        let id = if fits(winner_staging) {
-            if self.blocked.is_some_and(|b| b.seq == winner_seq) {
-                self.blocked = None;
-            }
-            winner_id
-        } else {
-            let bypasses = self.blocked.map_or(0, |b| b.bypasses);
-            if self.blocked.is_none_or(|b| b.seq != winner_seq) {
-                self.blocked = Some(BlockedWinner {
-                    lane: winner_id,
-                    seq: winner_seq,
-                    bypasses,
-                });
-            }
-            if bypasses >= MAX_HOL_BYPASS {
-                self.starved = true;
-                self.refused += 1;
-                return None;
-            }
-            let Some(bypass_id) = self
-                .lanes
-                .iter()
-                .filter_map(|(&id, l)| {
-                    let (seq, read) = l.reads.front()?;
-                    fits(staging_bytes(&read.request)).then_some((key(l, *seq), id))
-                })
-                .min_by_key(|&(k, _)| k)
-                .map(|(_, id)| id)
-            else {
-                self.starved = true;
-                self.refused += 1;
-                return None;
-            };
-            if let Some(b) = self.blocked.as_mut() {
-                b.bypasses += 1;
-            }
-            bypass_id
-        };
-
+        let busy = || self.lanes.iter().filter(|(_, l)| !l.reads.is_empty());
+        let (_, class) = busy().map(|(_, l)| (self.clock[l.class], l.class)).min()?;
+        let (_, _, id) = busy()
+            .filter(|(_, l)| l.class == class)
+            .filter_map(|(&id, l)| Some((l.clock, l.reads.front()?.0, id)))
+            .min()?;
         let lane = self.lanes.get_mut(&id)?;
-        let class = lane.class;
         let &(seq, Read { request, note }) = lane.reads.front()?;
         let staging = staging_bytes(&request);
+        if self.staged > 0 && self.staged + staging > self.staging {
+            self.starved = true;
+            self.refused += 1;
+            return None;
+        }
         lane.reads.pop_front();
         lane.running.insert(seq);
         self.staged += staging;
@@ -1227,7 +1134,7 @@ impl Lanes {
             lane.clock = lane.clock.max(self.lane_now[class]);
         }
         trace_batch(id, &lane.unsubmitted, early);
-        for command in lane.unsubmitted.drain(..) {
+        for command in std::mem::take(&mut lane.unsubmitted) {
             let seq = self.next_seq;
             self.next_seq += 1;
             match command {
@@ -1735,40 +1642,6 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
             .map_err(|hr| fail(hr, "copying"));
     }
     let tables = if bc != 0 { Some(bcpack_tables()?) } else { None };
-    let wanted = store::global().and_then(|store| store.wanted(request, file_id(request)));
-    if let Some(wanted) = &wanted
-        && let Some(stored) = wanted.get()
-    {
-        let bytes = stored.bytes();
-        if store::check() {
-            let decoded = tables.and_then(|tables| {
-                let src = read_source(request).ok()?;
-                let src = if options & ZLIB != 0 {
-                    let mut packed = vec![0; request.intermediate_size as usize];
-                    let n = inflate(&src, &mut packed).ok()?;
-                    packed.truncate(n);
-                    Cow::Owned(packed)
-                } else {
-                    src
-                };
-                let mut out = vec![0u8; size];
-                bcpack::decode(bc, &src, &mut out, tables).ok()?;
-                Some(out)
-            });
-            wanted.checked(request, bytes, decoded.as_deref());
-        }
-        into_destination(request, size, |out| {
-            out.copy_from_slice(bytes);
-            Ok(bytes.len())
-        })?;
-        tracing::trace!(
-            options = format_args!("{options:#x}"),
-            offset = request.offset,
-            size,
-            "dstorage: request served from cache"
-        );
-        return Ok(());
-    }
     let source = read_source(request).map_err(|hr| fail(hr, "reading the source"))?;
     // The console's order: zlib first, then BCPack.
     let source = if bc != 0 && options & ZLIB != 0 {
@@ -1779,21 +1652,12 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
     } else {
         source
     };
-    let mut kept = None;
     into_destination(request, size, |out| match tables {
-        Some(tables) => {
-            bcpack::decode(bc, &source, out, tables)
-                .map_err(|e| fail(INVALID_DATA, &e.to_string()))?;
-            if let Some(wanted) = &wanted {
-                kept = wanted.keep(out);
-            }
-            Ok(out.len())
-        }
+        Some(tables) => bcpack::decode(bc, &source, out, tables)
+            .map(|()| out.len())
+            .map_err(|e| fail(INVALID_DATA, &e.to_string())),
         None => inflate(&source, out).map_err(|hr| fail(hr, "zlib")),
     })?;
-    if let (Some(wanted), Some(kept)) = (wanted, kept) {
-        wanted.put(kept);
-    }
     tracing::trace!(
         options = format_args!("{options:#x}"),
         offset = request.offset,

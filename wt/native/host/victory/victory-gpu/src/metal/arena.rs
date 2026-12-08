@@ -1229,8 +1229,7 @@ pub(crate) fn lookup_or_wrap(host: &Host, at: usize, len: usize) -> Option<View>
 /// so never entered the arena): the page table then has nothing for its page and a
 /// direct-bind program reads zeros. `None`: no slab could be made (three tries).
 pub(crate) fn serve(host: &Host, at: usize, len: usize) -> Option<View> {
-    let want = len.max(1);
-    let end = at.checked_add(want)?;
+    let end = at.checked_add(len.max(1))?;
     for _ in 0..3 {
         {
             let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
@@ -1242,31 +1241,7 @@ pub(crate) fn serve(host: &Host, at: usize, len: usize) -> Option<View> {
                 return Some(View { buffer: slab.buffer.clone(), offset: at - slab.start, copy: false, arena_resident: slab.resident });
             }
         }
-        if lookup_or_wrap(host, at, want).is_some() {
-            continue;
-        }
-        // Streamed buffers (such as nearshore water meshes on fresh spawn) may have only
-        // their leading pages committed when first bound: publish the committed prefix
-        // into the direct-bind page table instead of leaving the whole view reading zeros.
-        if let Some((_, run_hi)) = xenora_host::services::memory::vm::committed_run(at, at.saturating_add(1)) {
-            let part = run_hi.saturating_sub(at).min(want);
-            if part > 0
-                && part < want
-                && let Some(view) = lookup_or_wrap(host, at, part)
-            {
-                let part_end = at + part;
-                let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
-                if let Some((_, slab)) = state.slabs.range(..=at).next_back()
-                    && slab.end >= part_end
-                {
-                    touch_frame(slab);
-                    super::direct::slab_made(slab.start, slab.buffer.gpuAddress(), at, part_end, &[]);
-                    return Some(View { buffer: slab.buffer.clone(), offset: at - slab.start, copy: false, arena_resident: slab.resident });
-                }
-                return Some(view);
-            }
-        }
-        return None;
+        lookup_or_wrap(host, at, len.max(1))?;
     }
     None
 }

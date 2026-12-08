@@ -753,25 +753,12 @@ fn make(host: &Host, stage: Stage, hash: &str, container: &[u8], linked: Option<
     } else {
         super::direct::draws()
     };
-    let mut info = match translated(hash, container, stage, cap, link, rect, dual, direct) {
-        Ok(mut info) => {
-            if let Some(bytes) = over {
-                tracing::info!(hash, bytes = bytes.len(), direct, "XH_GPU_METALLIB_DIR: loaded override compute metallib");
-                info.metallib = bytes;
-                info.entry_point = if direct { victory_shader::emit::MSL_ENTRY_DIRECT } else { victory_shader::emit::MSL_ENTRY }.to_owned();
-            }
-            info
-        }
-        Err(err) => {
-            let Some(bytes) = over else { return Err(err) };
-            let checked = stage == Stage::Compute || used_resources(container).iter().any(|u| u.kind == victory_shader::native::ResourceType::Uav);
-            let tr = translator_for(checked, dual, direct)?;
-            let entry = if direct { victory_shader::emit::MSL_ENTRY_DIRECT } else { victory_shader::emit::MSL_ENTRY }.to_owned();
-            let info = tr.assemble_override(container, stage, bytes, entry).map_err(|_| err)?;
-            tracing::info!(hash, bytes = info.metallib.len(), direct, "XH_GPU_METALLIB_DIR: loaded override compute metallib (bypassed unsupported translation)");
-            info
-        }
-    };
+    let mut info = translated(hash, container, stage, cap, link, rect, dual, direct)?;
+    if let Some(bytes) = over {
+        tracing::info!(hash, bytes = bytes.len(), direct, "XH_GPU_METALLIB_DIR: loaded override compute metallib");
+        info.metallib = bytes;
+        info.entry_point = if direct { victory_shader::emit::MSL_ENTRY_DIRECT } else { victory_shader::emit::MSL_ENTRY }.to_owned();
+    }
     let (mut function, mut spilled_metallib) = library(host, &info).map_err(Unavailable::Library)?;
     if fit && known.is_none() {
         // Metal refuses a mesh whose outputs at the declared maxima pass
@@ -818,7 +805,6 @@ fn make(host: &Host, stage: Stage, hash: &str, container: &[u8], linked: Option<
     }
     info.metallib = Vec::new();
     info.reflection_json = String::new();
-    info.resources = Vec::new();
     let used = used_resources(container);
     // The immediate samplers' table.
     let mut states = Vec::new();

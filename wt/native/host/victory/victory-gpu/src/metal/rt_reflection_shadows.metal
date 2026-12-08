@@ -21,7 +21,6 @@ static bool stopped(instance_acceleration_structure scene, float3 origin, float3
 {
     if (!(t_min < t_max)) return false;
     intersector<triangle_data, instancing> inter;
-    inter.assume_geometry_type(geometry_type::triangle);
     inter.accept_any_intersection(true);
     inter.force_opacity(forced_opacity::opaque);
     inter.set_triangle_cull_mode(cull ? triangle_cull_mode::back : triangle_cull_mode::none);

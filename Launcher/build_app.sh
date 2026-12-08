@@ -3,8 +3,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-APP_NAME="MetalVI (Capri)"
-APP_BUNDLE="$ROOT_DIR/$APP_NAME.app"
+APP_NAME="MetalVI"
+APP_BUNDLE="${METALVI_APP_BUNDLE:-$ROOT_DIR/$APP_NAME.app}"
 EXECUTABLE_NAME="MetalVI"
 SWIFT_PRODUCT_NAME="GTALauncher"
 
@@ -184,88 +184,18 @@ git -C "$XHOST_WT_DIR" diff --quiet HEAD -- host 2>/dev/null || GIT_REV="${GIT_R
 GIT_BRANCH="$(git -C "$XHOST_WT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'native/metal')"
 echo "${GIT_BRANCH}@${GIT_REV} ($(date '+%Y-%m-%d'))" > "$RUNTIME_DIR/build_info.txt"
 
-# Generate AppIcon.icns from Capri Sunset Arch logo (and embed CapriLogo.png for in-app sidebar/onboarding)
+# Generate AppIcon.icns from the MetalVI logo and embed it for the in-app launcher branding.
 LOGO_SRC="$SCRIPT_DIR/Assets/MetalVILogo.png"
-[ -f "$LOGO_SRC" ] || LOGO_SRC="$ROOT_DIR/xbs_logo_480.png"
+ICON_SRC="$SCRIPT_DIR/Assets/MetalVIIcon.icns"
 ICON_PLIST_ENTRY=""
 if [ -f "$LOGO_SRC" ]; then
-  echo "==> Embedding CapriLogo.png and generating AppIcon.icns..."
-  cp "$LOGO_SRC" "$APP_BUNDLE/Contents/Resources/CapriLogo.png"
-  TMP_ICONSET="$(mktemp -d)/AppIcon.iconset"
-  mkdir -p "$TMP_ICONSET"
-
-  # Render a sleek macOS squircle-masked icon using Swift/AppKit so it looks native in Dock & Finder
-  swift - "$LOGO_SRC" "$TMP_ICONSET" <<'SWIFT_EOF'
-import AppKit
-
-let args = CommandLine.arguments
-let srcPath = args[1]
-let outDir = args[2]
-guard let srcImg = NSImage(contentsOfFile: srcPath) else { exit(1) }
-
-func renderIcon(px: Int, outName: String) {
-    guard let rep = NSBitmapImageRep(
-        bitmapDataPlanes: nil,
-        pixelsWide: px,
-        pixelsHigh: px,
-        bitsPerSample: 8,
-        samplesPerPixel: 4,
-        hasAlpha: true,
-        isPlanar: false,
-        colorSpaceName: .deviceRGB,
-        bytesPerRow: 0,
-        bitsPerPixel: 0
-    ) else { return }
-
-    NSGraphicsContext.saveGraphicsState()
-    if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
-        NSGraphicsContext.current = ctx
-        ctx.imageInterpolation = .high
-        let full = NSRect(x: 0, y: 0, width: px, height: px)
-        let inset = CGFloat(px) * 0.08
-        let rect = full.insetBy(dx: inset, dy: inset)
-        let radius = rect.width * 0.225
-
-        let clipPath = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-        clipPath.addClip()
-        srcImg.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
-
-        // Subtle liquid-glass rim highlight
-        let rim = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
-        rim.lineWidth = max(1.0, CGFloat(px) * 0.014)
-        NSColor.white.withAlphaComponent(0.35).setStroke()
-        rim.stroke()
-    }
-    NSGraphicsContext.restoreGraphicsState()
-
-    if let png = rep.representation(using: .png, properties: [:]) {
-        let outURL = URL(fileURLWithPath: outDir).appendingPathComponent(outName)
-        try? png.write(to: outURL)
-    }
-}
-
-let specs: [(Int, String)] = [
-    (16, "icon_16x16.png"),
-    (32, "icon_16x16@2x.png"),
-    (32, "icon_32x32.png"),
-    (64, "icon_32x32@2x.png"),
-    (128, "icon_128x128.png"),
-    (256, "icon_128x128@2x.png"),
-    (256, "icon_256x256.png"),
-    (512, "icon_256x256@2x.png"),
-    (512, "icon_512x512.png"),
-    (1024, "icon_512x512@2x.png")
-]
-for (px, name) in specs {
-    renderIcon(px: px, outName: name)
-}
-SWIFT_EOF
-
-  if iconutil -c icns "$TMP_ICONSET" -o "$APP_BUNDLE/Contents/Resources/AppIcon.icns"; then
+  echo "==> Embedding MetalVILogo.png and generating AppIcon.icns..."
+  cp "$LOGO_SRC" "$APP_BUNDLE/Contents/Resources/MetalVILogo.png"
+  if [ -f "$ICON_SRC" ]; then
+    cp "$ICON_SRC" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
     ICON_PLIST_ENTRY="    <key>CFBundleIconFile</key>
     <string>AppIcon</string>"
   fi
-  rm -rf "$(dirname "$TMP_ICONSET")"
 fi
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
