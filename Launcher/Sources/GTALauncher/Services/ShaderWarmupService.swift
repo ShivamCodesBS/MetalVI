@@ -3,18 +3,18 @@ import Foundation
 /// The game's prepared shaders: where they are kept, and whether they were prepared for
 /// the runtime in use.
 enum ShaderStore {
-    /// Where earlier MetalVI builds kept them: inside the game folder.
+    /// Where earlier Capri builds kept them: inside the game folder.
     static func earlierURL(dumpFolder: String) -> URL {
         URL(fileURLWithPath: dumpFolder, isDirectory: true)
             .appendingPathComponent("analysis/shaders/shader-metal-cache", isDirectory: true)
     }
 
     /// Whether that earlier folder still holds what earlier plays made. The runtime is then
-    /// told to look there too (`XH_SHADER_METAL_CACHE_ALSO`): a shader missing in MetalVI's
+    /// told to look there too (`XH_SHADER_METAL_CACHE_ALSO`): a shader missing in Capri's
     /// own folder is taken from it instead of being compiled again, and the earlier folder
     /// is left as it is.
     static func earlierHoldsFiles(dumpFolder: String) -> Bool {
-        MetalVIData.holdsFiles(earlierURL(dumpFolder: dumpFolder))
+        CapriData.holdsFiles(earlierURL(dumpFolder: dumpFolder))
     }
 
     /// What a warm-up pass leaves in the shader folder when it has run.
@@ -33,7 +33,7 @@ enum ShaderStore {
     }
 
     /// The list of materials drawn with (`XH_GPU_DRAWN_LIST`), beside the prepared shaders.
-    static var drawnListURL: URL { MetalVIData.shaderCacheURL.appendingPathComponent("drawn-pipelines.list") }
+    static var drawnListURL: URL { CapriData.shaderCacheURL.appendingPathComponent("drawn-pipelines.list") }
 
     /// How many entries that list holds (one a line).
     static func drawnListEntries() -> Int {
@@ -57,7 +57,7 @@ enum ShaderStore {
         return lines
     }
 
-    private static var markerURL: URL { MetalVIData.shaderCacheURL.appendingPathComponent("metalvi-warmup.json") }
+    private static var markerURL: URL { CapriData.shaderCacheURL.appendingPathComponent("capri-warmup.json") }
 
     static func marker() -> Marker? {
         guard let data = try? Data(contentsOf: markerURL) else { return nil }
@@ -86,7 +86,7 @@ enum ShaderStore {
     enum State: Equatable {
         /// Never prepared in this data folder.
         case notPrepared
-        /// Prepared, but for another runtime build (an updated MetalVI).
+        /// Prepared, but for another runtime build (an updated Capri).
         case otherRuntime
         case prepared(Date)
         /// A pass that was stopped, or ended early: what it made is kept.
@@ -115,7 +115,7 @@ enum ShaderStore {
 /// the game runs, so the pass is a real run of the game: no window, no sound, no
 /// controller, a new game started by scripted key presses from a throwaway copy of the
 /// starting save, with the settings the user plays with. Everything it compiles lands in
-/// MetalVI's `ShaderCache`; its save is thrown away. It covers what the pass reaches (the
+/// Capri's `ShaderCache`; its save is thrown away. It covers what the pass reaches (the
 /// start-up, the menus, the opening scenes); places first seen later still compile their
 /// shaders at first sight.
 ///
@@ -195,7 +195,7 @@ enum ShaderWarmupService {
             return .failed("The game is running. Close it first: two at once do not fit in memory.")
         }
 
-        let own = MetalVIData.shaderCacheURL
+        let own = CapriData.shaderCacheURL
         let base = 0.0
 
         // The pass itself.
@@ -207,7 +207,7 @@ enum ShaderWarmupService {
         } catch {
             return .failed(error.localizedDescription)
         }
-        let work = MetalVIData.warmupURL
+        let work = CapriData.warmupURL
         let state = work.appendingPathComponent("state", isDirectory: true)
         try? fm.removeItem(at: state)
         let bundledSeed = BundledRuntime.inspect().seedStateDir
@@ -259,7 +259,7 @@ enum ShaderWarmupService {
             }
             fm.createFile(atPath: logURL.path, contents: nil)
             guard let log = try? FileHandle(forWritingTo: logURL) else {
-                return .failed("MetalVI cannot write the warm-up log in \(MetalVIData.display(work)).")
+                return .failed("Capri cannot write the warm-up log in \(CapriData.display(work)).")
             }
             defer { try? log.close() }
 
@@ -393,7 +393,7 @@ enum ShaderWarmupService {
         runningLock.lock(); runningPID = pid; runningLock.unlock()
     }
 
-    /// Ends a pass that is running, at once (MetalVI is quitting).
+    /// Ends a pass that is running, at once (Capri is quitting).
     static func endRunningPass() {
         runningLock.lock(); let pid = runningPID; runningLock.unlock()
         if pid > 0 { kill(pid, SIGKILL) }

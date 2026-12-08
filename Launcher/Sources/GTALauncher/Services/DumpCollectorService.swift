@@ -62,8 +62,8 @@ enum DumpCollectorService {
             let envFile = runDirURL.appendingPathComponent("run.env").path
             sources.append(DiscoveredRunSource(
                 id: "last_launcher:\(last.runName)",
-                label: "Latest MetalVI Run (\(last.runName))",
-                subtitle: "Recorded via MetalVI",
+                label: "Latest Capri Run (\(last.runName))",
+                subtitle: "Recorded via Capri",
                 modifiedAt: last.startedAt,
                 logPath: last.logPath,
                 envPath: fm.fileExists(atPath: envFile) ? envFile : nil,

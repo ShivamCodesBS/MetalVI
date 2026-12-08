@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "MetalVI",
+    name: "GTALauncher",
     platforms: [
         .macOS(.v15)
     ],
     products: [
-        .executable(name: "MetalVI", targets: ["MetalVI"])
+        .executable(name: "GTALauncher", targets: ["GTALauncher"])
     ],
     targets: [
         .executableTarget(
-            name: "MetalVI",
-            path: "Sources/MetalVI",
+            name: "GTALauncher",
+            path: "Sources/GTALauncher",
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]

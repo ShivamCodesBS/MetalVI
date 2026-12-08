@@ -1,7 +1,7 @@
 import AppKit
 import CoreGraphics
 
-/// What MetalVI knows of this Mac's screen, and the sizes it offers for the game's picture.
+/// What Capri knows of this Mac's screen, and the sizes it offers for the game's picture.
 ///
 /// The game puts out one picture size (`XH_TITLE_OUTPUT`, 1920x1080 without it), renders at a
 /// fraction of it (`XH_TITLE_RENDER_SCALE`) and shows it in a window or full screen

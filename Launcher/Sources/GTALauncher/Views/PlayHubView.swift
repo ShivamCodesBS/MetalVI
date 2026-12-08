@@ -609,7 +609,7 @@ struct PlayHubView: View {
             }
             .buttonStyle(GlassActionButtonStyle(tint: shadersPrepared ? VicePalette.emerald : VicePalette.amber))
             .disabled(appState.validationReport?.isPlayable != true || appState.isLaunching || appState.warmup != nil)
-            .help("Runs the opening of the game unseen once, so its shaders are compiled before you play. Kept in MetalVI's data folder.")
+            .help("Runs the opening of the game unseen once, so its shaders are compiled before you play. Kept in Capri's data folder.")
 
             Spacer()
 

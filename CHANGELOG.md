@@ -1,6 +1,6 @@
-# MetalVI Changelog
+# Capri Changelog
 
-All notable changes ported from `larp-amd-main` and `larpcity/larp` into MetalVI (`xhost` / `victory-gpu` + `MetalVI.app` SwiftUI Launcher) for Apple Silicon (M4 16 GB).
+All notable changes ported from `larp-amd-main` and `larpcity/larp` into Capri (`xhost` / `victory-gpu` + `Capri.app` SwiftUI Launcher) for Apple Silicon (M4 16 GB).
 
 ## [2026-12-07] — FPS, Multi-Frame Generation, Shader Prewarming & Memory Management
 
@@ -15,8 +15,8 @@ All notable changes ported from `larp-amd-main` and `larpcity/larp` into MetalVI
   - Wired pressure-scaled idle purging and proactive LRU texture eviction (`evict_textures_under_pressure`) into `metal/stats.rs` and `metal/heaps.rs`.
 - **Bounded Background Metal Object Reaper (`XH_GPU_REAPER`)**
   - Added an E-core background reaper thread (`xh-reaper`, `sync_channel(64)`) in `metal/exec.rs` that notifies `BEHIND_CHANGED` before dropping retired Metal buffers, textures, and heaps off the main submission/present path.
-- **MetalVI.app SwiftUI Launcher Controls & Presets**
-  - Updated `Launcher/Sources/MetalVI/Models/EnvCatalog.swift` and `Views/PlayHubView.swift` with UI controls for:
+- **Capri.app SwiftUI Launcher Controls & Presets**
+  - Updated `Launcher/Sources/GTALauncher/Models/EnvCatalog.swift` and `Views/PlayHubView.swift` with UI controls for:
     - **Frame Gen** picker (`Off`, `MetalFX 2x`, `MVFG 2x`, `MVFG 3x`, `MVFG 4x`) and live Play-button badges (`• FG 2x`, `• MVFG 3x`, `• MVFG 4x`)
     - **RCAS Sharpening** (`XH_GPU_SHARPEN`) and **Exposure EV** (`XH_GPU_EXPOSURE_EV`) sliders
     - **GPU Card Budget (MB)** (`XH_GPU_CARD_BUDGET_MB`), **P-Core Load Boost** (`XH_GPU_PREWARM_BOOST`), **Background Metal Reaper** (`XH_GPU_REAPER`), and **Title GI** (`XH_TITLE_GI`)
@@ -43,4 +43,4 @@ All notable changes ported from `larp-amd-main` and `larpcity/larp` into MetalVI
 
 ### Verification
 - **Unit & Metal GPU Tests (`victory-gpu`):** 22/22 passed on Apple M4 (`metal::mvfg`, `metal::framegen`, `metal::pipeline`, `metal::budget`, `metal::present`, `metal::drawn`, `metal::textures`), including real-GPU centroid verification for MetalFX 2× (`t = 0.5`) and LARP MVFG 3× (`t = 1/3, 2/3`).
-- **Build & Codesign:** Rebuilt `arm64` `xhost` (`--profile fast`, zero Homebrew dylib dependencies) and `MetalVI` (`release`), installed into `/Users/tusharbunger/Downloads/MetalVI.app`, and verified with `codesign --verify --verbose`.
+- **Build & Codesign:** Rebuilt `arm64` `xhost` (`--profile fast`, zero Homebrew dylib dependencies) and `GTALauncher` (`release`), installed into `/Users/tusharbunger/Downloads/Capri.app`, and verified with `codesign --verify --verbose`.

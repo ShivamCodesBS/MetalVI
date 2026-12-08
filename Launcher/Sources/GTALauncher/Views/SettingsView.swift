@@ -552,7 +552,7 @@ struct SettingsView: View {
                                 .foregroundStyle(.white)
                             PillBadge(text: "Rec: user_state", color: VicePalette.emerald)
                         }
-                        Text("Pick your main user_state or boot from a state_backup copy. Saves are kept in MetalVI's data folder (below).")
+                        Text("Pick your main user_state or boot from a state_backup copy. Saves are kept in Capri's data folder (below).")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.white.opacity(0.6))
                     }
@@ -569,11 +569,11 @@ struct SettingsView: View {
 
                 Divider().overlay(Color.white.opacity(0.08))
 
-                // MetalVI's data folder
+                // Capri's data folder
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text("MetalVI Data Folder")
+                            Text("Capri Data Folder")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.white)
                             PillBadge(
@@ -591,7 +591,7 @@ struct SettingsView: View {
                             .foregroundStyle(.white.opacity(0.5))
                     }
                     Spacer()
-                    Button("Show") { NSWorkspace.shared.open(MetalVIData.rootURL) }
+                    Button("Show") { NSWorkspace.shared.open(CapriData.rootURL) }
                         .buttonStyle(GlassActionButtonStyle())
                     if !appState.dataFolderIsDefault {
                         Button("Use Default") { appState.resetDataFolderToDefault() }
@@ -614,7 +614,7 @@ struct SettingsView: View {
                         Text(shaderStateText)
                             .font(.system(size: 11.5))
                             .foregroundStyle(.white.opacity(0.6))
-                        Text("MetalVI runs the opening of the game unseen and unheard for about \(ShaderWarmupService.defaultSeconds / 60) minutes, so its shaders are compiled before you play. Kept in ShaderCache in the data folder.")
+                        Text("Capri runs the opening of the game unseen and unheard for about \(ShaderWarmupService.defaultSeconds / 60) minutes, so its shaders are compiled before you play. Kept in ShaderCache in the data folder.")
                             .font(.system(size: 11))
                             .foregroundStyle(.white.opacity(0.5))
                             .fixedSize(horizontal: false, vertical: true)

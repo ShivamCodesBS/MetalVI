@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        // (A warm-up pass is MetalVI's own child: it does not outlive MetalVI.)
+        // (A warm-up pass is Capri's own child: it does not outlive Capri.)
         ShaderWarmupService.endRunningPass()
     }
 
@@ -30,12 +30,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct MetalVIApp: App {
+struct GTALauncherApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var appState = AppState()
 
     var body: some Scene {
-        WindowGroup("MetalVI") {
+        WindowGroup("Capri") {
             ContentView()
                 .environmentObject(appState)
                 .preferredColorScheme(.dark)

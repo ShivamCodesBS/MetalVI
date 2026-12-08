@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What covers the window while MetalVI is busy with something the user started: the game
+/// What covers the window while Capri is busy with something the user started: the game
 /// starting, the shader warm-up, a move of the data folder, and the questions and results
 /// that go with them.
 struct ActivityOverlays: View {
@@ -27,7 +27,7 @@ struct ActivityOverlays: View {
                     } else if let progress = appState.warmup {
                         WarmupCard(progress: progress)
                     } else if let text = appState.dataMoveText {
-                        BusyCard(title: "Moving MetalVI's data", text: text)
+                        BusyCard(title: "Moving Capri's data", text: text)
                     } else if let summary = appState.warmupSummary {
                         WarmupSummaryCard(summary: summary)
                     } else if appState.showWarmupPrompt {
@@ -270,13 +270,13 @@ private struct WarmupPromptCard: View {
             }
 
             Text(again
-                 ? "This version of MetalVI may make the game's shaders anew. MetalVI can run the opening of the game unseen for about \(ShaderWarmupService.defaultSeconds / 60) minutes so they are compiled before you play; without it the game compiles them while you play and stutters until it has."
-                 : "The game's shaders have to be compiled for this Mac once. MetalVI can run the opening of the game unseen for about \(ShaderWarmupService.defaultSeconds / 60) minutes so that is done before you play; without it the game compiles them while you play and stutters until it has.")
+                 ? "This version of Capri may make the game's shaders anew. Capri can run the opening of the game unseen for about \(ShaderWarmupService.defaultSeconds / 60) minutes so they are compiled before you play; without it the game compiles them while you play and stutters until it has."
+                 : "The game's shaders have to be compiled for this Mac once. Capri can run the opening of the game unseen for about \(ShaderWarmupService.defaultSeconds / 60) minutes so that is done before you play; without it the game compiles them while you play and stutters until it has.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.white.opacity(0.78))
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text("They are kept in \(MetalVIData.display(MetalVIData.shaderCacheURL)).")
+            Text("They are kept in \(CapriData.display(CapriData.shaderCacheURL)).")
                 .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.5))
                 .lineLimit(2)

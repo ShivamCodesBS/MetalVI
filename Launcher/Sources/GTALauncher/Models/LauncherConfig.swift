@@ -142,13 +142,13 @@ struct LauncherConfig: Codable {
         warmupDeclinedFor = try? c.decodeIfPresent(String.self, forKey: .warmupDeclinedFor)
     }
 
-    /// MetalVI's settings file, in its data folder (`MetalVIData`: Application Support unless
+    /// Capri's settings file, in its data folder (`CapriData`: Application Support unless
     /// the user chose another folder).
     static var configURL: URL {
         let fm = FileManager.default
-        let target = MetalVIData.configURL
+        let target = CapriData.configURL
         // Seamlessly migrate config from previous "GTAVILauncher" name if present
-        if !fm.fileExists(atPath: target.path), MetalVIData.isDefault {
+        if !fm.fileExists(atPath: target.path), CapriData.isDefault {
             let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             let legacy = appSupport.appendingPathComponent("GTAVILauncher/config.json")
             if fm.fileExists(atPath: legacy.path) {
@@ -158,10 +158,10 @@ struct LauncherConfig: Codable {
         return target
     }
 
-    /// Where MetalVI keeps the saves it runs the game with: `Saves` in its data folder
-    /// (`~/Library/Application Support/MetalVI/Saves` by default), not the game folder.
+    /// Where Capri keeps the saves it runs the game with: `Saves` in its data folder
+    /// (`~/Library/Application Support/Capri/Saves` by default), not the game folder.
     /// Found at run time; nothing of it is in the bundle.
-    static var savesURL: URL { MetalVIData.savesURL }
+    static var savesURL: URL { CapriData.savesURL }
 
     static func load() -> LauncherConfig {
         guard let data = try? Data(contentsOf: configURL),

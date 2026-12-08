@@ -107,7 +107,7 @@ case "$1" in
     : "${XH_GPU_EMPTY_BVH:=1}"; export XH_GPU_EMPTY_BVH
     : "${XH_GPU_AMBIENT_SKIPPED:=0}"; export XH_GPU_AMBIENT_SKIPPED
     : "${XH_GPU_UPSCALER:=metalfx}"; export XH_GPU_UPSCALER
-    # Optional Apple MetalFX 2x Frame Generation (off by default; toggle in MetalVI or pass XH_GPU_FRAMEGEN=metalfx ./play.sh):
+    # Optional Apple MetalFX 2x Frame Generation (off by default; toggle in Capri or pass XH_GPU_FRAMEGEN=metalfx ./play.sh):
     : "${XH_GPU_FRAMEGEN:=off}"; export XH_GPU_FRAMEGEN
     : "${XH_GPU_LIT:=1}"; export XH_GPU_LIT
     : "${XH_GPU_LIT_SHOW:=title}"; export XH_GPU_LIT_SHOW
