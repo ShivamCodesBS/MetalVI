@@ -33,20 +33,16 @@ pub fn to_host(guest: &str) -> PathBuf {
         }
     }
     let bytes = s.as_bytes();
-    let (root, rest): (PathBuf, &str) =
-        if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-            let letter = (bytes[0] as char).to_ascii_uppercase();
-            let rest = s[2..].trim_start_matches('/');
-            match letter {
-                'G' => (crate::module::game_dir().to_path_buf(), rest),
-                l => (state_dir().join(l.to_string()), rest),
-            }
-        } else {
-            (
-                crate::module::game_dir().to_path_buf(),
-                s.trim_start_matches('/'),
-            )
-        };
+    let (root, rest): (PathBuf, &str) = if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        let letter = (bytes[0] as char).to_ascii_uppercase();
+        let rest = s[2..].trim_start_matches('/');
+        match letter {
+            'G' => (crate::module::game_dir().to_path_buf(), rest),
+            l => (state_dir().join(l.to_string()), rest),
+        }
+    } else {
+        (crate::module::game_dir().to_path_buf(), s.trim_start_matches('/'))
+    };
     let mut out = root;
     for comp in rest.split('/') {
         match comp {
@@ -62,11 +58,7 @@ pub fn to_host(guest: &str) -> PathBuf {
 
 /// Translate a host path back to a guest path (`G:\...` for files in the game folder).
 pub fn to_guest(host: &Path) -> String {
-    let rel = |base: &Path, drive: &str| {
-        host.strip_prefix(base)
-            .ok()
-            .map(|r| format!("{drive}:\\{}", r.to_string_lossy().replace('/', "\\")))
-    };
+    let rel = |base: &Path, drive: &str| host.strip_prefix(base).ok().map(|r| format!("{drive}:\\{}", r.to_string_lossy().replace('/', "\\")));
     if let Some(p) = rel(&state_dir().join("T"), "T") {
         return p;
     }

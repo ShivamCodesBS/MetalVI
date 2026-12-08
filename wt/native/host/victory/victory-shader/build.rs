@@ -42,11 +42,7 @@ fn main() {
     let mut msl_state = state;
     let mut switches = std::collections::BTreeSet::new();
     for p in &list {
-        let rel = p
-            .strip_prefix(&src)
-            .unwrap_or(p)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel = p.strip_prefix(&src).unwrap_or(p).to_string_lossy().replace('\\', "/");
         let text = std::fs::read(p).unwrap_or_default();
         fnv(&mut msl_state, rel.as_bytes());
         fnv(&mut msl_state, &(text.len() as u64).to_le_bytes());
@@ -69,17 +65,8 @@ fn main() {
             rest = &tail[end..];
         }
     }
-    println!(
-        "cargo:rustc-env=VICTORY_SHADER_SOURCE_HASH={:016x}{:016x}",
-        state[0], state[1]
-    );
-    println!(
-        "cargo:rustc-env=VICTORY_SHADER_MSL_HASH={:016x}{:016x}",
-        msl_state[0], msl_state[1]
-    );
+    println!("cargo:rustc-env=VICTORY_SHADER_SOURCE_HASH={:016x}{:016x}", state[0], state[1]);
+    println!("cargo:rustc-env=VICTORY_SHADER_MSL_HASH={:016x}{:016x}", msl_state[0], msl_state[1]);
     let joined: Vec<_> = switches.into_iter().collect();
-    println!(
-        "cargo:rustc-env=VICTORY_SHADER_SWITCHES={}",
-        joined.join(",")
-    );
+    println!("cargo:rustc-env=VICTORY_SHADER_SWITCHES={}", joined.join(","));
 }

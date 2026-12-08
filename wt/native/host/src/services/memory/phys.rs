@@ -59,12 +59,7 @@ fn pool() -> MutexGuard<'static, Option<Pool>> {
         }
         let mut free = BTreeMap::new();
         free.insert(0, POOL_PAGES);
-        *g = Some(Pool {
-            base: p as usize,
-            free,
-            nfree: POOL_PAGES,
-            used: vec![0; POOL_PAGES / 64],
-        });
+        *g = Some(Pool { base: p as usize, free, nfree: POOL_PAGES, used: vec![0; POOL_PAGES / 64] });
     }
     g
 }
@@ -146,9 +141,7 @@ pub fn allocate(n: usize) -> Option<Vec<usize>> {
 /// Free pages. Returns how many of `numbers` were not allocated pages.
 pub fn free(numbers: &[usize]) -> usize {
     let mut g = pool();
-    let Some(p) = g.as_mut() else {
-        return numbers.len();
-    };
+    let Some(p) = g.as_mut() else { return numbers.len() };
     let mut unknown = 0;
     let mut idx: Vec<usize> = Vec::with_capacity(numbers.len());
     for &n in numbers {
@@ -206,9 +199,7 @@ pub fn pool_range() -> Option<(usize, usize)> {
 /// (pool address, bytes), in address order.
 pub fn allocated_runs() -> Vec<(usize, usize)> {
     let g = pool();
-    let Some(p) = g.as_ref() else {
-        return Vec::new();
-    };
+    let Some(p) = g.as_ref() else { return Vec::new() };
     let mut out: Vec<(usize, usize)> = Vec::new();
     let mut at = 0;
     // (The free runs are the gaps between the allocated ones.)

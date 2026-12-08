@@ -16,27 +16,17 @@ fn main() {
     if args.first().map(String::as_str) == Some("--census") && args.len() > 1 {
         let mut clean = 0;
         for path in &args[1..] {
-            let found = std::fs::read(path)
-                .map_err(|e| e.to_string())
-                .and_then(|c| reference::census(&c));
+            let found = std::fs::read(path).map_err(|e| e.to_string()).and_then(|c| reference::census(&c));
             match found {
                 Ok(list) if list.is_empty() => clean += 1,
                 Ok(list) => {
-                    let text: Vec<String> = list
-                        .iter()
-                        .map(|(name, count, offset)| {
-                            format!("{name} x{count} (first at {offset:#x})")
-                        })
-                        .collect();
+                    let text: Vec<String> = list.iter().map(|(name, count, offset)| format!("{name} x{count} (first at {offset:#x})")).collect();
                     println!("{path}: not implemented: {}", text.join(", "));
                 }
                 Err(e) => println!("{path}: {e}"),
             }
         }
-        println!(
-            "{clean} of {} containers: every instruction implemented",
-            args.len() - 1
-        );
+        println!("{clean} of {} containers: every instruction implemented", args.len() - 1);
         return;
     }
     let mut out = None;
@@ -50,17 +40,14 @@ fn main() {
         }
     }
     let [container, dir] = &plain[..] else {
-        eprintln!(
-            "usage: xsm-ref <container> <case dir> [--out <dir>]\n       xsm-ref --census <container>..."
-        );
+        eprintln!("usage: xsm-ref <container> <case dir> [--out <dir>]\n       xsm-ref --census <container>...");
         std::process::exit(2);
     };
     let fail = |e: String| -> ! {
         eprintln!("xsm-ref: {e}");
         std::process::exit(1);
     };
-    let bytes =
-        std::fs::read(container).unwrap_or_else(|e| fail(format!("{}: {e}", container.display())));
+    let bytes = std::fs::read(container).unwrap_or_else(|e| fail(format!("{}: {e}", container.display())));
     let program = reference::program(&bytes).unwrap_or_else(|e| fail(e));
     let mut case = Case::read(dir, program.used.len()).unwrap_or_else(|e| fail(e));
     let report = reference::run(&bytes, &mut case).unwrap_or_else(|e| fail(e));

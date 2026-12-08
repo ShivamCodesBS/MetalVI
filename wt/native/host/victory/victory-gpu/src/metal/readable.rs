@@ -95,17 +95,9 @@ impl Known {
         if let Some((_, &(hi, stops))) = self.ok.range(..=at).next_back()
             && hi > at
         {
-            return if stops || at.checked_add(need).is_some_and(|end| hi >= end) {
-                Answer::Readable(hi)
-            } else {
-                Answer::Short
-            };
+            return if stops || at.checked_add(need).is_some_and(|end| hi >= end) { Answer::Readable(hi) } else { Answer::Short };
         }
-        if self.no.contains(&(at & !(PAGE - 1))) {
-            Answer::Unreadable
-        } else {
-            Answer::Cold
-        }
+        if self.no.contains(&(at & !(PAGE - 1))) { Answer::Unreadable } else { Answer::Cold }
     }
 
     /// `[lo, hi)` is readable; `stops`: and what follows `hi` is not.
@@ -119,13 +111,7 @@ impl Known {
         // Joined with every stretch it overlaps or touches; the word on
         // the end is that of whichever reaches furthest (the new one's when
         // both end together: it is the later look).
-        let joined: Vec<(usize, (usize, bool))> = self
-            .ok
-            .range(..=hi)
-            .rev()
-            .take_while(|(_, (end, _))| *end >= lo)
-            .map(|(a, b)| (*a, *b))
-            .collect();
+        let joined: Vec<(usize, (usize, bool))> = self.ok.range(..=hi).rev().take_while(|(_, (end, _))| *end >= lo).map(|(a, b)| (*a, *b)).collect();
         for (start, (end, end_stops)) in joined {
             self.ok.remove(&start);
             lo = lo.min(start);
@@ -135,12 +121,7 @@ impl Known {
         }
         self.ok.insert(lo, (hi, stops));
         // (Nothing readable is also listed unreadable.)
-        let gone: Vec<usize> = self
-            .no
-            .range(lo & !(PAGE - 1)..hi)
-            .copied()
-            .filter(|p| *p >= lo)
-            .collect();
+        let gone: Vec<usize> = self.no.range(lo & !(PAGE - 1)..hi).copied().filter(|p| *p >= lo).collect();
         for p in gone {
             self.no.remove(&p);
         }
@@ -156,22 +137,14 @@ impl Known {
     /// Nothing is known of `[at, at + len)` any more. Returns how many
     /// stretches and pages that touched.
     pub(crate) fn forget(&mut self, at: usize, len: usize) -> usize {
-        let Some(end) = at.checked_add(len) else {
-            return 0;
-        };
+        let Some(end) = at.checked_add(len) else { return 0 };
         if len == 0 {
             return 0;
         }
         let mut touched = 0;
         // (Stretches are disjoint and do not touch, so in order of start
         // they are in order of end: those with `hi >= at` are the last.)
-        let hit: Vec<(usize, (usize, bool))> = self
-            .ok
-            .range(..end)
-            .rev()
-            .take_while(|(_, (hi, _))| *hi >= at)
-            .map(|(a, b)| (*a, *b))
-            .collect();
+        let hit: Vec<(usize, (usize, bool))> = self.ok.range(..end).rev().take_while(|(_, (hi, _))| *hi >= at).map(|(a, b)| (*a, *b)).collect();
         for (lo, (hi, stops)) in hit {
             touched += 1;
             self.ok.remove(&lo);
@@ -195,9 +168,7 @@ impl Known {
     /// unreadable any more, and a stretch that stopped in it (at its first
     /// byte, usually) is not known to stop.
     pub(crate) fn opened(&mut self, at: usize, len: usize) -> usize {
-        let Some(end) = at.checked_add(len) else {
-            return 0;
-        };
+        let Some(end) = at.checked_add(len) else { return 0 };
         let mut touched = 0;
         for (_, (hi, stops)) in self.ok.range_mut(..end).rev() {
             if *hi < at {
@@ -222,10 +193,7 @@ impl Known {
     }
 }
 
-static KNOWN: std::sync::Mutex<Known> = std::sync::Mutex::new(Known {
-    ok: BTreeMap::new(),
-    no: BTreeSet::new(),
-});
+static KNOWN: std::sync::Mutex<Known> = std::sync::Mutex::new(Known { ok: BTreeMap::new(), no: BTreeSet::new() });
 /// Counts reports ([`replaced`], [`protected`]): a kernel answer obtained
 /// while one came in is not kept.
 static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -268,10 +236,7 @@ pub(crate) fn replaced(at: usize, len: usize) {
     if !HOLDS.load(SeqCst) {
         return;
     }
-    let n = KNOWN
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .forget(at, len);
+    let n = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).forget(at, len);
     FORGOTTEN.fetch_add(n as u64, Relaxed);
 }
 
@@ -286,11 +251,7 @@ pub(crate) fn protected(at: usize, len: usize, readable: bool) {
         return;
     }
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-    let n = if readable {
-        known.opened(at, len)
-    } else {
-        known.forget(at, len)
-    };
+    let n = if readable { known.opened(at, len) } else { known.forget(at, len) };
     FORGOTTEN.fetch_add(n as u64, Relaxed);
 }
 
@@ -316,36 +277,17 @@ pub(crate) fn listen() -> bool {
 fn walk(at: usize, most: usize) -> Option<(usize, usize, bool)> {
     unsafe extern "C" {
         static mach_task_self_: u32;
-        fn mach_vm_region(
-            task: u32,
-            address: *mut u64,
-            size: *mut u64,
-            flavor: i32,
-            info: *mut i32,
-            count: *mut u32,
-            object: *mut u32,
-        ) -> i32;
+        fn mach_vm_region(task: u32, address: *mut u64, size: *mut u64, flavor: i32, info: *mut i32, count: *mut u32, object: *mut u32) -> i32;
     }
     const BASIC_INFO_64: i32 = 9;
     const READ: i32 = 1;
     let limit = at.checked_add(most)?;
     let (mut lo, mut end, mut stops) = (at, at, false);
     while end < limit {
-        let (mut address, mut size, mut info, mut count, mut object) =
-            (end as u64, 0u64, [0i32; 9], 9u32, 0u32);
+        let (mut address, mut size, mut info, mut count, mut object) = (end as u64, 0u64, [0i32; 9], 9u32, 0u32);
         // SAFETY: a query of this task's own address space into locals of
         // the sizes the flavour has.
-        let kr = unsafe {
-            mach_vm_region(
-                mach_task_self_,
-                &mut address,
-                &mut size,
-                BASIC_INFO_64,
-                info.as_mut_ptr(),
-                &mut count,
-                &mut object,
-            )
-        };
+        let kr = unsafe { mach_vm_region(mach_task_self_, &mut address, &mut size, BASIC_INFO_64, info.as_mut_ptr(), &mut count, &mut object) };
         // (The kernel answers with the next mapping when there is none at
         // the address.)
         if kr != 0 || address as usize > end || info[0] & READ == 0 {
@@ -377,10 +319,7 @@ pub(crate) fn end(at: usize, most: usize, need: usize) -> Found {
         return Found::Unmanaged;
     }
     let cap = at.saturating_add(most);
-    let known = KNOWN
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .answer(at, need);
+    let known = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).answer(at, need);
     match known {
         Answer::Readable(hi) => {
             HITS.fetch_add(1, Relaxed);
@@ -399,25 +338,14 @@ pub(crate) fn end(at: usize, most: usize, need: usize) -> Found {
         UNMANAGED.fetch_add(1, Relaxed);
         return Found::Unmanaged;
     };
-    if known == Answer::Short {
-        &ASKED_SHORT
-    } else {
-        &ASKED_COLD
-    }
-    .fetch_add(1, Relaxed);
+    if known == Answer::Short { &ASKED_SHORT } else { &ASKED_COLD }.fetch_add(1, Relaxed);
     let walked = walk(at, most);
     // Kept: the part in managed memory. Below `at` the mapping's start is
     // taken when the service manages down to it (one look, made here:
     // the memory service is never asked with `KNOWN` held, its listeners
     // take `KNOWN` under its lock).
     let walked = walked.map(|(lo, end, stops)| {
-        let lo = if lo < at
-            && xenora_host::services::memory::vm::managed_end(lo).is_some_and(|e| e > at)
-        {
-            lo
-        } else {
-            at
-        };
+        let lo = if lo < at && xenora_host::services::memory::vm::managed_end(lo).is_some_and(|e| e > at) { lo } else { at };
         (lo, end, stops)
     });
     let mut all = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
@@ -448,13 +376,7 @@ pub(crate) fn end(at: usize, most: usize, need: usize) -> Found {
 
 /// Check mode: this table's answer against the kernel's, both for `at`
 /// with `need`; `kept`: the answer came from the table.
-pub(crate) fn check(
-    at: usize,
-    need: usize,
-    kept: bool,
-    ours: Option<usize>,
-    kernel: Option<usize>,
-) {
+pub(crate) fn check(at: usize, need: usize, kept: bool, ours: Option<usize>, kernel: Option<usize>) {
     CHECKED.fetch_add(1, Relaxed);
     let wrong = match (ours, kernel) {
         (None, None) => false,
@@ -468,13 +390,7 @@ pub(crate) fn check(
         _ => true,
     };
     if wrong && CHECK_WRONG.fetch_add(1, Relaxed) < 32 {
-        tracing::warn!(
-            at = format_args!("{at:#x}"),
-            kept,
-            ours = format_args!("{ours:x?}"),
-            kernel = format_args!("{kernel:x?}"),
-            "XH_GPU_ROOT_MAP=check: the answer for a root view's memory differs from the kernel's"
-        );
+        tracing::warn!(at = format_args!("{at:#x}"), kept, ours = format_args!("{ours:x?}"), kernel = format_args!("{kernel:x?}"), "XH_GPU_ROOT_MAP=check: the answer for a root view's memory differs from the kernel's");
     }
 }
 
@@ -496,10 +412,7 @@ mod tests {
         assert_eq!(k.answer(0x4f_8000, K64), Answer::Short);
         // The kernel said it stops: the short answer is an answer.
         k.learn(0x4f_8000, 0x50_0000, true);
-        assert_eq!(
-            (k.len(), k.answer(0x4f_8000, K64)),
-            ((1, 0), Answer::Readable(0x50_0000))
-        );
+        assert_eq!((k.len(), k.answer(0x4f_8000, K64)), ((1, 0), Answer::Readable(0x50_0000)));
 
         // A remap in the middle, address and size as before: the range is
         // unknown, what lies beside it stays, and the part before it does
@@ -510,17 +423,10 @@ mod tests {
         assert_eq!(k.answer(0x10_0000, K64), Answer::Readable(0x20_0000));
         assert_eq!(k.answer(0x1f_8000, K64), Answer::Short);
         assert_eq!(k.answer(0x21_0000, K64), Answer::Readable(0x50_0000));
-        assert_eq!(
-            k.answer(0x4f_8000, K64),
-            Answer::Readable(0x50_0000),
-            "the far end still stops"
-        );
+        assert_eq!(k.answer(0x4f_8000, K64), Answer::Readable(0x50_0000), "the far end still stops");
         // Asked again, the same range joins what is beside it.
         k.learn(0x20_0000, 0x21_0000, false);
-        assert_eq!(
-            (k.len(), k.answer(0x10_0000, K64)),
-            ((1, 0), Answer::Readable(0x50_0000))
-        );
+        assert_eq!((k.len(), k.answer(0x10_0000, K64)), ((1, 0), Answer::Readable(0x50_0000)));
 
         // A report of exactly a whole stretch drops it.
         assert_eq!(k.forget(0x10_0000, 0x40_0000), 1);
@@ -573,36 +479,24 @@ mod tests {
 
         // Asked once, then kept: 64 KiB behind the address.
         let before = asked();
-        assert!(
-            matches!(end(base + 0x1000, most, K64), Found::Asked(Some(e)) if e == base + (1 << 20))
-        );
-        assert!(
-            matches!(end(base + 0x2000, most, K64), Found::Kept(Some(e)) if e == base + (1 << 20))
-        );
+        assert!(matches!(end(base + 0x1000, most, K64), Found::Asked(Some(e)) if e == base + (1 << 20)));
+        assert!(matches!(end(base + 0x2000, most, K64), Found::Kept(Some(e)) if e == base + (1 << 20)));
         // The last 64 KiB: kept too, because the kernel said memory stops.
-        assert!(
-            matches!(end(base + (1 << 20) - 0x1000, most, K64), Found::Kept(Some(e)) if e == base + (1 << 20))
-        );
+        assert!(matches!(end(base + (1 << 20) - 0x1000, most, K64), Found::Kept(Some(e)) if e == base + (1 << 20)));
         assert_eq!(asked() - before, 1);
 
         // The memory behind is committed: the stop is no longer known, the
         // question is asked again and the answer is the longer one.
         vm::commit(base + (1 << 20), 1 << 20, RW).expect("commit");
-        assert!(
-            matches!(end(base + (1 << 20) - 0x1000, most, K64), Found::Asked(Some(e)) if e == base + (2 << 20))
-        );
-        assert!(
-            matches!(end(base + 0x1000, most, K64), Found::Kept(Some(e)) if e == base + (2 << 20))
-        );
+        assert!(matches!(end(base + (1 << 20) - 0x1000, most, K64), Found::Asked(Some(e)) if e == base + (2 << 20)));
+        assert!(matches!(end(base + 0x1000, most, K64), Found::Kept(Some(e)) if e == base + (2 << 20)));
 
         // A page not readable: kept as such, until it is committed.
         let hole = base + (4 << 20);
         assert!(matches!(end(hole + 0x10, most, K64), Found::Asked(None)));
         assert!(matches!(end(hole + 0x20, most, K64), Found::Kept(None)));
         vm::commit(hole, 0x10000, RW).expect("commit");
-        assert!(
-            matches!(end(hole + 0x20, most, K64), Found::Asked(Some(e)) if e == hole + 0x10000)
-        );
+        assert!(matches!(end(hole + 0x20, most, K64), Found::Asked(Some(e)) if e == hole + 0x10000));
 
         // The mapping replaced with address and size as they were (the
         // pages exchanged: a decommit and a commit of the same range): the
@@ -610,56 +504,32 @@ mod tests {
         let mid = base + 0x8_0000;
         assert!(matches!(end(mid, most, K64), Found::Kept(Some(_))));
         vm::decommit(mid, 0x1_0000).expect("decommit");
-        assert!(
-            matches!(end(mid, most, K64), Found::Asked(None)),
-            "decommitted: not readable, and asked, not remembered"
-        );
-        assert!(
-            matches!(end(base + 0x1000, most, K64), Found::Kept(Some(e)) if e == mid),
-            "what lies before the range is still known, to the range"
-        );
-        assert!(
-            matches!(end(mid + 0x1_0000, most, K64), Found::Kept(Some(e)) if e == base + (2 << 20))
-        );
+        assert!(matches!(end(mid, most, K64), Found::Asked(None)), "decommitted: not readable, and asked, not remembered");
+        assert!(matches!(end(base + 0x1000, most, K64), Found::Kept(Some(e)) if e == mid), "what lies before the range is still known, to the range");
+        assert!(matches!(end(mid + 0x1_0000, most, K64), Found::Kept(Some(e)) if e == base + (2 << 20)));
         vm::commit(mid, 0x1_0000, RW).expect("commit");
-        assert!(
-            matches!(end(mid, most, K64), Found::Asked(Some(e)) if e == base + (2 << 20)),
-            "committed again at the same address and size: asked again"
-        );
-        assert!(
-            matches!(end(base + 0x1000, most, K64), Found::Kept(Some(e)) if e == base + (2 << 20)),
-            "and the stretches are one again"
-        );
+        assert!(matches!(end(mid, most, K64), Found::Asked(Some(e)) if e == base + (2 << 20)), "committed again at the same address and size: asked again");
+        assert!(matches!(end(base + 0x1000, most, K64), Found::Kept(Some(e)) if e == base + (2 << 20)), "and the stretches are one again");
 
         // Physical pages mapped over a range twice at the same address
         // (`XMemMapPhysicalPages`, the title's remap): each is reported.
         {
-            let pages = xenora_host::services::memory::phys::allocate(2)
-                .expect("two pages of the physical pool");
-            let src: Vec<usize> = pages
-                .iter()
-                .filter_map(|p| xenora_host::services::memory::phys::resolve(*p))
-                .collect();
+            let pages = xenora_host::services::memory::phys::allocate(2).expect("two pages of the physical pool");
+            let src: Vec<usize> = pages.iter().filter_map(|p| xenora_host::services::memory::phys::resolve(*p)).collect();
             assert_eq!(src.len(), 2);
             let at = base + (6 << 20);
             vm::map_physical(at, K64, Some(src[0])).expect("map");
             assert!(matches!(end(at, most, K64), Found::Asked(Some(e)) if e == at + K64));
             assert!(matches!(end(at + 0x100, most, K64), Found::Kept(Some(e)) if e == at + K64));
             vm::map_physical(at, K64, Some(src[1])).expect("remap, same address and size");
-            assert!(
-                matches!(end(at + 0x100, most, K64), Found::Asked(Some(e)) if e == at + K64),
-                "a remap that keeps address and size drops the kept answer"
-            );
+            assert!(matches!(end(at + 0x100, most, K64), Found::Asked(Some(e)) if e == at + K64), "a remap that keeps address and size drops the kept answer");
             vm::map_physical(at, K64, None).expect("unmap");
             assert!(matches!(end(at + 0x100, most, K64), Found::Asked(None)));
         }
 
         // Memory the service does not manage: nothing kept, nothing asked here.
         let mine = vec![0u8; 1 << 20];
-        assert!(matches!(
-            end(mine.as_ptr() as usize, most, K64),
-            Found::Unmanaged
-        ));
+        assert!(matches!(end(mine.as_ptr() as usize, most, K64), Found::Unmanaged));
 
         // Released: all of it forgotten.
         vm::release(base).expect("release");

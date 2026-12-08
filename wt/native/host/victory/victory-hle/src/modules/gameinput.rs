@@ -143,15 +143,7 @@ fn fallback(keys: &[KeyState]) -> PadState {
         let mut map = default_map(play_keys());
         if let Ok(spec) = std::env::var("XH_KEY_MAP") {
             let skipped = apply_key_map(&mut map, &spec);
-            eprintln!(
-                "[xhost] input: XH_KEY_MAP applied ({} bindings){}",
-                map.len(),
-                if skipped.is_empty() {
-                    String::new()
-                } else {
-                    format!("; not understood: {}", skipped.join(", "))
-                }
-            );
+            eprintln!("[xhost] input: XH_KEY_MAP applied ({} bindings){}", map.len(), if skipped.is_empty() { String::new() } else { format!("; not understood: {}", skipped.join(", ")) });
         }
         map
     });
@@ -210,41 +202,14 @@ fn is_mouse_key(vk: u8) -> bool {
 
 /// Key names of `XH_KEY_MAP` (case is ignored): letters and digits as themselves, and these.
 const KEY_NAMES: [(&str, u8); 35] = [
-    ("Space", 0x20),
-    ("Enter", 0x0D),
-    ("Esc", 0x1B),
-    ("Tab", 0x09),
-    ("Backspace", 0x08),
-    ("Up", 0x26),
-    ("Down", 0x28),
-    ("Left", 0x25),
-    ("Right", 0x27),
-    ("LShift", 0xA0),
-    ("RShift", 0xA1),
-    ("LCtrl", 0xA2),
-    ("RCtrl", 0xA3),
-    ("LAlt", 0xA4),
-    ("RAlt", 0xA5),
-    ("Home", 0x24),
-    ("End", 0x23),
-    ("PageUp", 0x21),
-    ("PageDown", 0x22),
-    ("Delete", 0x2E),
-    ("Minus", 0xBD),
-    ("Equals", 0xBB),
-    ("Comma", 0xBC),
-    ("Period", 0xBE),
-    ("Slash", 0xBF),
-    ("Semicolon", 0xBA),
-    ("Quote", 0xDE),
-    ("LBracket", 0xDB),
-    ("RBracket", 0xDD),
-    ("Backslash", 0xDC),
-    ("Grave", 0xC0),
-    ("CapsLock", 0x14),
-    ("Mouse1", VK_MOUSE_LEFT),
-    ("Mouse2", VK_MOUSE_RIGHT),
-    ("Mouse3", VK_MOUSE_MIDDLE),
+    ("Space", 0x20), ("Enter", 0x0D), ("Esc", 0x1B), ("Tab", 0x09), ("Backspace", 0x08),
+    ("Up", 0x26), ("Down", 0x28), ("Left", 0x25), ("Right", 0x27),
+    ("LShift", 0xA0), ("RShift", 0xA1), ("LCtrl", 0xA2), ("RCtrl", 0xA3), ("LAlt", 0xA4), ("RAlt", 0xA5),
+    ("Home", 0x24), ("End", 0x23), ("PageUp", 0x21), ("PageDown", 0x22), ("Delete", 0x2E),
+    ("Minus", 0xBD), ("Equals", 0xBB), ("Comma", 0xBC), ("Period", 0xBE), ("Slash", 0xBF),
+    ("Semicolon", 0xBA), ("Quote", 0xDE), ("LBracket", 0xDB), ("RBracket", 0xDD), ("Backslash", 0xDC),
+    ("Grave", 0xC0), ("CapsLock", 0x14),
+    ("Mouse1", VK_MOUSE_LEFT), ("Mouse2", VK_MOUSE_RIGHT), ("Mouse3", VK_MOUSE_MIDDLE),
 ];
 
 fn key_by_name(name: &str) -> Option<u8> {
@@ -252,17 +217,10 @@ fn key_by_name(name: &str) -> Option<u8> {
     if name.len() == 1 && name.as_bytes()[0].is_ascii_alphanumeric() {
         return Some(name.as_bytes()[0].to_ascii_uppercase());
     }
-    if let Some(n) = name
-        .strip_prefix(['F', 'f'])
-        .and_then(|n| n.parse::<u8>().ok())
-        .filter(|n| (1..=12).contains(n))
-    {
+    if let Some(n) = name.strip_prefix(['F', 'f']).and_then(|n| n.parse::<u8>().ok()).filter(|n| (1..=12).contains(n)) {
         return Some(0x6F + n);
     }
-    KEY_NAMES
-        .iter()
-        .find(|(n, _)| n.eq_ignore_ascii_case(name))
-        .map(|&(_, vk)| vk)
+    KEY_NAMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|&(_, vk)| vk)
 }
 
 /// The default keys of the stand-in pad (virtual key, control); `play` adds `PLAY_BUTTONS`,
@@ -274,17 +232,8 @@ fn default_map(play: bool) -> Vec<(u8, Control)> {
         .map(|&(vk, bit)| (vk, Control::Button(bit)))
         .collect();
     if play {
-        map.extend(
-            PLAY_BUTTONS
-                .iter()
-                .map(|&(vk, bit)| (vk, Control::Button(bit))),
-        );
-        map.extend([
-            (0xA2, Control::LeftTrigger),
-            (0xA3, Control::LeftTrigger),
-            (0xA0, Control::RightTrigger),
-            (0xA1, Control::RightTrigger),
-        ]);
+        map.extend(PLAY_BUTTONS.iter().map(|&(vk, bit)| (vk, Control::Button(bit))));
+        map.extend([(0xA2, Control::LeftTrigger), (0xA3, Control::LeftTrigger), (0xA0, Control::RightTrigger), (0xA1, Control::RightTrigger)]);
     }
     map.extend([
         (b'Z', Control::LeftTrigger),
@@ -309,28 +258,16 @@ fn default_map(play: bool) -> Vec<(u8, Control)> {
 /// of `CONTROLS`, keys those of `key_by_name`. Returns the entries it did not understand.
 fn apply_key_map(map: &mut Vec<(u8, Control)>, spec: &str) -> Vec<String> {
     let mut skipped = Vec::new();
-    for entry in spec
-        .split([';', ','])
-        .map(str::trim)
-        .filter(|e| !e.is_empty())
-    {
+    for entry in spec.split([';', ',']).map(str::trim).filter(|e| !e.is_empty()) {
         let Some((name, keys)) = entry.split_once(['=', ':']) else {
             skipped.push(entry.to_owned());
             continue;
         };
-        let Some(&(_, control)) = CONTROLS
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
-        else {
+        let Some(&(_, control)) = CONTROLS.iter().find(|(n, _)| n.eq_ignore_ascii_case(name.trim())) else {
             skipped.push(entry.to_owned());
             continue;
         };
-        let keys: Vec<Option<u8>> = keys
-            .split(['|', '+', ' '])
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .map(key_by_name)
-            .collect();
+        let keys: Vec<Option<u8>> = keys.split(['|', '+', ' ']).map(str::trim).filter(|k| !k.is_empty()).map(key_by_name).collect();
         if keys.iter().any(Option::is_none) {
             skipped.push(entry.to_owned());
             continue;
@@ -358,12 +295,7 @@ fn stand_in(keys: &[KeyState], map: &[(u8, Control)]) -> PadState {
             Control::RightY(d) => pad.right_y += d,
         }
     }
-    for axis in [
-        &mut pad.left_x,
-        &mut pad.left_y,
-        &mut pad.right_x,
-        &mut pad.right_y,
-    ] {
+    for axis in [&mut pad.left_x, &mut pad.left_y, &mut pad.right_x, &mut pad.right_y] {
         *axis = axis.clamp(-1.0, 1.0);
     }
     pad
@@ -723,22 +655,12 @@ impl State {
     ) -> Vec<Event> {
         let now = now();
         let stand_in = |keys: &[KeyState]| merged(fallback(keys), mouse);
-        let board = |keys: Vec<KeyState>| -> Vec<KeyState> {
-            keys.into_iter()
-                .filter(|k| !is_mouse_key(k.virtual_key))
-                .collect()
-        };
+        let board = |keys: Vec<KeyState>| -> Vec<KeyState> { keys.into_iter().filter(|k| !is_mouse_key(k.virtual_key)).collect() };
         let mut events = std::mem::take(&mut self.pending);
         if one_pad {
             let pad = pads.into_iter().flatten().fold(stand_in(&keys), merged);
             self.update(devices, FALLBACK, Some(Value::Pad(pad)), now, &mut events);
-            self.update(
-                devices,
-                KEYBOARD,
-                Some(Value::Keys(board(keys))),
-                now,
-                &mut events,
-            );
+            self.update(devices, KEYBOARD, Some(Value::Keys(board(keys))), now, &mut events);
             return events;
         }
         let any_pad = pads.iter().any(Option::is_some);
@@ -747,13 +669,7 @@ impl State {
         }
         let fallback = (!any_pad).then(|| Value::Pad(stand_in(&keys)));
         self.update(devices, FALLBACK, fallback, now, &mut events);
-        self.update(
-            devices,
-            KEYBOARD,
-            Some(Value::Keys(board(keys))),
-            now,
-            &mut events,
-        );
+        self.update(devices, KEYBOARD, Some(Value::Keys(board(keys))), now, &mut events);
         events
     }
 
@@ -946,8 +862,9 @@ mod gc {
             let pattern = pattern?;
 
             err = null_mut();
-            let player: Option<Obj> =
-                unsafe { msg_send![&*engine, createPlayerWithPattern: &*pattern, error: &mut err] };
+            let player: Option<Obj> = unsafe {
+                msg_send![&*engine, createPlayerWithPattern: &*pattern, error: &mut err]
+            };
             let player = player?;
 
             Some(Self {
@@ -971,8 +888,9 @@ mod gc {
             };
             let Some(param) = param else { return false };
             let ptr: *const AnyObject = &*param;
-            let arr: Option<Obj> =
-                unsafe { msg_send![class!(NSArray), arrayWithObjects: &ptr, count: 1_usize] };
+            let arr: Option<Obj> = unsafe {
+                msg_send![class!(NSArray), arrayWithObjects: &ptr, count: 1_usize]
+            };
             let Some(arr) = arr else { return false };
             let mut err: *mut AnyObject = null_mut();
             let ok: Bool = unsafe {
@@ -991,8 +909,9 @@ mod gc {
                 if self.running {
                     let _ = self.send_intensity(0.0);
                     let mut err: *mut AnyObject = null_mut();
-                    let _: Bool =
-                        unsafe { msg_send![&*self.player, stopAtTime: 0.0_f64, error: &mut err] };
+                    let _: Bool = unsafe {
+                        msg_send![&*self.player, stopAtTime: 0.0_f64, error: &mut err]
+                    };
                     self.running = false;
                 }
                 self.last_level = 0.0;
@@ -1001,16 +920,17 @@ mod gc {
 
             if !self.running {
                 let mut err: *mut AnyObject = null_mut();
-                let ok: Bool =
-                    unsafe { msg_send![&*self.player, startAtTime: 0.0_f64, error: &mut err] };
+                let ok: Bool = unsafe {
+                    msg_send![&*self.player, startAtTime: 0.0_f64, error: &mut err]
+                };
                 if !ok.as_bool() {
                     // Engine may have been reset by gamecontrollerd; restart and retry once.
                     err = null_mut();
-                    let _: Bool =
-                        unsafe { msg_send![&*self.engine, startAndReturnError: &mut err] };
+                    let _: Bool = unsafe { msg_send![&*self.engine, startAndReturnError: &mut err] };
                     err = null_mut();
-                    let retry: Bool =
-                        unsafe { msg_send![&*self.player, startAtTime: 0.0_f64, error: &mut err] };
+                    let retry: Bool = unsafe {
+                        msg_send![&*self.player, startAtTime: 0.0_f64, error: &mut err]
+                    };
                     if !retry.as_bool() {
                         return;
                     }
@@ -1023,8 +943,9 @@ mod gc {
                 let mut err: *mut AnyObject = null_mut();
                 let _: Bool = unsafe { msg_send![&*self.engine, startAndReturnError: &mut err] };
                 err = null_mut();
-                let _: Bool =
-                    unsafe { msg_send![&*self.player, startAtTime: 0.0_f64, error: &mut err] };
+                let _: Bool = unsafe {
+                    msg_send![&*self.player, startAtTime: 0.0_f64, error: &mut err]
+                };
                 let _ = self.send_intensity(level);
             }
             self.last_level = level;
@@ -1047,12 +968,7 @@ mod gc {
         fn create(controller: &AnyObject) -> Self {
             let haptics: Option<Obj> = unsafe { msg_send![controller, haptics] };
             let Some(haptics) = haptics else {
-                return Self {
-                    left: None,
-                    right: None,
-                    fallback: None,
-                    unavailable: true,
-                };
+                return Self { left: None, right: None, fallback: None, unavailable: true };
             };
             let localities: Option<Obj> = unsafe { msg_send![&*haptics, supportedLocalities] };
             let supports = |loc: *const AnyObject| -> bool {
@@ -1076,37 +992,16 @@ mod gc {
             };
 
             if left.is_some() || right.is_some() {
-                eprintln!(
-                    "[xhost] input: haptics active for {} (dual-motor)",
-                    name(controller)
-                );
-                return Self {
-                    left,
-                    right,
-                    fallback: None,
-                    unavailable: false,
-                };
+                eprintln!("[xhost] input: haptics active for {} (dual-motor)", name(controller));
+                return Self { left, right, fallback: None, unavailable: false };
             }
 
             let fallback = Motor::new(&haptics, unsafe { GCHapticsLocalityDefault }, 0.35);
             if fallback.is_some() {
-                eprintln!(
-                    "[xhost] input: haptics active for {} (single-motor)",
-                    name(controller)
-                );
-                Self {
-                    left: None,
-                    right: None,
-                    fallback,
-                    unavailable: false,
-                }
+                eprintln!("[xhost] input: haptics active for {} (single-motor)", name(controller));
+                Self { left: None, right: None, fallback, unavailable: false }
             } else {
-                Self {
-                    left: None,
-                    right: None,
-                    fallback: None,
-                    unavailable: true,
-                }
+                Self { left: None, right: None, fallback: None, unavailable: true }
             }
         }
 
@@ -1157,18 +1052,14 @@ mod gc {
     unsafe impl Send for Pads {}
 
     fn text(string: Option<Obj>) -> String {
-        let Some(string) = string else {
-            return String::new();
-        };
+        let Some(string) = string else { return String::new() };
         // SAFETY: an NSString answers UTF8String with a C string it owns.
         let chars: *const c_char = unsafe { msg_send![&*string, UTF8String] };
         if chars.is_null() {
             return String::new();
         }
         // SAFETY: checked non-null; valid while `string` lives.
-        unsafe { CStr::from_ptr(chars) }
-            .to_string_lossy()
-            .into_owned()
+        unsafe { CStr::from_ptr(chars) }.to_string_lossy().into_owned()
     }
 
     fn name(controller: &AnyObject) -> String {
@@ -1288,8 +1179,7 @@ mod gc {
             let class = class!(GCController);
             // SAFETY: a class property of macOS 11.3 and later; asked first.
             unsafe {
-                let has: Bool =
-                    msg_send![class, respondsToSelector: sel!(setShouldMonitorBackgroundEvents:)];
+                let has: Bool = msg_send![class, respondsToSelector: sel!(setShouldMonitorBackgroundEvents:)];
                 if has.as_bool() {
                     let _: () = msg_send![class, setShouldMonitorBackgroundEvents: Bool::YES];
                 }
@@ -1313,19 +1203,12 @@ mod gc {
                 }
             }
             for c in &now {
-                if !self
-                    .list
-                    .iter()
-                    .any(|o| Retained::as_ptr(o) == Retained::as_ptr(c))
-                {
+                if !self.list.iter().any(|o| Retained::as_ptr(o) == Retained::as_ptr(c)) {
                     eprintln!("[xhost] input: controller connected: {}", name(c));
                 }
             }
             for c in &self.list {
-                if !now
-                    .iter()
-                    .any(|o| Retained::as_ptr(o) == Retained::as_ptr(c))
-                {
+                if !now.iter().any(|o| Retained::as_ptr(o) == Retained::as_ptr(c)) {
                     eprintln!("[xhost] input: controller disconnected: {}", name(c));
                     if let Some(mut h) = self.haptics.remove(&(Retained::as_ptr(c) as usize)) {
                         h.stop();
@@ -1373,16 +1256,9 @@ mod gc {
                 }
                 let state = read(self.list.get(slot)?)?;
                 let active = state.buttons != 0
-                    || [
-                        state.left_trigger,
-                        state.right_trigger,
-                        state.left_x,
-                        state.left_y,
-                        state.right_x,
-                        state.right_y,
-                    ]
-                    .iter()
-                    .any(|v| v.abs() > 0.25);
+                    || [state.left_trigger, state.right_trigger, state.left_x, state.left_y, state.right_x, state.right_y]
+                        .iter()
+                        .any(|v| v.abs() > 0.25);
                 if active && !self.announced_input {
                     self.announced_input = true;
                     eprintln!(
@@ -1422,18 +1298,11 @@ mod mouse_look {
     impl Tuning {
         pub fn from_env() -> Self {
             let num = |name: &str, default: f64| {
-                std::env::var(name)
-                    .ok()
-                    .and_then(|v| v.trim().parse::<f64>().ok())
-                    .filter(|v| v.is_finite() && *v >= 0.0)
-                    .unwrap_or(default)
+                std::env::var(name).ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default)
             };
             let tuning = Self {
-                window: Duration::from_secs_f64(
-                    num("XH_MOUSE_WINDOW_MS", 70.0).clamp(8.0, 500.0) / 1000.0,
-                ),
-                full: (num("XH_MOUSE_FULL", 1200.0) / num("XH_MOUSE_SENS", 1.0).clamp(0.05, 20.0))
-                    .max(1.0),
+                window: Duration::from_secs_f64(num("XH_MOUSE_WINDOW_MS", 70.0).clamp(8.0, 500.0) / 1000.0),
+                full: (num("XH_MOUSE_FULL", 1200.0) / num("XH_MOUSE_SENS", 1.0).clamp(0.05, 20.0)).max(1.0),
                 floor: num("XH_MOUSE_FLOOR", 0.2).min(0.9),
                 invert_y: std::env::var("XH_MOUSE_INVERT_Y").is_ok_and(|v| v.trim() == "1"),
             };
@@ -1442,11 +1311,7 @@ mod mouse_look {
                 tuning.window.as_millis(),
                 tuning.full,
                 tuning.floor,
-                if tuning.invert_y {
-                    ", vertical inverted"
-                } else {
-                    ""
-                }
+                if tuning.invert_y { ", vertical inverted" } else { "" }
             );
             tuning
         }
@@ -1461,10 +1326,7 @@ mod mouse_look {
         }
         let amount = (t.floor + (1.0 - t.floor) * speed / t.full).min(1.0);
         let y = vy / speed * amount;
-        (
-            (vx / speed * amount) as f32,
-            (if t.invert_y { -y } else { y }) as f32,
-        )
+        ((vx / speed * amount) as f32, (if t.invert_y { -y } else { y }) as f32)
     }
 
     /// The motion of the last `window`, from the host's running count.
@@ -1480,23 +1342,12 @@ mod mouse_look {
             if dx != 0.0 || dy != 0.0 {
                 self.recent.push_back((now, dx, dy));
             }
-            while self
-                .recent
-                .front()
-                .is_some_and(|&(at, _, _)| now.duration_since(at) > t.window)
-            {
+            while self.recent.front().is_some_and(|&(at, _, _)| now.duration_since(at) > t.window) {
                 self.recent.pop_front();
             }
-            let (sx, sy) = self
-                .recent
-                .iter()
-                .fold((0.0, 0.0), |(x, y), &(_, dx, dy)| (x + dx, y + dy));
+            let (sx, sy) = self.recent.iter().fold((0.0, 0.0), |(x, y), &(_, dx, dy)| (x + dx, y + dy));
             let (right_x, right_y) = stick(sx, sy, t.window.as_secs_f64(), &t);
-            PadState {
-                right_x,
-                right_y,
-                ..Default::default()
-            }
+            PadState { right_x, right_y, ..Default::default() }
         }
     }
 }
@@ -1514,42 +1365,14 @@ mod mac {
     /// A key we report: macOS virtual key code (ANSI layout position), Windows virtual
     /// key, Windows scan code (set 1; 0xE0xx when extended).
     pub(super) const KEYS: [(u16, u8, u32); 80] = [
-        (0x00, b'A', 0x1E),
-        (0x0B, b'B', 0x30),
-        (0x08, b'C', 0x2E),
-        (0x02, b'D', 0x20),
-        (0x0E, b'E', 0x12),
-        (0x03, b'F', 0x21),
-        (0x05, b'G', 0x22),
-        (0x04, b'H', 0x23),
-        (0x22, b'I', 0x17),
-        (0x26, b'J', 0x24),
-        (0x28, b'K', 0x25),
-        (0x25, b'L', 0x26),
-        (0x2E, b'M', 0x32),
-        (0x2D, b'N', 0x31),
-        (0x1F, b'O', 0x18),
-        (0x23, b'P', 0x19),
-        (0x0C, b'Q', 0x10),
-        (0x0F, b'R', 0x13),
-        (0x01, b'S', 0x1F),
-        (0x11, b'T', 0x14),
-        (0x20, b'U', 0x16),
-        (0x09, b'V', 0x2F),
-        (0x0D, b'W', 0x11),
-        (0x07, b'X', 0x2D),
-        (0x10, b'Y', 0x15),
+        (0x00, b'A', 0x1E), (0x0B, b'B', 0x30), (0x08, b'C', 0x2E), (0x02, b'D', 0x20), (0x0E, b'E', 0x12),
+        (0x03, b'F', 0x21), (0x05, b'G', 0x22), (0x04, b'H', 0x23), (0x22, b'I', 0x17), (0x26, b'J', 0x24),
+        (0x28, b'K', 0x25), (0x25, b'L', 0x26), (0x2E, b'M', 0x32), (0x2D, b'N', 0x31), (0x1F, b'O', 0x18),
+        (0x23, b'P', 0x19), (0x0C, b'Q', 0x10), (0x0F, b'R', 0x13), (0x01, b'S', 0x1F), (0x11, b'T', 0x14),
+        (0x20, b'U', 0x16), (0x09, b'V', 0x2F), (0x0D, b'W', 0x11), (0x07, b'X', 0x2D), (0x10, b'Y', 0x15),
         (0x06, b'Z', 0x2C),
-        (0x1D, b'0', 0x0B),
-        (0x12, b'1', 0x02),
-        (0x13, b'2', 0x03),
-        (0x14, b'3', 0x04),
-        (0x15, b'4', 0x05),
-        (0x17, b'5', 0x06),
-        (0x16, b'6', 0x07),
-        (0x1A, b'7', 0x08),
-        (0x1C, b'8', 0x09),
-        (0x19, b'9', 0x0A),
+        (0x1D, b'0', 0x0B), (0x12, b'1', 0x02), (0x13, b'2', 0x03), (0x14, b'3', 0x04), (0x15, b'4', 0x05),
+        (0x17, b'5', 0x06), (0x16, b'6', 0x07), (0x1A, b'7', 0x08), (0x1C, b'8', 0x09), (0x19, b'9', 0x0A),
         (0x24, 0x0D, 0x1C),   // Return
         (0x35, 0x1B, 0x01),   // Escape
         (0x30, 0x09, 0x0F),   // Tab
@@ -1570,40 +1393,27 @@ mod mac {
         (0x74, 0x21, 0xE049), // Page Up
         (0x79, 0x22, 0xE051), // Page Down
         (0x75, 0x2E, 0xE053), // Forward Delete
-        (0x7A, 0x70, 0x3B),
-        (0x78, 0x71, 0x3C),
-        (0x63, 0x72, 0x3D),
-        (0x76, 0x73, 0x3E),
-        (0x60, 0x74, 0x3F),
-        (0x61, 0x75, 0x40),
-        (0x62, 0x76, 0x41),
-        (0x64, 0x77, 0x42),
-        (0x65, 0x78, 0x43),
-        (0x6D, 0x79, 0x44),
-        (0x67, 0x7A, 0x57),
-        (0x6F, 0x7B, 0x58), // F1 to F12
-        (0x1B, 0xBD, 0x0C), // minus
-        (0x18, 0xBB, 0x0D), // equals
-        (0x2B, 0xBC, 0x33), // comma
-        (0x2F, 0xBE, 0x34), // period
-        (0x2C, 0xBF, 0x35), // slash
-        (0x29, 0xBA, 0x27), // semicolon
-        (0x27, 0xDE, 0x28), // quote
-        (0x21, 0xDB, 0x1A), // left bracket
-        (0x1E, 0xDD, 0x1B), // right bracket
-        (0x2A, 0xDC, 0x2B), // backslash
-        (0x32, 0xC0, 0x29), // grave
-        (0x39, 0x14, 0x3A), // Caps Lock
+        (0x7A, 0x70, 0x3B), (0x78, 0x71, 0x3C), (0x63, 0x72, 0x3D), (0x76, 0x73, 0x3E), (0x60, 0x74, 0x3F),
+        (0x61, 0x75, 0x40), (0x62, 0x76, 0x41), (0x64, 0x77, 0x42), (0x65, 0x78, 0x43), (0x6D, 0x79, 0x44),
+        (0x67, 0x7A, 0x57), (0x6F, 0x7B, 0x58), // F1 to F12
+        (0x1B, 0xBD, 0x0C),   // minus
+        (0x18, 0xBB, 0x0D),   // equals
+        (0x2B, 0xBC, 0x33),   // comma
+        (0x2F, 0xBE, 0x34),   // period
+        (0x2C, 0xBF, 0x35),   // slash
+        (0x29, 0xBA, 0x27),   // semicolon
+        (0x27, 0xDE, 0x28),   // quote
+        (0x21, 0xDB, 0x1A),   // left bracket
+        (0x1E, 0xDD, 0x1B),   // right bracket
+        (0x2A, 0xDC, 0x2B),   // backslash
+        (0x32, 0xC0, 0x29),   // grave
+        (0x39, 0x14, 0x3A),   // Caps Lock
     ];
 
     fn key_state(vk: u8) -> KeyState {
         let scan_code = KEYS.iter().find(|k| k.1 == vk).map_or(0, |k| k.2);
         // No characters (code point 0): titles read scan codes and virtual keys, as on Windows.
-        KeyState {
-            scan_code,
-            virtual_key: vk,
-            ..Default::default()
-        }
+        KeyState { scan_code, virtual_key: vk, ..Default::default() }
     }
 
     /// `<seconds>:<key>,...` holds each key for 0.2 s that long after input starts;
@@ -1623,9 +1433,7 @@ mod mac {
                 "Down" => 0x28,
                 "Left" => 0x25,
                 "Right" => 0x27,
-                k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
-                    k.as_bytes()[0].to_ascii_uppercase()
-                }
+                k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => k.as_bytes()[0].to_ascii_uppercase(),
                 _ => return None,
             };
             let time = |t: &str| Duration::try_from_secs_f64(t.trim().parse().ok()?).ok();
@@ -1640,11 +1448,7 @@ mod mac {
 
     /// The scripted keys held `now` after input started.
     pub(super) fn scripted_at(script: &[(Duration, Duration, u8)], now: Duration) -> Vec<u8> {
-        script
-            .iter()
-            .filter(|&&(from, to, _)| (from..to).contains(&now))
-            .map(|&(_, _, vk)| vk)
-            .collect()
+        script.iter().filter(|&&(from, to, _)| (from..to).contains(&now)).map(|&(_, _, vk)| vk).collect()
     }
 
     /// `XH_KEYS`: keys pressed by the clock, with or without a window (for runs nobody
@@ -1653,10 +1457,7 @@ mod mac {
         static SCRIPT: LazyLock<(Instant, Vec<(Duration, Duration, u8)>)> = LazyLock::new(|| {
             let script = parse_script(&std::env::var("XH_KEYS").unwrap_or_default());
             if !script.is_empty() {
-                eprintln!(
-                    "[xhost] input: {} scripted key presses (XH_KEYS)",
-                    script.len()
-                );
+                eprintln!("[xhost] input: {} scripted key presses (XH_KEYS)", script.len());
             }
             (Instant::now(), script)
         });
@@ -1673,11 +1474,8 @@ mod mac {
         /// kCGEventSourceStateCombinedSessionState: the login session's keyboard state.
         const SESSION: i32 = 0;
         // SAFETY: plain queries.
-        let mut down: Vec<u8> = KEYS
-            .iter()
-            .filter(|k| unsafe { CGEventSourceKeyState(SESSION, k.0) })
-            .map(|k| k.1)
-            .collect();
+        let mut down: Vec<u8> =
+            KEYS.iter().filter(|k| unsafe { CGEventSourceKeyState(SESSION, k.0) }).map(|k| k.1).collect();
         // Keypad Enter (macOS 0x4C) is Return to the title, as on Windows; it is not in
         // `KEYS` because the table keeps one row per Windows virtual key.
         // SAFETY: a plain query.
@@ -1726,9 +1524,7 @@ mod mac {
                 if let Ok(mut last) = LAST.lock() {
                     if *last != held {
                         if !held.is_empty() {
-                            eprintln!(
-                                "[xhost] input: keyboard keys held (the window is active): {held:02x?}"
-                            );
+                            eprintln!("[xhost] input: keyboard keys held (the window is active): {held:02x?}");
                         }
                         *last = held.clone();
                     }
@@ -1738,11 +1534,7 @@ mod mac {
             // Mouse buttons while mouse look has the pointer, as keys of the stand-in pad's map.
             if xenora_host::services::sys_misc::mouse_captured() {
                 let bits = xenora_host::services::sys_misc::mouse_buttons();
-                for (bit, vk) in [
-                    (1u8, super::VK_MOUSE_LEFT),
-                    (2, super::VK_MOUSE_RIGHT),
-                    (4, super::VK_MOUSE_MIDDLE),
-                ] {
+                for (bit, vk) in [(1u8, super::VK_MOUSE_LEFT), (2, super::VK_MOUSE_RIGHT), (4, super::VK_MOUSE_MIDDLE)] {
                     if bits & bit != 0 {
                         down.push(vk);
                     }
@@ -1767,8 +1559,7 @@ mod mac {
             if !sys_misc::mouse_captured() {
                 return PadState::default();
             }
-            self.look
-                .read(sys_misc::take_mouse_motion(), Instant::now())
+            self.look.read(sys_misc::take_mouse_motion(), Instant::now())
         }
     }
 }
@@ -2074,10 +1865,7 @@ extern "win64" fn unregister_callback(this: This, token: u64, timeout: u64) -> b
             return true;
         }
         state = match deadline {
-            None => hub
-                .returned
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner),
+            None => hub.returned.wait(state).unwrap_or_else(PoisonError::into_inner),
             Some(deadline) => {
                 let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                     return false;
@@ -2250,27 +2038,27 @@ pub(crate) fn install() {
 }
 
 static DEVICE: Table<21> = Table([
-    xh_guest::slot!(no_interface),  // 0x00
-    xh_guest::slot!(add_ref),       // 0x08 AddRef
-    xh_guest::slot!(add_ref),       // 0x10 Release
-    xh_guest::slot!(device_info),   // 0x18
-    xh_guest::slot!(device_status), // 0x20
-    unsupported_slot!(0x28),        // battery
-    unsupported_slot!(0x30),        // force feedback
-    unsupported_slot!(0x38),        //
-    unsupported_slot!(0x40),        //
-    unsupported_slot!(0x48),        // haptics
-    xh_guest::slot!(set_rumble),    // 0x50
-    unsupported_slot!(0x58),        // input synchronization
-    unsupported_slot!(0x60),        //
-    unsupported_slot!(0x68),        // power off
-    unsupported_slot!(0x70),        // raw device access
-    unsupported_slot!(0x78),        //
-    unsupported_slot!(0x80),        //
-    unsupported_slot!(0x88),        //
-    unsupported_slot!(0x90),        //
-    unsupported_slot!(0x98),        //
-    unsupported_slot!(0xa0),        //
+    xh_guest::slot!(no_interface),        // 0x00
+    xh_guest::slot!(add_ref),             // 0x08 AddRef
+    xh_guest::slot!(add_ref),             // 0x10 Release
+    xh_guest::slot!(device_info),         // 0x18
+    xh_guest::slot!(device_status),       // 0x20
+    unsupported_slot!(0x28), // battery
+    unsupported_slot!(0x30), // force feedback
+    unsupported_slot!(0x38), //
+    unsupported_slot!(0x40), //
+    unsupported_slot!(0x48), // haptics
+    xh_guest::slot!(set_rumble),          // 0x50
+    unsupported_slot!(0x58), // input synchronization
+    unsupported_slot!(0x60), //
+    unsupported_slot!(0x68), // power off
+    unsupported_slot!(0x70), // raw device access
+    unsupported_slot!(0x78), //
+    unsupported_slot!(0x80), //
+    unsupported_slot!(0x88), //
+    unsupported_slot!(0x90), //
+    unsupported_slot!(0x98), //
+    unsupported_slot!(0xa0), //
 ]);
 
 fn reading<'a>(this: *const Reading) -> &'a Reading {
@@ -2477,9 +2265,7 @@ mod host {
             #[cfg(feature = "diagnostics")]
             if slot == 0 {
                 for vk in scripted() {
-                    if let Some(&(_, button)) =
-                        super::FALLBACK_BUTTONS.iter().find(|(key, _)| *key == vk)
-                    {
+                    if let Some(&(_, button)) = super::FALLBACK_BUTTONS.iter().find(|(key, _)| *key == vk) {
                         pad.buttons |= button;
                     }
                 }
@@ -2651,8 +2437,7 @@ mod tests {
 
     fn slot<F: Copy, T>(object: *const T, offset: usize) -> F {
         // SAFETY: our objects start with their table, which has the slot.
-        let f =
-            crate::test_native(unsafe { *(*(object as *const *const *const ())).add(offset / 8) });
+        let f = crate::test_native(unsafe { *(*(object as *const *const *const ())).add(offset / 8) });
         // SAFETY: the caller names the slot's signature.
         unsafe { std::mem::transmute_copy(&f) }
     }
@@ -2675,18 +2460,16 @@ mod tests {
     }
 
     fn register(hub: &Hub, kind: u32, enumeration: u32, log: &Log) -> u64 {
-        type Register = test_fn!(
-            fn(
-                This,
-                *const Device,
-                u32,
-                u32,
-                u32,
-                *mut c_void,
-                Option<DeviceCallback>,
-                *mut u64,
-            ) -> HRESULT
-        );
+        type Register = test_fn!(fn(
+            This,
+            *const Device,
+            u32,
+            u32,
+            u32,
+            *mut c_void,
+            Option<DeviceCallback>,
+            *mut u64,
+        ) -> HRESULT);
         let mut token = 0;
         let context = log as *const Log as *mut c_void;
         let record = crate::callback::host_callback!(DeviceCallback, record);
@@ -2738,7 +2521,8 @@ mod tests {
 
     fn pad(reading: *const Reading) -> PadState {
         let mut state = PadState::default();
-        let get = slot::<test_fn!(fn(*const Reading, *mut PadState) -> bool), _>(reading, 0xb0);
+        let get =
+            slot::<test_fn!(fn(*const Reading, *mut PadState) -> bool), _>(reading, 0xb0);
         assert!(get(reading, &mut state));
         state
     }
@@ -2836,7 +2620,8 @@ mod tests {
         hub.poll();
         let r = current(hub, KEYBOARD_KIND, KEYBOARD).unwrap();
         let count = slot::<test_fn!(fn(*const Reading) -> u32), _>(r, 0x70);
-        let state = slot::<test_fn!(fn(*const Reading, u32, *mut KeyState) -> u32), _>(r, 0x78);
+        let state =
+            slot::<test_fn!(fn(*const Reading, u32, *mut KeyState) -> u32), _>(r, 0x78);
         assert_eq!(count(r), 4);
         let mut got = [KeyState::default(); 8];
         assert_eq!(state(r, 8, got.as_mut_ptr()), 4);
@@ -2874,11 +2659,7 @@ mod tests {
         assert_eq!(pad(hub).left_x, 1.0);
         // A pad is switched on, in any slot: its input arrives, beside the
         // keyboard's, and no device comes or goes.
-        host.lock().unwrap().pads[2] = Some(PadState {
-            buttons: A,
-            left_y: -0.5,
-            ..Default::default()
-        });
+        host.lock().unwrap().pads[2] = Some(PadState { buttons: A, left_y: -0.5, ..Default::default() });
         hub.poll();
         let p = pad(hub);
         assert_eq!((p.buttons, p.left_x, p.left_y), (A, 1.0, -0.5));
@@ -2937,32 +2718,21 @@ mod tests {
             }
         }
         let (hub, host) = fake();
-        type Register = test_fn!(
-            fn(
-                This,
-                *const Device,
-                u32,
-                u32,
-                u32,
-                *mut c_void,
-                Option<DeviceCallback>,
-                *mut u64,
-            ) -> HRESULT
-        );
+        type Register = test_fn!(fn(
+            This,
+            *const Device,
+            u32,
+            u32,
+            u32,
+            *mut c_void,
+            Option<DeviceCallback>,
+            *mut u64,
+        ) -> HRESULT);
         let register = slot::<Register, _>(&hub.object, 0x48);
         let mut token = 0;
         let context = (&raw const hub.object).cast_mut().cast();
         assert_eq!(
-            register(
-                &hub.object,
-                std::ptr::null(),
-                GAMEPAD_KIND,
-                1,
-                0,
-                context,
-                Some(slow),
-                &mut token
-            ),
+            register(&hub.object, std::ptr::null(), GAMEPAD_KIND, 1, 0, context, Some(slow), &mut token),
             S_OK
         );
         host.lock().unwrap().pads[1] = Some(PadState::default());
@@ -2971,10 +2741,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         let unregister = slot::<test_fn!(fn(This, u64, u64) -> bool), _>(&hub.object, 0x68);
-        assert!(
-            !unregister(&hub.object, token, 5000),
-            "times out while it runs"
-        );
+        assert!(!unregister(&hub.object, token, 5000), "times out while it runs");
         let leave = std::thread::spawn(|| {
             std::thread::sleep(Duration::from_millis(50));
             LEAVE.store(true, Ordering::SeqCst);
@@ -3029,22 +2796,14 @@ mod mac_tests {
             s,
             vec![
                 (Duration::from_secs(12), Duration::from_millis(12_200), 0x0D),
-                (
-                    Duration::from_millis(3500),
-                    Duration::from_millis(4500),
-                    b'W'
-                ),
+                (Duration::from_millis(3500), Duration::from_millis(4500), b'W'),
                 (Duration::from_secs(7), Duration::from_millis(7200), 0x1B),
                 (Duration::from_secs(5), Duration::from_millis(5200), 0x20),
             ]
         );
         assert_eq!(scripted_at(&s, Duration::from_millis(4000)), vec![b'W']);
         assert_eq!(scripted_at(&s, Duration::from_millis(12_100)), vec![0x0D]);
-        assert_eq!(
-            scripted_at(&s, Duration::from_millis(12_200)),
-            Vec::<u8>::new(),
-            "released after 0.2 s"
-        );
+        assert_eq!(scripted_at(&s, Duration::from_millis(12_200)), Vec::<u8>::new(), "released after 0.2 s");
         assert_eq!(scripted_at(&s, Duration::ZERO), Vec::<u8>::new());
         assert!(parse_script("").is_empty());
     }
@@ -3053,35 +2812,22 @@ mod mac_tests {
     fn key_table_is_consistent_and_covers_the_stand_in_pad() {
         for (i, a) in KEYS.iter().enumerate() {
             for b in &KEYS[i + 1..] {
-                assert!(
-                    a.0 != b.0 && a.1 != b.1 && a.2 != b.2,
-                    "duplicate in the key table: {a:x?} {b:x?}"
-                );
+                assert!(a.0 != b.0 && a.1 != b.1 && a.2 != b.2, "duplicate in the key table: {a:x?} {b:x?}");
             }
         }
         // Every key of the stand-in pad (buttons, sticks, triggers) can be typed.
         let stand_in = FALLBACK_BUTTONS.iter().map(|b| b.0).chain(*b"ZCWASDIJKL");
         for vk in stand_in {
-            assert!(
-                KEYS.iter().any(|k| k.1 == vk),
-                "virtual key {vk:#x} of the stand-in pad is not in the key table"
-            );
+            assert!(KEYS.iter().any(|k| k.1 == vk), "virtual key {vk:#x} of the stand-in pad is not in the key table");
         }
         // Spot checks against the Windows scan code set: Enter, Esc, Up (extended), A.
         let scan = |vk: u8| KEYS.iter().find(|k| k.1 == vk).unwrap().2;
-        assert_eq!(
-            (scan(0x0D), scan(0x1B), scan(0x26), scan(b'A')),
-            (0x1C, 0x01, 0xE048, 0x1E)
-        );
+        assert_eq!((scan(0x0D), scan(0x1B), scan(0x26), scan(b'A')), (0x1C, 0x01, 0xE048, 0x1E));
     }
 
     #[test]
     fn enter_on_the_keyboard_is_a_on_the_stand_in_pad() {
-        let keys = [KeyState {
-            scan_code: 0x1C,
-            virtual_key: 0x0D,
-            ..Default::default()
-        }];
+        let keys = [KeyState { scan_code: 0x1C, virtual_key: 0x0D, ..Default::default() }];
         assert_eq!(fallback(&keys).buttons, A);
         assert_eq!(fallback(&[]).buttons, 0);
     }
@@ -3090,22 +2836,14 @@ mod mac_tests {
     #[cfg(not(windows))]
     fn mouse_motion_is_the_right_stick() {
         use super::mouse_look::{Look, Tuning, stick};
-        let t = Tuning {
-            window: Duration::from_millis(100),
-            full: 1000.0,
-            floor: 0.2,
-            invert_y: false,
-        };
+        let t = Tuning { window: Duration::from_millis(100), full: 1000.0, floor: 0.2, invert_y: false };
         assert_eq!(stick(0.0, 0.0, 0.1, &t), (0.0, 0.0));
         // 50 points right in 0.1 s: 500 points/s, half of full, past the floor.
         let (x, y) = stick(50.0, 0.0, 0.1, &t);
         assert!((x - 0.6).abs() < 1e-6 && y == 0.0, "{x} {y}");
         // Up the screen (y down negative) is up on the stick; fast motion stops at full.
         assert_eq!(stick(0.0, -500.0, 0.1, &t), (0.0, 1.0));
-        let inv = Tuning {
-            invert_y: true,
-            ..t
-        };
+        let inv = Tuning { invert_y: true, ..t };
         assert_eq!(stick(0.0, -500.0, 0.1, &inv), (0.0, -1.0));
         // Slow motion still gets past the dead zone.
         assert!(stick(1.0, 0.0, 0.1, &t).0 >= 0.2);
@@ -3114,28 +2852,15 @@ mod mac_tests {
         let start = Instant::now();
         let pad = look.read((30.0, 0.0), start);
         assert!(pad.right_x > 0.0 && pad.right_y == 0.0);
-        assert_eq!(
-            look.read((0.0, 0.0), start + Duration::from_secs(1)),
-            PadState::default()
-        );
+        assert_eq!(look.read((0.0, 0.0), start + Duration::from_secs(1)), PadState::default());
     }
 
     #[test]
     fn the_key_map_can_be_changed() {
-        let held = |vks: &[u8]| -> Vec<KeyState> {
-            vks.iter()
-                .map(|&virtual_key| KeyState {
-                    virtual_key,
-                    ..Default::default()
-                })
-                .collect()
-        };
+        let held = |vks: &[u8]| -> Vec<KeyState> { vks.iter().map(|&virtual_key| KeyState { virtual_key, ..Default::default() }).collect() };
         let mut map = default_map(true);
         // The defaults: mouse buttons are the triggers, W is forward, Space is A.
-        assert_eq!(
-            stand_in(&held(&[VK_MOUSE_LEFT, VK_MOUSE_RIGHT]), &map).right_trigger,
-            1.0
-        );
+        assert_eq!(stand_in(&held(&[VK_MOUSE_LEFT, VK_MOUSE_RIGHT]), &map).right_trigger, 1.0);
         assert_eq!(stand_in(&held(&[VK_MOUSE_RIGHT]), &map).left_trigger, 1.0);
         assert_eq!(stand_in(&held(&[b'W', b'D']), &map).left_y, 1.0);
         assert_eq!(stand_in(&held(&[0x20]), &map).buttons, A);
@@ -3144,30 +2869,14 @@ mod mac_tests {
         assert_eq!(skipped, vec!["Nope=Q".to_owned()]);
         assert_eq!(stand_in(&held(&[0x20]), &map).buttons, X);
         assert_eq!(stand_in(&held(&[0xA0]), &map).buttons, A);
-        assert_eq!(
-            stand_in(&held(&[0xA0]), &map).right_trigger,
-            0.0,
-            "Shift is no longer the right trigger"
-        );
+        assert_eq!(stand_in(&held(&[0xA0]), &map).right_trigger, 0.0, "Shift is no longer the right trigger");
         assert_eq!(stand_in(&held(&[b'F']), &map).right_trigger, 1.0);
-        assert_eq!(
-            stand_in(&held(&[0x09]), &map).buttons,
-            B | VIEW,
-            "Tab keeps View and is also B"
-        );
+        assert_eq!(stand_in(&held(&[0x09]), &map).buttons, B | VIEW, "Tab keeps View and is also B");
         assert_eq!(stand_in(&held(&[b'R']), &map).buttons, 0, "R lost X");
         // An emptied control has no keys; opposite keys cancel.
         apply_key_map(&mut map, "Menu=");
         assert_eq!(stand_in(&held(&[0x1B, b'P']), &map).buttons, 0);
         assert_eq!(stand_in(&held(&[b'A', b'D']), &map).left_x, 0.0);
-        assert_eq!(
-            (
-                key_by_name("f12"),
-                key_by_name("mouse2"),
-                key_by_name("7"),
-                key_by_name("Hyper")
-            ),
-            (Some(0x7B), Some(2), Some(b'7'), None)
-        );
+        assert_eq!((key_by_name("f12"), key_by_name("mouse2"), key_by_name("7"), key_by_name("Hyper")), (Some(0x7B), Some(2), Some(b'7'), None));
     }
 }

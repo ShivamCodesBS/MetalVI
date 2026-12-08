@@ -95,11 +95,7 @@ pub fn register_tls_module(m: Arc<Module>) -> u32 {
         && index < TLS_VECTOR_ENTRIES
     {
         for &vector in TLS_VECTORS.lock().unwrap().iter() {
-            unsafe {
-                (vector as *mut usize)
-                    .add(index)
-                    .write(new_tls_block(tls) as usize)
-            };
+            unsafe { (vector as *mut usize).add(index).write(new_tls_block(tls) as usize) };
         }
     }
     index as u32
@@ -158,11 +154,7 @@ pub fn current() -> *mut u8 {
 #[inline]
 pub fn current_thread_id() -> u32 {
     let t = current();
-    if t.is_null() {
-        0
-    } else {
-        unsafe { (t.add(TEB_THREAD_ID) as *const u32).read() }
-    }
+    if t.is_null() { 0 } else { unsafe { (t.add(TEB_THREAD_ID) as *const u32).read() } }
 }
 
 #[inline]
@@ -176,11 +168,7 @@ pub fn set_last_error(e: u32) {
 #[inline]
 pub fn last_error() -> u32 {
     let t = current();
-    if t.is_null() {
-        0
-    } else {
-        unsafe { (t.add(TEB_LAST_ERROR) as *const u32).read() }
-    }
+    if t.is_null() { 0 } else { unsafe { (t.add(TEB_LAST_ERROR) as *const u32).read() } }
 }
 
 /// Allocate and install the TEB and static TLS blocks for the calling thread.
@@ -199,8 +187,7 @@ pub unsafe fn setup_thread() -> *mut u8 {
         (teb.add(TEB_STACK_LIMIT) as *mut usize).write(stack_base - stack_size);
         (teb.add(TEB_SELF) as *mut usize).write(teb as usize);
         (teb.add(TEB_PROCESS_ID) as *mut u64).write(PROCESS_ID as u64);
-        (teb.add(TEB_THREAD_ID) as *mut u64)
-            .write(NEXT_THREAD_ID.fetch_add(4, Ordering::SeqCst) as u64);
+        (teb.add(TEB_THREAD_ID) as *mut u64).write(NEXT_THREAD_ID.fetch_add(4, Ordering::SeqCst) as u64);
         (teb.add(TEB_PEB) as *mut usize).write(&raw mut PEB as usize);
 
         let vector = libc::calloc(TLS_VECTOR_ENTRIES, 8) as *mut usize;
@@ -249,8 +236,6 @@ fn title_thread_qos() {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *ON.get_or_init(|| std::env::var("XH_QOS").is_ok_and(|v| v == "1")) {
         // SAFETY: sets the calling thread's own class; a failure changes nothing.
-        unsafe {
-            libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0)
-        };
+        unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
     }
 }

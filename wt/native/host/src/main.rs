@@ -47,11 +47,7 @@ extern "C" fn guest_main(_: *mut libc::c_void) -> *mut libc::c_void {
         for m in module::init_order() {
             if let Some(tls) = &m.tls {
                 for &cb in &tls.callbacks {
-                    eprintln!(
-                        "[xhost] TLS callback {} of {}",
-                        module::describe(cb),
-                        m.name
-                    );
+                    eprintln!("[xhost] TLS callback {} of {}", module::describe(cb), m.name);
                     cpu::call3(cb, m.base as u64, DLL_PROCESS_ATTACH, 0);
                 }
             }
@@ -64,11 +60,7 @@ extern "C" fn guest_main(_: *mut libc::c_void) -> *mut libc::c_void {
             }
         }
         let exe = module::main_module().expect("no executable loaded");
-        eprintln!(
-            "[xhost] entering {} at {}",
-            exe.name,
-            module::describe(exe.entry)
-        );
+        eprintln!("[xhost] entering {} at {}", exe.name, module::describe(exe.entry));
         let code = cpu::call0(exe.entry);
         eprintln!("[xhost] guest entry returned {code:#x}");
         #[cfg(target_os = "macos")]
@@ -92,13 +84,7 @@ fn game_lock(exe: &std::path::Path) {
         return;
     }
     const PATH: &str = "/tmp/xhost-game.lock";
-    let Ok(mut file) = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(PATH)
-    else {
+    let Ok(mut file) = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(PATH) else {
         eprintln!("[xhost] the game lock {PATH} cannot be opened: starting without it");
         return;
     };
@@ -106,20 +92,12 @@ fn game_lock(exe: &std::path::Path) {
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         let mut holder = String::new();
         let _ = file.read_to_string(&mut holder);
-        eprintln!(
-            "[xhost] another game instance is running ({}): not starting a second one (lock {PATH})",
-            holder.trim()
-        );
+        eprintln!("[xhost] another game instance is running ({}): not starting a second one (lock {PATH})", holder.trim());
         std::process::exit(75);
     }
     let _ = file.set_len(0);
     let _ = file.rewind();
-    let _ = writeln!(
-        file,
-        "pid {} state {}",
-        std::process::id(),
-        std::env::var("XH_STATE_DIR").unwrap_or_default()
-    );
+    let _ = writeln!(file, "pid {} state {}", std::process::id(), std::env::var("XH_STATE_DIR").unwrap_or_default());
     // Held for the life of the process.
     std::mem::forget(file);
 }
@@ -146,44 +124,30 @@ fn main() {
     }
     let exe = PathBuf::from(exe);
     game_lock(&exe);
-    let dir = exe
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
+    let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
 
     thunk::TRACE_ENABLED.store(std::env::var_os("XH_TRACE").is_some(), Ordering::Relaxed);
     if std::env::var("XH_CALL_COUNT").is_ok_and(|v| v == "1") {
         thunk::COUNT_ONLY.store(true, Ordering::Relaxed);
         // A line every ten seconds: the total so far (per frame: against the frame
         // numbers of the Metal progress lines), and every minute the imports called most.
-        let _ = std::thread::Builder::new()
-            .name("xh-call-count".into())
-            .spawn(|| {
-                let mut round = 0u32;
-                loop {
-                    std::thread::sleep(std::time::Duration::from_secs(10));
-                    round += 1;
-                    let (total, most) = thunk::call_report(if round % 6 == 0 { 24 } else { 0 });
-                    eprintln!("[xhost] XH_CALL_COUNT: import calls so far total={total}");
-                    if !most.is_empty() {
-                        let list: Vec<String> =
-                            most.iter().map(|(name, n)| format!("{name} {n}")).collect();
-                        eprintln!("[xhost] XH_CALL_COUNT: called most: {}", list.join(", "));
-                    }
+        let _ = std::thread::Builder::new().name("xh-call-count".into()).spawn(|| {
+            let mut round = 0u32;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                round += 1;
+                let (total, most) = thunk::call_report(if round % 6 == 0 { 24 } else { 0 });
+                eprintln!("[xhost] XH_CALL_COUNT: import calls so far total={total}");
+                if !most.is_empty() {
+                    let list: Vec<String> = most.iter().map(|(name, n)| format!("{name} {n}")).collect();
+                    eprintln!("[xhost] XH_CALL_COUNT: called most: {}", list.join(", "));
                 }
-            });
+            }
+        });
     }
-    thunk::UNIMPL_RETURNS_ZERO.store(
-        std::env::var("XH_UNIMPL").is_ok_and(|v| v == "zero"),
-        Ordering::Relaxed,
-    );
+    thunk::UNIMPL_RETURNS_ZERO.store(std::env::var("XH_UNIMPL").is_ok_and(|v| v == "zero"), Ordering::Relaxed);
     let overrides: Vec<String> = std::env::var("XH_HOST_DLLS")
-        .map(|v| {
-            v.split(',')
-                .map(|s| s.trim().to_ascii_lowercase())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
+        .map(|v| v.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect())
         .unwrap_or_default();
 
     crash::install();
@@ -192,12 +156,9 @@ fn main() {
     let _ = xenora_host::dbg::FATAL_HOOK.set(victory_gpu::null::writes_report);
     let _ = xenora_host::dbg::FAULT_NOTE.set(victory_gpu::metal::directory_fault_note);
     // (Only with the title's own ray tracing on: the hook calls the builder once more per build.)
-    if !victory_gpu::metal::rt_accel::on()
-        && std::env::var("XH_GPU_EMPTY_BVH").is_ok_and(|v| v.trim().eq_ignore_ascii_case("real"))
-    {
+    if !victory_gpu::metal::rt_accel::on() && std::env::var("XH_GPU_EMPTY_BVH").is_ok_and(|v| v.trim().eq_ignore_ascii_case("real")) {
         let _ = xenora_host::bvh_hook::RECORD.set(victory_gpu::metal::directory_record_build);
-        let _ = xenora_host::dbg::FLOAT_POINTER_NOTE
-            .set(victory_gpu::metal::directory_float_pointer_note);
+        let _ = xenora_host::dbg::FLOAT_POINTER_NOTE.set(victory_gpu::metal::directory_float_pointer_note);
         let _ = xenora_host::dbg::BUILDER_NOTE.set(victory_gpu::metal::directory_register_note);
     }
     let _ = services::memory::census::GPU.set(victory_gpu::metal::memory_census);
@@ -236,27 +197,15 @@ fn main() {
     }
     xenora_host::patch::apply_title_switches();
     xenora_host::dbg::arm_probes();
-    let _ = xenora_host::dbg::COUNTER_HOOK.set(|| {
-        format!(
-            "frames presented {}; {}",
-            victory_gpu::queue::frames_presented(),
-            victory_hle::modules::audio_counters()
-        )
-    });
+    let _ = xenora_host::dbg::COUNTER_HOOK
+        .set(|| format!("frames presented {}; {}", victory_gpu::queue::frames_presented(), victory_hle::modules::audio_counters()));
     let _ = xenora_host::dbg::FRAME_HOOK.set(victory_gpu::queue::frames_presented);
     if let Some(path) = std::env::var_os("XH_DUMP_UNIMPL") {
         // Every import that was bound to a stub, one `dll!name` per line.
-        let mut names: Vec<String> = thunk::unimplemented_report()
-            .into_iter()
-            .map(|(n, _)| n)
-            .collect();
+        let mut names: Vec<String> = thunk::unimplemented_report().into_iter().map(|(n, _)| n).collect();
         names.sort();
         let _ = std::fs::write(&path, names.join("\n") + "\n");
-        eprintln!(
-            "[xhost] wrote {} unimplemented imports to {}",
-            names.len(),
-            path.to_string_lossy()
-        );
+        eprintln!("[xhost] wrote {} unimplemented imports to {}", names.len(), path.to_string_lossy());
         return;
     }
 
@@ -287,26 +236,11 @@ mod report_tests {
 
     #[test]
     fn stack_pointers_are_one_a_page_and_not_the_registers() {
-        let words = [
-            0u64,
-            0x2_1d9d_0010,
-            0x7fff_0000_1000,
-            0x2_1d9d_0ff8,
-            0x4_3716_0040,
-            0x2_2000_0000,
-            0x4_3716_8000,
-            0x5_0000_0000,
-        ];
+        let words = [0u64, 0x2_1d9d_0010, 0x7fff_0000_1000, 0x2_1d9d_0ff8, 0x4_3716_0040, 0x2_2000_0000, 0x4_3716_8000, 0x5_0000_0000];
         let physical = |v: u64| (0x2_0000_0000..0x6_0000_0000).contains(&v);
         // One a 64 KiB page, in stack order, with the slot's offset; the register's page left out.
-        assert_eq!(
-            stack_pointers(&words, &[0x2_2000_0abc], physical, 16),
-            vec![(8, 0x2_1d9d_0010), (32, 0x4_3716_0040), (56, 0x5_0000_0000)]
-        );
-        assert_eq!(
-            stack_pointers(&words, &[], physical, 2),
-            vec![(8, 0x2_1d9d_0010), (32, 0x4_3716_0040)]
-        );
+        assert_eq!(stack_pointers(&words, &[0x2_2000_0abc], physical, 16), vec![(8, 0x2_1d9d_0010), (32, 0x4_3716_0040), (56, 0x5_0000_0000)]);
+        assert_eq!(stack_pointers(&words, &[], physical, 2), vec![(8, 0x2_1d9d_0010), (32, 0x4_3716_0040)]);
         assert!(stack_pointers(&words, &[], |_| false, 16).is_empty());
     }
 }

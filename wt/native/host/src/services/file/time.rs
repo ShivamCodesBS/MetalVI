@@ -51,15 +51,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (
-        if m <= 2 {
-            yoe + era * 400 + 1
-        } else {
-            yoe + era * 400
-        },
-        m,
-        d,
-    )
+    (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
 }
 
 fn is_leap(y: i64) -> bool {
@@ -90,36 +82,14 @@ pub fn filetime_to_systemtime(ft: u64) -> Option<SystemTime> {
 
 pub fn systemtime_to_filetime(st: &SystemTime) -> Option<u64> {
     let (y, m, d) = (st.year as i64, st.month as i64, st.day as i64);
-    if !(1601..=30827).contains(&y)
-        || !(1..=12).contains(&m)
-        || st.hour > 23
-        || st.minute > 59
-        || st.second > 59
-        || st.milliseconds > 999
-    {
+    if !(1601..=30827).contains(&y) || !(1..=12).contains(&m) || st.hour > 23 || st.minute > 59 || st.second > 59 || st.milliseconds > 999 {
         return None;
     }
-    let mdays = [
-        31,
-        if is_leap(y) { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
+    let mdays = [31, if is_leap(y) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     if d < 1 || d > mdays[(m - 1) as usize] {
         return None;
     }
-    let secs = days_from_civil(y, m, d) * 86_400
-        + st.hour as i64 * 3600
-        + st.minute as i64 * 60
-        + st.second as i64;
+    let secs = days_from_civil(y, m, d) * 86_400 + st.hour as i64 * 3600 + st.minute as i64 * 60 + st.second as i64;
     Some(((secs + EPOCH_DIFF) * TICKS + st.milliseconds as i64 * 10_000) as u64)
 }
 
@@ -128,11 +98,7 @@ fn local_bias_secs() -> i64 {
     unsafe {
         let now = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&now, &mut tm).is_null() {
-            0
-        } else {
-            tm.tm_gmtoff as i64
-        }
+        if libc::localtime_r(&now, &mut tm).is_null() { 0 } else { tm.tm_gmtoff as i64 }
     }
 }
 
@@ -212,12 +178,5 @@ guest_fn! {
 }
 
 pub fn register(r: &mut Registry) {
-    reg!(
-        r,
-        FileTimeToLocalFileTime,
-        LocalFileTimeToFileTime,
-        FileTimeToSystemTime,
-        SystemTimeToFileTime,
-        GetSystemTimePreciseAsFileTime
-    );
+    reg!(r, FileTimeToLocalFileTime, LocalFileTimeToFileTime, FileTimeToSystemTime, SystemTimeToFileTime, GetSystemTimePreciseAsFileTime);
 }

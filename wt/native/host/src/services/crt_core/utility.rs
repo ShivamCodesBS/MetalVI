@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::ffi::c_void;
 
 use super::{EINVAL, set_errno};
-use crate::cpu;
 use crate::registry::Registry;
+use crate::cpu;
 
 thread_local! {
     static SEED: Cell<u32> = const { Cell::new(1) };
@@ -162,36 +162,16 @@ mod tests {
     fn qsort_and_bsearch() {
         unsafe {
             let mut v = [5i32, -3, 9, 0, 9, 2, -8, 7, 1];
-            qsort(
-                v.as_mut_ptr() as *mut u8,
-                v.len(),
-                4,
-                cmp_i32 as *const () as usize,
-            );
+            qsort(v.as_mut_ptr() as *mut u8, v.len(), 4, cmp_i32 as *const () as usize);
             assert_eq!(v, [-8, -3, 0, 1, 2, 5, 7, 9, 9]);
             let mut v = [3i32, 1, 2];
-            qsort(
-                v.as_mut_ptr() as *mut u8,
-                3,
-                4,
-                cmp_high_garbage as *const () as usize,
-            );
+            qsort(v.as_mut_ptr() as *mut u8, 3, 4, cmp_high_garbage as *const () as usize);
             assert_eq!(v, [1, 2, 3]);
             let mut big: Vec<i32> = (0..1000).map(|i| (i * 7919) % 1009).collect();
-            qsort(
-                big.as_mut_ptr() as *mut u8,
-                big.len(),
-                4,
-                cmp_i32 as *const () as usize,
-            );
+            qsort(big.as_mut_ptr() as *mut u8, big.len(), 4, cmp_i32 as *const () as usize);
             assert!(big.windows(2).all(|w| w[0] <= w[1]));
             let mut v = [1i32, 2, 3, 4];
-            qsort(
-                v.as_mut_ptr() as *mut u8,
-                4,
-                4,
-                cmp_chaos as *const () as usize,
-            ); // must not crash or lose elements
+            qsort(v.as_mut_ptr() as *mut u8, 4, 4, cmp_chaos as *const () as usize); // must not crash or lose elements
             let mut s = v;
             s.sort();
             assert_eq!(s, [1, 2, 3, 4]);
@@ -200,35 +180,15 @@ mod tests {
             unsafe extern "win64" fn cmp_first(a: *const c_void, b: *const c_void) -> i32 {
                 unsafe { *(a as *const u8) as i32 - *(b as *const u8) as i32 }
             }
-            qsort(
-                pairs.as_mut_ptr() as *mut u8,
-                3,
-                3,
-                cmp_first as *const () as usize,
-            );
+            qsort(pairs.as_mut_ptr() as *mut u8, 3, 3, cmp_first as *const () as usize);
             assert_eq!(pairs, [[1, 0, 0], [2, 0, 0], [3, 0, 0]]);
 
             let sorted = [-8i32, -3, 0, 1, 2, 5, 7, 9];
             let k = 5i32;
-            let hit = bsearch(
-                &k as *const i32 as *const c_void,
-                sorted.as_ptr() as *const u8,
-                8,
-                4,
-                cmp_i32 as *const () as usize,
-            );
+            let hit = bsearch(&k as *const i32 as *const c_void, sorted.as_ptr() as *const u8, 8, 4, cmp_i32 as *const () as usize);
             assert_eq!(hit as usize, sorted.as_ptr().add(5) as usize);
             let k = 4i32;
-            assert!(
-                bsearch(
-                    &k as *const i32 as *const c_void,
-                    sorted.as_ptr() as *const u8,
-                    8,
-                    4,
-                    cmp_i32 as *const () as usize
-                )
-                .is_null()
-            );
+            assert!(bsearch(&k as *const i32 as *const c_void, sorted.as_ptr() as *const u8, 8, 4, cmp_i32 as *const () as usize).is_null());
         }
     }
 }

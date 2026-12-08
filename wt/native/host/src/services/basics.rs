@@ -75,15 +75,7 @@ pub(crate) fn title_clock_100ns() -> i64 {
     let frames = frames();
     static PACED: std::sync::Mutex<Option<Paced>> = std::sync::Mutex::new(None);
     let mut paced = PACED.lock().unwrap_or_else(|e| e.into_inner());
-    let p = paced.get_or_insert(Paced {
-        real,
-        frames,
-        shown: real,
-        credit: pace,
-        logged: real,
-        real_start: real,
-        shown_start: real,
-    });
+    let p = paced.get_or_insert(Paced { real, frames, shown: real, credit: pace, logged: real, real_start: real, shown_start: real });
     let elapsed = (real - p.real).max(0);
     // A frame presented buys `pace` of time (not saved up beyond one frame's worth).
     p.credit = (p.credit + frames.saturating_sub(p.frames) as i64 * pace).min(pace);
@@ -103,9 +95,7 @@ pub(crate) fn title_clock_100ns() -> i64 {
     if real - p.logged >= 50_000_000 && crate::guest::cpu_old("clock") {
         let _ = std::env::var("XH_CLOCK_LOG");
     }
-    if real - p.logged >= 50_000_000
-        && *LOG.get_or_init(|| std::env::var("XH_CLOCK_LOG").is_ok_and(|v| v == "1"))
-    {
+    if real - p.logged >= 50_000_000 && *LOG.get_or_init(|| std::env::var("XH_CLOCK_LOG").is_ok_and(|v| v == "1")) {
         p.logged = real;
         eprintln!(
             "[xhost] title clock: real {} ms, title {} ms (behind by {} ms), frames presented {frames}",
@@ -125,12 +115,5 @@ guest_fn! {
 }
 
 pub fn register(r: &mut Registry) {
-    reg!(
-        r,
-        GetCurrentProcessId,
-        GetCurrentThreadId,
-        GetSystemTimeAsFileTime,
-        QueryPerformanceCounter,
-        QueryPerformanceFrequency
-    );
+    reg!(r, GetCurrentProcessId, GetCurrentThreadId, GetSystemTimeAsFileTime, QueryPerformanceCounter, QueryPerformanceFrequency);
 }

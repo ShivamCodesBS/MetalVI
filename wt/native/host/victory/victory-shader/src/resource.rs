@@ -343,12 +343,12 @@ pub fn track(
     for (block, (accesses, mut reads)) in first_lane_at {
         reads.sort_unstable();
         reads.dedup();
-        let proof =
-            t.waterfall(block, &accesses, &reads)
-                .map_err(|what| ShaderError::Unsupported {
-                    offset: t.inst((block, accesses[0])).machine.offset,
-                    what,
-                })?;
+        let proof = t
+            .waterfall(block, &accesses, &reads)
+            .map_err(|what| ShaderError::Unsupported {
+                offset: t.inst((block, accesses[0])).machine.offset,
+                what,
+            })?;
         out.waterfall.compares.extend(proof.compares);
         out.waterfall.reads.extend(proof.reads);
     }
@@ -374,6 +374,7 @@ pub fn track(
     Ok(out)
 }
 
+
 /// Set by a census tool: [`heap_picks`] says on stderr why an index is not
 /// one the CPU can work out.
 pub static PICK_WHY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -391,18 +392,11 @@ fn pick_why(what: &str, name: &str) -> Option<CpuDword> {
 pub enum CpuDword {
     Const(u32),
     /// Dword `dword` of the root constants at root slot `slot`.
-    RootConstant {
-        slot: u8,
-        dword: u32,
-    },
+    RootConstant { slot: u8, dword: u32 },
     /// The dword at byte `at` of the buffer whose descriptor is the table
     /// entry at byte `entry` of the table at root slot `table` (a material's
     /// row in the title's table of heap indices, say: `t23[row + 4k]`).
-    TableBuffer {
-        table: u8,
-        entry: u32,
-        at: Box<CpuDword>,
-    },
+    TableBuffer { table: u8, entry: u32, at: Box<CpuDword> },
     Add(Box<CpuDword>, Box<CpuDword>),
     Or(Box<CpuDword>, Box<CpuDword>),
     And(Box<CpuDword>, Box<CpuDword>),
@@ -460,52 +454,34 @@ pub fn heap_picks(
         if address.param == CODE || address.param == MEMORY {
             continue;
         }
-        let Some(param) = layout.get(address.param) else {
-            continue;
-        };
+        let Some(param) = layout.get(address.param) else { continue };
         if param.root != RootType::ResourceHeap {
             continue;
         }
         let inst = t.inst(site);
         let vector = !inst.name().starts_with("s_");
-        let dwords = inst
-            .writes
-            .iter()
-            .filter(|(r, _)| matches!(r, Reg::S(_) | Reg::V(_)))
-            .count() as u8;
+        let dwords = inst.writes.iter().filter(|(r, _)| matches!(r, Reg::S(_) | Reg::V(_))).count() as u8;
         let (shift, index) = match address.dynamic {
             None => (0, PickIndex::Fixed),
             Some(_) if vector => (0, PickIndex::Gpu),
             Some(v) => t.pick_index(v, &res),
         };
-        out.push(HeapPick {
-            site,
-            offset: address.offset,
-            shift,
-            dwords,
-            index,
-        });
+        out.push(HeapPick { site, offset: address.offset, shift, dwords, index });
     }
     Ok(out)
 }
+
 
 /// [`heap_picks`] of the vertex, pixel, compute or mesh program in a shader
 /// container: `None` when it holds none or the analysis fails (the host
 /// then keeps every heap slot current for it).
 pub fn heap_picks_of_container(container: &[u8]) -> Option<Vec<HeapPick>> {
     let c = crate::Container::parse(container).ok()?;
-    let part = c
-        .part(crate::FourCC::DXIL)
-        .or(c.part(crate::FourCC::ACCC))?;
+    let part = c.part(crate::FourCC::DXIL).or(c.part(crate::FourCC::ACCC))?;
     let native = crate::native_programs(part.data)
         .ok()?
         .into_iter()
-        .find(|p| {
-            matches!(
-                p.stage,
-                HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms
-            )
-        })?;
+        .find(|p| matches!(p.stage, HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms))?;
     let p = crate::spill::build(&native).ok()?;
     let st = crate::structure::structure(&p);
     heap_picks(&p, &native.layout, native.stage, st.as_ref().ok()).ok()
@@ -518,29 +494,17 @@ impl Tracer<'_> {
             Term::Value(w) => Some(w),
             Term::Const(_) => None,
         };
-        let Some(v) = resolve(v) else {
-            return (0, PickIndex::Fixed);
-        };
+        let Some(v) = resolve(v) else { return (0, PickIndex::Fixed) };
         let (inner, shift) = match self.sop2(v, &["s_lshl_b32"]) {
             Some((_, [Term::Value(input), Term::Const(shift)])) => (input, (shift & 31) as u8),
             _ => (v, 0),
         };
-        let Some(inner) = resolve(inner) else {
-            return (shift, PickIndex::Fixed);
-        };
+        let Some(inner) = resolve(inner) else { return (shift, PickIndex::Fixed) };
         let index = match self.cpu_dword(Term::Value(inner), res, 0) {
             Some(CpuDword::RootConstant { slot, dword }) => PickIndex::RootConstant { slot, dword },
-            Some(CpuDword::TableBuffer { table, entry, at })
-                if matches!(*at, CpuDword::Const(_)) =>
-            {
-                let CpuDword::Const(field) = *at else {
-                    unreachable!()
-                };
-                PickIndex::TableConstantBuffer {
-                    table,
-                    entry,
-                    field,
-                }
+            Some(CpuDword::TableBuffer { table, entry, at }) if matches!(*at, CpuDword::Const(_)) => {
+                let CpuDword::Const(field) = *at else { unreachable!() };
+                PickIndex::TableConstantBuffer { table, entry, field }
             }
             Some(CpuDword::Const(_)) | None => PickIndex::Gpu,
             Some(other) => PickIndex::Computed(Box::new(other)),
@@ -561,59 +525,27 @@ impl Tracer<'_> {
             return pick_why("too deep", "");
         }
         if let Some(reg) = self.inputs[v.0 as usize] {
-            let Some((param, dword)) = self.param_of(reg) else {
-                return pick_why("an input that is no root parameter", "");
-            };
+            let Some((param, dword)) = self.param_of(reg) else { return pick_why("an input that is no root parameter", "") };
             let p = self.layout.get(param)?;
             if p.root != RootType::Constants {
                 return pick_why("a root parameter that is no constant", "");
             }
-            return Some(CpuDword::RootConstant {
-                slot: p.slot,
-                dword,
-            });
+            return Some(CpuDword::RootConstant { slot: p.slot, dword });
         }
-        let Some(site) = self.defs[v.0 as usize] else {
-            return pick_why("a value joined by control flow (phi)", "");
-        };
+        let Some(site) = self.defs[v.0 as usize] else { return pick_why("a value joined by control flow (phi)", "") };
         let inst = self.inst(site);
         if inst.name().starts_with("s_buffer_load_dword") {
-            let Fields::Smem {
-                offset, soffset, ..
-            } = &inst.fields
-            else {
-                return None;
-            };
+            let Fields::Smem { offset, soffset, .. } = &inst.fields else { return None };
             let at = inst.writes.iter().position(|w| w.1 == v)?;
-            let Some(d) = res
-                .descriptors
-                .iter()
-                .find(|d| d.site == site && d.role == Role::Resource)
-            else {
-                return pick_why("a buffer load with no descriptor", "");
-            };
+            let Some(d) = res.descriptors.iter().find(|d| d.site == site && d.role == Role::Resource) else { return pick_why("a buffer load with no descriptor", "") };
             let Source::Loaded { load, first } = d.source else {
-                return pick_why(
-                    "a buffer whose descriptor is not one load",
-                    match d.source {
-                        Source::Built { .. } => "built",
-                        Source::Phi { .. } => "phi",
-                        Source::Select { .. } => "select",
-                        Source::Constant(_) => "constant",
-                        _ => "per lane",
-                    },
-                );
+                return pick_why("a buffer whose descriptor is not one load", match d.source { Source::Built { .. } => "built", Source::Phi { .. } => "phi", Source::Select { .. } => "select", Source::Constant(_) => "constant", _ => "per lane" });
             };
             let &(_, table_at) = res.scalar.iter().find(|s| s.0 == load)?;
             if table_at.dynamic.is_some() {
-                return pick_why(
-                    "a buffer whose descriptor is loaded at a computed offset",
-                    "",
-                );
+                return pick_why("a buffer whose descriptor is loaded at a computed offset", "");
             }
-            let Some(table) = self.layout.get(table_at.param) else {
-                return pick_why("a buffer descriptor from code or memory", "");
-            };
+            let Some(table) = self.layout.get(table_at.param) else { return pick_why("a buffer descriptor from code or memory", "") };
             if table.root != RootType::Table {
                 return pick_why("a buffer descriptor not from a table", "");
             }
@@ -631,75 +563,33 @@ impl Tracer<'_> {
         }
         // (`s_addk_i32` and `s_mulk_i32`: the register and a signed 16-bit literal.)
         let with_literal = match (&inst.fields, inst.name()) {
-            (
-                Fields::Sop {
-                    dst: Some(Operand::Scalar { code, .. }),
-                    imm: Some(k),
-                    ..
-                },
-                name @ ("s_addk_i32" | "s_mulk_i32"),
-            ) if inst.writes.first().is_some_and(|w| w.1 == v) => inst
-                .read(Reg::S(*code))
-                .map(|a| (name, [self.origin(a), Term::Const(*k as i16 as i32 as u32)])),
+            (Fields::Sop { dst: Some(Operand::Scalar { code, .. }), imm: Some(k), .. }, name @ ("s_addk_i32" | "s_mulk_i32")) if inst.writes.first().is_some_and(|w| w.1 == v) => {
+                inst.read(Reg::S(*code)).map(|a| (name, [self.origin(a), Term::Const(*k as i16 as i32 as u32)]))
+            }
             _ => None,
         };
         let (name, [a, b]) = match with_literal {
-            Some((name, terms)) => (
-                if name == "s_addk_i32" {
-                    "s_add_i32"
-                } else {
-                    "s_mul_i32"
-                },
-                terms,
-            ),
-            None => match self.sop2(
-                v,
-                &[
-                    "s_add_i32",
-                    "s_add_u32",
-                    "s_or_b32",
-                    "s_and_b32",
-                    "s_mul_i32",
-                    "s_lshl_b32",
-                    "s_lshr_b32",
-                    "s_bfe_u32",
-                ],
-            ) {
+            Some((name, terms)) => (if name == "s_addk_i32" { "s_add_i32" } else { "s_mul_i32" }, terms),
+            None => match self.sop2(v, &["s_add_i32", "s_add_u32", "s_or_b32", "s_and_b32", "s_mul_i32", "s_lshl_b32", "s_lshr_b32", "s_bfe_u32"]) {
                 Some((op, terms)) => (op.name(), terms),
                 None => return pick_why("made by", inst.name()),
             },
         };
         if name == "s_bfe_u32" {
             // (Bits `[4:0]` of the second operand: the first bit; `[22:16]`: how many.)
-            let Term::Const(field) = b else {
-                return pick_why("a bit field whose place is computed", "");
-            };
+            let Term::Const(field) = b else { return pick_why("a bit field whose place is computed", "") };
             let (from, width) = ((field & 31) as u8, (field >> 16) & 127);
             let a = Box::new(self.cpu_dword(a, res, depth + 1)?);
-            let mask = if width >= 32 {
-                u32::MAX
-            } else {
-                (1u32 << width) - 1
-            };
-            return Some(CpuDword::And(
-                Box::new(CpuDword::Shr(a, from)),
-                Box::new(CpuDword::Const(mask)),
-            ));
+            let mask = if width >= 32 { u32::MAX } else { (1u32 << width) - 1 };
+            return Some(CpuDword::And(Box::new(CpuDword::Shr(a, from)), Box::new(CpuDword::Const(mask))));
         }
         if name == "s_lshl_b32" || name == "s_lshr_b32" {
             let Term::Const(by) = b else { return None };
             let a = Box::new(self.cpu_dword(a, res, depth + 1)?);
             let by = (by & 31) as u8;
-            return Some(if name == "s_lshl_b32" {
-                CpuDword::Shl(a, by)
-            } else {
-                CpuDword::Shr(a, by)
-            });
+            return Some(if name == "s_lshl_b32" { CpuDword::Shl(a, by) } else { CpuDword::Shr(a, by) });
         }
-        let (a, b) = (
-            self.cpu_dword(a, res, depth + 1)?,
-            self.cpu_dword(b, res, depth + 1)?,
-        );
+        let (a, b) = (self.cpu_dword(a, res, depth + 1)?, self.cpu_dword(b, res, depth + 1)?);
         if let (CpuDword::Const(x), CpuDword::Const(y)) = (&a, &b) {
             return Some(CpuDword::Const(match name {
                 "s_or_b32" => x | y,
@@ -1091,10 +981,9 @@ impl<'a> Tracer<'a> {
     /// [`Self::code_high`], at most `depth` additions deep.
     fn code_high_in(&self, t: Term, depth: u32) -> bool {
         let Term::Value(x) = t else { return false };
-        if self
-            .def(x)
-            .is_some_and(|i| i.name() == "s_getpc_b64" && i.writes.get(1).is_some_and(|w| w.1 == x))
-        {
+        if self.def(x).is_some_and(|i| {
+            i.name() == "s_getpc_b64" && i.writes.get(1).is_some_and(|w| w.1 == x)
+        }) {
             return true;
         }
         depth > 0
@@ -1303,11 +1192,7 @@ impl<'a> Tracer<'a> {
             // A join of paths into tables in the code is the byte in the code
             // already: each path's `s_getpc_b64` counts as its own offset.
             let joined = s.dynamic.is_some_and(|d| self.code_join(d).is_some());
-            let first = if joined {
-                0
-            } else {
-                pc.machine.offset as u32 + 4
-            };
+            let first = if joined { 0 } else { pc.machine.offset as u32 + 4 };
             return Ok(Address {
                 param: CODE,
                 offset: first.wrapping_add(s.offset).wrapping_add(extra.offset),
@@ -1463,12 +1348,7 @@ impl<'a> Tracer<'a> {
     }
 
     /// The source of the descriptor operand `op` of `inst`, in block `at`.
-    fn descriptor(
-        &self,
-        inst: &Inst,
-        op: &Operand,
-        (at, i): (usize, usize),
-    ) -> Result<Source, &'static str> {
+    fn descriptor(&self, inst: &Inst, op: &Operand, (at, i): (usize, usize)) -> Result<Source, &'static str> {
         let Operand::Scalar { code, dwords } = *op else {
             return Err("a descriptor not in SGPRs");
         };
@@ -1488,9 +1368,7 @@ impl<'a> Tracer<'a> {
         // In the forms of `structure::with_compute_wqm`, only the lanes that run the access
         // (its EXEC guard): with an early-out left out, every lane reaches it.
         if crate::structure::compute_wqm()
-            && let Some(g) = self
-                .lanes
-                .and_then(|l| l.guards.get(at)?.get(i).copied().flatten())
+            && let Some(g) = self.lanes.and_then(|l| l.guards.get(at)?.get(i).copied().flatten())
         {
             known.push((g, true));
         }
@@ -1870,6 +1748,7 @@ impl<'a> Tracer<'a> {
         };
         (x == d1).then_some([w0, d1, d2, d3])
     }
+
 
     /// For a `v_readfirstlane_b32` result: the VGPR value it reads.
     fn first_lane_source(&self, v: Value) -> Option<Value> {
@@ -2439,8 +2318,7 @@ impl<'a> Tracer<'a> {
                 } else {
                     continue;
                 };
-                let Some(matched) = mask(inst.write(Reg::S(code)), inst.write(Reg::S(code + 1)))
-                else {
+                let Some(matched) = mask(inst.write(Reg::S(code)), inst.write(Reg::S(code + 1))) else {
                     continue;
                 };
                 if meet(&[reach, (selected, true), (matched, false)]) {
@@ -3133,10 +3011,7 @@ pub(crate) mod tests {
         assert_eq!(r.scalar.len(), 1);
         let a = r.scalar[0].1;
         assert_eq!((a.param, a.offset), (CODE, 0));
-        assert!(
-            a.dynamic.is_some(),
-            "the join is the computed term, the byte in the code"
-        );
+        assert!(a.dynamic.is_some(), "the join is the computed term, the byte in the code");
     }
 
     /// An address into a table in the code computed per lane and taken from
@@ -3343,6 +3218,7 @@ pub(crate) mod tests {
         assert_eq!(value(2, 0), Term::Const(0x1850_0000));
         assert_eq!(value(2, 1), Term::Const(0));
     }
+
 
     #[test]
     fn a_selection_that_mixes_two_descriptors_fails() {
@@ -4447,34 +4323,13 @@ mod heap_pick_tests {
 
     #[test]
     fn pos_only_lod_skinning_picks_by_two_fields_of_its_constant_buffer() {
-        let Some(p) = picks("53af89c0e1dccd2a.compute.dxbc") else {
-            return;
-        };
-        let idx: Vec<_> = p
-            .iter()
-            .map(|p| (p.index.clone(), p.shift, p.dwords))
-            .collect();
+        let Some(p) = picks("53af89c0e1dccd2a.compute.dxbc") else { return };
+        let idx: Vec<_> = p.iter().map(|p| (p.index.clone(), p.shift, p.dwords)).collect();
         assert_eq!(
             idx,
             vec![
-                (
-                    PickIndex::TableConstantBuffer {
-                        table: 1,
-                        entry: 64,
-                        field: 0x40
-                    },
-                    5,
-                    4
-                ),
-                (
-                    PickIndex::TableConstantBuffer {
-                        table: 1,
-                        entry: 64,
-                        field: 0x44
-                    },
-                    5,
-                    4
-                ),
+                (PickIndex::TableConstantBuffer { table: 1, entry: 64, field: 0x40 }, 5, 4),
+                (PickIndex::TableConstantBuffer { table: 1, entry: 64, field: 0x44 }, 5, 4),
             ],
             "{p:?}"
         );
@@ -4482,18 +4337,13 @@ mod heap_pick_tests {
 
     #[test]
     fn bink_picks_nothing_from_the_heap() {
-        let Some(p) = picks("3bfe730f7e24ee1a.pixel.dxbc") else {
-            return;
-        };
+        let Some(p) = picks("3bfe730f7e24ee1a.pixel.dxbc") else { return };
         assert!(p.is_empty(), "{p:?}");
     }
 
     #[test]
     fn ped_blend_shapes_and_prop_culling_pick_by_gpu_data() {
-        for name in [
-            "90a0692af4320129.compute.dxbc",
-            "17af15c4015cb4b6.compute.dxbc",
-        ] {
+        for name in ["90a0692af4320129.compute.dxbc", "17af15c4015cb4b6.compute.dxbc"] {
             let Some(p) = picks(name) else { continue };
             assert!(!p.is_empty(), "{name}");
             assert!(p.iter().any(|p| p.index == PickIndex::Gpu), "{name}: {p:?}");
@@ -4509,28 +4359,13 @@ mod heap_pick_tests {
     /// root constant, a heap index in each dword.)
     #[test]
     fn a_world_material_picks_by_its_row_in_the_table_of_indices() {
-        let Some(p) = picks("659fd97066bea4fc.pixel.dxbc") else {
-            return;
-        };
+        let Some(p) = picks("659fd97066bea4fc.pixel.dxbc") else { return };
         let row = CpuDword::RootConstant { slot: 4, dword: 1 };
         let mut bytes = Vec::new();
         for pick in &p {
-            assert_eq!(
-                (pick.offset, pick.shift, pick.dwords),
-                (0, 5, 8),
-                "{pick:?}"
-            );
-            let PickIndex::Computed(index) = &pick.index else {
-                panic!("{pick:?}")
-            };
-            let CpuDword::TableBuffer {
-                table: 0,
-                entry: 2752,
-                at,
-            } = &**index
-            else {
-                panic!("{pick:?}")
-            };
+            assert_eq!((pick.offset, pick.shift, pick.dwords), (0, 5, 8), "{pick:?}");
+            let PickIndex::Computed(index) = &pick.index else { panic!("{pick:?}") };
+            let CpuDword::TableBuffer { table: 0, entry: 2752, at } = &**index else { panic!("{pick:?}") };
             bytes.push(match &**at {
                 at if *at == row => 0,
                 CpuDword::Add(a, b) if **a == row => match **b {
@@ -4549,40 +4384,22 @@ mod heap_pick_tests {
     /// the analysis does not follow yet (taken as GPU data: the safe side).
     #[test]
     fn meshlet_culling_picks_by_a_root_constant_and_one_more() {
-        let Some(p) = picks("fc5e66f8f873d3bb.compute.dxbc") else {
-            return;
-        };
+        let Some(p) = picks("fc5e66f8f873d3bb.compute.dxbc") else { return };
         let idx: Vec<_> = p.iter().map(|p| (p.index.clone(), p.shift)).collect();
-        assert_eq!(
-            idx,
-            vec![
-                (PickIndex::RootConstant { slot: 1, dword: 1 }, 5),
-                (PickIndex::Gpu, 5)
-            ],
-            "{p:?}"
-        );
+        assert_eq!(idx, vec![(PickIndex::RootConstant { slot: 1, dword: 1 }, 5), (PickIndex::Gpu, 5)], "{p:?}");
     }
 
     /// `VICTORY_PICK_CENSUS=<file>`: every captured container's heap picks,
     /// one line each (hash, stage, then each pick's source), for the census.
     #[test]
     fn census_of_heap_picks() {
-        let Some(out) = std::env::var_os("VICTORY_PICK_CENSUS") else {
-            return;
-        };
+        let Some(out) = std::env::var_os("VICTORY_PICK_CENSUS") else { return };
         let dir = std::path::PathBuf::from("/path/to/GTA/analysis/shaders/captured-world/shaders");
         let mut lines = String::new();
-        let mut names: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name().into_string().unwrap())
-            .filter(|n| n.ends_with(".dxbc"))
-            .collect();
+        let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).filter(|n| n.ends_with(".dxbc")).collect();
         names.sort();
         for name in names {
-            let Ok(c) = std::fs::read(dir.join(&name)) else {
-                continue;
-            };
+            let Ok(c) = std::fs::read(dir.join(&name)) else { continue };
             match heap_picks_of_container(&c) {
                 None => lines += &format!("{name} failed\n"),
                 Some(p) if p.is_empty() => {}

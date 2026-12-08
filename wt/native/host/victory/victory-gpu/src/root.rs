@@ -45,20 +45,8 @@ pub struct Desc {
 
 #[cfg(test)]
 impl Desc {
-    pub(crate) fn test(
-        parameter_count: u32,
-        parameters: *const c_void,
-        sampler_count: u32,
-        samplers: *const c_void,
-        flags: u32,
-    ) -> Desc {
-        Desc {
-            parameter_count,
-            parameters,
-            sampler_count,
-            samplers,
-            flags,
-        }
+    pub(crate) fn test(parameter_count: u32, parameters: *const c_void, sampler_count: u32, samplers: *const c_void, flags: u32) -> Desc {
+        Desc { parameter_count, parameters, sampler_count, samplers, flags }
     }
 }
 
@@ -165,9 +153,7 @@ pub extern "win64" fn serialize_versioned(
     // xhost: as in `serialize`.
     #[cfg(not(windows))]
     // SAFETY: the title's description, laid out as its version word says.
-    return unsafe {
-        serializer::serialize(&without_console_flags(desc.desc), desc.version, blob, error)
-    };
+    return unsafe { serializer::serialize(&without_console_flags(desc.desc), desc.version, blob, error) };
     #[cfg(windows)]
     {
         static FUNCTION: OnceLock<Option<usize>> = OnceLock::new();
@@ -184,7 +170,8 @@ pub extern "win64" fn serialize_versioned(
     }
 }
 
-type Deserialize = xh_guest::fn_ty!(fn(*const u8, usize, *const Iid, *mut *mut c_void) -> HRESULT);
+type Deserialize =
+    xh_guest::fn_ty!(fn(*const u8, usize, *const Iid, *mut *mut c_void) -> HRESULT);
 
 /// `d3d12_xs!D3D12CreateRootSignatureDeserializer`: our blobs are the
 /// host's serialization, so the host's deserializer reads them, and its
@@ -481,14 +468,21 @@ mod tests {
     fn the_table_has_the_object_and_device_child_slots() {
         let root = created(&ROOT_SIGNATURE_IIDS[1]);
         // SetPrivateDataInterface is the one object method left out.
-        assert_eq!(crate::object::call_missing(root, 0x28), E_NOTIMPL);
         assert_eq!(
-            slot::<test_fn!(fn(This, *const u16) -> HRESULT)>(root, 0x30)(root, std::ptr::null()),
+            crate::object::call_missing(root, 0x28),
+            E_NOTIMPL
+        );
+        assert_eq!(
+            slot::<test_fn!(fn(This, *const u16) -> HRESULT)>(root, 0x30)(
+                root,
+                std::ptr::null()
+            ),
             S_OK
         );
         // GetDevice: an unknown interface is answered, not dereferenced.
         let mut device = std::ptr::null();
-        let get_device = slot::<test_fn!(fn(This, *const Iid, *mut This) -> HRESULT)>(root, 0x38);
+        let get_device =
+            slot::<test_fn!(fn(This, *const Iid, *mut This) -> HRESULT)>(root, 0x38);
         assert_eq!(
             get_device(root, std::ptr::null(), &mut device),
             E_NOINTERFACE

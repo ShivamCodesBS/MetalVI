@@ -38,10 +38,7 @@ fn use_host_allocator() {
     victory_gpu::resource::use_page_mapper(host_map_alias);
     victory_gpu::resource::use_many_page_mapper(host_map_aliases);
     use victory_gpu::resource::{AllocRoutine, FreeRoutine};
-    match (
-        crate::xhost::service("XMemAlloc"),
-        crate::xhost::service("XMemFree"),
-    ) {
+    match (crate::xhost::service("XMemAlloc"), crate::xhost::service("XMemFree")) {
         (Some(alloc), Some(free)) => {
             // SAFETY: both are guest-convention functions with the
             // documented signatures (`XMemAlloc(size, attributes)`,
@@ -68,13 +65,7 @@ fn host_map_alias(to: u64, from: u64, len: u64) -> bool {
     match phys::alias(to as usize, from as usize, len as usize) {
         Ok(()) => true,
         Err(error) => {
-            tracing::warn!(
-                to = format_args!("{to:#x}"),
-                from = format_args!("{from:#x}"),
-                len,
-                error,
-                "a page mapping was refused"
-            );
+            tracing::warn!(to = format_args!("{to:#x}"), from = format_args!("{from:#x}"), len, error, "a page mapping was refused");
             false
         }
     }
@@ -83,9 +74,7 @@ fn host_map_alias(to: u64, from: u64, len: u64) -> bool {
 /// [`host_map_alias`] of many ranges, in order (all attempted).
 #[cfg(not(windows))]
 fn host_map_aliases(ranges: &[(u64, u64, u64)]) -> bool {
-    ranges.iter().fold(true, |ok, &(to, from, len)| {
-        host_map_alias(to, from, len) && ok
-    })
+    ranges.iter().fold(true, |ok, &(to, from, len)| host_map_alias(to, from, len) && ok)
 }
 
 /// A host GPU failure ends the run like a crash: reported to the crash log,

@@ -227,11 +227,11 @@ pub use rootsig::{HostRootSignature, RootSignatureError, RootViews, ViewKind};
 /// Bind points and structures of Apple's `metal_irconverter_runtime.h`, as
 /// `saxaboom-runtime` ports them.
 pub mod runtime {
-    use saxaboom_runtime::ffi;
     pub use saxaboom_runtime::ffi::{
-        IRDescriptorTableEntry, IRRuntimeDrawArgument, IRRuntimeDrawIndexedArgument,
-        IRRuntimeDrawInfo, IRRuntimeDrawParams,
+        IRDescriptorTableEntry, IRRuntimeDrawArgument, IRRuntimeDrawIndexedArgument, IRRuntimeDrawInfo,
+        IRRuntimeDrawParams,
     };
+    use saxaboom_runtime::ffi;
 
     /// Buffer index of the CBV/SRV/UAV heap: an array of [`IRDescriptorTableEntry`].
     pub const DESCRIPTOR_HEAP_BIND_POINT: u64 = ffi::kIRDescriptorHeapBindPoint;
@@ -396,12 +396,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options {
-            backend: Backend::default(),
-            convert: ConvertOptions::default(),
-            root_views: RootViews::default(),
-            host_max_wave: 32,
-        }
+        Options { backend: Backend::default(), convert: ConvertOptions::default(), root_views: RootViews::default(), host_max_wave: 32 }
     }
 }
 
@@ -438,12 +433,7 @@ impl HostBindings {
 
     /// Size of the user-data block in dwords (a multiple of 4).
     pub fn user_data_dwords(&self) -> u32 {
-        self.user_data
-            .iter()
-            .map(|u| u.index + 1)
-            .max()
-            .unwrap_or(0)
-            .next_multiple_of(4)
+        self.user_data.iter().map(|u| u.index + 1).max().unwrap_or(0).next_multiple_of(4)
     }
 }
 
@@ -455,11 +445,7 @@ pub enum ArgumentKind {
     /// A root view of title root parameter `slot` (or victory-shader's own
     /// 253, 254, 255): the buffer's 64-bit GPU address; with `table`, the
     /// address of a one-entry descriptor table instead.
-    RootView {
-        kind: ViewKind,
-        slot: u8,
-        table: bool,
-    },
+    RootView { kind: ViewKind, slot: u8, table: bool },
     /// The 64-bit GPU address of a table with one sampler entry per
     /// immediate sampler, in [`HostBindings::samplers`] order.
     StaticSamplers { count: u32 },
@@ -580,18 +566,10 @@ impl Translator {
         // every one on the device under a key no earlier run used: either is minutes of
         // misses or a crash, so a process with a cache stops here, in one line, unless
         // `XH_METAL_COMPILER=0` asked for the device on purpose (the MSL chain only).
-        if direct
-            && cache.is_some()
-            && msl::compiler().is_none()
-            && !(msl::on_device_chosen() && options.backend == Backend::Msl)
-        {
+        if direct && cache.is_some() && msl::compiler().is_none() && !(msl::on_device_chosen() && options.backend == Backend::Msl) {
             eprintln!(
                 "[xhost] shader-metal: FATAL: XH_SHADER_BACKEND={} needs Apple's `metal` compiler and none was found (XH_METAL_COMPILER unset or stale, xcrun -f metal empty under DEVELOPER_DIR and {}): install it with `xcodebuild -downloadComponent MetalToolchain` or set XH_METAL_COMPILER to `xcrun -f metal`'s answer",
-                if options.backend == Backend::Air {
-                    "air"
-                } else {
-                    "msl"
-                },
+                if options.backend == Backend::Air { "air" } else { "msl" },
                 msl::DEVELOPER_DIRS.join(", ")
             );
             std::process::exit(78);
@@ -599,19 +577,12 @@ impl Translator {
         let (converter, converter_path) = match Converter::get() {
             // (the direct chain uses the converter, if it is there, only for a shader its own
             // emitter or the compiler refuses)
-            got if direct => (
-                got.ok(),
-                msl::compiler()
-                    .map_or_else(|| PathBuf::from("newLibraryWithSource"), Path::to_owned),
-            ),
+            got if direct => (got.ok(), msl::compiler().map_or_else(|| PathBuf::from("newLibraryWithSource"), Path::to_owned)),
             Ok(c) => (Some(c), c.path().to_owned()),
             // (Its file is the cache's key all the same: the entries of the build that could
             // load it are found.)
             Err(LoadError::Load { path, reason }) if cache.is_some() && path.is_file() => {
-                eprintln!(
-                    "[xhost] shader-metal: the converter at {} does not load here ({reason}): shaders come from the cache alone, and one that is not in it is not drawn",
-                    path.display()
-                );
+                eprintln!("[xhost] shader-metal: the converter at {} does not load here ({reason}): shaders come from the cache alone, and one that is not in it is not drawn", path.display());
                 (None, path)
             }
             Err(e) => return Err(e.into()),
@@ -649,11 +620,7 @@ impl Translator {
         // The direct chain's own key: the emitter's source and the compiler.
         let direct_identity = |compiler: &[u8]| {
             let mut h = blake3::Hasher::new();
-            h.update(if options.backend == Backend::Air {
-                b"direct AIR"
-            } else {
-                b"direct MSL"
-            });
+            h.update(if options.backend == Backend::Air { b"direct AIR" } else { b"direct MSL" });
             let fingerprint = victory_shader::emit::msl_fingerprint();
             h.update(&(fingerprint.len() as u64).to_le_bytes());
             h.update(&fingerprint);
@@ -661,39 +628,16 @@ impl Translator {
             h.update(compiler);
             h.finalize()
         };
-        let identity = if direct {
-            direct_identity(&msl::compiler_identity())
-        } else {
-            converter_identity(&converter_path)
-        };
+        let identity = if direct { direct_identity(&msl::compiler_identity()) } else { converter_identity(&converter_path) };
         let base_key = base(identity);
-        let carry_keys = if direct && cache.is_some() {
-            msl::carry_identities()
-                .iter()
-                .map(|old| base(direct_identity(old)))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let carry_keys = if direct && cache.is_some() { msl::carry_identities().iter().map(|old| base(direct_identity(old))).collect() } else { Vec::new() };
         // (`XH_SHADER_OTHER_CACHE=0`: only this converter's own conversions are used.)
         let other_key = converter::OTHER_DYLIB
             .map(Path::new)
             .filter(|_| !direct)
-            .filter(|p| {
-                p.is_file()
-                    && *p != converter_path
-                    && std::env::var("XH_SHADER_OTHER_CACHE").map_or(true, |v| v != "0")
-            })
+            .filter(|p| p.is_file() && *p != converter_path && std::env::var("XH_SHADER_OTHER_CACHE").map_or(true, |v| v != "0"))
             .map(|p| base(file_identity(p)));
-        Ok(Translator {
-            options,
-            cache,
-            converter,
-            converter_path,
-            base_key,
-            other_key,
-            carry_keys,
-        })
+        Ok(Translator { options, cache, converter, converter_path, base_key, other_key, carry_keys })
     }
 
     pub fn options(&self) -> &Options {
@@ -717,13 +661,7 @@ impl Translator {
     /// The cache key of a conversion: this translator's options and tools,
     /// the container, the stage, and the root signature given (or that it
     /// is derived).
-    fn key(
-        &self,
-        base: &blake3::Hash,
-        container: &[u8],
-        stage: Stage,
-        root_signature: Option<&[u8]>,
-    ) -> blake3::Hash {
+    fn key(&self, base: &blake3::Hash, container: &[u8], stage: Stage, root_signature: Option<&[u8]>) -> blake3::Hash {
         let mut h = blake3::Hasher::new();
         h.update(base.as_bytes());
         h.update(&[stage as u8, u8::from(root_signature.is_some())]);
@@ -789,14 +727,7 @@ impl Translator {
         mesh_vertex_cap: u32,
         link: Option<&[(String, u32)]>,
     ) -> Result<MetalShader, Error> {
-        self.translate_variant(
-            container,
-            stage,
-            root_signature,
-            mesh_vertex_cap,
-            link,
-            None,
-        )
+        self.translate_variant(container, stage, root_signature, mesh_vertex_cap, link, None)
     }
 
     /// [`Translator::translate_linked`]; with `rect_continuation`, a vertex
@@ -878,10 +809,7 @@ impl Translator {
             // (What the other build of the converter made of the same shader: drawn with as
             // it is, so a host that has just changed converters starts warm.)
             if let Some(other) = &self.other_key
-                && let Some(cache::Entry::Converted(stored)) = cache::load(
-                    dir,
-                    &derive(self.key(other, container, stage, root_signature)),
-                )
+                && let Some(cache::Entry::Converted(stored)) = cache::load(dir, &derive(self.key(other, container, stage, root_signature)))
                 && let Ok(shader) = assemble(*stored, true)
             {
                 return Ok(shader);
@@ -911,23 +839,18 @@ impl Translator {
         }
         if self.options.backend.direct() {
             if root_signature.is_some() {
-                return Err(Error::Translate(ShaderError::Unsupported {
-                    offset: 0,
-                    what: "a root signature given to the direct MSL chain, which lays out each shader's own",
-                }));
+                return Err(Error::Translate(ShaderError::Unsupported { offset: 0, what: "a root signature given to the direct MSL chain, which lays out each shader's own" }));
             }
-            let refused =
-                match self.direct(container, stage, mesh_vertex_cap, link, rect_continuation) {
-                    Ok(cache::Entry::Converted(stored)) => {
-                        if let Some(dir) = &self.cache {
-                            let _ =
-                                cache::store(dir, &key, &cache::Entry::Converted(stored.clone()));
-                        }
-                        return assemble(*stored, false);
+            let refused = match self.direct(container, stage, mesh_vertex_cap, link, rect_continuation) {
+                Ok(cache::Entry::Converted(stored)) => {
+                    if let Some(dir) = &self.cache {
+                        let _ = cache::store(dir, &key, &cache::Entry::Converted(stored.clone()));
                     }
-                    Ok(cache::Entry::Failed(e)) => Error::Convert(e),
-                    Err(e) => e,
-                };
+                    return assemble(*stored, false);
+                }
+                Ok(cache::Entry::Failed(e)) => Error::Convert(e),
+                Err(e) => e,
+            };
             // Refused by the direct chain: through the converter instead where it is there
             // (the two bind alike), kept under the direct chain's key and counted.
             if self.converter.is_none() || matches!(refused, Error::StageMismatch { .. }) {
@@ -938,44 +861,23 @@ impl Translator {
             }
             let n = msl::FALLBACKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if n < 8 || n.is_power_of_two() {
-                eprintln!(
-                    "[xhost] shader-metal: the direct MSL chain refused a {} shader ({}): through the converter instead ({} so far)",
-                    stage.name(),
-                    refused.category(),
-                    n + 1
-                );
+                eprintln!("[xhost] shader-metal: the direct MSL chain refused a {} shader ({}): through the converter instead ({} so far)", stage.name(), refused.category(), n + 1);
             }
         }
         let Some(converter) = self.converter else {
-            return Err(Error::Convert(ConvertError {
-                step: "not in the cache, and the converter does not load in this process",
-                code: 0,
-                payload: String::new(),
-            }));
+            return Err(Error::Convert(ConvertError { step: "not in the cache, and the converter does not load in this process", code: 0, payload: String::new() }));
         };
         let started = Instant::now();
-        let host = victory_shader::emit::with_rect_continuation(rect_continuation, || {
-            victory_shader::emit::with_mesh_link(link, || {
-                victory_shader::emit::with_mesh_vertex_cap(mesh_vertex_cap, || {
-                    victory_shader::emit::translate(container)
-                })
-            })
-        })?;
+        let host = victory_shader::emit::with_rect_continuation(rect_continuation, || victory_shader::emit::with_mesh_link(link, || victory_shader::emit::with_mesh_vertex_cap(mesh_vertex_cap, || victory_shader::emit::translate(container))))?;
         let translate = started.elapsed();
         if Stage::of(host.stage) != Some(stage) {
-            return Err(Error::StageMismatch {
-                asked: stage,
-                found: host.stage,
-            });
+            return Err(Error::StageMismatch { asked: stage, found: host.stage });
         }
         // Metal has no 64-bit floats, and the converter aborts its process on DXIL that uses
         // them ("Unhandled LLVM type for getMinMaxConstants": the title's tiled volumetrics
         // before victory-shader counted their lanes without doubles). Refused here instead.
         if declares_doubles(&host.dxil) {
-            return Err(Error::Translate(ShaderError::Unsupported {
-                offset: 0,
-                what: "64-bit floats, which Metal does not have",
-            }));
+            return Err(Error::Translate(ShaderError::Unsupported { offset: 0, what: "64-bit floats, which Metal does not have" }));
         }
         let root = match root_signature {
             Some(blob) => HostRootSignature::parse(blob)?,
@@ -1005,12 +907,7 @@ impl Translator {
             && let Err(e) = cache::store(dir, &key, &entry)
         {
             static SAID: std::sync::Once = std::sync::Once::new();
-            SAID.call_once(|| {
-                eprintln!(
-                    "[xhost] shader-metal: cache at {} is not written: {e}",
-                    dir.display()
-                )
-            });
+            SAID.call_once(|| eprintln!("[xhost] shader-metal: cache at {} is not written: {e}", dir.display()));
         }
         match entry {
             cache::Entry::Converted(stored) => assemble(*stored, false),
@@ -1030,9 +927,7 @@ impl Translator {
         link: Option<&[(String, u32)]>,
         rect_continuation: Option<u32>,
     ) -> Result<cache::Entry, Error> {
-        use victory_shader::emit::{
-            MslConfig, translate_msl, with_mesh_link, with_mesh_vertex_cap, with_rect_continuation,
-        };
+        use victory_shader::emit::{MslConfig, translate_msl, with_mesh_link, with_mesh_vertex_cap, with_rect_continuation};
         let c = &self.options.convert;
         let config = MslConfig {
             bounds_check: c.compatibility_flags & 1 != 0,
@@ -1044,45 +939,23 @@ impl Translator {
             direct_strides: c.compatibility_flags & COMPAT_DIRECT_STRIDES != 0,
         };
         let started = Instant::now();
-        let (host, out) = with_rect_continuation(rect_continuation, || {
-            with_mesh_link(link, || {
-                with_mesh_vertex_cap(mesh_vertex_cap, || translate_msl(container, &config))
-            })
-        })?;
+        let (host, out) = with_rect_continuation(rect_continuation, || with_mesh_link(link, || with_mesh_vertex_cap(mesh_vertex_cap, || translate_msl(container, &config))))?;
         let translate = started.elapsed();
         if Stage::of(host.stage) != Some(stage) {
-            return Err(Error::StageMismatch {
-                asked: stage,
-                found: host.stage,
-            });
+            return Err(Error::StageMismatch { asked: stage, found: host.stage });
         }
         let root = HostRootSignature::for_shader(&host, stage, self.options.root_views);
         let locations: Vec<ResourceLocation> = out
             .root_locations
             .iter()
-            .map(
-                |&(kind, space, slot, top_level_offset, size_bytes)| ResourceLocation {
-                    kind,
-                    space,
-                    slot,
-                    top_level_offset,
-                    size_bytes,
-                    name: String::new(),
-                },
-            )
+            .map(|&(kind, space, slot, top_level_offset, size_bytes)| ResourceLocation { kind, space, slot, top_level_offset, size_bytes, name: String::new() })
             .collect();
         // The source's argument buffer is the root signature's, entry for entry: the
         // renderer fills it from the signature.
         let expected = root.params.len() + usize::from(!root.static_samplers.is_empty());
-        let user_data = locations
-            .first()
-            .filter(|l| l.kind == 1)
-            .map_or(0, |l| l.size_bytes);
+        let user_data = locations.first().filter(|l| l.kind == 1).map_or(0, |l| l.size_bytes);
         if locations.len() != expected || user_data != u64::from(host.user_data_dwords()) * 4 {
-            return Err(Error::Translate(ShaderError::Unsupported {
-                offset: 0,
-                what: "an argument buffer that is not the root signature's (the MSL emitter and the host disagree)",
-            }));
+            return Err(Error::Translate(ShaderError::Unsupported { offset: 0, what: "an argument buffer that is not the root signature's (the MSL emitter and the host disagree)" }));
         }
         let started = Instant::now();
         let library = match msl::compiler() {
@@ -1095,12 +968,7 @@ impl Translator {
             Ok(metallib) => cache::Entry::Converted(Box::new(cache::Stored {
                 stage,
                 metallib,
-                entry_point: if config.direct_bind {
-                    victory_shader::emit::MSL_ENTRY_DIRECT
-                } else {
-                    victory_shader::emit::MSL_ENTRY
-                }
-                .to_owned(),
+                entry_point: if config.direct_bind { victory_shader::emit::MSL_ENTRY_DIRECT } else { victory_shader::emit::MSL_ENTRY }.to_owned(),
                 reflection_json: out.reflection_json,
                 needs_function_constants: false,
                 root_signature: root.serialize(),
@@ -1111,11 +979,7 @@ impl Translator {
                 translate_micros: translate.as_micros() as u64,
                 convert_micros: convert.as_micros() as u64,
             })),
-            Err(messages) => cache::Entry::Failed(ConvertError {
-                step: "metal compiler",
-                code: 0,
-                payload: messages.chars().take(2000).collect(),
-            }),
+            Err(messages) => cache::Entry::Failed(ConvertError { step: "metal compiler", code: 0, payload: messages.chars().take(2000).collect() }),
         })
     }
 }
@@ -1125,10 +989,7 @@ impl Translator {
 fn declares_doubles(dxil: &[u8]) -> bool {
     victory_shader::Container::parse(dxil)
         .ok()
-        .and_then(|c| {
-            c.part(victory_shader::FourCC::SFI0)
-                .map(|p| p.data.first().is_some_and(|b| b & 1 != 0))
-        })
+        .and_then(|c| c.part(victory_shader::FourCC::SFI0).map(|p| p.data.first().is_some_and(|b| b & 1 != 0)))
         .unwrap_or(false)
 }
 
@@ -1182,32 +1043,16 @@ fn argument_layout(root: &HostRootSignature, locations: &[ResourceLocation]) -> 
         .iter()
         .enumerate()
         .map(|(i, l)| {
-            let table = matches!(
-                root.params.get(i).map(|p| &p.kind),
-                Some(rootsig::ParamKind::Table(_))
-            );
+            let table = matches!(root.params.get(i).map(|p| &p.kind), Some(rootsig::ParamKind::Table(_)));
             let kind = match roles.get(i) {
-                Some(Some(rootsig::Role::UserData { dwords })) => {
-                    ArgumentKind::UserData { dwords: *dwords }
+                Some(Some(rootsig::Role::UserData { dwords })) => ArgumentKind::UserData { dwords: *dwords },
+                Some(Some(rootsig::Role::RootView { kind, slot })) => {
+                    ArgumentKind::RootView { kind: *kind, slot: *slot, table }
                 }
-                Some(Some(rootsig::Role::RootView { kind, slot })) => ArgumentKind::RootView {
-                    kind: *kind,
-                    slot: *slot,
-                    table,
-                },
-                None if i == root.params.len()
-                    && !root.static_samplers.is_empty()
-                    && l.kind == 0 =>
-                {
-                    ArgumentKind::StaticSamplers {
-                        count: root.static_samplers.len() as u32,
-                    }
+                None if i == root.params.len() && !root.static_samplers.is_empty() && l.kind == 0 => {
+                    ArgumentKind::StaticSamplers { count: root.static_samplers.len() as u32 }
                 }
-                _ => ArgumentKind::Other {
-                    kind: l.kind,
-                    slot: l.slot,
-                    space: l.space,
-                },
+                _ => ArgumentKind::Other { kind: l.kind, slot: l.slot, space: l.space },
             };
             ArgumentEntry {
                 offset: l.top_level_offset,
@@ -1224,19 +1069,13 @@ fn argument_layout(root: &HostRootSignature, locations: &[ResourceLocation]) -> 
 /// Translates the program of `container` for `stage` with the default
 /// [`Options`], caching under [`default_cache_dir`]. See
 /// [`Translator::translate`] for `root_signature`.
-pub fn translate(
-    container: &[u8],
-    stage: Stage,
-    root_signature: Option<&[u8]>,
-) -> Result<MetalShader, Error> {
+pub fn translate(container: &[u8], stage: Stage, root_signature: Option<&[u8]>) -> Result<MetalShader, Error> {
     static DEFAULT: OnceLock<Result<Translator, LoadError>> = OnceLock::new();
     let translator = DEFAULT
         .get_or_init(|| match Translator::new(Options::default()) {
             Ok(t) => Ok(t),
             Err(Error::Load(e)) => Err(e),
-            Err(_) => {
-                unreachable!("making a translator fails only when the converter does not load")
-            }
+            Err(_) => unreachable!("making a translator fails only when the converter does not load"),
         })
         .as_ref()
         .map_err(Clone::clone)?;
@@ -1256,12 +1095,7 @@ mod tests {
     #[test]
     #[ignore]
     fn carry_probe() {
-        let (Some(capture), Some(cache)) = (
-            std::env::var_os("XSM_CARRY_PROBE_CAPTURE"),
-            std::env::var_os("XH_SHADER_METAL_CACHE"),
-        ) else {
-            return;
-        };
+        let (Some(capture), Some(cache)) = (std::env::var_os("XSM_CARRY_PROBE_CAPTURE"), std::env::var_os("XH_SHADER_METAL_CACHE")) else { return };
         let cache = PathBuf::from(cache);
         let make = |flags: u32| {
             let mut o = Options::default();
@@ -1274,24 +1108,12 @@ mod tests {
         let mut by_key = vec![0u64; compute.carry_keys.len()];
         for entry in std::fs::read_dir(capture).expect("capture").flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(stage) = name.split('.').nth(1).and_then(Stage::from_name) else {
-                continue;
-            };
-            let Ok(container) = std::fs::read(entry.path()) else {
-                continue;
-            };
-            let t = if stage == Stage::Compute {
-                &compute
-            } else {
-                &draw
-            };
+            let Some(stage) = name.split('.').nth(1).and_then(Stage::from_name) else { continue };
+            let Ok(container) = std::fs::read(entry.path()) else { continue };
+            let t = if stage == Stage::Compute { &compute } else { &draw };
             n += 1;
             let here = cache::path(&cache, &t.key(&t.base_key, &container, stage, None)).is_file();
-            let found: Vec<bool> = t
-                .carry_keys
-                .iter()
-                .map(|k| cache::path(&cache, &t.key(k, &container, stage, None)).is_file())
-                .collect();
+            let found: Vec<bool> = t.carry_keys.iter().map(|k| cache::path(&cache, &t.key(k, &container, stage, None)).is_file()).collect();
             for (count, hit) in by_key.iter_mut().zip(&found) {
                 *count += u64::from(*hit);
             }
@@ -1300,20 +1122,12 @@ mod tests {
             old += u64::from(there);
             either += u64::from(here || there);
         }
-        eprintln!(
-            "carry probe: {n} programs; under the new key {new}; under an old path-keyed one {old}; either {either}; by old key (msl::carry_identities' order) {by_key:?}"
-        );
+        eprintln!("carry probe: {n} programs; under the new key {new}; under an old path-keyed one {old}; either {either}; by old key (msl::carry_identities' order) {by_key:?}");
     }
 
     #[test]
     fn stages_have_the_captures_names() {
-        for stage in [
-            Stage::Vertex,
-            Stage::Pixel,
-            Stage::Compute,
-            Stage::Mesh,
-            Stage::Amplification,
-        ] {
+        for stage in [Stage::Vertex, Stage::Pixel, Stage::Compute, Stage::Mesh, Stage::Amplification] {
             assert_eq!(Stage::from_name(stage.name()), Some(stage));
         }
         assert_eq!(Stage::from_name("hull"), None);
@@ -1324,20 +1138,11 @@ mod tests {
         let root = HostRootSignature {
             params: vec![
                 rootsig::Param {
-                    kind: rootsig::ParamKind::Constants {
-                        register: 0,
-                        space: 0,
-                        dwords: 8,
-                    },
+                    kind: rootsig::ParamKind::Constants { register: 0, space: 0, dwords: 8 },
                     visibility: rootsig::Visibility::All,
                 },
                 rootsig::Param {
-                    kind: rootsig::ParamKind::View {
-                        kind: ViewKind::Srv,
-                        register: 255,
-                        space: 1,
-                        flags: 2,
-                    },
+                    kind: rootsig::ParamKind::View { kind: ViewKind::Srv, register: 255, space: 1, flags: 2 },
                     visibility: rootsig::Visibility::All,
                 },
             ],
@@ -1365,30 +1170,14 @@ mod tests {
             size_bytes,
             name: String::new(),
         };
-        let locations = [
-            location(1, 0, 0, 0, 32),
-            location(3, 1, 255, 32, 8),
-            location(0, u32::MAX, u32::MAX, 40, 8),
-        ];
+        let locations = [location(1, 0, 0, 0, 32), location(3, 1, 255, 32, 8), location(0, u32::MAX, u32::MAX, 40, 8)];
         let layout = argument_layout(&root, &locations);
         assert_eq!(layout.size, 48);
         assert_eq!(
-            layout
-                .entries
-                .iter()
-                .map(|e| (e.offset, e.kind, e.parameter))
-                .collect::<Vec<_>>(),
+            layout.entries.iter().map(|e| (e.offset, e.kind, e.parameter)).collect::<Vec<_>>(),
             [
                 (0, ArgumentKind::UserData { dwords: 8 }, Some(0)),
-                (
-                    32,
-                    ArgumentKind::RootView {
-                        kind: ViewKind::Srv,
-                        slot: 255,
-                        table: false
-                    },
-                    Some(1)
-                ),
+                (32, ArgumentKind::RootView { kind: ViewKind::Srv, slot: 255, table: false }, Some(1)),
                 (40, ArgumentKind::StaticSamplers { count: 1 }, None),
             ]
         );
@@ -1418,16 +1207,9 @@ mod tests {
 
     #[test]
     fn failures_have_categories() {
-        let e = Error::Translate(ShaderError::Unsupported {
-            offset: 0x40,
-            what: "s_example",
-        });
+        let e = Error::Translate(ShaderError::Unsupported { offset: 0x40, what: "s_example" });
         assert_eq!(e.category(), "translate: unsupported: s_example");
-        let e = Error::Convert(ConvertError {
-            step: "compile",
-            code: 6,
-            payload: String::new(),
-        });
+        let e = Error::Convert(ConvertError { step: "compile", code: 6, payload: String::new() });
         assert_eq!(e.category(), "convert: compile 6 (UnsupportedWaveSize)");
     }
 }

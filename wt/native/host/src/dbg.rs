@@ -59,17 +59,9 @@ pub(crate) struct Slot {
 /// code the register FEXCore keeps RSP in (`x8`); otherwise the translator's state (a host
 /// service runs with the guest's registers spilled there), then `x8` all the same (the
 /// dispatcher between blocks).
-pub fn guest_stack_start(
-    base: usize,
-    limit: usize,
-    in_jit: bool,
-    x8: usize,
-    state_rsp: usize,
-) -> Option<usize> {
+pub fn guest_stack_start(base: usize, limit: usize, in_jit: bool, x8: usize, state_rsp: usize) -> Option<usize> {
     let inside = |v: usize| v >= limit && v < base;
-    [if in_jit { x8 } else { state_rsp }, state_rsp, x8]
-        .into_iter()
-        .find(|&v| inside(v))
+    [if in_jit { x8 } else { state_rsp }, state_rsp, x8].into_iter().find(|&v| inside(v))
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -83,13 +75,7 @@ static CAPTURE_WORDS: AtomicUsize = AtomicUsize::new(STACK_WORDS);
 
 unsafe extern "C" {
     static mach_task_self_: u32;
-    fn mach_vm_read_overwrite(
-        task: u32,
-        addr: u64,
-        size: u64,
-        data: u64,
-        out_size: *mut u64,
-    ) -> i32;
+    fn mach_vm_read_overwrite(task: u32, addr: u64, size: u64, data: u64, out_size: *mut u64) -> i32;
     fn task_threads(task: u32, list: *mut *mut u32, count: *mut u32) -> i32;
     fn vm_deallocate(task: u32, addr: usize, size: usize) -> i32;
 }
@@ -149,13 +135,8 @@ extern "C" fn on_capture(_sig: libc::c_int, _info: *mut libc::siginfo_t, uc: *mu
                 let _ = (p, top, on_stack);
                 let (mut from, mut end) = (0usize, 0usize);
                 if !t.is_null() {
-                    let (base, limit) = (
-                        (t.add(teb::TEB_STACK_BASE) as *const usize).read(),
-                        (t.add(teb::TEB_STACK_LIMIT) as *const usize).read(),
-                    );
-                    let (in_jit, state_rsp) = crash::JIT_INFO.get().map_or((false, 0), |j| {
-                        ((j.is_jit)(ss.__pc), (j.guest_rsp)() as usize)
-                    });
+                    let (base, limit) = ((t.add(teb::TEB_STACK_BASE) as *const usize).read(), (t.add(teb::TEB_STACK_LIMIT) as *const usize).read());
+                    let (in_jit, state_rsp) = crash::JIT_INFO.get().map_or((false, 0), |j| ((j.is_jit)(ss.__pc), (j.guest_rsp)() as usize));
                     let x8 = ss.__x[8] as usize;
                     if let Some(g) = guest_stack_start(base, limit, in_jit, x8, state_rsp) {
                         (from, end) = (g & !7, base);
@@ -210,10 +191,7 @@ pub fn note_host_images() {
                     continue;
                 }
                 let (ncmds, sizeofcmds) = (*header.add(4) as usize, *header.add(5) as usize);
-                let commands = std::slice::from_raw_parts(
-                    header.cast::<u8>().add(32),
-                    sizeofcmds.min(1 << 20),
-                );
+                let commands = std::slice::from_raw_parts(header.cast::<u8>().add(32), sizeofcmds.min(1 << 20));
                 if let Some(size) = text_size(commands, ncmds) {
                     ranges.push((header as usize, header as usize + size));
                 }
@@ -228,18 +206,13 @@ fn text_size(commands: &[u8], ncmds: usize) -> Option<usize> {
     let mut at = 0;
     for _ in 0..ncmds {
         let head = commands.get(at..at + 8)?;
-        let (cmd, size) = (
-            u32::from_le_bytes(head[..4].try_into().unwrap()),
-            u32::from_le_bytes(head[4..].try_into().unwrap()) as usize,
-        );
+        let (cmd, size) = (u32::from_le_bytes(head[..4].try_into().unwrap()), u32::from_le_bytes(head[4..].try_into().unwrap()) as usize);
         if size < 8 {
             return None;
         }
         // (LC_SEGMENT_64: segname at +8, vmaddr at +24, vmsize at +32.)
         if cmd == 0x19 && commands.get(at + 8..at + 24)?.starts_with(b"__TEXT\0") {
-            return Some(
-                u64::from_le_bytes(commands.get(at + 32..at + 40)?.try_into().unwrap()) as usize,
-            );
+            return Some(u64::from_le_bytes(commands.get(at + 32..at + 40)?.try_into().unwrap()) as usize);
         }
         at += size;
     }
@@ -248,9 +221,7 @@ fn text_size(commands: &[u8], ncmds: usize) -> Option<usize> {
 
 /// Whether `pc` is code of a host image known at start.
 pub fn in_host_image(pc: usize) -> bool {
-    HOST_TEXT
-        .get()
-        .is_some_and(|r| r.iter().any(|&(a, e)| a <= pc && pc < e))
+    HOST_TEXT.get().is_some_and(|r| r.iter().any(|&(a, e)| a <= pc && pc < e))
 }
 
 /// `dladdr`, only for an address inside a host image known at start. For any other address
@@ -282,11 +253,7 @@ fn host_symbol(pc: usize) -> String {
 }
 
 fn describe_pc(pc: usize) -> String {
-    if module::find_by_addr(pc).is_some() {
-        module::describe(pc)
-    } else {
-        host_symbol(pc)
-    }
+    if module::find_by_addr(pc).is_some() { module::describe(pc) } else { host_symbol(pc) }
 }
 
 /// Synchronous signals taken so far, by kind (SIGILL, SIGSEGV/SIGBUS, SIGTRAP, other), and
@@ -306,12 +273,7 @@ fn count_trap_site(rip: u64) {
     let mut i = (rip.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 52) as usize % TRAP_SLOTS;
     for _ in 0..64 {
         let at = TRAP_AT[i].load(Ordering::Relaxed);
-        if at == rip
-            || (at == 0
-                && TRAP_AT[i]
-                    .compare_exchange(0, rip, Ordering::Relaxed, Ordering::Relaxed)
-                    .map_or_else(|now| now == rip, |_| true))
-        {
+        if at == rip || (at == 0 && TRAP_AT[i].compare_exchange(0, rip, Ordering::Relaxed, Ordering::Relaxed).map_or_else(|now| now == rip, |_| true)) {
             TRAP_COUNT[i].fetch_add(1, Ordering::Relaxed);
             return;
         }
@@ -322,12 +284,7 @@ fn count_trap_site(rip: u64) {
 /// The trap sites with the most signals so far, most first.
 pub fn trap_sites(most: usize) -> Vec<(u64, u64)> {
     let mut all: Vec<(u64, u64)> = (0..TRAP_SLOTS)
-        .map(|i| {
-            (
-                TRAP_AT[i].load(Ordering::Relaxed),
-                TRAP_COUNT[i].load(Ordering::Relaxed),
-            )
-        })
+        .map(|i| (TRAP_AT[i].load(Ordering::Relaxed), TRAP_COUNT[i].load(Ordering::Relaxed)))
         .filter(|s| s.0 != 0)
         .collect();
     all.sort_by_key(|s| std::cmp::Reverse(s.1));
@@ -355,25 +312,15 @@ pub fn count_signal(sig: libc::c_int, rip: u64) {
 }
 
 fn signal_report(out: &mut String) {
-    for (i, name) in ["SIGILL", "SIGSEGV/SIGBUS", "SIGTRAP", "other"]
-        .iter()
-        .enumerate()
-    {
+    for (i, name) in ["SIGILL", "SIGSEGV/SIGBUS", "SIGTRAP", "other"].iter().enumerate() {
         let n = SIGNALS[i].load(Ordering::Relaxed);
         if n != 0 {
-            let _ = writeln!(
-                out,
-                "[xhost] signals: {n} {name}, latest at {}",
-                describe_pc(SIGNAL_RIP[i].load(Ordering::Relaxed) as usize)
-            );
+            let _ = writeln!(out, "[xhost] signals: {n} {name}, latest at {}", describe_pc(SIGNAL_RIP[i].load(Ordering::Relaxed) as usize));
         }
     }
     let spurious = SPURIOUS_TRAPS.load(Ordering::Relaxed);
     if spurious != 0 {
-        let _ = writeln!(
-            out,
-            "[xhost] signals: {spurious} SIGILL arrived inside a capture's delivery and were returned from"
-        );
+        let _ = writeln!(out, "[xhost] signals: {spurious} SIGILL arrived inside a capture's delivery and were returned from");
     }
     for (at, n) in trap_sites(12) {
         let _ = writeln!(out, "[xhost] trap site {}: {n}", describe_pc(at as usize));
@@ -447,12 +394,7 @@ pub static BUILDER_NOTE: OnceLock<fn(&[u64; 16])> = OnceLock::new();
 /// register values already asked about) lies in, at most `most`. A damaged object's address
 /// is often in no register at the fault (run wa26: lost in r8) but still in a slot of the
 /// frames above.
-pub fn stack_pointers(
-    words: &[u64],
-    known: &[u64],
-    wanted: impl Fn(u64) -> bool,
-    most: usize,
-) -> Vec<(usize, u64)> {
+pub fn stack_pointers(words: &[u64], known: &[u64], wanted: impl Fn(u64) -> bool, most: usize) -> Vec<(usize, u64)> {
     let mut pages: Vec<u64> = known.iter().map(|v| v >> 16).collect();
     let mut found = Vec::new();
     for (i, &v) in words.iter().enumerate() {
@@ -474,15 +416,8 @@ pub fn stack_pointers(
 pub fn dump_register_memory(regs: &[(&str, u64)]) {
     let mut out = String::new();
     if let Some(hook) = FATAL_HOOK.get() {
-        let values: Vec<u64> = regs
-            .iter()
-            .map(|r| r.1)
-            .filter(|&v| v > 0x10000 && module::find_by_addr(v as usize).is_none())
-            .collect();
-        eprintln!(
-            "[xhost] fault report: asking the GPU backend about {} register values",
-            values.len()
-        );
+        let values: Vec<u64> = regs.iter().map(|r| r.1).filter(|&v| v > 0x10000 && module::find_by_addr(v as usize).is_none()).collect();
+        eprintln!("[xhost] fault report: asking the GPU backend about {} register values", values.len());
         eprint!("{}", hook(&values));
     }
     // The 64 KiB around what each register points at, as files beside the
@@ -491,11 +426,7 @@ pub fn dump_register_memory(regs: &[(&str, u64)]) {
         let mut blocks: Vec<usize> = Vec::new();
         for &(name, value) in regs {
             let block = value as usize & !0xFFFF;
-            if value < 0x10000
-                || module::find_by_addr(value as usize).is_some()
-                || blocks.contains(&block)
-                || blocks.len() >= 10
-            {
+            if value < 0x10000 || module::find_by_addr(value as usize).is_some() || blocks.contains(&block) || blocks.len() >= 10 {
                 continue;
             }
             let mut bytes = Vec::with_capacity(0x10000);
@@ -515,11 +446,7 @@ pub fn dump_register_memory(regs: &[(&str, u64)]) {
             blocks.push(block);
             let path = std::path::PathBuf::from(&dir).join(format!("fault-{name}-{block:x}.bin"));
             if std::fs::write(&path, &bytes).is_ok() {
-                let _ = writeln!(
-                    out,
-                    "[xhost] {name}: the block from {block:#x} written to {}",
-                    path.display()
-                );
+                let _ = writeln!(out, "[xhost] {name}: the block from {block:#x} written to {}", path.display());
             }
         }
     }
@@ -532,20 +459,14 @@ pub fn dump_register_memory(regs: &[(&str, u64)]) {
         if module::find_by_addr(at).is_some() {
             continue;
         }
-        let Some(bytes) = read_mem(at, 0x60) else {
-            continue;
-        };
+        let Some(bytes) = read_mem(at, 0x60) else { continue };
         let _ = write!(out, "[xhost] {name} -> {at:#x}:");
         for (i, b) in bytes.iter().enumerate() {
             let _ = write!(out, "{}{b:02x}", if i % 8 == 0 { " " } else { "" });
         }
         let _ = writeln!(out);
         if let Some((lo, hi)) = zero_run(at) {
-            let _ = writeln!(
-                out,
-                "[xhost]   zero from {lo:#x} to {hi:#x} ({} bytes)",
-                hi - lo
-            );
+            let _ = writeln!(out, "[xhost]   zero from {lo:#x} to {hi:#x} ({} bytes)", hi - lo);
         }
     }
     eprint!("{out}");
@@ -589,15 +510,7 @@ fn read_ptr(addr: u64) -> u64 {
 pub fn read_mem(addr: usize, len: usize) -> Option<Vec<u8>> {
     let mut buf = vec![0u8; len];
     let mut got = 0u64;
-    let kr = unsafe {
-        mach_vm_read_overwrite(
-            mach_task_self_,
-            addr as u64,
-            len as u64,
-            buf.as_mut_ptr() as u64,
-            &mut got,
-        )
-    };
+    let kr = unsafe { mach_vm_read_overwrite(mach_task_self_, addr as u64, len as u64, buf.as_mut_ptr() as u64, &mut got) };
     (kr == 0 && got as usize == len).then_some(buf)
 }
 
@@ -621,9 +534,7 @@ fn peek_target(item: &str, read_ptr: &dyn Fn(usize) -> Option<usize>) -> Option<
 }
 
 fn peek(out: &mut String) {
-    let Ok(spec) = std::env::var("XH_PEEK") else {
-        return;
-    };
+    let Ok(spec) = std::env::var("XH_PEEK") else { return };
     let read_ptr = |a: usize| read_mem(a, 8).map(|b| usize::from_le_bytes(b.try_into().unwrap()));
     for item in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let _ = write!(out, "[xhost] peek {item} ");
@@ -663,10 +574,7 @@ static PROBE_LOG: AtomicU64 = AtomicU64::new(3);
 static START: OnceLock<std::time::Instant> = OnceLock::new();
 
 pub(crate) fn now_ms() -> u64 {
-    START
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_millis() as u64
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
 }
 
 /// Decode `push r64` at `p`: (instruction length, register number).
@@ -680,21 +588,14 @@ unsafe fn decode_push(p: *const u8) -> Option<(usize, usize)> {
 
 /// Place the probes named by XH_PROBE. Call after the images are mapped and before guest code runs.
 pub fn arm_probes() {
-    let Ok(spec) = std::env::var("XH_PROBE") else {
-        return;
-    };
+    let Ok(spec) = std::env::var("XH_PROBE") else { return };
     now_ms();
-    if let Some(n) = std::env::var("XH_PROBE_LOG")
-        .ok()
-        .and_then(|v| v.parse().ok())
-    {
+    if let Some(n) = std::env::var("XH_PROBE_LOG").ok().and_then(|v| v.parse().ok()) {
         PROBE_LOG.store(n, Ordering::Relaxed);
     }
     let mut probes = Vec::new();
     for item in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        let Ok(addr) = usize::from_str_radix(item.trim_start_matches("0x"), 16) else {
-            continue;
-        };
+        let Ok(addr) = usize::from_str_radix(item.trim_start_matches("0x"), 16) else { continue };
         if module::find_by_addr(addr).is_none() {
             eprintln!("[xhost] probe {addr:#x}: not in a guest image");
             continue;
@@ -705,34 +606,14 @@ pub fn arm_probes() {
                 continue;
             };
             let page = addr & !0xFFF;
-            let span = if (addr & 0xFFF) + len <= 0x1000 {
-                0x1000
-            } else {
-                0x2000
-            };
-            if libc::mprotect(
-                page as *mut libc::c_void,
-                span,
-                libc::PROT_READ | libc::PROT_WRITE,
-            ) != 0
-            {
+            let span = if (addr & 0xFFF) + len <= 0x1000 { 0x1000 } else { 0x2000 };
+            if libc::mprotect(page as *mut libc::c_void, span, libc::PROT_READ | libc::PROT_WRITE) != 0 {
                 eprintln!("[xhost] probe {addr:#x}: cannot make the page writable");
                 continue;
             }
             (addr as *mut u8).write(0xCC);
-            libc::mprotect(
-                page as *mut libc::c_void,
-                span,
-                libc::PROT_READ | libc::PROT_EXEC,
-            );
-            probes.push(Probe {
-                addr,
-                len,
-                reg,
-                hits: AtomicU64::new(0),
-                last_tid: AtomicU32::new(0),
-                last_ms: AtomicU64::new(0),
-            });
+            libc::mprotect(page as *mut libc::c_void, span, libc::PROT_READ | libc::PROT_EXEC);
+            probes.push(Probe { addr, len, reg, hits: AtomicU64::new(0), last_tid: AtomicU32::new(0), last_ms: AtomicU64::new(0) });
         }
     }
     eprintln!("[xhost] {} call probes armed", probes.len());
@@ -743,13 +624,9 @@ pub fn arm_probes() {
 /// after the replaced `push`).
 #[cfg(target_arch = "x86_64")]
 pub unsafe fn probe_hit(ss: &mut libc::__darwin_x86_thread_state64) -> bool {
-    let Some(probes) = PROBES.get() else {
-        return false;
-    };
+    let Some(probes) = PROBES.get() else { return false };
     let at = (ss.__rip as usize).wrapping_sub(1);
-    let Some(p) = probes.iter().find(|p| p.addr == at) else {
-        return false;
-    };
+    let Some(p) = probes.iter().find(|p| p.addr == at) else { return false };
     let n = p.hits.fetch_add(1, Ordering::Relaxed) + 1;
     let tid = teb::current_thread_id();
     p.last_tid.store(tid, Ordering::Relaxed);
@@ -769,8 +646,8 @@ pub unsafe fn probe_hit(ss: &mut libc::__darwin_x86_thread_state64) -> bool {
         );
     }
     let regs = [
-        ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi, ss.__r8,
-        ss.__r9, ss.__r10, ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15,
+        ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi, ss.__r8, ss.__r9, ss.__r10, ss.__r11, ss.__r12,
+        ss.__r13, ss.__r14, ss.__r15,
     ];
     ss.__rsp -= 8;
     (ss.__rsp as *mut u64).write(regs[p.reg]);
@@ -804,9 +681,7 @@ pub(crate) fn capture_round(words: usize, mut f: impl FnMut(&Slot)) -> bool {
     unsafe {
         let mut slots = BLOCK.load(Ordering::SeqCst);
         if slots.is_null() {
-            slots =
-                std::alloc::alloc_zeroed(std::alloc::Layout::array::<Slot>(MAX_THREADS).unwrap())
-                    as *mut Slot;
+            slots = std::alloc::alloc_zeroed(std::alloc::Layout::array::<Slot>(MAX_THREADS).unwrap()) as *mut Slot;
             BLOCK.store(slots, Ordering::SeqCst);
         }
         CAPTURE_WORDS.store(words, Ordering::SeqCst);
@@ -832,9 +707,7 @@ pub(crate) fn capture_round(words: usize, mut f: impl FnMut(&Slot)) -> bool {
         while DONE.load(Ordering::SeqCst) < sent && start.elapsed().as_millis() < 12 {
             libc::usleep(100);
         }
-        let got = (DONE.load(Ordering::SeqCst) as usize)
-            .min(CLAIMED.load(Ordering::SeqCst))
-            .min(MAX_THREADS);
+        let got = (DONE.load(Ordering::SeqCst) as usize).min(CLAIMED.load(Ordering::SeqCst)).min(MAX_THREADS);
         SLOTS.store(std::ptr::null_mut(), Ordering::SeqCst);
         CAPTURE_WORDS.store(STACK_WORDS, Ordering::SeqCst);
         for i in 0..got {
@@ -879,39 +752,19 @@ pub fn dump_all_threads(why: &str) {
         while DONE.load(Ordering::SeqCst) < sent && start.elapsed().as_millis() < 3000 {
             libc::usleep(1000);
         }
-        let got = (DONE.load(Ordering::SeqCst) as usize)
-            .min(CLAIMED.load(Ordering::SeqCst))
-            .min(MAX_THREADS);
+        let got = (DONE.load(Ordering::SeqCst) as usize).min(CLAIMED.load(Ordering::SeqCst)).min(MAX_THREADS);
 
         let mut out = String::new();
-        let _ = writeln!(
-            out,
-            "\n[xhost] ===== thread dump ({why}): {got} of {sent} threads answered ====="
-        );
+        let _ = writeln!(out, "\n[xhost] ===== thread dump ({why}): {got} of {sent} threads answered =====");
         let mut order: Vec<usize> = (0..got).collect();
         order.sort_by_key(|&i| ((*slots.add(i)).tid == 0, (*slots.add(i)).tid));
         for i in order {
             let s = &*slots.add(i);
-            let name = std::ffi::CStr::from_bytes_until_nul(&s.name)
-                .map(|c| c.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let kind = if s.tid != 0 {
-                format!("guest thread {:x}", s.tid)
-            } else {
-                "host thread".to_string()
-            };
-            let _ = writeln!(
-                out,
-                "[xhost] --- {kind} \"{name}\" at {} (rsp {:#x})",
-                describe_pc(s.rip),
-                s.rsp
-            );
+            let name = std::ffi::CStr::from_bytes_until_nul(&s.name).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
+            let kind = if s.tid != 0 { format!("guest thread {:x}", s.tid) } else { "host thread".to_string() };
+            let _ = writeln!(out, "[xhost] --- {kind} \"{name}\" at {} (rsp {:#x})", describe_pc(s.rip), s.rsp);
             if s.guest_rsp != 0 {
-                let _ = writeln!(
-                    out,
-                    "[xhost]     guest rsp {:#x} ({} stack words read)",
-                    s.guest_rsp, s.stack_n
-                );
+                let _ = writeln!(out, "[xhost]     guest rsp {:#x} ({} stack words read)", s.guest_rsp, s.stack_n);
             }
             for (n, &pc) in s.host[..s.host_n].iter().enumerate() {
                 let _ = writeln!(out, "[xhost]     h{n:<2} {}", describe_pc(pc));
@@ -969,8 +822,7 @@ static SPURIOUS_TRAPS: AtomicU64 = AtomicU64::new(0);
 pub fn spurious_trap_in_capture(ss: &libc::__darwin_x86_thread_state64) -> bool {
     let sig = ss.__rdx as libc::c_int;
     let handler = ss.__rdi as usize;
-    let ours = (sig == libc::SIGUSR2 && handler == on_capture as *const () as usize)
-        || (sig == libc::SIGUSR1 && handler == on_request as *const () as usize);
+    let ours = (sig == libc::SIGUSR2 && handler == on_capture as *const () as usize) || (sig == libc::SIGUSR1 && handler == on_request as *const () as usize);
     if ours && module::find_by_addr(ss.__rip as usize).is_none() {
         SPURIOUS_TRAPS.fetch_add(1, Ordering::Relaxed);
         return true;
@@ -1002,29 +854,15 @@ impl CpuUse {
             let mut load: libc::host_cpu_load_info = std::mem::zeroed();
             let mut n = libc::HOST_CPU_LOAD_INFO_COUNT;
             #[allow(deprecated)]
-            libc::host_statistics(
-                libc::mach_host_self(),
-                libc::HOST_CPU_LOAD_INFO,
-                (&raw mut load).cast(),
-                &mut n,
-            );
+            libc::host_statistics(libc::mach_host_self(), libc::HOST_CPU_LOAD_INFO, (&raw mut load).cast(), &mut n);
             let t = load.cpu_ticks;
-            (
-                secs(ru.ru_utime) + secs(ru.ru_stime),
-                t[0] as u64 + t[1] as u64 + t[3] as u64,
-                t[2] as u64,
-            )
+            (secs(ru.ru_utime) + secs(ru.ru_stime), t[0] as u64 + t[1] as u64 + t[3] as u64, t[2] as u64)
         }
     }
 
     fn new() -> CpuUse {
         let (ours, busy, idle) = Self::read();
-        CpuUse {
-            at: std::time::Instant::now(),
-            ours,
-            busy,
-            idle,
-        }
+        CpuUse { at: std::time::Instant::now(), ours, busy, idle }
     }
 
     fn since_last(&mut self) -> String {
@@ -1034,16 +872,8 @@ impl CpuUse {
         let all = busy.wrapping_sub(self.busy) as u32 as f64 / 100.0 / secs;
         let free = idle.wrapping_sub(self.idle) as u32 as f64 / 100.0 / secs;
         let mine = (ours - self.ours) / secs;
-        *self = CpuUse {
-            at: std::time::Instant::now(),
-            ours,
-            busy,
-            idle,
-        };
-        format!(
-            "cores: {mine:.1} this process, {:.1} others, {free:.1} idle",
-            (all - mine).max(0.0)
-        )
+        *self = CpuUse { at: std::time::Instant::now(), ours, busy, idle };
+        format!("cores: {mine:.1} this process, {:.1} others, {free:.1} idle", (all - mine).max(0.0))
     }
 }
 
@@ -1064,45 +894,19 @@ impl MemUse {
         // SAFETY: plain out-parameter calls with correctly sized buffers.
         unsafe {
             let mut vm: libc::vm_statistics64 = std::mem::zeroed();
-            let mut n = (size_of::<libc::vm_statistics64>() / size_of::<libc::integer_t>())
-                as libc::mach_msg_type_number_t;
+            let mut n = (size_of::<libc::vm_statistics64>() / size_of::<libc::integer_t>()) as libc::mach_msg_type_number_t;
             #[allow(deprecated)]
-            libc::host_statistics64(
-                libc::mach_host_self(),
-                libc::HOST_VM_INFO64,
-                (&raw mut vm).cast(),
-                &mut n,
-            );
+            libc::host_statistics64(libc::mach_host_self(), libc::HOST_VM_INFO64, (&raw mut vm).cast(), &mut n);
             let mut swap: libc::xsw_usage = std::mem::zeroed();
             let mut len = size_of::<libc::xsw_usage>();
-            libc::sysctlbyname(
-                c"vm.swapusage".as_ptr(),
-                (&raw mut swap).cast(),
-                &mut len,
-                std::ptr::null_mut(),
-                0,
-            );
-            (
-                [
-                    u64::from(vm.free_count) + u64::from(vm.speculative_count),
-                    vm.swapouts,
-                    vm.swapins,
-                    vm.pageins,
-                    vm.compressions,
-                ],
-                swap.xsu_used,
-            )
+            libc::sysctlbyname(c"vm.swapusage".as_ptr(), (&raw mut swap).cast(), &mut len, std::ptr::null_mut(), 0);
+            ([u64::from(vm.free_count) + u64::from(vm.speculative_count), vm.swapouts, vm.swapins, vm.pageins, vm.compressions], swap.xsu_used)
         }
     }
 
     fn new() -> MemUse {
         let ([_, swapouts, swapins, pageins, compressions], _) = Self::machine();
-        MemUse {
-            swapouts,
-            swapins,
-            pageins,
-            compressions,
-        }
+        MemUse { swapouts, swapins, pageins, compressions }
     }
 
     fn since_last(&mut self) -> String {
@@ -1110,11 +914,7 @@ impl MemUse {
         let (resident, footprint, peak) = unsafe {
             let mut info: libc::rusage_info_v4 = std::mem::zeroed();
             libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&raw mut info).cast());
-            (
-                info.ri_resident_size,
-                info.ri_phys_footprint,
-                info.ri_lifetime_max_phys_footprint,
-            )
+            (info.ri_resident_size, info.ri_phys_footprint, info.ri_lifetime_max_phys_footprint)
         };
         // What the footprint is made of (`task_info`, `TASK_VM_INFO`: 64-bit words; anonymous
         // memory resident and compressed, and what the ledgers tag as graphics and as
@@ -1126,9 +926,7 @@ impl MemUse {
             let mut words = [0u64; 96];
             let mut count = 192u32;
             // SAFETY: the buffer holds `count` 32-bit units; the kernel fills what it has.
-            let ok =
-                unsafe { task_info(libc::mach_task_self(), 22, words.as_mut_ptr(), &mut count) }
-                    == 0;
+            let ok = unsafe { task_info(libc::mach_task_self(), 22, words.as_mut_ptr(), &mut count) } == 0;
             if ok {
                 format!(
                     " = internal {} + compressed {} + purgeable kept {} + graphics {} MB (+ the rest)",
@@ -1157,12 +955,7 @@ impl MemUse {
             (pageins.wrapping_sub(self.pageins) * page) >> 20,
             (compressions.wrapping_sub(self.compressions) * page) >> 20,
         );
-        *self = MemUse {
-            swapouts,
-            swapins,
-            pageins,
-            compressions,
-        };
+        *self = MemUse { swapouts, swapins, pageins, compressions };
         out
     }
 }
@@ -1195,13 +988,10 @@ fn thermal_state() -> Option<i64> {
             return None;
         }
         let pool = objc_autoreleasePoolPush();
-        let send_object: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
-            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        let send_integer: unsafe extern "C" fn(*mut c_void, *mut c_void) -> isize =
-            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let send_object: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let send_integer: unsafe extern "C" fn(*mut c_void, *mut c_void) -> isize = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         let info = send_object(class, sel_registerName(c"processInfo".as_ptr()));
-        let state = (!info.is_null())
-            .then(|| send_integer(info, sel_registerName(c"thermalState".as_ptr())) as i64);
+        let state = (!info.is_null()).then(|| send_integer(info, sel_registerName(c"thermalState".as_ptr())) as i64);
         objc_autoreleasePoolPop(pool);
         state
     }
@@ -1215,13 +1005,7 @@ fn thermal_state() -> Option<i64> {
 /// presented, signals by kind, processor time (ours, everyone else's, idle), the wait
 /// counters of `handles`, probe totals. Unlike a dump it interrupts no thread.
 fn stats_ticker() {
-    let Some(every) = std::env::var("XH_STATS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&n| n > 0)
-    else {
-        return;
-    };
+    let Some(every) = std::env::var("XH_STATS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|&n| n > 0) else { return };
     now_ms();
     let _ = std::thread::Builder::new().name("xhost-stats".into()).spawn(move || {
         let mut cpu = CpuUse::new();
@@ -1294,19 +1078,17 @@ pub fn install() {
         sa.sa_flags = libc::SA_RESTART;
         libc::sigaction(libc::SIGUSR1, &sa, std::ptr::null_mut());
     }
-    let _ = std::thread::Builder::new()
-        .name("xhost-dbg".into())
-        .spawn(move || {
-            let mut last = std::time::Instant::now();
-            loop {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                let periodic = every.is_some_and(|n| last.elapsed().as_secs() >= n);
-                if REQUESTED.swap(false, Ordering::SeqCst) || periodic {
-                    last = std::time::Instant::now();
-                    dump_all_threads(if periodic { "periodic" } else { "SIGUSR1" });
-                }
+    let _ = std::thread::Builder::new().name("xhost-dbg".into()).spawn(move || {
+        let mut last = std::time::Instant::now();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let periodic = every.is_some_and(|n| last.elapsed().as_secs() >= n);
+            if REQUESTED.swap(false, Ordering::SeqCst) || periodic {
+                last = std::time::Instant::now();
+                dump_all_threads(if periodic { "periodic" } else { "SIGUSR1" });
             }
-        });
+        }
+    });
 }
 
 #[cfg(test)]
@@ -1327,22 +1109,10 @@ mod tests {
         assert_eq!(peek_target("*100:4", &mem), Some((0x200, 4)));
         assert_eq!(peek_target("**100+10+8:20", &mem), Some((0x308, 0x20)));
         assert_eq!(peek_target("*999+10:4", &mem), None, "unreadable pointer");
-        assert_eq!(
-            peek_target("100+10:4", &mem),
-            None,
-            "an offset needs a dereference"
-        );
-        assert_eq!(
-            peek_target("*100+1+2:4", &mem),
-            None,
-            "more offsets than dereferences"
-        );
+        assert_eq!(peek_target("100+10:4", &mem), None, "an offset needs a dereference");
+        assert_eq!(peek_target("*100+1+2:4", &mem), None, "more offsets than dereferences");
         assert_eq!(peek_target("zz:4", &mem), None);
-        assert_eq!(
-            peek_target("100:fffff", &mem),
-            Some((0x100, 0x400)),
-            "length is capped"
-        );
+        assert_eq!(peek_target("100:fffff", &mem), Some((0x100, 0x400)), "length is capped");
     }
 
     #[test]
@@ -1384,17 +1154,8 @@ mod tests {
         unsafe {
             let code = Box::leak(Box::new([0x56u8, 0xC3]));
             let addr = code.as_ptr() as usize;
-            let _ = PROBES.set(vec![Probe {
-                addr,
-                len: 1,
-                reg: 6,
-                hits: AtomicU64::new(0),
-                last_tid: AtomicU32::new(0),
-                last_ms: AtomicU64::new(0),
-            }]);
-            let Some(p) = PROBES.get().and_then(|v| v.iter().find(|p| p.addr == addr)) else {
-                return;
-            };
+            let _ = PROBES.set(vec![Probe { addr, len: 1, reg: 6, hits: AtomicU64::new(0), last_tid: AtomicU32::new(0), last_ms: AtomicU64::new(0) }]);
+            let Some(p) = PROBES.get().and_then(|v| v.iter().find(|p| p.addr == addr)) else { return };
             let mut stack = [0u64; 8];
             let mut ss: libc::__darwin_x86_thread_state64 = std::mem::zeroed();
             ss.__rsp = stack.as_mut_ptr().add(4) as u64;
@@ -1418,23 +1179,12 @@ mod host_image_tests {
     fn only_addresses_in_host_images_are_given_to_dyld() {
         super::note_host_images();
         // This function is the test executable's own code; libc's `getpid` is the shared cache's.
-        assert!(super::in_host_image(
-            only_addresses_in_host_images_are_given_to_dyld as usize
-        ));
+        assert!(super::in_host_image(only_addresses_in_host_images_are_given_to_dyld as usize));
         assert!(super::in_host_image(libc::getpid as usize));
         assert!(super::dladdr_host(libc::getpid as usize).is_some());
         // A mapping of our own (as a title image, a file view or translated code is): never.
         // SAFETY: a fresh anonymous page.
-        let page = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                0x4000,
-                libc::PROT_READ,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            )
-        } as usize;
+        let page = unsafe { libc::mmap(std::ptr::null_mut(), 0x4000, libc::PROT_READ, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) } as usize;
         assert!(!super::in_host_image(page + 8) && super::dladdr_host(page + 8).is_none());
         assert!(!super::in_host_image(0) && !super::in_host_image(usize::MAX));
         assert_eq!(super::host_symbol(page + 8), format!("{:#x}", page + 8));

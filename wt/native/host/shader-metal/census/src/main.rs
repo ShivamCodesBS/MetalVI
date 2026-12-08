@@ -59,12 +59,7 @@ fn category(e: &ShaderError) -> String {
 
 fn stats(mut values: Vec<Duration>) -> String {
     values.sort();
-    let at = |q: f64| {
-        values
-            .get(((values.len().max(1) - 1) as f64 * q).round() as usize)
-            .copied()
-            .unwrap_or_default()
-    };
+    let at = |q: f64| values.get(((values.len().max(1) - 1) as f64 * q).round() as usize).copied().unwrap_or_default();
     format!(
         "n {:>5}  median {:>9.3} ms  p95 {:>9.3} ms  max {:>10.3} ms  total {:>8.2} s",
         values.len(),
@@ -83,12 +78,10 @@ fn main() {
     let mut jobs = std::thread::available_parallelism().map_or(4, |n| n.get());
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
-        let mut value = || {
-            it.next().unwrap_or_else(|| {
-                eprintln!("{a} takes a value");
-                std::process::exit(2)
-            })
-        };
+        let mut value = || it.next().unwrap_or_else(|| {
+            eprintln!("{a} takes a value");
+            std::process::exit(2)
+        });
         match a.as_str() {
             "--dxil" => dxil = Some(PathBuf::from(value())),
             "--out" => out = Some(PathBuf::from(value())),
@@ -99,17 +92,10 @@ fn main() {
         }
     }
     let Some(capture) = capture else {
-        eprintln!(
-            "usage: xsm-census <capture dir> [--dxil <dir>] [--out <tsv>] [--wave <lanes>] [--doubles] [--jobs <n>]"
-        );
+        eprintln!("usage: xsm-census <capture dir> [--dxil <dir>] [--out <tsv>] [--wave <lanes>] [--doubles] [--jobs <n>]");
         std::process::exit(2);
     };
-    let out = out.unwrap_or_else(|| {
-        capture
-            .parent()
-            .unwrap_or(Path::new("."))
-            .join("translation.tsv")
-    });
+    let out = out.unwrap_or_else(|| capture.parent().unwrap_or(Path::new(".")).join("translation.tsv"));
     if let Some(dir) = &dxil
         && let Err(e) = std::fs::create_dir_all(dir)
     {
@@ -141,16 +127,13 @@ fn main() {
             s.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((hash, stage, path)) = files.get(i) else {
-                        break;
-                    };
+                    let Some((hash, stage, path)) = files.get(i) else { break };
                     let bytes = std::fs::read(path).unwrap_or_default();
                     let t = Instant::now();
                     let result = victory_shader::emit::translate(&bytes);
                     let time = t.elapsed();
                     if let (Ok(h), Some(dir)) = (&result, &dxil)
-                        && let Err(e) =
-                            std::fs::write(dir.join(format!("{hash}.{stage}.dxil")), &h.dxil)
+                        && let Err(e) = std::fs::write(dir.join(format!("{hash}.{stage}.dxil")), &h.dxil)
                     {
                         eprintln!("{hash}: {e}");
                     }
@@ -187,16 +170,7 @@ fn main() {
             Ok(t) => writeln!(
                 tsv,
                 "{}\t{}\t{}\ttranslated\t\t\t{}\t{ms:.3}\t{:?}\t{}\t{:?}\t{:?}\t{:?}\t{}",
-                r.hash,
-                r.stage,
-                r.container_len,
-                t.dxil_len,
-                t.stage,
-                t.user_data_dwords,
-                t.root_cbvs,
-                t.root_srvs,
-                t.root_uavs,
-                t.samplers
+                r.hash, r.stage, r.container_len, t.dxil_len, t.stage, t.user_data_dwords, t.root_cbvs, t.root_srvs, t.root_uavs, t.samplers
             ),
             Err(e) => writeln!(
                 tsv,
@@ -215,11 +189,7 @@ fn main() {
     let mut summary = format!(
         "victory-shader translation of {} (host wave {wave}; {} build, {})\n\n{:<10} {:>9} {:>11} {:>7}\n",
         capture.display(),
-        if cfg!(debug_assertions) {
-            "debug"
-        } else {
-            "release"
-        },
+        if cfg!(debug_assertions) { "debug" } else { "release" },
         std::env::consts::ARCH,
         "stage",
         "captured",
@@ -234,36 +204,17 @@ fn main() {
             Ok(_) => counts[0] += 1,
             Err(e) => {
                 counts[1] += 1;
-                categories
-                    .entry((category(e), &r.stage))
-                    .or_insert((0, &r.hash))
-                    .0 += 1;
+                categories.entry((category(e), &r.stage)).or_insert((0, &r.hash)).0 += 1;
             }
         }
     }
     let mut all = [0; 2];
     for (stage, c) in &by_stage {
-        let _ = writeln!(
-            summary,
-            "{stage:<10} {:>9} {:>11} {:>7}",
-            c[0] + c[1],
-            c[0],
-            c[1]
-        );
+        let _ = writeln!(summary, "{stage:<10} {:>9} {:>11} {:>7}", c[0] + c[1], c[0], c[1]);
         all = [all[0] + c[0], all[1] + c[1]];
     }
-    let _ = writeln!(
-        summary,
-        "{:<10} {:>9} {:>11} {:>7}",
-        "all",
-        all[0] + all[1],
-        all[0],
-        all[1]
-    );
-    let _ = writeln!(
-        summary,
-        "\nfailures by victory-shader's reason (an example shader)"
-    );
+    let _ = writeln!(summary, "{:<10} {:>9} {:>11} {:>7}", "all", all[0] + all[1], all[0], all[1]);
+    let _ = writeln!(summary, "\nfailures by victory-shader's reason (an example shader)");
     for ((category, stage), (n, example)) in &categories {
         let _ = writeln!(summary, "{n:>6}  {stage:<8} {category}  [{example}]");
     }
@@ -272,31 +223,14 @@ fn main() {
         let _ = writeln!(
             summary,
             "{stage:<10} {}",
-            stats(
-                rows.iter()
-                    .filter(|r| &r.stage == stage)
-                    .map(|r| r.time)
-                    .collect()
-            )
+            stats(rows.iter().filter(|r| &r.stage == stage).map(|r| r.time).collect())
         );
     }
-    let _ = writeln!(
-        summary,
-        "{:<10} {}",
-        "all",
-        stats(rows.iter().map(|r| r.time).collect())
-    );
-    let _ = writeln!(
-        summary,
-        "wall {:.1} s on {jobs} threads",
-        wall.as_secs_f64()
-    );
-    let (containers, dxils): (usize, usize) = rows.iter().fold((0, 0), |(c, d), r| {
-        (
-            c + r.container_len,
-            d + r.result.as_ref().map_or(0, |t| t.dxil_len),
-        )
-    });
+    let _ = writeln!(summary, "{:<10} {}", "all", stats(rows.iter().map(|r| r.time).collect()));
+    let _ = writeln!(summary, "wall {:.1} s on {jobs} threads", wall.as_secs_f64());
+    let (containers, dxils): (usize, usize) = rows
+        .iter()
+        .fold((0, 0), |(c, d), r| (c + r.container_len, d + r.result.as_ref().map_or(0, |t| t.dxil_len)));
     let _ = writeln!(summary, "bytes: containers {containers} -> DXIL {dxils}");
     print!("{summary}");
     let path = out.with_file_name("translation-summary.txt");

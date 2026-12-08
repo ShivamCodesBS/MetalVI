@@ -32,19 +32,12 @@ use super::textures::HostTexture;
 
 fn from() -> Option<(u64, std::time::Instant)> {
     static FROM: OnceLock<Option<(u64, std::time::Instant)>> = OnceLock::new();
-    *FROM.get_or_init(|| {
-        std::env::var("XH_GPU_FLOW")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .map(|after| (after, std::time::Instant::now()))
-    })
+    *FROM.get_or_init(|| std::env::var("XH_GPU_FLOW").ok().and_then(|v| v.trim().parse().ok()).map(|after| (after, std::time::Instant::now())))
 }
 
 /// The mode is on and collecting.
 pub(crate) fn on() -> bool {
-    !cfg!(test)
-        && from().is_some_and(|(after, since)| since.elapsed().as_secs() >= after)
-        && super::stats::world()
+    !cfg!(test) && from().is_some_and(|(after, since)| since.elapsed().as_secs() >= after) && super::stats::world()
 }
 
 /// A texture (by host texture) or the title buffer an address lies in.
@@ -52,14 +45,7 @@ pub(crate) fn on() -> bool {
 pub(crate) struct Res(String);
 
 pub(crate) fn texture(texture: &HostTexture) -> Res {
-    Res(format!(
-        "tex:{:x}:{}:{}x{}x{}",
-        std::ptr::from_ref(texture) as usize,
-        super::format::name(texture.dxgi),
-        texture.width,
-        texture.height,
-        texture.depth.max(texture.slices)
-    ))
+    Res(format!("tex:{:x}:{}:{}x{}x{}", std::ptr::from_ref(texture) as usize, super::format::name(texture.dxgi), texture.width, texture.height, texture.depth.max(texture.slices)))
 }
 
 /// The title buffer `address` lies in (by its end), else the 64 KiB of
@@ -81,14 +67,10 @@ pub(crate) fn view(handle: u64) -> Option<Res> {
     use crate::descriptor::View;
     match crate::descriptor::view(handle)? {
         View::Constant(address, _) => (address != 0).then(|| memory(address)),
-        View::Shader(resource, _) | View::Unordered(resource, _, _) => {
-            match crate::resource::buffer_bytes(resource as crate::object::This) {
-                Some((data, _)) => Some(memory(data as u64)),
-                None => {
-                    super::textures::existing(resource as crate::object::This).map(|t| texture(&t))
-                }
-            }
-        }
+        View::Shader(resource, _) | View::Unordered(resource, _, _) => match crate::resource::buffer_bytes(resource as crate::object::This) {
+            Some((data, _)) => Some(memory(data as u64)),
+            None => super::textures::existing(resource as crate::object::This).map(|t| texture(&t)),
+        },
         View::Placed(_, resource, desc) => {
             let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
             // (Placed textures have no host texture the GPU writes.)
@@ -109,30 +91,20 @@ struct Flow {
 static FLOW: Mutex<Option<Flow>> = Mutex::new(None);
 
 fn with(f: impl FnOnce(&mut Flow)) {
-    f(FLOW
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(Default::default));
+    f(FLOW.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default));
 }
 
 /// `program` (stage and hash) read (`R`) or wrote (`W`) `resource`.
 pub(crate) fn uses(program: &str, resource: &Res, writes: bool) {
     with(|flow| {
-        flow.lines.insert(format!(
-            "{}\t{program}\t{}",
-            if writes { "W" } else { "R" },
-            resource.0
-        ));
+        flow.lines.insert(format!("{}\t{program}\t{}", if writes { "W" } else { "R" }, resource.0));
     });
 }
 
 /// A call of `program` was encoded; `picks`: it picks from the whole heap.
 pub(crate) fn call(program: &str, picks: bool) {
     with(|flow| {
-        *flow
-            .calls
-            .entry(format!("{program}\t{}", u8::from(picks)))
-            .or_default() += 1;
+        *flow.calls.entry(format!("{program}\t{}", u8::from(picks))).or_default() += 1;
     });
 }
 
@@ -143,32 +115,21 @@ pub(crate) fn draw(program: &str, state: &DrawState, overlay: bool) {
     let layout = layout(state);
     with(|flow| {
         for v in state.vertex.iter().flatten().filter(|v| v.address != 0) {
-            flow.lines
-                .insert(format!("R\t{program}\t{}", memory(v.address).0));
+            flow.lines.insert(format!("R\t{program}\t{}", memory(v.address).0));
         }
         if let Some(index) = state.index.filter(|i| i.address != 0) {
-            flow.lines
-                .insert(format!("R\t{program}\t{}", memory(index.address).0));
+            flow.lines.insert(format!("R\t{program}\t{}", memory(index.address).0));
         }
         for target in state.targets.color.iter().flatten() {
-            flow.lines.insert(format!(
-                "T\t{program}\t{}\tcolour\t{}\t{layout}",
-                texture(&target.texture).0,
-                u8::from(overlay)
-            ));
+            flow.lines.insert(format!("T\t{program}\t{}\tcolour\t{}\t{layout}", texture(&target.texture).0, u8::from(overlay)));
         }
         if let Some(target) = &state.targets.depth {
-            flow.lines.insert(format!(
-                "T\t{program}\t{}\tdepth\t{}\t{layout}",
-                texture(&target.texture).0,
-                u8::from(overlay)
-            ));
+            flow.lines.insert(format!("T\t{program}\t{}\tdepth\t{}\t{layout}", texture(&target.texture).0, u8::from(overlay)));
         }
         // (The viewport a layout is drawn with: a title that scales its
         // resolution draws into a part of its targets.)
         if let Some(v) = state.viewports.first() {
-            flow.lines
-                .insert(format!("V\tviewport\t{layout}\t{}x{}", v.width, v.height));
+            flow.lines.insert(format!("V\tviewport\t{layout}\t{}x{}", v.width, v.height));
         }
     });
 }
@@ -176,8 +137,7 @@ pub(crate) fn draw(program: &str, state: &DrawState, overlay: bool) {
 /// Indirect records were read from `address` for `program`.
 pub(crate) fn arguments(program: &str, address: u64) {
     with(|flow| {
-        flow.lines
-            .insert(format!("A\t{program}\t{}", memory(address).0));
+        flow.lines.insert(format!("A\t{program}\t{}", memory(address).0));
     });
 }
 

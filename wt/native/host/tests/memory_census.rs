@@ -58,16 +58,7 @@ fn census_sees_pool_pages_once_and_their_aliases() {
 #[test]
 fn mincore_tells_touched_from_untouched() {
     let len = 64 * 16384;
-    let at = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            len,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANON,
-            -1,
-            0,
-        )
-    } as usize;
+    let at = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) } as usize;
     unsafe { std::ptr::write_bytes(at as *mut u8, 1, len / 2) };
     let mut ranges = vec![(at, at + len), (at + 16384, at + 3 * 16384)];
     let (span, res, paged, unmapped) = census::under(&mut ranges, 16384);
@@ -83,13 +74,7 @@ fn malloc_sites_sample_a_large_block_and_forget_it() {
     let v: Vec<u8> = Vec::with_capacity(8 << 20);
     let s = xenora_host::services::memory::sites::summary();
     assert!(s.contains("malloc sites"), "{s}");
-    let live = |s: &str| {
-        s.split(" MB live")
-            .next()
-            .and_then(|h| h.rsplit(' ').next())
-            .and_then(|n| n.parse::<i64>().ok())
-            .unwrap_or(-1)
-    };
+    let live = |s: &str| s.split(" MB live").next().and_then(|h| h.rsplit(' ').next()).and_then(|n| n.parse::<i64>().ok()).unwrap_or(-1);
     let with = live(&s);
     assert!(with >= 8, "{s}");
     drop(v);

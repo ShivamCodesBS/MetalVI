@@ -328,8 +328,9 @@ static MISSING_STUBS: [[[u8; 12]; MAX_SLOTS]; KINDS.len()] = {
     while kind < KINDS.len() {
         let mut slot = 0;
         while slot < MAX_SLOTS {
-            all[kind][slot] =
-                xh_guest::special((MISSING_ID as u32) << 24 | (kind as u32) << 8 | slot as u32);
+            all[kind][slot] = xh_guest::special(
+                (MISSING_ID as u32) << 24 | (kind as u32) << 8 | slot as u32,
+            );
             slot += 1;
         }
         kind += 1;
@@ -456,16 +457,9 @@ pub(crate) fn call_missing(object: This, offset: usize) -> HRESULT {
         // The guest's registers at the stub's `syscall` (eight bytes in).
         install();
         let (mut gregs, mut xmm) = ([0u64; 16], [[0u64; 2]; 16]);
-        let mut frame = xh_guest::Frame {
-            gregs: &mut gregs,
-            xmm: &mut xmm,
-            stub: 0,
-        };
+        let mut frame = xh_guest::Frame { gregs: &mut gregs, xmm: &mut xmm, stub: 0 };
         // SAFETY: the frame's arrays live for the call.
-        assert!(
-            unsafe { xh_guest::dispatch(f as usize + 8, &mut frame) },
-            "not a special stub"
-        );
+        assert!(unsafe { xh_guest::dispatch(f as usize + 8, &mut frame) }, "not a special stub");
         gregs[0] as HRESULT
     }
 }
@@ -506,8 +500,10 @@ mod tests {
     fn private_data_is_scoped_to_object_and_id() {
         let first = new_test_object();
         let second = new_test_object();
-        let set = slot::<test_fn!(fn(This, *const Iid, u32, *const u8) -> HRESULT)>(first, 0x20);
-        let get = slot::<test_fn!(fn(This, *const Iid, *mut u32, *mut u8) -> HRESULT)>(first, 0x18);
+        let set =
+            slot::<test_fn!(fn(This, *const Iid, u32, *const u8) -> HRESULT)>(first, 0x20);
+        let get =
+            slot::<test_fn!(fn(This, *const Iid, *mut u32, *mut u8) -> HRESULT)>(first, 0x18);
         let release = slot::<test_fn!(fn(This) -> u32)>(first, 0x10);
 
         assert_eq!(set(first, &TAG, 1, b"a".as_ptr()), S_OK);
@@ -549,8 +545,9 @@ mod tests {
         const RELEASES: usize = 50_000;
         for count in [128, 512, 1024] {
             let live: Vec<_> = (0..count).map(|_| new_test_object()).collect();
-            let set =
-                slot::<test_fn!(fn(This, *const Iid, u32, *const u8) -> HRESULT)>(live[0], 0x20);
+            let set = slot::<test_fn!(fn(This, *const Iid, u32, *const u8) -> HRESULT)>(
+                live[0], 0x20,
+            );
             let release = slot::<test_fn!(fn(This) -> u32)>(live[0], 0x10);
             for &object in &live {
                 assert_eq!(set(object, &TAG, 1, b"a".as_ptr()), S_OK);

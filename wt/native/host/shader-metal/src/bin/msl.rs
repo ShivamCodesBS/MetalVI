@@ -19,9 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use objc2_foundation::NSString;
-use objc2_metal::{
-    MTLCompileOptions, MTLDevice as _, MTLLanguageVersion, MTLLibrary as _, MTLMathMode,
-};
+use objc2_metal::{MTLCompileOptions, MTLDevice as _, MTLLanguageVersion, MTLLibrary as _, MTLMathMode};
 use victory_shader::emit::{MslConfig, translate_msl};
 use xenora_shader_metal::{Options, Stage, Translator, metal};
 
@@ -71,10 +69,7 @@ fn parallel<T: Send>(count: usize, jobs: usize, work: impl Fn(usize) -> T + Sync
 /// A message with its numbers and names taken out, so that the same refusal of different
 /// shaders counts as one.
 fn generalize(s: &str) -> String {
-    let first = s
-        .lines()
-        .find(|l| l.contains("error:"))
-        .unwrap_or(s.lines().next().unwrap_or(""));
+    let first = s.lines().find(|l| l.contains("error:")).unwrap_or(s.lines().next().unwrap_or(""));
     let first = first.split("error:").last().unwrap_or(first).trim();
     let mut out = String::new();
     let mut in_number = false;
@@ -130,42 +125,21 @@ fn main() {
     let mut files = Vec::new();
     for input in &inputs {
         let list: Vec<PathBuf> = if input.is_dir() {
-            let dir = if input.join("shaders").is_dir() {
-                input.join("shaders")
-            } else {
-                input.clone()
-            };
-            let mut l: Vec<PathBuf> = std::fs::read_dir(&dir)
-                .expect("the capture's shaders")
-                .filter_map(|e| Some(e.ok()?.path()))
-                .collect();
+            let dir = if input.join("shaders").is_dir() { input.join("shaders") } else { input.clone() };
+            let mut l: Vec<PathBuf> = std::fs::read_dir(&dir).expect("the capture's shaders").filter_map(|e| Some(e.ok()?.path())).collect();
             l.sort();
             l
         } else {
             vec![input.clone()]
         };
         for path in list {
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let mut parts = name.split('.');
-            let (Some(hash), Some(stage_name), Some("dxbc")) =
-                (parts.next(), parts.next(), parts.next())
-            else {
-                continue;
-            };
-            if only.as_ref().is_some_and(|o| !hash.starts_with(o.as_str()))
-                || stage.as_ref().is_some_and(|s| s != stage_name)
-            {
+            let (Some(hash), Some(stage_name), Some("dxbc")) = (parts.next(), parts.next(), parts.next()) else { continue };
+            if only.as_ref().is_some_and(|o| !hash.starts_with(o.as_str())) || stage.as_ref().is_some_and(|s| s != stage_name) {
                 continue;
             }
-            files.push(ShaderFile {
-                hash: hash.to_owned(),
-                stage: stage_name.to_owned(),
-                path,
-            });
+            files.push(ShaderFile { hash: hash.to_owned(), stage: stage_name.to_owned(), path });
         }
     }
     files.truncate(limit);
@@ -175,20 +149,13 @@ fn main() {
     // (as `Translator` sets them: Apple GPUs run 32 lanes and have no 64-bit floats)
     // (`XSM_WAVE=64`: the program as the console runs it, 64 lanes to a wave. No Apple GPU runs
     // that: for reading (`--dump --no-compile`), the wave functions standing for 64-lane ones.)
-    victory_shader::emit::set_host_max_wave(
-        std::env::var("XSM_WAVE")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(32),
-    );
+    victory_shader::emit::set_host_max_wave(std::env::var("XSM_WAVE").ok().and_then(|v| v.parse().ok()).unwrap_or(32));
     victory_shader::emit::set_host_doubles(false);
     let device = metal::system_default_device().expect("a Metal device");
     // (`--bounds`: the reference with the converter's bounds checks too)
     let mut reference_options = Options::default();
     reference_options.convert.compatibility_flags = u32::from(config.bounds_check);
-    let translator = reference
-        .as_ref()
-        .map(|_| Translator::with_cache(reference_options, cache.clone()).expect("the converter"));
+    let translator = reference.as_ref().map(|_| Translator::with_cache(reference_options, cache.clone()).expect("the converter"));
     let started = Instant::now();
     let done = AtomicUsize::new(0);
     let results = parallel(files.len(), jobs.max(1), |i| {
@@ -199,94 +166,43 @@ fn main() {
         let translate = t0.elapsed();
         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
         if n % 500 == 0 {
-            eprintln!(
-                "{n} of {} ({:.0} s)",
-                files.len(),
-                started.elapsed().as_secs_f64()
-            );
+            eprintln!("{n} of {} ({:.0} s)", files.len(), started.elapsed().as_secs_f64());
         }
         if let (Some(dir), Some(translator)) = (&reference, &translator)
             && let Some(st) = Stage::from_name(&f.stage)
         {
             match translator.translate(&container, st, None) {
                 Ok(shader) => {
-                    let _ = std::fs::write(
-                        dir.join(format!("{}.{}.metallib", f.hash, f.stage)),
-                        &shader.metallib,
-                    );
-                    let _ = std::fs::write(
-                        dir.join(format!("{}.{}.json", f.hash, f.stage)),
-                        &shader.reflection_json,
-                    );
+                    let _ = std::fs::write(dir.join(format!("{}.{}.metallib", f.hash, f.stage)), &shader.metallib);
+                    let _ = std::fs::write(dir.join(format!("{}.{}.json", f.hash, f.stage)), &shader.reflection_json);
                 }
                 Err(e) => {
-                    let _ = std::fs::write(
-                        dir.join(format!("{}.{}.err", f.hash, f.stage)),
-                        e.to_string(),
-                    );
+                    let _ = std::fs::write(dir.join(format!("{}.{}.err", f.hash, f.stage)), e.to_string());
                 }
             }
         }
         let output = match translated {
             Ok(Ok((_, o))) => o,
-            Ok(Err(e)) => {
-                return Outcome {
-                    step: "translate",
-                    what: e.to_string(),
-                    source_len: 0,
-                    translate,
-                    compile: Duration::ZERO,
-                };
-            }
+            Ok(Err(e)) => return Outcome { step: "translate", what: e.to_string(), source_len: 0, translate, compile: Duration::ZERO },
             Err(panic) => {
-                let what = panic
-                    .downcast_ref::<&str>()
-                    .map(|s| s.to_string())
-                    .or_else(|| panic.downcast_ref::<String>().cloned())
-                    .unwrap_or_default();
-                return Outcome {
-                    step: "translate",
-                    what: format!("panicked: {what}"),
-                    source_len: 0,
-                    translate,
-                    compile: Duration::ZERO,
-                };
+                let what = panic.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| panic.downcast_ref::<String>().cloned()).unwrap_or_default();
+                return Outcome { step: "translate", what: format!("panicked: {what}"), source_len: 0, translate, compile: Duration::ZERO };
             }
         };
         if let Some(dir) = &dump {
-            let _ = std::fs::write(
-                dir.join(format!("{}.{}.metal", f.hash, f.stage)),
-                &output.source,
-            );
-            let _ = std::fs::write(
-                dir.join(format!("{}.{}.msl.json", f.hash, f.stage)),
-                &output.reflection_json,
-            );
+            let _ = std::fs::write(dir.join(format!("{}.{}.metal", f.hash, f.stage)), &output.source);
+            let _ = std::fs::write(dir.join(format!("{}.{}.msl.json", f.hash, f.stage)), &output.reflection_json);
         }
         if !compile {
-            return Outcome {
-                step: "ok",
-                what: String::new(),
-                source_len: output.source.len(),
-                translate,
-                compile: Duration::ZERO,
-            };
+            return Outcome { step: "ok", what: String::new(), source_len: output.source.len(), translate, compile: Duration::ZERO };
         }
         if config.air {
             // (AIR text: assembled by the toolchain, the library made of its bytes)
             let t1 = Instant::now();
-            let made = xenora_shader_metal::msl::compiler()
-                .ok_or_else(|| "no Metal toolchain".to_owned())
-                .and_then(|c| xenora_shader_metal::msl::assemble(c, &output.source))
-                .and_then(|bytes| {
-                    let library = device
-                        .newLibraryWithData_error(&dispatch2::DispatchData::from_bytes(&bytes))
-                        .map_err(|e| e.localizedDescription().to_string())?;
-                    library
-                        .newFunctionWithName(&NSString::from_str("main0"))
-                        .map(|_| ())
-                        .ok_or_else(|| "the library has no function main0".to_owned())
-                });
+            let made = xenora_shader_metal::msl::compiler().ok_or_else(|| "no Metal toolchain".to_owned()).and_then(|c| xenora_shader_metal::msl::assemble(c, &output.source)).and_then(|bytes| {
+                let library = device.newLibraryWithData_error(&dispatch2::DispatchData::from_bytes(&bytes)).map_err(|e| e.localizedDescription().to_string())?;
+                library.newFunctionWithName(&NSString::from_str("main0")).map(|_| ()).ok_or_else(|| "the library has no function main0".to_owned())
+            });
             let compile = t1.elapsed();
             let (step, what) = match made {
                 Ok(()) => ("ok", String::new()),
@@ -295,21 +211,14 @@ fn main() {
             if let (Some(dir), false) = (&dump, what.is_empty()) {
                 let _ = std::fs::write(dir.join(format!("{}.{}.err", f.hash, f.stage)), &what);
             }
-            return Outcome {
-                step,
-                what,
-                source_len: output.source.len(),
-                translate,
-                compile,
-            };
+            return Outcome { step, what, source_len: output.source.len(), translate, compile };
         }
         let opts = MTLCompileOptions::new();
         opts.setLanguageVersion(MTLLanguageVersion::Version3_1);
         opts.setMathMode(MTLMathMode::Safe);
         opts.setMathFloatingPointFunctions(objc2_metal::MTLMathFloatingPointFunctions::Fast);
         let t1 = Instant::now();
-        let made = device
-            .newLibraryWithSource_options_error(&NSString::from_str(&output.source), Some(&opts));
+        let made = device.newLibraryWithSource_options_error(&NSString::from_str(&output.source), Some(&opts));
         let compile = t1.elapsed();
         let (step, what) = match made {
             Ok(library) => match library.newFunctionWithName(&NSString::from_str("main0")) {
@@ -321,13 +230,7 @@ fn main() {
         if let (Some(dir), false) = (&dump, what.is_empty()) {
             let _ = std::fs::write(dir.join(format!("{}.{}.err", f.hash, f.stage)), &what);
         }
-        Outcome {
-            step,
-            what,
-            source_len: output.source.len(),
-            translate,
-            compile,
-        }
+        Outcome { step, what, source_len: output.source.len(), translate, compile }
     });
     let wall = started.elapsed();
 
@@ -344,9 +247,7 @@ fn main() {
             _ => row[2] += 1,
         }
         if r.step != "ok" {
-            let e = reasons
-                .entry((r.step, generalize(&r.what)))
-                .or_insert((0, f.hash.clone()));
+            let e = reasons.entry((r.step, generalize(&r.what))).or_insert((0, f.hash.clone()));
             e.0 += 1;
         }
         bytes += r.source_len;
@@ -355,71 +256,28 @@ fn main() {
     }
     let mut text = String::new();
     use std::fmt::Write as _;
-    let _ = writeln!(
-        text,
-        "direct MSL emission of {} ({} shaders; compile on the device: {})",
-        inputs[0].display(),
-        files.len(),
-        if compile {
-            "yes"
-        } else {
-            "NO: translated only"
-        }
-    );
-    let _ = writeln!(
-        text,
-        "\n{:<10} {:>9} {:>17} {:>15} {:>9}",
-        "stage", "captured", "translate failed", "compile failed", "ok"
-    );
+    let _ = writeln!(text, "direct MSL emission of {} ({} shaders; compile on the device: {})", inputs[0].display(), files.len(), if compile { "yes" } else { "NO: translated only" });
+    let _ = writeln!(text, "\n{:<10} {:>9} {:>17} {:>15} {:>9}", "stage", "captured", "translate failed", "compile failed", "ok");
     let mut total = [0usize; 4];
     for (stage, row) in &by_stage {
-        let _ = writeln!(
-            text,
-            "{:<10} {:>9} {:>17} {:>15} {:>9}",
-            stage, row[0], row[1], row[2], row[3]
-        );
+        let _ = writeln!(text, "{:<10} {:>9} {:>17} {:>15} {:>9}", stage, row[0], row[1], row[2], row[3]);
         for k in 0..4 {
             total[k] += row[k];
         }
     }
-    let _ = writeln!(
-        text,
-        "{:<10} {:>9} {:>17} {:>15} {:>9}",
-        "all", total[0], total[1], total[2], total[3]
-    );
+    let _ = writeln!(text, "{:<10} {:>9} {:>17} {:>15} {:>9}", "all", total[0], total[1], total[2], total[3]);
     let _ = writeln!(text, "\nrefusals (step, count, an example shader, text)");
     let mut list: Vec<_> = reasons.into_iter().collect();
     list.sort_by_key(|(_, (n, _))| std::cmp::Reverse(*n));
     for ((step, what), (n, example)) in &list {
         let _ = writeln!(text, "{n:>6}  {step:<9}  [{example}]  {what}");
     }
-    let _ = writeln!(
-        text,
-        "\nMSL bytes {bytes}; translate {:.1} s, compile {:.1} s (summed over threads); wall {:.1} s on {jobs} threads",
-        t_translate.as_secs_f64(),
-        t_compile.as_secs_f64(),
-        wall.as_secs_f64()
-    );
+    let _ = writeln!(text, "\nMSL bytes {bytes}; translate {:.1} s, compile {:.1} s (summed over threads); wall {:.1} s on {jobs} threads", t_translate.as_secs_f64(), t_compile.as_secs_f64(), wall.as_secs_f64());
     print!("{text}");
     if let Some(path) = out {
-        let mut tsv =
-            String::from("hash\tstage\tstep\tmsl_bytes\ttranslate_ms\tcompile_ms\twhat\n");
+        let mut tsv = String::from("hash\tstage\tstep\tmsl_bytes\ttranslate_ms\tcompile_ms\twhat\n");
         for (f, r) in files.iter().zip(&results) {
-            let _ = writeln!(
-                tsv,
-                "{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{}",
-                f.hash,
-                f.stage,
-                r.step,
-                r.source_len,
-                r.translate.as_secs_f64() * 1e3,
-                r.compile.as_secs_f64() * 1e3,
-                r.what
-                    .replace(['\n', '\t'], " ")
-                    .chars()
-                    .take(400)
-                    .collect::<String>()
-            );
+            let _ = writeln!(tsv, "{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{}", f.hash, f.stage, r.step, r.source_len, r.translate.as_secs_f64() * 1e3, r.compile.as_secs_f64() * 1e3, r.what.replace(['\n', '\t'], " ").chars().take(400).collect::<String>());
         }
         std::fs::write(&path, tsv).expect("the results file");
         let summary = Path::new(&path).with_extension("summary.txt");

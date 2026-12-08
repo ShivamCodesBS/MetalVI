@@ -63,10 +63,7 @@ fn write(name: &str, hashes: &HashSet<String>) {
 static ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 fn any(lists: &Lists) {
-    ANY.store(
-        !lists.skipped.is_empty() || !lists.suspects.is_empty(),
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    ANY.store(!lists.skipped.is_empty() || !lists.suspects.is_empty(), std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Whether the program is not run any more.
@@ -74,11 +71,7 @@ pub(crate) fn skipped(hash: &str) -> bool {
     if !ANY.load(std::sync::atomic::Ordering::Relaxed) {
         return false;
     }
-    lists()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .skipped
-        .contains(hash)
+    lists().lock().unwrap_or_else(|e| e.into_inner()).skipped.contains(hash)
 }
 
 /// Whether the program runs in a command buffer of its own.
@@ -103,19 +96,12 @@ pub(crate) fn unfinished(programs: &[String], alone: Option<&str>) {
         Some(hash) => {
             lists.skipped.insert(hash.to_owned());
             lists.suspects.remove(hash);
-            tracing::error!(
-                hash,
-                "the GPU did not finish this program run alone: it is skipped from now on (gpu-skip.txt)"
-            );
+            tracing::error!(hash, "the GPU did not finish this program run alone: it is skipped from now on (gpu-skip.txt)");
             write("gpu-skip.txt", &lists.skipped);
         }
         None => {
             lists.suspects.extend(programs.iter().cloned());
-            tracing::error!(
-                programs = programs.len(),
-                ?programs,
-                "the GPU did not finish a command buffer with these programs: each runs alone from now on (gpu-suspects.txt)"
-            );
+            tracing::error!(programs = programs.len(), ?programs, "the GPU did not finish a command buffer with these programs: each runs alone from now on (gpu-suspects.txt)");
         }
     }
     write("gpu-suspects.txt", &lists.suspects);

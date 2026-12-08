@@ -39,21 +39,9 @@ struct Site {
     count: AtomicI64,
 }
 
-static SAMPLES: [Sample; LIVE] = [const {
-    Sample {
-        ptr: AtomicUsize::new(0),
-        weight: AtomicU64::new(0),
-        site: AtomicUsize::new(0),
-    }
-}; LIVE];
-static SITE_TABLE: [Site; SITES] = [const {
-    Site {
-        key: AtomicU64::new(0),
-        frames: [const { AtomicUsize::new(0) }; FRAMES],
-        live: AtomicI64::new(0),
-        count: AtomicI64::new(0),
-    }
-}; SITES];
+static SAMPLES: [Sample; LIVE] = [const { Sample { ptr: AtomicUsize::new(0), weight: AtomicU64::new(0), site: AtomicUsize::new(0) } }; LIVE];
+static SITE_TABLE: [Site; SITES] =
+    [const { Site { key: AtomicU64::new(0), frames: [const { AtomicUsize::new(0) }; FRAMES], live: AtomicI64::new(0), count: AtomicI64::new(0) } }; SITES];
 static SITE_LOCK: AtomicBool = AtomicBool::new(false);
 static ALLOCATED: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
@@ -155,11 +143,7 @@ fn record(ptr: usize, size: u64) {
     for _ in 0..64 {
         let s = &SAMPLES[i];
         let cur = s.ptr.load(Relaxed);
-        if (cur == 0 || cur == TOMB)
-            && s.ptr
-                .compare_exchange(cur, usize::MAX, Relaxed, Relaxed)
-                .is_ok()
-        {
+        if (cur == 0 || cur == TOMB) && s.ptr.compare_exchange(cur, usize::MAX, Relaxed, Relaxed).is_ok() {
             s.weight.store(weight, Relaxed);
             s.site.store(site, Relaxed);
             s.ptr.store(ptr, Relaxed);
@@ -183,11 +167,7 @@ fn forget(ptr: usize) {
         if cur == 0 {
             return;
         }
-        if cur == ptr
-            && s.ptr
-                .compare_exchange(ptr, usize::MAX, Relaxed, Relaxed)
-                .is_ok()
-        {
+        if cur == ptr && s.ptr.compare_exchange(ptr, usize::MAX, Relaxed, Relaxed).is_ok() {
             let site = s.site.load(Relaxed);
             let weight = s.weight.load(Relaxed);
             SITE_TABLE[site].live.fetch_sub(weight as i64, Relaxed);
@@ -199,14 +179,7 @@ fn forget(ptr: usize) {
     }
 }
 
-unsafe extern "C" fn logger(
-    ty: u32,
-    _zone: usize,
-    arg2: usize,
-    arg3: usize,
-    result: usize,
-    _skip: u32,
-) {
+unsafe extern "C" fn logger(ty: u32, _zone: usize, arg2: usize, arg3: usize, result: usize, _skip: u32) {
     if ty & DEALLOCATE != 0 {
         // A free (arg2 the block) or the old block of a realloc.
         forget(arg2);
@@ -224,8 +197,7 @@ pub fn start() {
         return;
     }
     // SAFETY: looking up a data symbol of libmalloc; it is a pointer to a logger.
-    let at = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"malloc_logger".as_ptr()) }
-        as *mut Option<Logger>;
+    let at = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"malloc_logger".as_ptr()) } as *mut Option<Logger>;
     if at.is_null() {
         eprintln!("[xhost] XH_MEM_SITES: libmalloc has no malloc_logger here; off");
         return;
@@ -233,17 +205,12 @@ pub fn start() {
     // SAFETY: the hook's own pointer, written once.
     unsafe {
         if (*at).is_some() {
-            eprintln!(
-                "[xhost] XH_MEM_SITES: malloc_logger is already set (MallocStackLogging?); off"
-            );
+            eprintln!("[xhost] XH_MEM_SITES: malloc_logger is already set (MallocStackLogging?); off");
             return;
         }
         *at = Some(logger);
     }
-    eprintln!(
-        "[xhost] XH_MEM_SITES: sampling malloc every {} KB by site",
-        PERIOD >> 10
-    );
+    eprintln!("[xhost] XH_MEM_SITES: sampling malloc every {} KB by site", PERIOD >> 10);
 }
 
 fn place(addr: usize) -> String {
@@ -262,31 +229,13 @@ pub fn summary() -> String {
     if !ON.load(Relaxed) {
         return String::new();
     }
-    let mut rows: Vec<(i64, i64, usize)> = (0..SITES)
-        .filter(|&i| SITE_TABLE[i].key.load(Relaxed) != 0)
-        .map(|i| {
-            (
-                SITE_TABLE[i].live.load(Relaxed),
-                SITE_TABLE[i].count.load(Relaxed),
-                i,
-            )
-        })
-        .collect();
+    let mut rows: Vec<(i64, i64, usize)> =
+        (0..SITES).filter(|&i| SITE_TABLE[i].key.load(Relaxed) != 0).map(|i| (SITE_TABLE[i].live.load(Relaxed), SITE_TABLE[i].count.load(Relaxed), i)).collect();
     rows.sort_by(|a, b| b.0.cmp(&a.0));
     let total: i64 = rows.iter().map(|r| r.0).sum();
-    let mut out = format!(
-        "malloc sites (sampled, {} MB live estimated, {} samples dropped):",
-        total >> 20,
-        DROPPED.load(Relaxed)
-    );
+    let mut out = format!("malloc sites (sampled, {} MB live estimated, {} samples dropped):", total >> 20, DROPPED.load(Relaxed));
     for &(live, count, i) in rows.iter().take(16) {
-        let frames: Vec<String> = SITE_TABLE[i]
-            .frames
-            .iter()
-            .map(|f| f.load(Relaxed))
-            .filter(|&f| f != 0)
-            .map(place)
-            .collect();
+        let frames: Vec<String> = SITE_TABLE[i].frames.iter().map(|f| f.load(Relaxed)).filter(|&f| f != 0).map(place).collect();
         let _ = write!(out, " [{} MB {count}x {}]", live >> 20, frames.join(" < "));
     }
     out

@@ -207,16 +207,6 @@ enum EnvCatalog {
             isAdvanced: false
         ),
         EnvVarDefinition(
-            key: "XH_GPU_VSYNC",
-            title: "VSync",
-            oneLiner: "Synchronizes window presentation to display refresh; frame-generation outputs use minimum-duration timed presents.",
-            category: .displayGraphics,
-            control: .toggle(onValue: "1", offValue: "0"),
-            recommendedValue: "0",
-            recommendedLabel: "Off",
-            isAdvanced: false
-        ),
-        EnvVarDefinition(
             key: "XH_GPU_FRAMEGEN_PACE",
             title: "Frame Gen Half-Frame Pacer",
             oneLiner: "Paces interpolated midpoint frames evenly (off presents immediately).",
@@ -976,16 +966,6 @@ enum EnvCatalog {
         ),
 
         // MARK: - Audio & Interface
-        EnvVarDefinition(
-            key: "XH_MOUSE_AS_STICK",
-            title: "Mouse Aim Compatibility",
-            oneLiner: "Feeds mouse motion into the virtual right stick. Keep enabled for the current title input path.",
-            category: .displayGraphics,
-            control: .toggle(onValue: "1", offValue: "0"),
-            recommendedValue: "1",
-            recommendedLabel: "On",
-            isAdvanced: false
-        ),
         EnvVarDefinition(
             key: "XH_AUDIO",
             title: "Game Audio",

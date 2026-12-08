@@ -213,12 +213,7 @@ guest_fn! {
 }
 
 /// `getenv_s` over units of `T`: `*ret` gets the size needed (with the terminator, 0 if unset).
-unsafe fn getenv_s_impl<T: Copy + Default>(
-    ret: *mut usize,
-    buf: *mut T,
-    cap: usize,
-    value: Option<&[T]>,
-) -> i32 {
+unsafe fn getenv_s_impl<T: Copy + Default>(ret: *mut usize, buf: *mut T, cap: usize, value: Option<&[T]>) -> i32 {
     if ret.is_null() || buf.is_null() && cap > 0 {
         set_errno(EINVAL);
         return EINVAL;
@@ -399,36 +394,21 @@ mod tests {
             // Set through the CRT, read through Win32 (case-insensitively).
             assert_eq!(_putenv_s(n.as_ptr(), v.as_ptr()), 0);
             let lower = c("xh_env_a");
-            assert_eq!(
-                GetEnvironmentVariableA(lower.as_ptr(), buf.as_mut_ptr(), 16),
-                5
-            );
+            assert_eq!(GetEnvironmentVariableA(lower.as_ptr(), buf.as_mut_ptr(), 16), 5);
             assert_eq!(&buf[..6], b"hello\0");
             // Too small: the size needed, with the terminator, and nothing stored.
             let mut small = [0xffu8; 5];
-            assert_eq!(
-                GetEnvironmentVariableA(n.as_ptr(), small.as_mut_ptr(), 5),
-                6
-            );
+            assert_eq!(GetEnvironmentVariableA(n.as_ptr(), small.as_mut_ptr(), 5), 6);
             assert_eq!(small, [0xff; 5]);
-            assert_eq!(
-                GetEnvironmentVariableA(n.as_ptr(), std::ptr::null_mut(), 0),
-                6
-            );
-            assert_eq!(
-                GetEnvironmentVariableA(n.as_ptr(), small.as_mut_ptr(), 6),
-                5
-            );
+            assert_eq!(GetEnvironmentVariableA(n.as_ptr(), std::ptr::null_mut(), 0), 6);
+            assert_eq!(GetEnvironmentVariableA(n.as_ptr(), small.as_mut_ptr(), 6), 5);
             // Set through Win32, read through the CRT.
             let v2 = c("world!");
             assert_eq!(SetEnvironmentVariableA(n.as_ptr(), v2.as_ptr()), 1);
             let p = getenv(n.as_ptr());
             assert_eq!(cstr(p), "world!");
             let mut wbuf = [0u16; 8];
-            assert_eq!(
-                GetEnvironmentVariableW(w("Xh_Env_A").as_ptr(), wbuf.as_mut_ptr(), 8),
-                6
-            );
+            assert_eq!(GetEnvironmentVariableW(w("Xh_Env_A").as_ptr(), wbuf.as_mut_ptr(), 8), 6);
             assert_eq!(wstr(_wgetenv(w("XH_ENV_A").as_ptr())), "world!");
             // getenv_s / _dupenv_s.
             let (mut ret, mut out) = (0usize, [0u8; 4]);
@@ -457,11 +437,7 @@ mod tests {
             assert_eq!(GetEnvironmentVariableA(n.as_ptr(), buf.as_mut_ptr(), 0), 1);
             assert_eq!(_putenv_s(n.as_ptr(), c("").as_ptr()), 0);
             assert!(getenv(n.as_ptr()).is_null());
-            assert_eq!(
-                _putenv_s(n.as_ptr(), c("").as_ptr()),
-                0,
-                "removing an unset variable is fine"
-            );
+            assert_eq!(_putenv_s(n.as_ptr(), c("").as_ptr()), 0, "removing an unset variable is fine");
         }
     }
 
@@ -476,10 +452,7 @@ mod tests {
             assert_eq!(_putenv_s(c("XH_ENV_B").as_ptr(), std::ptr::null()), EINVAL);
             assert_eq!(SetEnvironmentVariableA(c("A=B").as_ptr(), v.as_ptr()), 0);
             assert_eq!(crate::teb::last_error(), 87);
-            assert_eq!(
-                SetEnvironmentVariableW(std::ptr::null(), w("v").as_ptr()),
-                0
-            );
+            assert_eq!(SetEnvironmentVariableW(std::ptr::null(), w("v").as_ptr()), 0);
             assert_eq!(crate::teb::last_error(), 87);
             assert_eq!(_putenv(c("XH_ENV_B=1").as_ptr()), 0);
             assert_eq!(cstr(getenv(c("xh_env_b").as_ptr())), "1");

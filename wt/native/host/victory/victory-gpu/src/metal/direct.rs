@@ -31,9 +31,7 @@
 //! own buffer, `heap_buffer`) and the two tables resident on its encoder.
 
 use std::collections::HashMap;
-use std::sync::atomic::{
-    AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst,
-};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use objc2_metal::{MTLBuffer as _, MTLDevice as _, MTLResourceOptions};
@@ -147,10 +145,7 @@ pub(crate) fn bind_tables() -> Option<(&'static Buffer, &'static Buffer, u64)> {
 pub(crate) fn page0() -> u64 {
     static PAGE0: OnceLock<u64> = OnceLock::new();
     *PAGE0.get_or_init(|| {
-        let address = std::env::var("XH_GPU_DIRECT_PAGE0")
-            .ok()
-            .and_then(|v| u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
-            .unwrap_or(0x6f_0000_0000);
+        let address = std::env::var("XH_GPU_DIRECT_PAGE0").ok().and_then(|v| u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok()).unwrap_or(0x6f_0000_0000);
         address >> 16
     })
 }
@@ -175,39 +170,18 @@ pub(crate) fn init(host: &Host) {
     }
     TABLES.get_or_init(|| {
         let shared = super::shared_buffer_options();
-        let pages = host
-            .device
-            .newBufferWithLength_options(d::PAGE_TABLE_BYTES as usize, shared)?;
-        let textures = host.device.newBufferWithLength_options(
-            (d::TEXTURE_IDS * d::TEXTURE_ENTRY_BYTES) as usize,
-            shared,
-        )?;
+        let pages = host.device.newBufferWithLength_options(d::PAGE_TABLE_BYTES as usize, shared)?;
+        let textures = host.device.newBufferWithLength_options((d::TEXTURE_IDS * d::TEXTURE_ENTRY_BYTES) as usize, shared)?;
         let nulls = super::heaps::nulls(host)?;
         let null = nulls.view();
         // (Every entry until a view's texture is published under its id: the null texture,
         // as the mirror's null entry has it. The eight null ids stay so.)
         for id in 0..d::TEXTURE_IDS as usize {
             // SAFETY: inside the table.
-            unsafe {
-                textures
-                    .contents()
-                    .as_ptr()
-                    .cast::<u64>()
-                    .add(id * 2)
-                    .write_unaligned(null[1])
-            };
+            unsafe { textures.contents().as_ptr().cast::<u64>().add(id * 2).write_unaligned(null[1]) };
         }
-        tracing::info!(
-            page_table_mb = d::PAGE_TABLE_BYTES >> 20,
-            texture_table_mb = (d::TEXTURE_IDS * d::TEXTURE_ENTRY_BYTES) >> 20,
-            page0 = format_args!("{:#x}", page0() << 16),
-            "direct bind: the page table and the texture table are made"
-        );
-        Some(Tables {
-            pages: Shared(pages),
-            textures: Shared(textures),
-            null: [null[0], null[1]],
-        })
+        tracing::info!(page_table_mb = d::PAGE_TABLE_BYTES >> 20, texture_table_mb = (d::TEXTURE_IDS * d::TEXTURE_ENTRY_BYTES) >> 20, page0 = format_args!("{:#x}", page0() << 16), "direct bind: the page table and the texture table are made");
+        Some(Tables { pages: Shared(pages), textures: Shared(textures), null: [null[0], null[1]] })
     });
 }
 
@@ -261,15 +235,7 @@ pub(crate) fn line() {
         let (slabs, bytes) = super::arena::residency_members();
         out += &format!(" arena_resident_slabs={slabs} arena_resident_mb={bytes}");
     }
-    out += &format!(
-        " texture_ids_in_use={} typed_ids_in_use={}",
-        TEXTURE_IDS_MADE
-            .load(Relaxed)
-            .saturating_sub(TEXTURE_IDS_RECYCLED.load(Relaxed)),
-        TYPED_IDS_MADE
-            .load(Relaxed)
-            .saturating_sub(TYPED_IDS_RECYCLED.load(Relaxed))
-    );
+    out += &format!(" texture_ids_in_use={} typed_ids_in_use={}", TEXTURE_IDS_MADE.load(Relaxed).saturating_sub(TEXTURE_IDS_RECYCLED.load(Relaxed)), TYPED_IDS_MADE.load(Relaxed).saturating_sub(TYPED_IDS_RECYCLED.load(Relaxed)));
     tracing::info!("Metal direct bind (totals of the run so far) {out}");
 }
 
@@ -323,9 +289,7 @@ fn id_state() -> &'static IdState {
         unnamed: Mutex::new(Vec::new()),
         freed: Mutex::new(Vec::new()),
         eager_slots: (0..d::TEXTURE_IDS).map(|_| AtomicU32::new(0)).collect(),
-        dirty: (0..d::TEXTURE_IDS)
-            .map(|_| AtomicBool::new(false))
-            .collect(),
+        dirty: (0..d::TEXTURE_IDS).map(|_| AtomicBool::new(false)).collect(),
     })
 }
 
@@ -333,32 +297,15 @@ fn frame_now() -> u32 {
     super::stats::C.frames.load(Relaxed) as u32
 }
 
-fn id_for<K: std::hash::Hash + Eq + Copy>(
-    ids: &RwLock<Option<Ids<K>>>,
-    key: K,
-    first: u32,
-    end: u32,
-    made: &AtomicU64,
-    full: &AtomicU64,
-) -> u32 {
+fn id_for<K: std::hash::Hash + Eq + Copy>(ids: &RwLock<Option<Ids<K>>>, key: K, first: u32, end: u32, made: &AtomicU64, full: &AtomicU64) -> u32 {
     let state = id_state();
-    if let Some(&id) = ids
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|m| m.map.get(&key))
-    {
+    if let Some(&id) = ids.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.map.get(&key)) {
         // (Under the lock [`sweep`] takes alone: an id asked for now is not given away.)
         state.named[id as usize].store(frame_now(), Relaxed);
         return id;
     }
     let mut ids = ids.write().unwrap_or_else(|e| e.into_inner());
-    let ids = ids.get_or_insert_with(|| Ids {
-        map: HashMap::new(),
-        key_of: HashMap::new(),
-        free: Vec::new(),
-        next: first,
-    });
+    let ids = ids.get_or_insert_with(|| Ids { map: HashMap::new(), key_of: HashMap::new(), free: Vec::new(), next: first });
     if let Some(&id) = ids.map.get(&key) {
         state.named[id as usize].store(frame_now(), Relaxed);
         return id;
@@ -394,11 +341,7 @@ fn id_of(r: &[u32; 8]) -> u32 {
         d::KIND_BUFFER if r[3] >> d::FORMAT_SHIFT & 255 != 0 => r[5] >> 16,
         _ => 0,
     };
-    if (8..d::TEXTURE_IDS).contains(&id) {
-        id
-    } else {
-        0
-    }
+    if (8..d::TEXTURE_IDS).contains(&id) { id } else { 0 }
 }
 
 /// A view heap of the title's: for each slot the id its record named when the host last
@@ -438,11 +381,7 @@ fn eager_end(heap: &HeapSlots) -> u32 {
     let count = ((heap.end - heap.start) / u64::from(d::RECORD_BYTES)) as u32;
     let end = match super::heaplayout::first_transient(heap.start, count) {
         Ok(first) => first,
-        Err(super::heaplayout::Refused([Some(reservation), ..]))
-            if reservation != 0 && reservation != heap.start =>
-        {
-            0
-        }
+        Err(super::heaplayout::Refused([Some(reservation), ..])) if reservation != 0 && reservation != heap.start => 0,
         // (Each try reads the title's words through the kernel: not for ever.)
         Err(_) if heap.eager_tries.fetch_add(1, Relaxed) < 600 => return u32::MAX,
         Err(_) => u32::MAX,
@@ -458,19 +397,7 @@ fn eager_end(heap: &HeapSlots) -> u32 {
                 }
             }
         }
-        tracing::info!(
-            start = format_args!("{:#x}", heap.start),
-            count,
-            persistent_slots = format_args!(
-                "{}",
-                if end == u32::MAX {
-                    "all (the title's words do not describe this heap)".to_owned()
-                } else {
-                    end.to_string()
-                }
-            ),
-            "direct bind: the views named by a heap's persistent slots are made when written; the others when a bind reads them"
-        );
+        tracing::info!(start = format_args!("{:#x}", heap.start), count, persistent_slots = format_args!("{}", if end == u32::MAX { "all (the title's words do not describe this heap)".to_owned() } else { end.to_string() }), "direct bind: the views named by a heap's persistent slots are made when written; the others when a bind reads them");
     }
     end
 }
@@ -545,12 +472,7 @@ fn pins() -> &'static Pins {
     static PINS: OnceLock<Pins> = OnceLock::new();
     PINS.get_or_init(|| {
         let n = (d::HIGH_PAGES + d::LOW_PAGES) as usize;
-        Pins {
-            pins: zeroed_atomics(n),
-            have: zeroed_atomics(n),
-            low: zeroed_atomics(n),
-            named: zeroed_atomics(n),
-        }
+        Pins { pins: zeroed_atomics(n), have: zeroed_atomics(n), low: zeroed_atomics(n), named: zeroed_atomics(n) }
     })
 }
 
@@ -569,11 +491,7 @@ pub(crate) fn ever_picked() -> bool {
     PICKING_STARTED.load(Relaxed)
 }
 
-fn collect_initial_notes(
-    heaps: &[Arc<HeapSlots>],
-    recent: Vec<(u32, u64, u32)>,
-    frame: u32,
-) -> Vec<(u64, u32)> {
+fn collect_initial_notes(heaps: &[Arc<HeapSlots>], recent: Vec<(u32, u64, u32)>, frame: u32) -> Vec<(u64, u32)> {
     let p = pins();
     let mut notes = Vec::new();
     for (written_frame, at, len) in recent {
@@ -586,9 +504,7 @@ fn collect_initial_notes(
         }
         let idx = page as usize;
         let offset = (at & 0xffff) as u32;
-        if p.have[idx].load(Relaxed) < offset.saturating_add(len)
-            || p.low[idx].load(Relaxed) < 0x1_0000 - offset
-        {
+        if p.have[idx].load(Relaxed) < offset.saturating_add(len) || p.low[idx].load(Relaxed) < 0x1_0000 - offset {
             notes.push((at, len));
         }
     }
@@ -600,9 +516,7 @@ fn collect_initial_notes(
             let handle = heap.start + (slot as u64) * u64::from(d::RECORD_BYTES);
             if let Some((page, at, len)) = pin_of(&record(handle)) {
                 let offset = (at & 0xffff) as u32;
-                if p.have[page].load(Relaxed) < offset.saturating_add(len)
-                    || p.low[page].load(Relaxed) < 0x1_0000 - offset
-                {
+                if p.have[page].load(Relaxed) < offset.saturating_add(len) || p.low[page].load(Relaxed) < 0x1_0000 - offset {
                     notes.push((at, len));
                 }
             }
@@ -628,22 +542,14 @@ const RETRY_FRAMES: u32 = 600;
 /// the record's slot counts. None for a texture, a null view, an empty one, or memory
 /// outside the page table.
 fn pin_of(r: &[u32; 8]) -> Option<(usize, u64, u32)> {
-    if r[0] != d::TAG
-        || r[3] & d::FLAG_NULL != 0
-        || r[3] & d::KIND_MASK != d::KIND_BUFFER
-        || r[6] == 0
-    {
+    if r[0] != d::TAG || r[3] & d::FLAG_NULL != 0 || r[3] & d::KIND_MASK != d::KIND_BUFFER || r[6] == 0 {
         return None;
     }
     let page = u64::from(r[7]);
     if page == d::NO_PAGE || page >= d::HIGH_PAGES + d::LOW_PAGES {
         return None;
     }
-    Some((
-        page as usize,
-        u64::from(r[4]) | u64::from(r[5] & 0xffff) << 32,
-        r[6],
-    ))
+    Some((page as usize, u64::from(r[4]) | u64::from(r[5] & 0xffff) << 32, r[6]))
 }
 
 /// The stride word a program reads for a slot from the side buffer, from the record.
@@ -702,24 +608,14 @@ pub(crate) fn ensure_pending(host: &Host) {
     init(host);
     let Some(t) = tables() else { return };
     let frame = frame_now();
-    let work = if ENSURE_PENDING.swap(false, SeqCst) {
-        std::mem::take(&mut *ENSURE.lock().unwrap_or_else(|e| e.into_inner()))
-    } else {
-        Vec::new()
-    };
+    let work = if ENSURE_PENDING.swap(false, SeqCst) { std::mem::take(&mut *ENSURE.lock().unwrap_or_else(|e| e.into_inner())) } else { Vec::new() };
     static RETRIED: AtomicU32 = AtomicU32::new(0);
     // (What is noted anew and failed before waits for its turn; what is due is taken out
     // and put back below if it fails again.)
     let (work, again) = {
         let mut retry = RETRY.lock().unwrap_or_else(|e| e.into_inner());
         let retry = retry.get_or_insert_with(HashMap::new);
-        let work: Vec<(u64, u32)> = if retry.is_empty() {
-            work
-        } else {
-            work.into_iter()
-                .filter(|key| !retry.contains_key(key))
-                .collect()
-        };
+        let work: Vec<(u64, u32)> = if retry.is_empty() { work } else { work.into_iter().filter(|key| !retry.contains_key(key)).collect() };
         let mut again = Vec::new();
         if !retry.is_empty() && RETRIED.swap(frame, Relaxed) != frame {
             retry.retain(|&(at, len), &mut (since, next)| {
@@ -737,11 +633,7 @@ pub(crate) fn ensure_pending(host: &Host) {
     }
     let p = pins();
     let mut failed = Vec::new();
-    for (at, len, since) in work
-        .into_iter()
-        .map(|(at, len)| (at, len, frame))
-        .chain(again)
-    {
+    for (at, len, since) in work.into_iter().map(|(at, len)| (at, len, frame)).chain(again) {
         let page = d::page_entry(at, page0());
         if page == d::NO_PAGE {
             continue;
@@ -751,9 +643,7 @@ pub(crate) fn ensure_pending(host: &Host) {
             continue;
         }
         let whole = super::arena::lookup_or_wrap(host, at as usize, len.max(1) as usize);
-        let mut made = whole.as_ref().is_some_and(|view| {
-            !view.copy && (view.arena_resident || super::arena::keep_resident(host, at as usize))
-        });
+        let mut made = whole.as_ref().is_some_and(|view| !view.copy && (view.arena_resident || super::arena::keep_resident(host, at as usize)));
         // (`XH_GPU_DIRECT_PARTIAL=1`, off by default: a view only the beginning of which is
         // committed, as a streamed buffer's is while its pages come in, has that beginning
         // made a slab: the console's GPU reads what is mapped of it, and so did the old
@@ -762,28 +652,15 @@ pub(crate) fn ensure_pending(host: &Host) {
         let mut len = len;
         if !made && whole.is_none() && partial_on() {
             let from = at as usize;
-            if let Some((_, run_hi)) =
-                xenora_host::services::memory::vm::committed_run(from, from + 1)
-            {
+            if let Some((_, run_hi)) = xenora_host::services::memory::vm::committed_run(from, from + 1) {
                 let part = (run_hi - from).min(len.max(1) as usize);
-                if part < len.max(1) as usize
-                    && super::arena::lookup_or_wrap(host, from, part).is_some_and(|view| {
-                        !view.copy
-                            && (view.arena_resident || super::arena::keep_resident(host, from))
-                    })
-                {
+                if part < len.max(1) as usize && super::arena::lookup_or_wrap(host, from, part).is_some_and(|view| !view.copy && (view.arena_resident || super::arena::keep_resident(host, from))) {
                     made = true;
                     len = part as u32;
                     static PARTLY: AtomicU32 = AtomicU32::new(0);
                     let n = PARTLY.fetch_add(1, Relaxed);
                     if n < 16 || (n + 1).is_power_of_two() {
-                        tracing::warn!(
-                            n = n + 1,
-                            at = format_args!("{at:#x}"),
-                            part,
-                            frame,
-                            "direct bind: the committed beginning of a buffer view made resident (XH_GPU_DIRECT_PARTIAL)"
-                        );
+                        tracing::warn!(n = n + 1, at = format_args!("{at:#x}"), part, frame, "direct bind: the committed beginning of a buffer view made resident (XH_GPU_DIRECT_PARTIAL)");
                     }
                 }
             }
@@ -794,12 +671,7 @@ pub(crate) fn ensure_pending(host: &Host) {
             let n = SAID.fetch_add(1, Relaxed);
             if n < 48 || (n + 1).is_power_of_two() {
                 let (from, end) = (at as usize, at as usize + len.max(1) as usize);
-                let wrap = match &whole {
-                    None => "none",
-                    Some(v) if v.copy => "a copy",
-                    Some(v) if !v.arena_resident => "not resident",
-                    Some(_) => "made",
-                };
+                let wrap = match &whole { None => "none", Some(v) if v.copy => "a copy", Some(v) if !v.arena_resident => "not resident", Some(_) => "made" };
                 let whole_run = xenora_host::services::memory::vm::committed_run(from, end);
                 let first_run = xenora_host::services::memory::vm::committed_run(from, from + 1);
                 tracing::warn!(n = n + 1, at = format_args!("{at:#x}"), len, since, frame, wrap, made, page, entry = format_args!("{:#x}", page_slot(t, page).load(Relaxed)), whole_run = ?whole_run.map(|(l, h)| format!("{l:#x}..{h:#x}")), first_run = ?first_run.map(|(l, h)| format!("{l:#x}..{h:#x}")), gpu_window = xenora_host::services::memory::filed::in_gpu_window(from, end - from), memory = %xenora_host::services::memory::vm::describe_range(from & !0xffff, end.next_multiple_of(1 << 16)), "direct bind: why a buffer view was not made resident");
@@ -813,14 +685,7 @@ pub(crate) fn ensure_pending(host: &Host) {
         } else if since.saturating_add(RETRY_FRAMES) > frame {
             let n = ENSURE_FAILED.fetch_add(1, Relaxed);
             if n < 16 || (n + 1).is_power_of_two() {
-                tracing::warn!(
-                    n = n + 1,
-                    at = format_args!("{at:#x}"),
-                    len,
-                    since,
-                    frame,
-                    "direct bind: a buffer view a record names has no arena slab now (memory not committed, or not the memory service's): tried again for a while; a program reads nothing there meanwhile"
-                );
+                tracing::warn!(n = n + 1, at = format_args!("{at:#x}"), len, since, frame, "direct bind: a buffer view a record names has no arena slab now (memory not committed, or not the memory service's): tried again for a while; a program reads nothing there meanwhile");
             }
             failed.push((at, len, since));
         } else {
@@ -849,9 +714,7 @@ pub(crate) fn heap_strides(start: u64, strides: &Buffer) {
     }
     // (Kept for the run: the title's threads write through the pointer.)
     static KEPT: Mutex<Vec<Buffer>> = Mutex::new(Vec::new());
-    KEPT.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(strides.clone());
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).push(strides.clone());
     let heap = {
         let heaps = HEAPS.read().unwrap_or_else(|e| e.into_inner());
         heaps.iter().find(|h| h.start == start).cloned()
@@ -859,8 +722,7 @@ pub(crate) fn heap_strides(start: u64, strides: &Buffer) {
     let Some(heap) = heap else { return };
     let words = strides.contents().as_ptr().cast::<u32>();
     heap.strides.store(words as usize, Relaxed);
-    let slots = (((heap.end - heap.start) / u64::from(d::RECORD_BYTES)) as usize)
-        .min(victory_shader::emit::SLOT_STRIDES_COUNT as usize);
+    let slots = (((heap.end - heap.start) / u64::from(d::RECORD_BYTES)) as usize).min(victory_shader::emit::SLOT_STRIDES_COUNT as usize);
     let mut written = 0u32;
     for i in 0..slots {
         let word = stride_of(&record(start + (i as u64) * u64::from(d::RECORD_BYTES)));
@@ -870,12 +732,7 @@ pub(crate) fn heap_strides(start: u64, strides: &Buffer) {
             written += 1;
         }
     }
-    tracing::info!(
-        start = format_args!("{start:#x}"),
-        slots,
-        written,
-        "direct bind: the stride words of the title's view heap are written from its records"
-    );
+    tracing::info!(start = format_args!("{start:#x}"), slots, written, "direct bind: the stride words of the title's view heap are written from its records");
 }
 
 static HEAPS: RwLock<Vec<Arc<HeapSlots>>> = RwLock::new(Vec::new());
@@ -889,11 +746,7 @@ pub(crate) fn heap_made(start: u64, count: u32) {
         start,
         end: start + u64::from(count) * u64::from(d::RECORD_BYTES),
         ids: (0..count).map(|_| AtomicU32::new(0)).collect(),
-        pages: if stage3() {
-            zeroed_atomics(count as usize)
-        } else {
-            &[]
-        },
+        pages: if stage3() { zeroed_atomics(count as usize) } else { &[] },
         strides: AtomicUsize::new(0),
         eager_end: AtomicU64::new(0),
         eager_tries: AtomicU32::new(0),
@@ -913,11 +766,7 @@ pub(crate) fn heap_made(start: u64, count: u32) {
                     state.eager_slots[id as usize].fetch_sub(1, Relaxed);
                 }
                 if id != 0 && state.slots[id as usize].fetch_sub(1, Relaxed) == 1 {
-                    state
-                        .unnamed
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push((id, now));
+                    state.unnamed.lock().unwrap_or_else(|e| e.into_inner()).push((id, now));
                 }
                 if let Some(counted) = h.pages.get(s) {
                     let page = counted.swap(0, Relaxed);
@@ -929,12 +778,7 @@ pub(crate) fn heap_made(start: u64, count: u32) {
         }
         keep
     });
-    tracing::info!(
-        start = format_args!("{start:#x}"),
-        count,
-        mb = (count as usize * 4) >> 20,
-        "direct bind: a view heap's slots are counted (which id each record names)"
-    );
+    tracing::info!(start = format_args!("{start:#x}"), count, mb = (count as usize * 4) >> 20, "direct bind: a view heap's slots are counted (which id each record names)");
     heaps.push(heap);
 }
 
@@ -944,20 +788,14 @@ pub(crate) fn slots_written(handle: u64, count: u32) {
     if !on() {
         return;
     }
-    let _front_hold = super::heaps::front_hold::timer(
-        &super::heaps::front_hold::SLOTS_WRITTEN_NS,
-        &super::heaps::front_hold::SLOTS_WRITTEN_MAX_NS,
-    );
+    let _front_hold = super::heaps::front_hold::timer(&super::heaps::front_hold::SLOTS_WRITTEN_NS, &super::heaps::front_hold::SLOTS_WRITTEN_MAX_NS);
     if super::heaps::front_hold::on() {
         super::heaps::front_hold::SLOTS_WRITTEN_CALLS.fetch_add(1, Relaxed);
         super::heaps::front_hold::SLOTS_WRITTEN_SLOTS.fetch_add(u64::from(count), Relaxed);
     }
     let heap = {
         let heaps = HEAPS.read().unwrap_or_else(|e| e.into_inner());
-        heaps
-            .iter()
-            .find(|h| (h.start..h.end).contains(&handle))
-            .cloned()
+        heaps.iter().find(|h| (h.start..h.end).contains(&handle)).cloned()
     };
     let Some(heap) = heap else {
         SLOTS_OUTSIDE_HEAPS.fetch_add(u64::from(count), Relaxed);
@@ -976,9 +814,7 @@ pub(crate) fn slots_written(handle: u64, count: u32) {
     let eager_before = if s3 { eager_end(&heap) as usize } else { 0 };
     let mut eager_ids: Vec<u32> = Vec::new();
     for i in 0..count as usize {
-        let Some(slot) = heap.ids.get(first + i) else {
-            break;
-        };
+        let Some(slot) = heap.ids.get(first + i) else { break };
         let r = record(handle + (i as u64) * u64::from(d::RECORD_BYTES));
         if s3 {
             // (The page the record's buffer view begins in is counted for the slot, the
@@ -1004,9 +840,7 @@ pub(crate) fn slots_written(handle: u64, count: u32) {
                     p.named[page].store(named, Relaxed);
                 }
                 let offset = (at & 0xffff) as u32;
-                if p.have[page].load(Relaxed) < offset.saturating_add(len)
-                    || p.low[page].load(Relaxed) < 0x1_0000 - offset
-                {
+                if p.have[page].load(Relaxed) < offset.saturating_add(len) || p.low[page].load(Relaxed) < 0x1_0000 - offset {
                     if live {
                         notes.push((at, len));
                     } else {
@@ -1017,11 +851,7 @@ pub(crate) fn slots_written(handle: u64, count: u32) {
             let strides = heap.strides.load(Relaxed);
             if strides != 0 && first + i < victory_shader::emit::SLOT_STRIDES_COUNT as usize {
                 // SAFETY: inside the mirror's side buffer of stride words, which is kept.
-                unsafe {
-                    (strides as *mut u32)
-                        .add(first + i)
-                        .write_unaligned(stride_of(&r))
-                };
+                unsafe { (strides as *mut u32).add(first + i).write_unaligned(stride_of(&r)) };
             }
         }
         let id = id_of(&r);
@@ -1049,11 +879,7 @@ pub(crate) fn slots_written(handle: u64, count: u32) {
             state.slots[id as usize].fetch_add(1, Relaxed);
         }
         if old != 0 && state.slots[old as usize].fetch_sub(1, Relaxed) == 1 {
-            state
-                .unnamed
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push((old, now));
+            state.unnamed.lock().unwrap_or_else(|e| e.into_inner()).push((old, now));
         }
     }
     if !deferred_views.is_empty() {
@@ -1068,20 +894,13 @@ pub(crate) fn slots_written(handle: u64, count: u32) {
     }
     if !notes.is_empty() {
         PIN_NOTES.fetch_add(notes.len() as u64, Relaxed);
-        ENSURE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .append(&mut notes);
+        ENSURE.lock().unwrap_or_else(|e| e.into_inner()).append(&mut notes);
         ENSURE_PENDING.store(true, SeqCst);
     }
     for id in eager_ids {
         IDS_EAGER.fetch_add(1, Relaxed);
         // (The id's record is written already, by `finish`: only the note.)
-        super::heaps::written_by(
-            id_heap().0 + u64::from(id) * u64::from(d::RECORD_BYTES),
-            1,
-            || {},
-        );
+        super::heaps::written_by(id_heap().0 + u64::from(id) * u64::from(d::RECORD_BYTES), 1, || {});
     }
 }
 
@@ -1105,11 +924,7 @@ pub(crate) fn slots_written(handle: u64, count: u32) {
 /// frame, for the same reason: nothing picked before).
 pub(crate) fn eager(id: u32) -> bool {
     let live = PICKED.load(Relaxed).saturating_add(PICK_FRAMES) > frame_now();
-    let known = live
-        && id_state()
-            .eager_slots
-            .get(id as usize)
-            .is_none_or(|e| e.load(Relaxed) != 0);
+    let known = live && id_state().eager_slots.get(id as usize).is_none_or(|e| e.load(Relaxed) != 0);
     if !known {
         count(&IDS_LEFT_TO_BINDS);
     }
@@ -1126,10 +941,7 @@ pub(crate) fn picking_live() -> bool {
 /// Stage 3: whether at least one live persistent GPU-heap slot currently names `id`.
 #[inline]
 pub(crate) fn id_eager_live(id: u32) -> bool {
-    id_state()
-        .eager_slots
-        .get(id as usize)
-        .is_some_and(|e| e.load(Relaxed) != 0)
+    id_state().eager_slots.get(id as usize).is_some_and(|e| e.load(Relaxed) != 0)
 }
 
 /// Stage 3: `(eager_live, any_slot)` for view `id` — whether at least one live
@@ -1140,10 +952,7 @@ pub(crate) fn id_keep_status(id: u32) -> (bool, bool) {
     let state = id_state();
     let idx = id as usize;
     (
-        state
-            .eager_slots
-            .get(idx)
-            .is_some_and(|e| e.load(Relaxed) != 0),
+        state.eager_slots.get(idx).is_some_and(|e| e.load(Relaxed) != 0),
         state.slots.get(idx).is_some_and(|s| s.load(Relaxed) != 0),
     )
 }
@@ -1151,10 +960,7 @@ pub(crate) fn id_keep_status(id: u32) -> (bool, bool) {
 /// Stage 3: whether any slot of any heap currently names `id`.
 #[inline]
 pub(crate) fn id_any_slot(id: u32) -> bool {
-    id_state()
-        .slots
-        .get(id as usize)
-        .is_some_and(|s| s.load(Relaxed) != 0)
+    id_state().slots.get(id as usize).is_some_and(|s| s.load(Relaxed) != 0)
 }
 
 /// Stage 3: the ids' mirror let go of an entry no persistent slot names and no recent
@@ -1182,15 +988,11 @@ pub(crate) fn picking(frame: u32) -> bool {
             let recent = std::mem::take(&mut *def);
             drop(def);
             if stage3() {
-                let heaps: Vec<Arc<HeapSlots>> =
-                    HEAPS.read().unwrap_or_else(|e| e.into_inner()).clone();
+                let heaps: Vec<Arc<HeapSlots>> = HEAPS.read().unwrap_or_else(|e| e.into_inner()).clone();
                 let mut notes = collect_initial_notes(&heaps, recent, frame);
                 if !notes.is_empty() {
                     PIN_NOTES.fetch_add(notes.len() as u64, Relaxed);
-                    ENSURE
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .append(&mut notes);
+                    ENSURE.lock().unwrap_or_else(|e| e.into_inner()).append(&mut notes);
                     ENSURE_PENDING.store(true, SeqCst);
                 }
             }
@@ -1217,11 +1019,7 @@ static SWEPT_PERSISTENT: AtomicU32 = AtomicU32::new(0);
 /// kept textures or in the look a bind of a draw makes: counted apart (stage 3's line).
 pub(crate) fn upload_failed(kept_look: bool) {
     if on() {
-        count(if kept_look {
-            &UPLOADS_FAILED_AT_KEPT_LOOK
-        } else {
-            &UPLOADS_FAILED_AT_BINDS
-        });
+        count(if kept_look { &UPLOADS_FAILED_AT_KEPT_LOOK } else { &UPLOADS_FAILED_AT_BINDS });
     }
 }
 
@@ -1243,21 +1041,13 @@ fn sweep_heap_range(heap: &HeapSlots, from: usize, to: usize, frame: u32) {
         // calls `slots_written` after its record is there, which counts from what it
         // finds here. One that came and went entirely between the two, with the same
         // id or page, is put right by looking once more.)
-        if raw != 0
-            && heap.ids[slot]
-                .compare_exchange(raw, 0, Relaxed, Relaxed)
-                .is_ok()
-        {
+        if raw != 0 && heap.ids[slot].compare_exchange(raw, 0, Relaxed, Relaxed).is_ok() {
             let (id, was_eager) = (raw & !SLOT_EAGER, raw & SLOT_EAGER != 0);
             if was_eager && id != 0 {
                 state.eager_slots[id as usize].fetch_sub(1, Relaxed);
             }
             let left = state.slots[id as usize].fetch_sub(1, Relaxed);
-            if id_of(&record(handle)) == id
-                && heap.ids[slot]
-                    .compare_exchange(0, raw, Relaxed, Relaxed)
-                    .is_ok()
-            {
+            if id_of(&record(handle)) == id && heap.ids[slot].compare_exchange(0, raw, Relaxed, Relaxed).is_ok() {
                 if was_eager && id != 0 {
                     state.eager_slots[id as usize].fetch_add(1, Relaxed);
                 }
@@ -1265,11 +1055,7 @@ fn sweep_heap_range(heap: &HeapSlots, from: usize, to: usize, frame: u32) {
             } else {
                 count(&SLOTS_FREED_IDS);
                 if left == 1 {
-                    state
-                        .freed
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push((id, frame));
+                    state.freed.lock().unwrap_or_else(|e| e.into_inner()).push((id, frame));
                 }
             }
         }
@@ -1278,9 +1064,7 @@ fn sweep_heap_range(heap: &HeapSlots, from: usize, to: usize, frame: u32) {
             && counted.compare_exchange(page, 0, Relaxed, Relaxed).is_ok()
         {
             p.pins[page as usize - 1].fetch_sub(1, SeqCst);
-            if pin_of(&record(handle)).is_some_and(|(now, ..)| now as u32 + 1 == page)
-                && counted.compare_exchange(0, page, Relaxed, Relaxed).is_ok()
-            {
+            if pin_of(&record(handle)).is_some_and(|(now, ..)| now as u32 + 1 == page) && counted.compare_exchange(0, page, Relaxed, Relaxed).is_ok() {
                 p.pins[page as usize - 1].fetch_add(1, SeqCst);
             } else {
                 count(&SLOTS_FREED_PAGES);
@@ -1336,8 +1120,7 @@ fn sweep_freed(frame: u32) {
         let step = end.div_ceil(FREED_SWEEP_FRAMES as usize);
         let from = heap.swept.load(Relaxed) as usize % end;
         let to = (from + step).min(end);
-        heap.swept
-            .store(if to >= end { 0 } else { to as u32 }, Relaxed);
+        heap.swept.store(if to >= end { 0 } else { to as u32 }, Relaxed);
         sweep_heap_range(&heap, from, to, frame);
     }
 }
@@ -1356,10 +1139,7 @@ pub(crate) fn sweep() {
     let mut due: Vec<(u32, u32, bool)> = {
         let mut unnamed = state.unnamed.lock().unwrap_or_else(|e| e.into_inner());
         let n = unnamed.partition_point(|&(_, since)| since.saturating_add(ID_GRACE) <= frame);
-        unnamed
-            .drain(..n)
-            .map(|(id, since)| (id, since, false))
-            .collect()
+        unnamed.drain(..n).map(|(id, since)| (id, since, false)).collect()
     };
     {
         // (Those the title freed: after the short grace.)
@@ -1394,15 +1174,11 @@ pub(crate) fn sweep() {
         // It goes back to wait again, with a stamp of now.)
         let named_unsettled = super::exec::retire::seq_on()
             && named != 0
-            && super::exec::retire::stamp_of_frame(u64::from(named), u64::from(frame)).is_some_and(
-                |stamp| !super::exec::retire::reached(stamp, super::exec::retire_settled()),
-            );
+            && super::exec::retire::stamp_of_frame(u64::from(named), u64::from(frame)).is_some_and(|stamp| !super::exec::retire::reached(stamp, super::exec::retire_settled()));
         if named_unsettled {
             super::exec::retire::NAMED_AGAIN.fetch_add(1, Relaxed);
         }
-        if named_unsettled
-            || named.saturating_add(if freed { FREED_GRACE } else { ID_GRACE }) > frame
-        {
+        if named_unsettled || named.saturating_add(if freed { FREED_GRACE } else { ID_GRACE }) > frame {
             if freed {
                 later_freed.push((id, named));
             } else {
@@ -1411,19 +1187,9 @@ pub(crate) fn sweep() {
             continue;
         }
         let gone = if id < d::TYPED_IDS {
-            typed.as_mut().is_some_and(|ids| {
-                ids.key_of
-                    .remove(&id)
-                    .map(|key| (ids.map.remove(&key), ids.free.push(id)))
-                    .is_some()
-            })
+            typed.as_mut().is_some_and(|ids| ids.key_of.remove(&id).map(|key| (ids.map.remove(&key), ids.free.push(id))).is_some())
         } else {
-            textures.as_mut().is_some_and(|ids| {
-                ids.key_of
-                    .remove(&id)
-                    .map(|key| (ids.map.remove(&key), ids.free.push(id)))
-                    .is_some()
-            })
+            textures.as_mut().is_some_and(|ids| ids.key_of.remove(&id).map(|key| (ids.map.remove(&key), ids.free.push(id))).is_some())
         };
         if gone {
             // (`XH_GPU_RETIRE_CHECK=1`: the runs that may have read a record naming
@@ -1431,31 +1197,18 @@ pub(crate) fn sweep() {
             // not all settled, and its table entry is written over now.)
             if super::exec::retire::check_on()
                 && named != 0
-                && let Some(stamp) =
-                    super::exec::retire::stamp_of_frame(u64::from(named), u64::from(frame))
+                && let Some(stamp) = super::exec::retire::stamp_of_frame(u64::from(named), u64::from(frame))
             {
                 let settled = super::exec::retire_settled();
                 if !super::exec::retire::reached(stamp, settled) {
-                    super::exec::retire::violation(
-                        if freed {
-                            "direct: an id the title freed given back"
-                        } else {
-                            "direct: an id no slot names given back"
-                        },
-                        stamp,
-                        settled,
-                    );
+                    super::exec::retire::violation(if freed { "direct: an id the title freed given back" } else { "direct: an id no slot names given back" }, stamp, settled);
                 }
             }
             if let Some(t) = tables() {
                 put_texture(t, id, t.null[1], 0, 0);
             }
             shadow_set(id, [0; 3]);
-            count(if id < d::TYPED_IDS {
-                &TYPED_IDS_RECYCLED
-            } else {
-                &TEXTURE_IDS_RECYCLED
-            });
+            count(if id < d::TYPED_IDS { &TYPED_IDS_RECYCLED } else { &TEXTURE_IDS_RECYCLED });
         }
     }
     drop((textures, typed));
@@ -1504,12 +1257,7 @@ fn put_texture(t: &Tables, id: u32, resource: u64, low: u32, flags: u32) {
     }
     // SAFETY: inside the table.
     unsafe {
-        let e = t
-            .textures
-            .contents()
-            .as_ptr()
-            .cast::<u8>()
-            .add((id * d::TEXTURE_ENTRY_BYTES) as usize);
+        let e = t.textures.contents().as_ptr().cast::<u8>().add((id * d::TEXTURE_ENTRY_BYTES) as usize);
         e.add(8).cast::<u32>().write_unaligned(low);
         e.add(12).cast::<u32>().write_unaligned(flags);
         e.cast::<u64>().write_unaligned(resource);
@@ -1522,13 +1270,7 @@ const PAGE64: u64 = 1 << 16;
 
 fn page_slot(t: &Tables, entry: u64) -> &AtomicU64 {
     // SAFETY: an entry of the table (the high pages, then the low ones).
-    unsafe {
-        &*t.pages
-            .contents()
-            .as_ptr()
-            .cast::<AtomicU64>()
-            .add(entry.min(d::HIGH_PAGES + d::LOW_PAGES - 1) as usize)
-    }
+    unsafe { &*t.pages.contents().as_ptr().cast::<AtomicU64>().add(entry.min(d::HIGH_PAGES + d::LOW_PAGES - 1) as usize) }
 }
 
 /// What the page table holds for the 64 KiB page at title address `page` when the slab
@@ -1542,13 +1284,7 @@ fn slab_value(start: usize, gpu: u64, page: u64) -> u64 {
 /// The arena's slab over title memory from `start` (the GPU has its buffer at `gpu`)
 /// answers for `from..to`, where the slabs `replaced` did before: every 64 KiB page
 /// there reads it.
-pub(crate) fn slab_made(
-    start: usize,
-    gpu: u64,
-    from: usize,
-    to: usize,
-    replaced: &[(usize, usize, u64)],
-) {
+pub(crate) fn slab_made(start: usize, gpu: u64, from: usize, to: usize, replaced: &[(usize, usize, u64)]) {
     let Some(t) = tables() else { return };
     count(&SLABS_PUBLISHED);
     let mut page = from as u64 & !(PAGE64 - 1);
@@ -1564,22 +1300,13 @@ pub(crate) fn slab_made(
                 count(&PAGES_PUBLISHED);
             } else if was == value {
                 count(&PAGES_REPUBLISHED_SAME);
-            } else if replaced.iter().any(|&(s, e, g)| {
-                (s as u64) < page + PAGE64 && e as u64 > page && slab_value(s, g, page) == was
-            }) {
+            } else if replaced.iter().any(|&(s, e, g)| (s as u64) < page + PAGE64 && e as u64 > page && slab_value(s, g, page) == was) {
                 count(&PAGES_MOVED);
             } else {
                 // (A page two slabs answer for: the arena's rule does not hold there.)
                 let n = PAGE_CONFLICTS.fetch_add(1, Relaxed);
                 if n < 24 || (n + 1).is_power_of_two() {
-                    tracing::warn!(
-                        n = n + 1,
-                        page = format_args!("{page:#x}"),
-                        slab = format_args!("{start:#x} for {from:#x}..{to:#x}"),
-                        was = format_args!("{was:#x}"),
-                        now = format_args!("{value:#x}"),
-                        "direct bind: a 64 KiB page that another arena slab answered for: its page-table entry now serves the newer"
-                    );
+                    tracing::warn!(n = n + 1, page = format_args!("{page:#x}"), slab = format_args!("{start:#x} for {from:#x}..{to:#x}"), was = format_args!("{was:#x}"), now = format_args!("{value:#x}"), "direct bind: a 64 KiB page that another arena slab answered for: its page-table entry now serves the newer");
                 }
             }
         }
@@ -1598,19 +1325,11 @@ pub(crate) fn slab_gone(start: usize, end: usize, gpu: u64, before: Option<(usiz
     while page < end as u64 {
         let entry = d::page_entry(page, page0());
         let to = match before {
-            Some((s, e, g)) if e as u64 >= (page + PAGE64).min(end as u64) => {
-                slab_value(s, g, page)
-            }
+            Some((s, e, g)) if e as u64 >= (page + PAGE64).min(end as u64) => slab_value(s, g, page),
             _ => 0,
         };
-        if entry != d::NO_PAGE
-            && page_clear::clear(t, entry, slab_value(start, gpu, page), to, page)
-        {
-            count(if to == 0 {
-                &PAGES_CLEARED
-            } else {
-                &PAGES_GIVEN_BACK
-            });
+        if entry != d::NO_PAGE && page_clear::clear(t, entry, slab_value(start, gpu, page), to, page) {
+            count(if to == 0 { &PAGES_CLEARED } else { &PAGES_GIVEN_BACK });
             // (Stage 3: what was made sure of for the page is not any more; if records
             // still count it, the views there are made sure of again before the next
             // command buffer is committed.)
@@ -1621,10 +1340,7 @@ pub(crate) fn slab_gone(start: usize, end: usize, gpu: u64, before: Option<(usiz
                 if have != 0 && low != 0 && p.held(entry as usize, frame_now()) {
                     let first = 0x1_0000 - low.min(0x1_0000);
                     count(&PAGES_LOST_PINNED);
-                    ENSURE
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push((page + u64::from(first), have.saturating_sub(first).max(1)));
+                    ENSURE.lock().unwrap_or_else(|e| e.into_inner()).push((page + u64::from(first), have.saturating_sub(first).max(1)));
                     ENSURE_PENDING.store(true, SeqCst);
                 }
             }
@@ -1670,9 +1386,7 @@ pub(crate) mod page_clear {
 
     pub(crate) fn logging() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| {
-            after_work() || std::env::var("XH_GPU_PAGE_CLEAR_LOG").is_ok_and(|v| v.trim() == "1")
-        })
+        *ON.get_or_init(|| after_work() || std::env::var("XH_GPU_PAGE_CLEAR_LOG").is_ok_and(|v| v.trim() == "1"))
     }
 
     /// Frame (plus one) in which a bind last read each entry's page.
@@ -1692,8 +1406,7 @@ pub(crate) mod page_clear {
     }
 
     /// Clears that wait: entry -> (barrier serial, the value to clear, what to write).
-    static WAITING: Mutex<Option<std::collections::HashMap<u64, (u64, u64, u64)>>> =
-        Mutex::new(None);
+    static WAITING: Mutex<Option<std::collections::HashMap<u64, (u64, u64, u64)>>> = Mutex::new(None);
     static WAITING_N: AtomicU64 = AtomicU64::new(0);
 
     /// The entry of `page` goes from `expected` to `to` (0, or a slab that reaches over
@@ -1702,9 +1415,7 @@ pub(crate) mod page_clear {
     pub(super) fn clear(t: &Tables, entry: u64, expected: u64, to: u64, page: u64) -> bool {
         let slot = page_slot(t, entry);
         if !logging() {
-            return slot
-                .compare_exchange(expected, to, Relaxed, Relaxed)
-                .is_ok();
+            return slot.compare_exchange(expected, to, Relaxed, Relaxed).is_ok();
         }
         if slot.load(Relaxed) != expected {
             return false;
@@ -1714,25 +1425,11 @@ pub(crate) mod page_clear {
         if under_work {
             count(&PAGE_CLEARS_UNDER_WORK);
             let frame = frame_now();
-            let read = read_by_bind()
-                .get(entry as usize)
-                .map_or(0, |r| r.load(Relaxed));
+            let read = read_by_bind().get(entry as usize).map_or(0, |r| r.load(Relaxed));
             if read != 0 && frame <= read {
                 let n = PAGE_CLEARS_UNDER_DRAW.fetch_add(1, Relaxed);
                 if n < 80 {
-                    tracing::info!(
-                        n = n + 1,
-                        frame,
-                        page = format_args!("{page:#x}"),
-                        entry,
-                        read_in_frame = read - 1,
-                        done,
-                        barrier,
-                        unfinished,
-                        put_off = after_work(),
-                        picked = ever_picked(),
-                        "page clear under a draw: the entry of a page a bind read is taken away while its command buffers have not finished"
-                    );
+                    tracing::info!(n = n + 1, frame, page = format_args!("{page:#x}"), entry, read_in_frame = read - 1, done, barrier, unfinished, put_off = after_work(), picked = ever_picked(), "page clear under a draw: the entry of a page a bind read is taken away while its command buffers have not finished");
                 }
             }
         }
@@ -1744,8 +1441,7 @@ pub(crate) mod page_clear {
             count(&PAGE_CLEARS_DEFERRED);
             return true;
         }
-        slot.compare_exchange(expected, to, Relaxed, Relaxed)
-            .is_ok()
+        slot.compare_exchange(expected, to, Relaxed, Relaxed).is_ok()
     }
 
     /// A slab was published for `entry`: a clear that waited for it is dropped. Whether one did.
@@ -1754,9 +1450,7 @@ pub(crate) mod page_clear {
             return false;
         }
         let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(waiting) = waiting.as_mut() else {
-            return false;
-        };
+        let Some(waiting) = waiting.as_mut() else { return false };
         let was = waiting.remove(&entry).is_some();
         if was {
             WAITING_N.store(waiting.len() as u64, Relaxed);
@@ -1774,17 +1468,12 @@ pub(crate) mod page_clear {
         let Some(t) = tables() else { return };
         let (done, ..) = super::super::exec::in_flight::snapshot();
         let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(waiting) = waiting.as_mut() else {
-            return;
-        };
+        let Some(waiting) = waiting.as_mut() else { return };
         waiting.retain(|&entry, &mut (until, expected, to)| {
             if until > done {
                 return true;
             }
-            if page_slot(t, entry)
-                .compare_exchange(expected, to, Relaxed, Relaxed)
-                .is_ok()
-            {
+            if page_slot(t, entry).compare_exchange(expected, to, Relaxed, Relaxed).is_ok() {
                 count(&PAGE_CLEARS_DRAINED);
             } else {
                 count(&PAGE_CLEARS_SUPERSEDED);
@@ -1833,44 +1522,19 @@ pub(crate) mod page_serve {
     }
 
     /// The view at `at` served by a live slab, or `None` (said, the first times).
-    pub(crate) fn serve(
-        host: &Host,
-        program: &str,
-        at: u64,
-        len: u32,
-        page: u32,
-    ) -> Option<super::super::buffers::View> {
+    pub(crate) fn serve(host: &Host, program: &str, at: u64, len: u32, page: u32) -> Option<super::super::buffers::View> {
         let view = super::super::arena::serve(host, at as usize, len as usize);
         let now = tables().map_or(0, |t| page_slot(t, u64::from(page)).load(Relaxed));
         if view.is_some() && now != 0 {
             let n = PAGES_SERVED_AT_BIND.fetch_add(1, Relaxed);
             if n < 40 {
-                tracing::info!(
-                    n = n + 1,
-                    frame = frame_now(),
-                    program,
-                    at = format_args!("{at:#x}"),
-                    len,
-                    page,
-                    entry = format_args!("{now:#x}"),
-                    picked = ever_picked(),
-                    "page served at a bind: its entry was empty"
-                );
+                tracing::info!(n = n + 1, frame = frame_now(), program, at = format_args!("{at:#x}"), len, page, entry = format_args!("{now:#x}"), picked = ever_picked(), "page served at a bind: its entry was empty");
             }
             view
         } else {
             let n = PAGES_NOT_SERVED.fetch_add(1, Relaxed);
             if n < 40 {
-                tracing::warn!(
-                    n = n + 1,
-                    frame = frame_now(),
-                    program,
-                    at = format_args!("{at:#x}"),
-                    len,
-                    page,
-                    made = view.is_some(),
-                    "page NOT served at a bind: the arena made no slab that publishes it"
-                );
+                tracing::warn!(n = n + 1, frame = frame_now(), program, at = format_args!("{at:#x}"), len, page, made = view.is_some(), "page NOT served at a bind: the arena made no slab that publishes it");
             }
             None
         }
@@ -1926,18 +1590,7 @@ pub(crate) mod front_reads {
         if !super::super::heaps::front_hold::on() || ever_picked() {
             return;
         }
-        let read = Read {
-            frame: frame_now(),
-            program: program[..program.len().min(8)].to_owned(),
-            stage,
-            handle,
-            at,
-            len,
-            page,
-            record: record(handle),
-            entry: entry_of(page),
-            bytes: bytes_at(at, len),
-        };
+        let read = Read { frame: frame_now(), program: program[..program.len().min(8)].to_owned(), stage, handle, at, len, page, record: record(handle), entry: entry_of(page), bytes: bytes_at(at, len) };
         let mut reads = READS.lock().unwrap_or_else(|e| e.into_inner());
         if reads.len() < 256 {
             reads.push(read);
@@ -1947,16 +1600,7 @@ pub(crate) mod front_reads {
     fn hex(b: &Option<[u8; 48]>, len: u32) -> String {
         match b {
             None => "NOT COMMITTED".to_owned(),
-            Some(b) => b[..(len as usize).min(48)]
-                .chunks(4)
-                .map(|c| {
-                    c.iter()
-                        .rev()
-                        .map(|x| format!("{x:02x}"))
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>()
-                .join(" "),
+            Some(b) => b[..(len as usize).min(48)].chunks(4).map(|c| c.iter().rev().map(|x| format!("{x:02x}")).collect::<String>()).collect::<Vec<_>>().join(" "),
         }
     }
 
@@ -1967,15 +1611,7 @@ pub(crate) mod front_reads {
         if reads.is_empty() || !super::super::heaps::front_hold::on() {
             return;
         }
-        let (
-            mut zero_then,
-            mut gone_then,
-            mut bytes_changed,
-            mut gone_now,
-            mut record_changed,
-            mut entry_changed,
-            mut entry_zero_then,
-        ) = (0, 0, 0, 0, 0, 0, 0);
+        let (mut zero_then, mut gone_then, mut bytes_changed, mut gone_now, mut record_changed, mut entry_changed, mut entry_zero_then) = (0, 0, 0, 0, 0, 0, 0);
         let mut lines = Vec::new();
         for r in &reads {
             let now_record = record(r.handle);
@@ -1984,8 +1620,7 @@ pub(crate) mod front_reads {
             let z = r.bytes.is_some_and(|b| b.iter().all(|&x| x == 0)) && r.len != 0;
             zero_then += u32::from(z);
             gone_then += u32::from(r.bytes.is_none());
-            bytes_changed +=
-                u32::from(r.bytes.is_some() && now_bytes.is_some() && r.bytes != now_bytes);
+            bytes_changed += u32::from(r.bytes.is_some() && now_bytes.is_some() && r.bytes != now_bytes);
             gone_now += u32::from(r.bytes.is_some() && now_bytes.is_none());
             record_changed += u32::from(now_record != r.record);
             entry_changed += u32::from(now_entry != r.entry);
@@ -2036,9 +1671,7 @@ pub(crate) fn words(view: &View) -> Option<Words> {
     let null_buffer = [d::KIND_BUFFER | d::FLAG_NULL, 0, 0, 0, d::NO_PAGE as u32];
     match super::heaps::direct_buffer(view) {
         Some(Some((at, len, writes, stride_word, typed))) => {
-            let mut d3 = d::KIND_BUFFER
-                | if writes { d::FLAG_WRITES } else { 0 }
-                | (stride_word & 0xffff) << d::STRIDE_SHIFT;
+            let mut d3 = d::KIND_BUFFER | if writes { d::FLAG_WRITES } else { 0 } | (stride_word & 0xffff) << d::STRIDE_SHIFT;
             if stride_word & victory_shader::emit::VIEW_INTEGER != 0 {
                 d3 |= d::FLAG_INTEGER;
             }
@@ -2051,14 +1684,7 @@ pub(crate) fn words(view: &View) -> Option<Words> {
                 // (While typed buffers are texture-buffer objects the format's number only
                 // says that there is one: the DXGI number, which is never 0 here.)
                 d3 |= (format & 0xff).max(1) << d::FORMAT_SHIFT;
-                typed_id = id_for(
-                    &TYPED_IDS,
-                    (at, len, format, writes),
-                    8,
-                    d::TYPED_IDS,
-                    &TYPED_IDS_MADE,
-                    &TYPED_IDS_FULL,
-                );
+                typed_id = id_for(&TYPED_IDS, (at, len, format, writes), 8, d::TYPED_IDS, &TYPED_IDS_MADE, &TYPED_IDS_FULL);
                 count(&RECORDS_TYPED);
             } else {
                 count(&RECORDS_BUFFER);
@@ -2067,13 +1693,7 @@ pub(crate) fn words(view: &View) -> Option<Words> {
             if page == d::NO_PAGE {
                 count(&RECORDS_OUTSIDE);
             }
-            Some(Words::Buffer([
-                d3,
-                at as u32,
-                (at >> 32) as u32 & 0xffff | typed_id << 16,
-                len,
-                page as u32,
-            ]))
+            Some(Words::Buffer([d3, at as u32, (at >> 32) as u32 & 0xffff | typed_id << 16, len, page as u32]))
         }
         Some(None) => {
             count(&RECORDS_NULL_BUFFER);
@@ -2090,9 +1710,7 @@ pub(crate) fn words(view: &View) -> Option<Words> {
                     Some(Words::Buffer([d::KIND_TEXTURE | d::FLAG_NULL, 0, 0, 0, 0]))
                 }
             }
-            View::Unordered(..) | View::Placed(true, ..) => {
-                Some(Words::Texture(d::KIND_TEXTURE | d::FLAG_WRITES))
-            }
+            View::Unordered(..) | View::Placed(true, ..) => Some(Words::Texture(d::KIND_TEXTURE | d::FLAG_WRITES)),
             _ => Some(Words::Texture(d::KIND_TEXTURE)),
         },
     }
@@ -2110,14 +1728,7 @@ pub(crate) fn finish(words: Words, i: u32, generation: u32) -> [u32; 5] {
         }
         Words::Texture(d3) => {
             count(&RECORDS_TEXTURE);
-            let id = id_for(
-                &TEXTURE_IDS,
-                u64::from(i) | u64::from(generation) << 32,
-                d::TYPED_IDS,
-                d::TEXTURE_IDS,
-                &TEXTURE_IDS_MADE,
-                &TEXTURE_IDS_FULL,
-            );
+            let id = id_for(&TEXTURE_IDS, u64::from(i) | u64::from(generation) << 32, d::TYPED_IDS, d::TEXTURE_IDS, &TEXTURE_IDS_MADE, &TEXTURE_IDS_FULL);
             shadow_set(id, [d::TAG, i, generation]);
             [d3, id, 0, 0, 0]
         }
@@ -2184,17 +1795,8 @@ pub(crate) fn check_slot(program: &str, handle: u64, entry: [u64; 3], repair: bo
         let id = id.min(d::TEXTURE_IDS - 1);
         // SAFETY: inside the table.
         unsafe {
-            let e = t
-                .textures
-                .contents()
-                .as_ptr()
-                .cast::<u8>()
-                .add((id * d::TEXTURE_ENTRY_BYTES) as usize);
-            (
-                e.cast::<u64>().read_unaligned(),
-                e.add(8).cast::<u32>().read_unaligned(),
-                e.add(12).cast::<u32>().read_unaligned(),
-            )
+            let e = t.textures.contents().as_ptr().cast::<u8>().add((id * d::TEXTURE_ENTRY_BYTES) as usize);
+            (e.cast::<u64>().read_unaligned(), e.add(8).cast::<u32>().read_unaligned(), e.add(12).cast::<u32>().read_unaligned())
         }
     };
     if r[0] != d::TAG || r[3] & d::KIND_MASK == 0 {
@@ -2202,12 +1804,7 @@ pub(crate) fn check_slot(program: &str, handle: u64, entry: [u64; 3], repair: bo
         if mirror_null_buffer && mirror_null_texture {
             count(&CHECK_OK);
         } else {
-            said(
-                &WRONG_NO_RECORD,
-                format_args!(
-                    "{program} slot {handle:#x}: the mirror has an entry {entry:x?}, the record no direct words (dwords {r:x?})"
-                ),
-            );
+            said(&WRONG_NO_RECORD, format_args!("{program} slot {handle:#x}: the mirror has an entry {entry:x?}, the record no direct words (dwords {r:x?})"));
         }
         return;
     }
@@ -2215,12 +1812,7 @@ pub(crate) fn check_slot(program: &str, handle: u64, entry: [u64; 3], repair: bo
         if mirror_null_buffer && mirror_null_texture {
             count(&CHECK_OK);
         } else {
-            said(
-                &WRONG_NULL_RECORD,
-                format_args!(
-                    "{program} slot {handle:#x}: a null record (dwords {r:x?}), the mirror has {entry:x?}"
-                ),
-            );
+            said(&WRONG_NULL_RECORD, format_args!("{program} slot {handle:#x}: a null record (dwords {r:x?}), the mirror has {entry:x?}"));
         }
         return;
     }
@@ -2235,56 +1827,23 @@ pub(crate) fn check_slot(program: &str, handle: u64, entry: [u64; 3], repair: bo
             let at = page(u64::from(r[7]));
             let mut ok = true;
             if at == 0 {
-                said(
-                    &WRONG_BUFFER_UNPUBLISHED,
-                    format_args!(
-                        "{program} slot {handle:#x}: the mirror binds {address:#x} + {}, the record's page (entry {}) is not published (dwords {r:x?})",
-                        meta as u32, r[7]
-                    ),
-                );
+                said(&WRONG_BUFFER_UNPUBLISHED, format_args!("{program} slot {handle:#x}: the mirror binds {address:#x} + {}, the record's page (entry {}) is not published (dwords {r:x?})", meta as u32, r[7]));
                 ok = false;
             } else if at.wrapping_add(u64::from(r[4] & 0xffff)) != address {
-                said(
-                    &WRONG_BUFFER_ADDRESS,
-                    format_args!(
-                        "{program} slot {handle:#x}: the mirror binds {address:#x}, the record resolves to {:#x} ({:#x} apart; dwords {r:x?})",
-                        at.wrapping_add(u64::from(r[4] & 0xffff)),
-                        at.wrapping_add(u64::from(r[4] & 0xffff))
-                            .wrapping_sub(address)
-                    ),
-                );
+                said(&WRONG_BUFFER_ADDRESS, format_args!("{program} slot {handle:#x}: the mirror binds {address:#x}, the record resolves to {:#x} ({:#x} apart; dwords {r:x?})", at.wrapping_add(u64::from(r[4] & 0xffff)), at.wrapping_add(u64::from(r[4] & 0xffff)).wrapping_sub(address)));
                 ok = false;
             }
             if r[6] != meta as u32 {
-                said(
-                    &WRONG_BUFFER_LENGTH,
-                    format_args!(
-                        "{program} slot {handle:#x}: the mirror's length {}, the record's {} (dwords {r:x?})",
-                        meta as u32, r[6]
-                    ),
-                );
+                said(&WRONG_BUFFER_LENGTH, format_args!("{program} slot {handle:#x}: the mirror's length {}, the record's {} (dwords {r:x?})", meta as u32, r[6]));
                 ok = false;
             }
             if typed || resource != 0 {
                 let (id, _, flags) = texture(r[5] >> 16);
                 if typed != (resource != 0) || (typed && id != resource) {
-                    said(
-                        &WRONG_TYPED_ID,
-                        format_args!(
-                            "{program} slot {handle:#x}: the mirror's texture-buffer object {resource:#x}, the record's (typed {typed}, id {}) {id:#x}",
-                            r[5] >> 16
-                        ),
-                    );
+                    said(&WRONG_TYPED_ID, format_args!("{program} slot {handle:#x}: the mirror's texture-buffer object {resource:#x}, the record's (typed {typed}, id {}) {id:#x}", r[5] >> 16));
                     ok = false;
                 } else if typed && flags & 255 != (meta >> 32) as u32 & 255 {
-                    said(
-                        &WRONG_TYPED_FIRST,
-                        format_args!(
-                            "{program} slot {handle:#x}: the mirror's first element {}, the table's {}",
-                            (meta >> 32) as u32 & 255,
-                            flags & 255
-                        ),
-                    );
+                    said(&WRONG_TYPED_FIRST, format_args!("{program} slot {handle:#x}: the mirror's first element {}, the table's {}", (meta >> 32) as u32 & 255, flags & 255));
                     ok = false;
                 }
                 if !ok && repair && typed && resource != 0 {
@@ -2307,48 +1866,20 @@ pub(crate) fn check_slot(program: &str, handle: u64, entry: [u64; 3], repair: bo
                 }
                 count(&WRONG_TEXTURE_MIRROR_NULL);
             } else if id != resource {
-                said(
-                    &WRONG_TEXTURE_ID,
-                    format_args!(
-                        "{program} slot {handle:#x}: the mirror's texture {resource:#x}, the record's id {} holds {id:#x}",
-                        r[4]
-                    ),
-                );
+                said(&WRONG_TEXTURE_ID, format_args!("{program} slot {handle:#x}: the mirror's texture {resource:#x}, the record's id {} holds {id:#x}", r[4]));
             } else if least != meta as u32 {
-                said(
-                    &WRONG_TEXTURE_LEVEL,
-                    format_args!(
-                        "{program} slot {handle:#x}: the mirror's least level bits {:#x}, the table's {least:#x} (id {})",
-                        meta as u32, r[4]
-                    ),
-                );
+                said(&WRONG_TEXTURE_LEVEL, format_args!("{program} slot {handle:#x}: the mirror's least level bits {:#x}, the table's {least:#x} (id {})", meta as u32, r[4]));
             } else {
                 count(&CHECK_OK);
                 return;
             }
             // (A direct bind: the program reads what the mirror would have bound.)
             if repair {
-                put_texture(
-                    t,
-                    r[4],
-                    if mirror_null_texture {
-                        t.null[1]
-                    } else {
-                        resource
-                    },
-                    meta as u32,
-                    0,
-                );
+                put_texture(t, r[4], if mirror_null_texture { t.null[1] } else { resource }, meta as u32, 0);
                 count(&REPAIRED);
             }
         }
-        _ => said(
-            &WRONG_KIND,
-            format_args!(
-                "{program} slot {handle:#x}: a record of kind {} (dwords {r:x?})",
-                r[3] & d::KIND_MASK
-            ),
-        ),
+        _ => said(&WRONG_KIND, format_args!("{program} slot {handle:#x}: a record of kind {} (dwords {r:x?})", r[3] & d::KIND_MASK)),
     }
 }
 
@@ -2383,23 +1914,11 @@ pub(crate) fn heap_buffer(host: &Host, start: u64, bytes: usize) -> Option<(Buff
     xenora_host::services::memory::filed::ensure(1, lo as usize, span);
     // SAFETY: the title's heap of view records, which it keeps for the run; Metal maps
     // the pages itself and refuses a range it cannot.
-    let buffer = unsafe {
-        host.device
-            .newBufferWithBytesNoCopy_length_options_deallocator(
-                std::ptr::NonNull::new(lo as *mut std::ffi::c_void)?,
-                span,
-                super::shared_buffer_options(),
-                None,
-            )
-    }?;
+    let buffer = unsafe { host.device.newBufferWithBytesNoCopy_length_options_deallocator(std::ptr::NonNull::new(lo as *mut std::ffi::c_void)?, span, super::shared_buffer_options(), None) }?;
     let buffer = Shared(buffer);
     let at = buffer.gpuAddress() + (start - lo);
     count(&HEAP_BUFFERS_MADE);
-    tracing::info!(
-        start = format_args!("{start:#x}"),
-        mb = span >> 20,
-        "direct bind: the title's view heap is wrapped for the GPU"
-    );
+    tracing::info!(start = format_args!("{start:#x}"), mb = span >> 20, "direct bind: the title's view heap is wrapped for the GPU");
     all.push((start, bytes, buffer.clone(), at));
     Some((buffer, at))
 }
@@ -2412,19 +1931,14 @@ pub(crate) fn heap_buffer(host: &Host, start: u64, bytes: usize) -> Option<(Buff
 /// `XH_GPU_DIRECT_KERNELS=0` (the kernels as before, for pairs of one binary).
 pub(crate) fn kernels() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        stage3() && std::env::var("XH_GPU_DIRECT_KERNELS").map_or(true, |v| v.trim() != "0")
-    })
+    *ON.get_or_init(|| stage3() && std::env::var("XH_GPU_DIRECT_KERNELS").map_or(true, |v| v.trim() != "0"))
 }
 
 /// The source such a kernel is compiled from: with [`kernels`], `direct_heap.metal`
 /// before it and the define that makes the kernel take its heap through that.
 pub(crate) fn kernel_source(source: &str) -> std::borrow::Cow<'_, str> {
     if kernels() {
-        std::borrow::Cow::Owned(format!(
-            "#define XH_DIRECT_HEAP 1\n{}\n{source}",
-            include_str!("direct_heap.metal")
-        ))
+        std::borrow::Cow::Owned(format!("#define XH_DIRECT_HEAP 1\n{}\n{source}", include_str!("direct_heap.metal")))
     } else {
         std::borrow::Cow::Borrowed(source)
     }
@@ -2443,29 +1957,11 @@ pub(crate) fn root_block(host: &Host, start: u64, bytes: usize) -> Option<(Buffe
     let block = match blocks.iter().find(|b| b.0 == start && b.1 == bytes) {
         Some((_, _, block)) => block.clone(),
         None => {
-            let block = Shared(
-                host.device
-                    .newBufferWithLength_options(64, super::shared_buffer_options())?,
-            );
-            let root: [u64; 5] = [
-                at,
-                t.pages.gpuAddress(),
-                t.textures.gpuAddress(),
-                page0(),
-                t.null[0],
-            ];
+            let block = Shared(host.device.newBufferWithLength_options(64, super::shared_buffer_options())?);
+            let root: [u64; 5] = [at, t.pages.gpuAddress(), t.textures.gpuAddress(), page0(), t.null[0]];
             // SAFETY: 40 bytes into a buffer of 64.
-            unsafe {
-                block
-                    .contents()
-                    .as_ptr()
-                    .cast::<[u64; 5]>()
-                    .write_unaligned(root)
-            };
-            tracing::info!(
-                start = format_args!("{start:#x}"),
-                "direct bind: the root block for hand-written kernels is made"
-            );
+            unsafe { block.contents().as_ptr().cast::<[u64; 5]>().write_unaligned(root) };
+            tracing::info!(start = format_args!("{start:#x}"), "direct bind: the root block for hand-written kernels is made");
             blocks.push((start, bytes, block.clone()));
             block
         }
@@ -2493,12 +1989,7 @@ pub(crate) enum Slot {
     Nothing,
     /// A plain buffer view: its memory at `at`, `len` bytes; the number of its page-table
     /// entry. The bind names the page's slab to the encoder once ([`page_key`]).
-    Buffer {
-        at: u64,
-        len: u32,
-        writes: bool,
-        page: u32,
-    },
+    Buffer { at: u64, len: u32, writes: bool, page: u32 },
     /// A texture view or a typed buffer view: as before the switch (the mirror's entry,
     /// which names the texture to the encoder, orders passes, stamps its use).
     Other,
@@ -2524,12 +2015,7 @@ pub(crate) fn slot_quiet(handle: u64) -> Slot {
         return Slot::Nothing;
     }
     if r[3] & d::KIND_MASK == d::KIND_BUFFER && r[3] >> d::FORMAT_SHIFT & 255 == 0 {
-        return Slot::Buffer {
-            at: u64::from(r[4]) | u64::from(r[5] & 0xffff) << 32,
-            len: r[6],
-            writes: r[3] & d::FLAG_WRITES != 0,
-            page: r[7],
-        };
+        return Slot::Buffer { at: u64::from(r[4]) | u64::from(r[5] & 0xffff) << 32, len: r[6], writes: r[3] & d::FLAG_WRITES != 0, page: r[7] };
     }
     Slot::Other
 }
@@ -2546,17 +2032,8 @@ fn texture_entry(t: &Tables, id: u32) -> (u64, u32, u32) {
     let id = id.min(d::TEXTURE_IDS - 1);
     // SAFETY: inside the table.
     unsafe {
-        let e = t
-            .textures
-            .contents()
-            .as_ptr()
-            .cast::<u8>()
-            .add((id * d::TEXTURE_ENTRY_BYTES) as usize);
-        (
-            e.cast::<u64>().read_unaligned(),
-            e.add(8).cast::<u32>().read_unaligned(),
-            e.add(12).cast::<u32>().read_unaligned(),
-        )
+        let e = t.textures.contents().as_ptr().cast::<u8>().add((id * d::TEXTURE_ENTRY_BYTES) as usize);
+        (e.cast::<u64>().read_unaligned(), e.add(8).cast::<u32>().read_unaligned(), e.add(12).cast::<u32>().read_unaligned())
     }
 }
 
@@ -2605,20 +2082,9 @@ pub(crate) fn page_named(program: &str, handle: u64, at: u64, page: u32, gpu: u6
     count(&CHECK_SLOTS);
     let entry = page_slot(t, u64::from(page)).load(Relaxed);
     if entry == 0 {
-        said(
-            &WRONG_BUFFER_UNPUBLISHED,
-            format_args!(
-                "{program} slot {handle:#x}: the arena has the view at {at:#x} at {gpu:#x}, the record's page (entry {page}) is not published"
-            ),
-        );
+        said(&WRONG_BUFFER_UNPUBLISHED, format_args!("{program} slot {handle:#x}: the arena has the view at {at:#x} at {gpu:#x}, the record's page (entry {page}) is not published"));
     } else if entry.wrapping_add(at & 0xffff) != gpu {
-        said(
-            &WRONG_BUFFER_ADDRESS,
-            format_args!(
-                "{program} slot {handle:#x}: the arena has the view at {at:#x} at {gpu:#x}, the page table resolves it to {:#x}",
-                entry.wrapping_add(at & 0xffff)
-            ),
-        );
+        said(&WRONG_BUFFER_ADDRESS, format_args!("{program} slot {handle:#x}: the arena has the view at {at:#x} at {gpu:#x}, the page table resolves it to {:#x}", entry.wrapping_add(at & 0xffff)));
     } else {
         count(&CHECK_OK);
     }
@@ -2629,14 +2095,7 @@ pub(crate) fn page_named(program: &str, handle: u64, at: u64, page: u32, gpu: u6
 pub(crate) fn not_wrapped(program: &str, handle: u64, at: u64, len: u32) {
     let n = BUFFER_NOT_WRAPPED.fetch_add(1, Relaxed);
     if n < 16 || (n + 1).is_power_of_two() {
-        tracing::warn!(
-            n = n + 1,
-            program,
-            slot = format_args!("{handle:#x}"),
-            at = format_args!("{at:#x}"),
-            len,
-            "direct bind: a buffer view whose memory the arena does not serve: the program reads nothing there"
-        );
+        tracing::warn!(n = n + 1, program, slot = format_args!("{handle:#x}"), at = format_args!("{at:#x}"), len, "direct bind: a buffer view whose memory the arena does not serve: the program reads nothing there");
     }
 }
 
@@ -2657,9 +2116,7 @@ pub(crate) fn checked_bind() {
 /// (as before, for pairs of one binary).
 pub(crate) fn table_strides() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("XH_GPU_DIRECT_TABLE_STRIDES").map_or(true, |v| v.trim() != "0")
-    })
+    *ON.get_or_init(|| std::env::var("XH_GPU_DIRECT_TABLE_STRIDES").map_or(true, |v| v.trim() != "0"))
 }
 
 /// Stage 3, at the bind of a program that reads the side buffer of stride words: the word
@@ -2710,30 +2167,17 @@ pub(crate) fn stride_at_bind(handle: u64) -> Option<(u32, u32)> {
 /// [`stride_at_bind`] took integer flags off a slot that `program` reads as something
 /// else: the word was left from the slot's earlier typed view. Counted, and logged at
 /// the powers of two of each program's count.
-pub(crate) fn stride_left_over(
-    program: &str,
-    what: std::fmt::Arguments<'_>,
-    handle: u64,
-    old: u32,
-    new: u32,
-) {
+pub(crate) fn stride_left_over(program: &str, what: std::fmt::Arguments<'_>, handle: u64, old: u32, new: u32) {
     static SEEN: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
     count(&TABLE_STRIDES_LEFT_OVER);
     let n = {
         let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-        let n = seen
-            .get_or_insert_with(HashMap::new)
-            .entry(program.to_string())
-            .or_insert(0);
+        let n = seen.get_or_insert_with(HashMap::new).entry(program.to_string()).or_insert(0);
         *n += 1;
         *n
     };
     if n.is_power_of_two() {
-        tracing::warn!(
-            "direct bind stride left over: {program} {what} slot {handle:#x}: the side buffer had {old:#x}, the record says {new:#x} (dwords {:x?}) n={n} frame={}",
-            record(handle),
-            frame_now()
-        );
+        tracing::warn!("direct bind stride left over: {program} {what} slot {handle:#x}: the side buffer had {old:#x}, the record says {new:#x} (dwords {:x?}) n={n} frame={}", record(handle), frame_now());
     }
 }
 
@@ -2762,12 +2206,7 @@ pub(crate) fn audited(program: &str) -> bool {
 /// One slot of an audited program's table (`what`: the table's root slot, the entry's
 /// offset in dwords and its kind); `ids_entry`: what the ids' mirror holds for the id
 /// the record names (stage 3, once it is live).
-pub(crate) fn audit_slot(
-    program: &str,
-    what: std::fmt::Arguments<'_>,
-    handle: u64,
-    ids_entry: Option<[u64; 3]>,
-) {
+pub(crate) fn audit_slot(program: &str, what: std::fmt::Arguments<'_>, handle: u64, ids_entry: Option<[u64; 3]>) {
     static SEEN: Mutex<Option<HashMap<(String, &'static str), u64>>> = Mutex::new(None);
     let Some(t) = tables() else { return };
     let r = record(handle);
@@ -2775,28 +2214,18 @@ pub(crate) fn audit_slot(
     // The stride word a program reads for the slot.
     let heap = {
         let heaps = HEAPS.read().unwrap_or_else(|e| e.into_inner());
-        heaps
-            .iter()
-            .find(|h| (h.start..h.end).contains(&handle))
-            .cloned()
+        heaps.iter().find(|h| (h.start..h.end).contains(&handle)).cloned()
     };
     let side = heap.as_ref().and_then(|h| {
         let words = h.strides.load(Relaxed);
         let slot = ((handle - h.start) / u64::from(d::RECORD_BYTES)) as usize;
         // SAFETY: inside the side buffer (`SLOT_STRIDES_COUNT` dwords), which is kept.
-        (words != 0 && slot < victory_shader::emit::SLOT_STRIDES_COUNT as usize)
-            .then(|| unsafe { (words as *const u32).add(slot).read_unaligned() })
+        (words != 0 && slot < victory_shader::emit::SLOT_STRIDES_COUNT as usize).then(|| unsafe { (words as *const u32).add(slot).read_unaligned() })
     });
     let own = stride_of(&r);
     match side {
-        Some(word) if word != own => found.push((
-            "stride-word",
-            format!("the side buffer has {word:#x}, the record says {own:#x}"),
-        )),
-        None => found.push((
-            "no-side-buffer",
-            "the heap has no side buffer of stride words".to_owned(),
-        )),
+        Some(word) if word != own => found.push(("stride-word", format!("the side buffer has {word:#x}, the record says {own:#x}"))),
+        None => found.push(("no-side-buffer", "the heap has no side buffer of stride words".to_owned())),
         _ => {}
     }
     if r[0] != d::TAG {
@@ -2808,13 +2237,7 @@ pub(crate) fn audit_slot(
         let page = page_slot(t, u64::from(r[7])).load(Relaxed);
         let resolved = page.wrapping_add(at & 0xffff);
         if page == 0 {
-            found.push((
-                "page-unpublished",
-                format!(
-                    "the page of {at:#x} + {} (entry {}) is not published",
-                    r[6], r[7]
-                ),
-            ));
+            found.push(("page-unpublished", format!("the page of {at:#x} + {} (entry {}) is not published", r[6], r[7])));
         }
         if r[3] >> d::FORMAT_SHIFT & 255 != 0 {
             let id = r[5] >> 16;
@@ -2829,14 +2252,7 @@ pub(crate) fn audit_slot(
                 } else if page != 0 && gpu != resolved {
                     found.push(("typed-apart", format!("typed id {id}: the ids' mirror has the view at {gpu:#x}, the page table resolves {at:#x} to {resolved:#x} (another Metal buffer than plain views of this memory read)")));
                 } else if flags & 255 != (meta >> 32) as u32 & 255 {
-                    found.push((
-                        "typed-first",
-                        format!(
-                            "typed id {id}: first element {} in the table, {} in the ids' mirror",
-                            flags & 255,
-                            (meta >> 32) as u32 & 255
-                        ),
-                    ));
+                    found.push(("typed-first", format!("typed id {id}: first element {} in the table, {} in the ids' mirror", flags & 255, (meta >> 32) as u32 & 255)));
                 }
             }
         }
@@ -2867,17 +2283,9 @@ pub(crate) fn audit_slot(
         let n = seen.entry((program.to_owned(), kind)).or_insert(0);
         *n += 1;
         if kind != "ok" && n.is_power_of_two() {
-            tracing::warn!(
-                n = *n,
-                frame = frame_now(),
-                "direct bind audit: {program} {what} slot {handle:#x}: {kind}: {text} (dwords {r:x?})"
-            );
+            tracing::warn!(n = *n, frame = frame_now(), "direct bind audit: {program} {what} slot {handle:#x}: {kind}: {text} (dwords {r:x?})");
         } else if kind == "ok" && n.is_power_of_two() && *n >= 1024 {
-            tracing::info!(
-                n = *n,
-                frame = frame_now(),
-                "direct bind audit: {program}: slots that agree so far"
-            );
+            tracing::info!(n = *n, frame = frame_now(), "direct bind audit: {program}: slots that agree so far");
         }
     }
 }
@@ -2923,9 +2331,7 @@ fn shadow_set(id: u32, words: [u32; 3]) {
     if words == [0; 3] {
         state.dirty[id as usize].store(false, Relaxed);
         // SAFETY: as above; single stores, read by the mirror's passes.
-        super::heaps::written_by(handle, 1, || unsafe {
-            (handle as *mut [u32; 3]).write_unaligned(words)
-        });
+        super::heaps::written_by(handle, 1, || unsafe { (handle as *mut [u32; 3]).write_unaligned(words) });
     } else {
         // SAFETY: as above.
         unsafe { (handle as *mut [u32; 3]).write_unaligned(words) };
@@ -3068,8 +2474,7 @@ pub(crate) mod flips {
 
     fn per_id(which: usize) -> &'static [AtomicU32] {
         static AT: [OnceLock<usize>; 2] = [OnceLock::new(), OnceLock::new()];
-        let p =
-            *AT[which].get_or_init(|| zeroed_atomics(d::TEXTURE_IDS as usize).as_ptr() as usize);
+        let p = *AT[which].get_or_init(|| zeroed_atomics(d::TEXTURE_IDS as usize).as_ptr() as usize);
         // SAFETY: that many counters, never freed.
         unsafe { std::slice::from_raw_parts(p as *const AtomicU32, d::TEXTURE_IDS as usize) }
     }
@@ -3086,31 +2491,21 @@ pub(crate) mod flips {
     }
 
     pub(super) fn nulled(id: u32) {
-        let Some(s) = per_id(0).get(id as usize) else {
-            return;
-        };
+        let Some(s) = per_id(0).get(id as usize) else { return };
         // (The first null of a run of them is what the frames are counted from.)
         if s.load(Relaxed) == 0 {
-            let by = if UNKEEPING.with(Cell::get) {
-                BY_UNKEEP
-            } else {
-                0
-            };
+            let by = if UNKEEPING.with(Cell::get) { BY_UNKEEP } else { 0 };
             s.store((frame_now().saturating_add(1) & !BY_UNKEEP) | by, Relaxed);
         }
     }
 
     pub(super) fn filled(id: u32) {
-        let Some(s) = per_id(0).get(id as usize) else {
-            return;
-        };
+        let Some(s) = per_id(0).get(id as usize) else { return };
         let was = s.swap(0, Relaxed);
         if was == 0 {
             return;
         }
-        let gap = frame_now()
-            .saturating_add(1)
-            .saturating_sub(was & !BY_UNKEEP);
+        let gap = frame_now().saturating_add(1).saturating_sub(was & !BY_UNKEEP);
         if gap > WINDOW {
             count(&IDS_REFILLED_LATE);
             return;
@@ -3141,13 +2536,9 @@ pub(crate) fn texture_slot(handle: u64) -> Option<u32> {
 /// with one read.
 pub(crate) fn null_record_slot(start: u64, count: u32) -> u32 {
     static LAST: AtomicU64 = AtomicU64::new(0);
-    let empty =
-        |slot: u32| record(start + u64::from(slot) * u64::from(d::RECORD_BYTES))[0] != d::TAG;
+    let empty = |slot: u32| record(start + u64::from(slot) * u64::from(d::RECORD_BYTES))[0] != d::TAG;
     let last = LAST.load(Relaxed);
-    if last >> 24 == start >> 4
-        && ((last & 0xff_ffff) as u32) < count
-        && empty((last & 0xff_ffff) as u32)
-    {
+    if last >> 24 == start >> 4 && ((last & 0xff_ffff) as u32) < count && empty((last & 0xff_ffff) as u32) {
         return (last & 0xff_ffff) as u32;
     }
     let slot = (0..count).rev().find(|&slot| empty(slot)).unwrap_or(0);
@@ -3230,10 +2621,7 @@ mod tests {
         backing[3 * 8 + 3] = d::KIND_TEXTURE;
         backing[3 * 8 + 4] = test_id;
 
-        assert_eq!(
-            state.eager_slots[test_id as usize].load(Relaxed),
-            base_eager + 1
-        );
+        assert_eq!(state.eager_slots[test_id as usize].load(Relaxed), base_eager + 1);
         assert_eq!(state.slots[test_id as usize].load(Relaxed), base_slots + 2);
 
         // Title frees persistent slot 0 by writing free-list link over dword 0.
@@ -3241,10 +2629,7 @@ mod tests {
         sweep_heap_range(&heap, 0, 2, 100);
 
         // Persistent eager count drops immediately to base, while staging slot 3 still counts 1 non-eager slot.
-        assert_eq!(
-            state.eager_slots[test_id as usize].load(Relaxed),
-            base_eager
-        );
+        assert_eq!(state.eager_slots[test_id as usize].load(Relaxed), base_eager);
         assert_eq!(state.slots[test_id as usize].load(Relaxed), base_slots + 1);
         assert_eq!(heap.ids[0].load(Relaxed), 0);
 
@@ -3252,11 +2637,7 @@ mod tests {
         backing[3 * 8] = 0;
         sweep_heap_range(&heap, 2, 4, 101);
         assert_eq!(state.slots[test_id as usize].load(Relaxed), base_slots);
-        state
-            .freed
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|&(id, _)| id != test_id);
+        state.freed.lock().unwrap_or_else(|e| e.into_inner()).retain(|&(id, _)| id != test_id);
     }
 
     #[test]

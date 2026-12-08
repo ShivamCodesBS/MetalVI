@@ -33,12 +33,12 @@ macro_rules! test_fn {
 #[cfg(windows)]
 mod ambient;
 #[cfg(all(windows, feature = "diagnostics"))]
-mod book;
-#[cfg(all(windows, feature = "diagnostics"))]
 mod capture;
 pub mod console;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod copystat;
+#[cfg(all(windows, feature = "diagnostics"))]
+mod faultbook;
 #[cfg(windows)]
 mod cores;
 pub mod descriptor;
@@ -46,16 +46,18 @@ pub mod device;
 #[cfg(windows)]
 mod draw;
 pub mod dxgi;
-#[cfg(all(windows, feature = "diagnostics"))]
-mod faultbook;
 pub mod fence;
 pub mod frame;
+#[cfg(all(windows, feature = "diagnostics"))]
+mod book;
 #[cfg(windows)]
 mod host;
 // xhost: the "no host backend" mode; the seam a Metal backend plugs into is documented there.
 #[cfg(not(windows))]
 pub mod null;
 // xhost: the Metal host backend, which plugs into that seam on macOS (`XH_GPU=null` turns it off).
+#[cfg(target_os = "macos")]
+pub mod metal;
 #[cfg(windows)]
 mod indirect;
 #[cfg(windows)]
@@ -63,21 +65,15 @@ mod inplace;
 #[cfg(windows)]
 mod land;
 pub mod list;
-#[cfg(target_os = "macos")]
-pub mod metal;
 pub mod object;
+pub mod pipeline;
 #[cfg(windows)]
 mod picked;
-pub mod pipeline;
 #[cfg(windows)]
 mod pool;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod popwatch;
 // xhost: the rectangle expansion is the Metal backend's too.
-#[cfg(all(windows, feature = "diagnostics"))]
-mod ab;
-#[cfg(windows)]
-mod memory;
 #[cfg(any(windows, target_os = "macos"))]
 mod primitive;
 pub mod query;
@@ -93,17 +89,19 @@ mod sampler;
 #[cfg(windows)]
 pub mod shader_cache;
 #[cfg(windows)]
+mod memory;
+#[cfg(windows)]
 mod shadow;
+#[cfg(windows)]
+mod tiles;
 pub mod signature;
 mod switch;
+#[cfg(all(windows, feature = "diagnostics"))]
+mod ab;
 #[cfg(windows)]
 mod tdr;
 #[cfg(windows)]
-mod texback;
-#[cfg(windows)]
 mod texture;
-#[cfg(windows)]
-mod tiles;
 pub mod timeline;
 #[cfg(windows)]
 pub mod titlewrite;
@@ -111,6 +109,8 @@ pub mod titlewrite;
 mod upload;
 #[cfg(windows)]
 mod watch;
+#[cfg(windows)]
+mod texback;
 
 #[cfg(windows)]
 pub use host::on_failure;
@@ -127,15 +127,13 @@ pub fn switched(switch: &str) -> Option<bool> {
 pub fn frame_phase() -> u32 {
     copystat::phase()
 }
-#[cfg(windows)]
-pub use inplace::{
-    title_memory_freeing, title_memory_section, title_memory_section_gone, title_memory_view,
-};
 #[cfg(not(windows))]
 pub use null::{kernel_will_write, kernel_writing, title_memory_written};
 #[cfg(windows)]
+pub use inplace::{title_memory_freeing, title_memory_section, title_memory_section_gone, title_memory_view};
+#[cfg(windows)]
 pub use watch::{
-    kernel_writing, title_memory_allocated, title_memory_freed, title_memory_reading,
-    title_memory_remapped, title_memory_remapping, title_memory_splitting, title_memory_unmapping,
-    title_memory_written, writing as kernel_will_write,
+    kernel_writing, title_memory_allocated, title_memory_freed, title_memory_reading, title_memory_remapped,
+    title_memory_remapping, title_memory_splitting, title_memory_unmapping, title_memory_written,
+    writing as kernel_will_write,
 };

@@ -54,7 +54,7 @@ for gkey in ["user.name", "user.email", "github.user"]:
         host_candidates.add(v)
 
 # Extract any GitHub owner handle from local git remotes (without hardcoding it in this script)
-for repo_dir in [root, os.path.join(root, "wt", "native")]:
+for repo_dir in [root, os.path.join(root, "wt", "native"), os.path.join(root, "xenora")]:
     remotes = cmd_out(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.url$"])
     for gh_owner in re.findall(r"github\.com[:/]([A-Za-z0-9_.-]+)", remotes, re.I):
         if gh_owner.lower() not in ("apple", "rust-lang", "microsoft"):

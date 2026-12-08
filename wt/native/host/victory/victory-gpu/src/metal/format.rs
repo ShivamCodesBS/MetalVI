@@ -33,36 +33,16 @@ pub(crate) struct Format {
 }
 
 const fn color(metal: P) -> Option<Format> {
-    Some(Format {
-        metal,
-        class: Class::Color,
-        exact: true,
-        typeless: false,
-    })
+    Some(Format { metal, class: Class::Color, exact: true, typeless: false })
 }
 const fn typeless(metal: P) -> Option<Format> {
-    Some(Format {
-        metal,
-        class: Class::Color,
-        exact: true,
-        typeless: true,
-    })
+    Some(Format { metal, class: Class::Color, exact: true, typeless: true })
 }
 const fn block(metal: P, typeless: bool) -> Option<Format> {
-    Some(Format {
-        metal,
-        class: Class::Block,
-        exact: true,
-        typeless,
-    })
+    Some(Format { metal, class: Class::Block, exact: true, typeless })
 }
 const fn stand_in(metal: P, class: Class) -> Option<Format> {
-    Some(Format {
-        metal,
-        class,
-        exact: false,
-        typeless: false,
-    })
+    Some(Format { metal, class, exact: false, typeless: false })
 }
 
 /// The Metal format of a texture whose description names DXGI format
@@ -74,14 +54,7 @@ const fn stand_in(metal: P, class: Class) -> Option<Format> {
 /// been seen to use.
 pub(crate) fn of(dxgi: u32, depth: bool) -> Option<Format> {
     use Class::{Depth, DepthStencil};
-    let depth_format = |metal, exact| {
-        Some(Format {
-            metal,
-            class: Depth,
-            exact,
-            typeless: false,
-        })
-    };
+    let depth_format = |metal, exact| Some(Format { metal, class: Depth, exact, typeless: false });
     match dxgi {
         // 32-bit depth, typeless or as depth; as colour below.
         39 | 40 if depth => depth_format(P::Depth32Float, true),
@@ -90,12 +63,7 @@ pub(crate) fn of(dxgi: u32, depth: bool) -> Option<Format> {
         55 => depth_format(P::Depth16Unorm, true),
         40 => depth_format(P::Depth32Float, true),
         // 32-bit depth with stencil: the same planes.
-        19..=22 => Some(Format {
-            metal: P::Depth32Float_Stencil8,
-            class: DepthStencil,
-            exact: true,
-            typeless: false,
-        }),
+        19..=22 => Some(Format { metal: P::Depth32Float_Stencil8, class: DepthStencil, exact: true, typeless: false }),
         // 24-bit depth with stencil does not exist on Apple GPUs, nor the
         // console's 16-bit depth with stencil: 32-bit float depth stands in.
         44..=47 | 118..=120 => stand_in(P::Depth32Float_Stencil8, DepthStencil),
@@ -202,24 +170,9 @@ pub(crate) fn of(dxgi: u32, depth: bool) -> Option<Format> {
 /// the backing texture (required for 3D `image_atomic_*` across slices > 0 on
 /// Apple Silicon) while `MTLTextureUsage::PixelFormatView` still allows
 /// `R32Float`, `R32Uint`, and `R32Sint` views seamlessly.
-pub(crate) fn backing(
-    dxgi: u32,
-    format: Format,
-    unordered: bool,
-    depth: bool,
-    samples: u32,
-) -> Format {
-    if dxgi == 39
-        && unordered
-        && !depth
-        && samples <= 1
-        && format.class == Class::Color
-        && format.typeless
-    {
-        Format {
-            metal: P::R32Uint,
-            ..format
-        }
+pub(crate) fn backing(dxgi: u32, format: Format, unordered: bool, depth: bool, samples: u32) -> Format {
+    if dxgi == 39 && unordered && !depth && samples <= 1 && format.class == Class::Color && format.typeless {
+        Format { metal: P::R32Uint, ..format }
     } else {
         format
     }
@@ -354,13 +307,7 @@ pub(crate) fn of_view(view: u32, texture: Format, depth: bool) -> P {
     match of(view, depth) {
         // (The title's narrow integer format of a texture widened for
         // atomics: the texture, `atomic_textures`.)
-        Some(f)
-            if f.class == texture.class
-                && !f.typeless
-                && super::atomic_textures::same(f.metal, texture.metal) =>
-        {
-            texture.metal
-        }
+        Some(f) if f.class == texture.class && !f.typeless && super::atomic_textures::same(f.metal, texture.metal) => texture.metal,
         Some(f) if f.class == texture.class && !f.typeless => f.metal,
         _ => texture.metal,
     }
@@ -419,18 +366,7 @@ pub(crate) fn integer(p: P) -> bool {
 
 /// Whether an integer format is signed.
 pub(crate) fn signed(p: P) -> bool {
-    matches!(
-        p,
-        P::RGBA32Sint
-            | P::RGBA16Sint
-            | P::RG32Sint
-            | P::RGBA8Sint
-            | P::RG16Sint
-            | P::R32Sint
-            | P::RG8Sint
-            | P::R16Sint
-            | P::R8Sint
-    )
+    matches!(p, P::RGBA32Sint | P::RGBA16Sint | P::RG32Sint | P::RGBA8Sint | P::RG16Sint | P::R32Sint | P::RG8Sint | P::R16Sint | P::R8Sint)
 }
 
 /// A 16-bit float as `f32`.
@@ -453,34 +389,16 @@ fn half(bits: u16) -> f32 {
 /// One texel for the log: its channels where the format is one of the
 /// common target formats, its bytes otherwise.
 pub(crate) fn describe_texel(p: P, texel: &[u8]) -> String {
-    let word =
-        |i: usize| u32::from_le_bytes(texel[4 * i..4 * i + 4].try_into().unwrap_or_default());
-    let short =
-        |i: usize| u16::from_le_bytes(texel[2 * i..2 * i + 2].try_into().unwrap_or_default());
+    let word = |i: usize| u32::from_le_bytes(texel[4 * i..4 * i + 4].try_into().unwrap_or_default());
+    let short = |i: usize| u16::from_le_bytes(texel[2 * i..2 * i + 2].try_into().unwrap_or_default());
     match (p, texel.len()) {
-        (P::RGBA8Unorm | P::RGBA8Unorm_sRGB, 4) => {
-            format!("rgba({},{},{},{})", texel[0], texel[1], texel[2], texel[3])
-        }
-        (P::BGRA8Unorm | P::BGRA8Unorm_sRGB, 4) => {
-            format!("rgba({},{},{},{})", texel[2], texel[1], texel[0], texel[3])
-        }
+        (P::RGBA8Unorm | P::RGBA8Unorm_sRGB, 4) => format!("rgba({},{},{},{})", texel[0], texel[1], texel[2], texel[3]),
+        (P::BGRA8Unorm | P::BGRA8Unorm_sRGB, 4) => format!("rgba({},{},{},{})", texel[2], texel[1], texel[0], texel[3]),
         (P::RGB10A2Unorm, 4) => {
             let w = word(0);
-            format!(
-                "rgb10a2({},{},{},{})",
-                w & 0x3ff,
-                (w >> 10) & 0x3ff,
-                (w >> 20) & 0x3ff,
-                w >> 30
-            )
+            format!("rgb10a2({},{},{},{})", w & 0x3ff, (w >> 10) & 0x3ff, (w >> 20) & 0x3ff, w >> 30)
         }
-        (P::RGBA16Float, 8) => format!(
-            "rgba16f({:.4},{:.4},{:.4},{:.4})",
-            half(short(0)),
-            half(short(1)),
-            half(short(2)),
-            half(short(3))
-        ),
+        (P::RGBA16Float, 8) => format!("rgba16f({:.4},{:.4},{:.4},{:.4})", half(short(0)), half(short(1)), half(short(2)), half(short(3))),
         (P::RGBA32Float, 16) => format!(
             "rgba32f({:.4},{:.4},{:.4},{:.4})",
             f32::from_bits(word(0)),
@@ -516,10 +434,7 @@ mod tests {
         assert_eq!(of(53, true).unwrap().metal, P::Depth16Unorm);
         assert_eq!(of(53, false).unwrap().metal, P::R16Float);
         let d24 = of(44, true).unwrap();
-        assert_eq!(
-            (d24.metal, d24.exact, d24.class),
-            (P::Depth32Float_Stencil8, false, Class::DepthStencil)
-        );
+        assert_eq!((d24.metal, d24.exact, d24.class), (P::Depth32Float_Stencil8, false, Class::DepthStencil));
         assert_eq!(of(19, true).unwrap().exact, true);
         assert_eq!(of(118, true).unwrap().metal, P::Depth32Float_Stencil8);
     }
@@ -534,12 +449,7 @@ mod tests {
                 continue;
             }
             let (bytes, block) = crate::resource::element(dxgi).unwrap();
-            assert_eq!(
-                texel_bytes(f.metal),
-                Some(bytes),
-                "format {dxgi} {}",
-                name(dxgi)
-            );
+            assert_eq!(texel_bytes(f.metal), Some(bytes), "format {dxgi} {}", name(dxgi));
             assert_eq!(block == 4, f.class == Class::Block, "format {dxgi}");
         }
     }
@@ -559,22 +469,10 @@ mod tests {
 
     #[test]
     fn texels_are_described() {
-        assert_eq!(
-            describe_texel(P::BGRA8Unorm, &[3, 2, 1, 255]),
-            "rgba(1,2,3,255)"
-        );
-        assert_eq!(
-            describe_texel(P::RGB10A2Unorm, &0xc00f_fbffu32.to_le_bytes()),
-            "rgb10a2(1023,1022,0,3)"
-        );
-        let halves: Vec<u8> = [0x3c00u16, 0xc000, 0x3800, 0]
-            .iter()
-            .flat_map(|h| h.to_le_bytes())
-            .collect();
-        assert_eq!(
-            describe_texel(P::RGBA16Float, &halves),
-            "rgba16f(1.0000,-2.0000,0.5000,0.0000)"
-        );
+        assert_eq!(describe_texel(P::BGRA8Unorm, &[3, 2, 1, 255]), "rgba(1,2,3,255)");
+        assert_eq!(describe_texel(P::RGB10A2Unorm, &0xc00f_fbffu32.to_le_bytes()), "rgb10a2(1023,1022,0,3)");
+        let halves: Vec<u8> = [0x3c00u16, 0xc000, 0x3800, 0].iter().flat_map(|h| h.to_le_bytes()).collect();
+        assert_eq!(describe_texel(P::RGBA16Float, &halves), "rgba16f(1.0000,-2.0000,0.5000,0.0000)");
         assert_eq!(half(0x0001), 2f32.powi(-24));
         assert!(half(0x7c00).is_infinite() && half(0x7e00).is_nan());
         assert!(integer(P::R8Uint) && !integer(P::R8Unorm));
@@ -584,16 +482,10 @@ mod tests {
     #[test]
     fn r32_typeless_uav_uses_r32uint_backing_and_preserves_views() {
         let base = of(39, false).unwrap();
-        assert_eq!(
-            (base.metal, base.class, base.exact, base.typeless),
-            (P::R32Float, Class::Color, true, true)
-        );
+        assert_eq!((base.metal, base.class, base.exact, base.typeless), (P::R32Float, Class::Color, true, true));
 
         let uav = backing(39, base, true, false, 1);
-        assert_eq!(
-            (uav.metal, uav.class, uav.exact, uav.typeless),
-            (P::R32Uint, Class::Color, true, true)
-        );
+        assert_eq!((uav.metal, uav.class, uav.exact, uav.typeless), (P::R32Uint, Class::Color, true, true));
         assert_eq!(of_view(41, uav, false), P::R32Float);
         assert_eq!(of_view(42, uav, false), P::R32Uint);
         assert_eq!(of_view(43, uav, false), P::R32Sint);

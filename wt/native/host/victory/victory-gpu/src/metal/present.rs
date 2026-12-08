@@ -37,12 +37,11 @@ use objc2::runtime::ProtocolObject;
 use objc2_core_foundation::CGSize;
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBlitCommandEncoder, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandBufferStatus,
-    MTLCommandEncoder, MTLCommandQueue, MTLDevice, MTLDrawable, MTLLibrary, MTLLoadAction,
-    MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLSamplerDescriptor,
-    MTLSamplerMinMagFilter, MTLSamplerState, MTLScissorRect, MTLSize, MTLStoreAction, MTLTexture,
-    MTLTextureType, MTLViewport,
+    MTLBlitCommandEncoder, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
+    MTLCommandQueue, MTLDevice, MTLDrawable, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
+    MTLResourceOptions, MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerState, MTLScissorRect, MTLSize,
+    MTLStoreAction, MTLTexture, MTLTextureType, MTLViewport,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 
@@ -305,18 +304,6 @@ struct Window {
 }
 static WINDOW: Mutex<Option<Window>> = Mutex::new(None);
 
-pub(crate) fn vsync_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("XH_GPU_VSYNC").is_ok_and(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "on" | "true"
-            )
-        })
-    })
-}
-
 /// The window's layer, from the runtime (the main thread).
 ///
 /// # Safety
@@ -330,15 +317,12 @@ pub(crate) unsafe fn attach(host: &Host, layer: *mut c_void, width: u32, height:
     layer.setPixelFormat(DRAWABLE_FORMAT);
     // Read back for the samples and screenshots.
     layer.setFramebufferOnly(false);
-    let vsync = super::framegen::vsync_active();
-    layer.setDisplaySyncEnabled(vsync);
-    tracing::info!(vsync, "CAMetalLayer display synchronization");
+    layer.setDrawableSize(CGSize { width: f64::from(width), height: f64::from(height) });
+    // The title paces its frames itself (`frame`): a present must not wait
+    // for the display, least of all behind a hidden window.
+    layer.setDisplaySyncEnabled(false);
     tracing::info!(width, height, format = ?DRAWABLE_FORMAT, "presenting to the window's CAMetalLayer (drawable size in pixels)");
-    *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(Window {
-        layer: Shared(layer),
-        width,
-        height,
-    });
+    *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(Window { layer: Shared(layer), width, height });
 }
 
 /// The start of `D3D12XBOX_PRESENT_PLANE_PARAMETERS` as the console's
@@ -390,15 +374,9 @@ pub(crate) fn fit((w, h): (u32, u32), (dw, dh): (u32, u32)) -> [u32; 4] {
     }
     // Compare w/h with dw/dh without rounding.
     let (fw, fh) = if u64::from(w) * u64::from(dh) >= u64::from(dw) * u64::from(h) {
-        (
-            dw,
-            ((u64::from(dw) * u64::from(h) + u64::from(w) / 2) / u64::from(w)) as u32,
-        )
+        (dw, ((u64::from(dw) * u64::from(h) + u64::from(w) / 2) / u64::from(w)) as u32)
     } else {
-        (
-            ((u64::from(dh) * u64::from(w) + u64::from(h) / 2) / u64::from(h)) as u32,
-            dh,
-        )
+        (((u64::from(dh) * u64::from(w) + u64::from(h) / 2) / u64::from(h)) as u32, dh)
     };
     let (fw, fh) = (fw.clamp(1, dw), fh.clamp(1, dh));
     [(dw - fw) / 2, (dh - fh) / 2, fw, fh]
@@ -422,13 +400,7 @@ fn bars(frame: u64, width: u32) -> [(u32, [f32; 4]); 4] {
 }
 
 /// Where the picture is sampled, as fractions of its width and height.
-const SAMPLES: [(f32, f32); 5] = [
-    (0.5, 0.5),
-    (0.25, 0.25),
-    (0.75, 0.25),
-    (0.25, 0.75),
-    (0.75, 0.75),
-];
+const SAMPLES: [(f32, f32); 5] = [(0.5, 0.5), (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
 
 /// Sequence number handed to the settling thread at the previous present,
 /// so normal presents only wait for frame N-1 to settle (double-buffered
@@ -497,13 +469,7 @@ fn shot_pair() -> bool {
 fn shots_begun() -> bool {
     static START: OnceLock<(std::time::Instant, f64)> = OnceLock::new();
     let (start, from) = START.get_or_init(|| {
-        (
-            std::time::Instant::now(),
-            std::env::var("XH_GPU_SCREENSHOT_FROM_S")
-                .ok()
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(0.0),
-        )
+        (std::time::Instant::now(), std::env::var("XH_GPU_SCREENSHOT_FROM_S").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0.0))
     });
     *from <= 0.0 || start.elapsed().as_secs_f64() >= *from
 }
@@ -563,17 +529,7 @@ pub(crate) fn present(host: &Host, planes: u32, parameters: *const u8, frame: u6
     if tick && !super::wire::enabled() {
         autoreleasepool(|_| textures::upload_some(host));
     }
-    if let Some(shown) = show(
-        host,
-        planes,
-        parameters,
-        frame,
-        Options {
-            sampling: sample_pixels,
-            whole,
-            debug: host.debug,
-        },
-    ) {
+    if let Some(shown) = show(host, planes, parameters, frame, Options { sampling: sample_pixels, whole, debug: host.debug }) {
         if small {
             write_small(frame, &shown);
         } else {
@@ -606,27 +562,17 @@ fn present_upload_note(frame: u64, plane: u32, texture: &HostTexture, ok: bool) 
 /// `XH_GPU_SCREENSHOT_FRAMES`: the drawable at an eighth of its size (one texel of each
 /// 8 x 8 block), `f-<frame>.bmp`.
 fn write_small(frame: u64, sampled: &Sampled) {
-    let (Some(whole), Some((_, _, (dw, dh))), Some(dir)) =
-        (&sampled.whole, &sampled.drawable, screenshot_dir())
-    else {
-        return;
-    };
+    let (Some(whole), Some((_, _, (dw, dh))), Some(dir)) = (&sampled.whole, &sampled.drawable, screenshot_dir()) else { return };
     let (w, h) = (*dw as usize / 8, *dh as usize / 8);
     if w == 0 || h == 0 || whole.len() < *dw as usize * *dh as usize * 4 {
         return;
     }
     // (`XH_GPU_FRONT_HOLD_LOG=1`: a drawable with no lit texel at all: what the plane held
     // at the sample places, to tell a black title picture from a black present.)
-    let black = whole
-        .chunks_exact(4)
-        .all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0);
+    let black = whole.chunks_exact(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0);
     super::direct::front_reads::report(frame, black);
     if super::heaps::front_hold::on() && black {
-        let plane: Vec<String> = sampled
-            .plane
-            .iter()
-            .map(|((x, y), b)| format!("({x},{y}) {:02x?}", &b[..b.len().min(8)]))
-            .collect();
+        let plane: Vec<String> = sampled.plane.iter().map(|((x, y), b)| format!("({x},{y}) {:02x?}", &b[..b.len().min(8)])).collect();
         tracing::info!(frame, plane_dxgi = sampled.plane_dxgi, plane = %plane.join(" "), above = %sampled.above.join(" | "), picked = super::direct::ever_picked(), "black drawable");
     } else if !sampled.above.is_empty() {
         static LINES: AtomicU64 = AtomicU64::new(0);
@@ -641,10 +587,7 @@ fn write_small(frame: u64, sampled: &Sampled) {
             small.extend_from_slice(&row[(x * 8 + 4).min(*dw as usize - 1) * 4..][..4]);
         }
     }
-    let _ = std::fs::write(
-        dir.join(format!("f-{frame:06}.bmp")),
-        bmp(&small, w as u32, h as u32),
-    );
+    let _ = std::fs::write(dir.join(format!("f-{frame:06}.bmp")), bmp(&small, w as u32, h as u32));
 }
 
 /// What one present is asked to do besides showing the plane.
@@ -683,34 +626,17 @@ struct Sampled {
 
 /// One present: shows the plane in the window's drawable, and returns what
 /// it read back if it was a sampling one.
-fn show(
-    host: &Host,
-    planes: u32,
-    parameters: *const u8,
-    frame: u64,
-    options: Options,
-) -> Option<Sampled> {
-    let Options {
-        sampling,
-        whole: _,
-        debug: overlay,
-    } = options;
+fn show(host: &Host, planes: u32, parameters: *const u8, frame: u64, options: Options) -> Option<Sampled> {
+    let Options { sampling, whole: _, debug: overlay } = options;
     autoreleasepool(|_| {
         let Some((plane, resource)) = first_plane(planes, parameters) else {
             static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| {
-                tracing::warn!(
-                    planes,
-                    "a present without a plane resource: nothing to show"
-                )
-            });
+            ONCE.call_once(|| tracing::warn!(planes, "a present without a plane resource: nothing to show"));
             return None;
         };
         let Some(texture) = textures::of(host, resource) else {
             static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| {
-                tracing::warn!("the present plane's resource has no host texture: nothing to show")
-            });
+            ONCE.call_once(|| tracing::warn!("the present plane's resource has no host texture: nothing to show"));
             return None;
         };
         let (source, named) = source_rect(&plane, texture.width, texture.height);
@@ -718,11 +644,7 @@ fn show(
         super::wire::plane_size(texture.width, texture.height);
         let wire_on = super::wire::enabled();
         let clay = super::wire::clay() && wire_on;
-        let lines = if wire_on {
-            super::wire::take_for_present()
-        } else {
-            Vec::new()
-        };
+        let lines = if wire_on { super::wire::take_for_present() } else { Vec::new() };
         let wire_only = wire_on && !clay && (!lines.is_empty() || super::wire::world_started());
         // The planes above the first (the title presents its interface as
         // a second one), each with its source rectangle. Skipped in pure
@@ -734,10 +656,7 @@ fn show(
                 .filter_map(|i| {
                     let (plane, resource) = plane_at(planes, parameters, i)?;
                     let texture = textures::of(host, resource)?;
-                    let ok = texture.format.class == Class::Color
-                        && texture.samples == 1
-                        && texture.texture().textureType() == MTLTextureType::Type2D
-                        && !format::integer(texture.format.metal);
+                    let ok = texture.format.class == Class::Color && texture.samples == 1 && texture.texture().textureType() == MTLTextureType::Type2D && !format::integer(texture.format.metal);
                     if texture.stale() {
                         let got = texture.upload();
                         present_upload_note(frame, i, &texture, got.is_ok());
@@ -750,20 +669,8 @@ fn show(
         if super::heaps::front_hold::on() && !super::direct::ever_picked() {
             static LINES: AtomicU64 = AtomicU64::new(0);
             if LINES.fetch_add(1, Relaxed) < 6000 {
-                let above_list: Vec<String> = above
-                    .iter()
-                    .map(|(t, _)| format!("{}x{} {:p}", t.width, t.height, Arc::as_ptr(t)))
-                    .collect();
-                super::heaps::front_hold::present(
-                    frame,
-                    format!(
-                        "{}x{} {:p} above {}",
-                        texture.width,
-                        texture.height,
-                        Arc::as_ptr(&texture),
-                        above_list.join(" ")
-                    ),
-                );
+                let above_list: Vec<String> = above.iter().map(|(t, _)| format!("{}x{} {:p}", t.width, t.height, Arc::as_ptr(t))).collect();
+                super::heaps::front_hold::present(frame, format!("{}x{} {:p} above {}", texture.width, texture.height, Arc::as_ptr(&texture), above_list.join(" ")));
             }
         }
         static FIRST: std::sync::Once = std::sync::Once::new();
@@ -822,10 +729,7 @@ fn show(
         let drawable_started = super::exec::retire::counters_on().then(std::time::Instant::now);
         let drawable = window.layer.nextDrawable();
         if let Some(started) = drawable_started {
-            add(
-                &C.present_drawable_micros,
-                started.elapsed().as_micros() as u64,
-            );
+            add(&C.present_drawable_micros, started.elapsed().as_micros() as u64);
         }
         let Some(drawable) = drawable else {
             static MISSED: AtomicU64 = AtomicU64::new(0);
@@ -850,22 +754,15 @@ fn show(
         // run `MTLFXFrameInterpolator` when consecutive world frames exist, and composite
         // Plane 1 (crisp 4K UI) cleanly over both `F_{N-0.5}` and `F_N`.
         if super::framegen::on() && !wire_on {
-            let scene_size =
-                super::framegen::target_scene_size((source[2] - source[0], source[3] - source[1]));
+            let scene_size = super::framegen::target_scene_size((source[2] - source[0], source[3] - source[1]));
             if let Some(curr_target) = super::framegen::prepare_scene_target(host, scene_size) {
                 let scene_pass = MTLRenderPassDescriptor::new();
                 // SAFETY: attachment 0 exists.
-                let scene_att =
-                    unsafe { scene_pass.colorAttachments().objectAtIndexedSubscript(0) };
+                let scene_att = unsafe { scene_pass.colorAttachments().objectAtIndexedSubscript(0) };
                 scene_att.setTexture(Some(&*curr_target.0));
                 scene_att.setLoadAction(MTLLoadAction::Clear);
                 scene_att.setStoreAction(MTLStoreAction::Store);
-                scene_att.setClearColor(MTLClearColor {
-                    red: 0.0,
-                    green: 0.0,
-                    blue: 0.0,
-                    alpha: 1.0,
-                });
+                scene_att.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
                 let scene_enc = commands.renderCommandEncoderWithDescriptor(&scene_pass)?;
                 scene_enc.setLabel(Some(&NSString::from_str("XH_GPU_FRAMEGEN: Plane 0 scene")));
                 let full_scene = [0, 0, scene_size.0, scene_size.1];
@@ -880,29 +777,18 @@ fn show(
                     &passes.plane,
                     full_scene,
                     Parameters {
-                        source: [
-                            source[0] as f32 / tw,
-                            source[1] as f32 / th,
-                            source[2] as f32 / tw,
-                            source[3] as f32 / th,
-                        ],
+                        source: [source[0] as f32 / tw, source[1] as f32 / th, source[2] as f32 / tw, source[3] as f32 / th],
                         color: [1.0, 0.0, 0.0, 0.0],
                     },
                 );
                 draw_lit_scene_quad(&scene_enc, passes, full_scene, lit_mean.as_ref());
                 scene_enc.endEncoding();
 
-                if let Some(fg) =
-                    super::framegen::finish_scene_and_interpolate(host, &commands, scene_size)
-                {
+                if let Some(fg) = super::framegen::finish_scene_and_interpolate(host, &commands, scene_size) {
                     let debug_bars = overlay.then(|| bars(frame, dw));
                     if let Some((interp_frames, ema_dt_s)) = fg.interpolated
                         && !interp_frames.is_empty()
-                        && let Some(staged_batch) = super::framegen::acquire_staged_batch(
-                            host,
-                            (dw, dh),
-                            interp_frames.len(),
-                        )
+                        && let Some(staged_batch) = super::framegen::acquire_staged_batch(host, (dw, dh), interp_frames.len())
                     {
                         composite_fg_target(
                             &commands,
@@ -941,30 +827,15 @@ fn show(
                             "XH_GPU_FRAMEGEN: stage real F_N",
                         )?;
                         let title = (options.whole && title_shot())
-                            .then(|| {
-                                title_picture(
-                                    host,
-                                    &commands,
-                                    passes,
-                                    &texture,
-                                    source,
-                                    &above,
-                                    (dw, dh),
-                                    place,
-                                )
-                            })
+                            .then(|| title_picture(host, &commands, passes, &texture, source, &above, (dw, dh), place))
                             .flatten();
                         let shown = sampling
-                            .then(|| {
-                                read_drawable(host, &commands, &staged_real.0, place, options.whole)
-                            })
+                            .then(|| read_drawable(host, &commands, &staged_real.0, place, options.whole))
                             .flatten();
                         let fg_mid_shot = (options.whole && super::framegen::shot_enabled())
                             .then(|| read_drawable(host, &commands, &target, place, true))
                             .flatten();
-                        commands.presentDrawable(ProtocolObject::<dyn MTLDrawable>::from_ref(
-                            &*drawable,
-                        ));
+                        commands.presentDrawable(ProtocolObject::<dyn MTLDrawable>::from_ref(&*drawable));
                         super::detile::flush();
                         commands.commit();
                         super::detile::poll_fingerprints();
@@ -985,30 +856,10 @@ fn show(
                             tracing::warn!(error = ?commands.error().map(|e| e.localizedDescription().to_string()), "the present pass failed");
                             host.queue.renew(&host.device);
                         }
-                        let mut sampled = sample_plane(
-                            host,
-                            &texture,
-                            source,
-                            shown.as_ref(),
-                            Some((place, (dw, dh))),
-                        );
+                        let mut sampled = sample_plane(host, &texture, source, shown.as_ref(), Some((place, (dw, dh))));
                         // SAFETY: shared buffers of dw x dh BGRA texels written by the completed command buffer.
-                        sampled.title = title.map(|buffer| {
-                            unsafe {
-                                std::slice::from_raw_parts(
-                                    buffer.contents().as_ptr().cast::<u8>(),
-                                    dw as usize * dh as usize * 4,
-                                )
-                            }
-                            .to_vec()
-                        });
-                        sampled.fg_mid = fg_mid_shot.map(|s| unsafe {
-                            std::slice::from_raw_parts(
-                                s.buffer.contents().as_ptr().cast::<u8>(),
-                                s.buffer.length(),
-                            )[4 * SAMPLES.len()..]
-                                .to_vec()
-                        });
+                        sampled.title = title.map(|buffer| unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), dw as usize * dh as usize * 4) }.to_vec());
+                        sampled.fg_mid = fg_mid_shot.map(|s| unsafe { std::slice::from_raw_parts(s.buffer.contents().as_ptr().cast::<u8>(), s.buffer.length())[4 * SAMPLES.len()..].to_vec() });
                         return Some(sampled);
                     }
 
@@ -1024,24 +875,10 @@ fn show(
                         "XH_GPU_FRAMEGEN: composite real frame",
                     )?;
                     let title = (options.whole && title_shot())
-                        .then(|| {
-                            title_picture(
-                                host,
-                                &commands,
-                                passes,
-                                &texture,
-                                source,
-                                &above,
-                                (dw, dh),
-                                place,
-                            )
-                        })
+                        .then(|| title_picture(host, &commands, passes, &texture, source, &above, (dw, dh), place))
                         .flatten();
-                    let shown = sampling
-                        .then(|| read_drawable(host, &commands, &target, place, options.whole))
-                        .flatten();
-                    commands
-                        .presentDrawable(ProtocolObject::<dyn MTLDrawable>::from_ref(&*drawable));
+                    let shown = sampling.then(|| read_drawable(host, &commands, &target, place, options.whole)).flatten();
+                    commands.presentDrawable(ProtocolObject::<dyn MTLDrawable>::from_ref(&*drawable));
                     super::detile::flush();
                     commands.commit();
                     super::detile::poll_fingerprints();
@@ -1054,23 +891,9 @@ fn show(
                         tracing::warn!(error = ?commands.error().map(|e| e.localizedDescription().to_string()), "the present pass failed");
                         host.queue.renew(&host.device);
                     }
-                    let mut sampled = sample_plane(
-                        host,
-                        &texture,
-                        source,
-                        shown.as_ref(),
-                        Some((place, (dw, dh))),
-                    );
+                    let mut sampled = sample_plane(host, &texture, source, shown.as_ref(), Some((place, (dw, dh))));
                     // SAFETY: a shared buffer of dw x dh BGRA texels the completed command buffer wrote.
-                    sampled.title = title.map(|buffer| {
-                        unsafe {
-                            std::slice::from_raw_parts(
-                                buffer.contents().as_ptr().cast::<u8>(),
-                                dw as usize * dh as usize * 4,
-                            )
-                        }
-                        .to_vec()
-                    });
+                    sampled.title = title.map(|buffer| unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), dw as usize * dh as usize * 4) }.to_vec());
                     return Some(sampled);
                 }
             }
@@ -1082,17 +905,9 @@ fn show(
         attachment.setTexture(Some(&target));
         attachment.setLoadAction(MTLLoadAction::Clear);
         attachment.setStoreAction(MTLStoreAction::Store);
-        attachment.setClearColor(MTLClearColor {
-            red: 0.0,
-            green: 0.0,
-            blue: 0.0,
-            alpha: 1.0,
-        });
+        attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
-        let draw =
-            |pipeline: &ProtocolObject<dyn MTLRenderPipelineState>,
-             place: [u32; 4],
-             parameters: Parameters| quad(&encoder, pipeline, place, parameters);
+        let draw = |pipeline: &ProtocolObject<dyn MTLRenderPipelineState>, place: [u32; 4], parameters: Parameters| quad(&encoder, pipeline, place, parameters);
         // SAFETY: a sampler at slot 0.
         unsafe {
             encoder.setFragmentSamplerState_atIndex(Some(&passes.sampler), 0);
@@ -1104,20 +919,8 @@ fn show(
                 encoder.setFragmentTexture_atIndex(Some(&texture.texture()), 0);
             }
             let brightness = if wire_on && !clay { 0.3 } else { 1.0 } * present_exposure_gain();
-            let sharpen = if wire_on || clay {
-                0.0
-            } else {
-                present_sharpen_strength()
-            };
-            let shown = Parameters {
-                source: [
-                    source[0] as f32 / tw,
-                    source[1] as f32 / th,
-                    source[2] as f32 / tw,
-                    source[3] as f32 / th,
-                ],
-                color: [brightness, sharpen, 0.0, 0.0],
-            };
+            let sharpen = if wire_on || clay { 0.0 } else { present_sharpen_strength() };
+            let shown = Parameters { source: [source[0] as f32 / tw, source[1] as f32 / th, source[2] as f32 / tw, source[3] as f32 / th], color: [brightness, sharpen, 0.0, 0.0] };
             draw(&passes.plane, place, shown);
         }
         // (The clay view is the picture: the interface's planes go over it.)
@@ -1125,14 +928,7 @@ fn show(
             for lines in &lines {
                 // SAFETY: a sampled 2D colour texture at its slot.
                 unsafe { encoder.setFragmentTexture_atIndex(Some(&**lines), 0) };
-                draw(
-                    &passes.overlay,
-                    place,
-                    Parameters {
-                        source: [0.0, 0.0, 1.0, 1.0],
-                        color: [1.0, 0.0, 0.0, 0.0],
-                    },
-                );
+                draw(&passes.overlay, place, Parameters { source: [0.0, 0.0, 1.0, 1.0], color: [1.0, 0.0, 0.0, 0.0] });
             }
         }
         // XH_GPU_LIT: the lit scene in place of the title's picture, its
@@ -1148,15 +944,7 @@ fn show(
             draw(
                 &passes.over,
                 place,
-                Parameters {
-                    source: [
-                        source[0] as f32 / tw,
-                        source[1] as f32 / th,
-                        source[2] as f32 / tw,
-                        source[3] as f32 / th,
-                    ],
-                    color: [brightness, 0.0, 0.0, 0.0],
-                },
+                Parameters { source: [source[0] as f32 / tw, source[1] as f32 / th, source[2] as f32 / tw, source[3] as f32 / th], color: [brightness, 0.0, 0.0, 0.0] },
             );
         }
         for lines in lines.iter().filter(|_| !clay) {
@@ -1164,52 +952,23 @@ fn show(
             // geometry as lines, over the dimmed planes.
             // SAFETY: a sampled 2D colour texture at its slot.
             unsafe { encoder.setFragmentTexture_atIndex(Some(&**lines), 0) };
-            draw(
-                &passes.overlay,
-                place,
-                Parameters {
-                    source: [0.0, 0.0, 1.0, 1.0],
-                    color: [1.0, 0.0, 0.0, 0.0],
-                },
-            );
+            draw(&passes.overlay, place, Parameters { source: [0.0, 0.0, 1.0, 1.0], color: [1.0, 0.0, 0.0, 0.0] });
         }
         if overlay {
             // DEBUG VISUALISATION, not title output (see the module notes).
             const THICK: u32 = 12;
             for (i, (length, color)) in bars(frame, dw).into_iter().enumerate() {
                 let y = dh.saturating_sub(THICK * (4 - i as u32));
-                draw(
-                    &passes.bar,
-                    [0, y, length.min(dw), THICK.min(dh - y)],
-                    Parameters {
-                        source: [0.0; 4],
-                        color,
-                    },
-                );
+                draw(&passes.bar, [0, y, length.min(dw), THICK.min(dh - y)], Parameters { source: [0.0; 4], color });
             }
         }
         encoder.endEncoding();
         // (`XH_GPU_TITLE_SHOT=1`, with a screenshot: the title's own
         // picture, its planes alone without the lit view, beside it.)
-        let title = (options.whole && title_shot())
-            .then(|| {
-                title_picture(
-                    host,
-                    &commands,
-                    passes,
-                    &texture,
-                    source,
-                    &above,
-                    (dw, dh),
-                    place,
-                )
-            })
-            .flatten();
+        let title = (options.whole && title_shot()).then(|| title_picture(host, &commands, passes, &texture, source, &above, (dw, dh), place)).flatten();
         // The drawable's texels at the sample places, in the same command
         // buffer, before it is handed to the window server.
-        let shown = sampling
-            .then(|| read_drawable(host, &commands, &target, place, options.whole))
-            .flatten();
+        let shown = sampling.then(|| read_drawable(host, &commands, &target, place, options.whole)).flatten();
         commands.presentDrawable(ProtocolObject::<dyn MTLDrawable>::from_ref(&*drawable));
         super::detile::flush();
         commands.commit();
@@ -1223,23 +982,9 @@ fn show(
             tracing::warn!(error = ?commands.error().map(|e| e.localizedDescription().to_string()), "the present pass failed");
             host.queue.renew(&host.device);
         }
-        let mut sampled = sample_plane(
-            host,
-            &texture,
-            source,
-            shown.as_ref(),
-            Some((place, (dw, dh))),
-        );
+        let mut sampled = sample_plane(host, &texture, source, shown.as_ref(), Some((place, (dw, dh))));
         // SAFETY: a shared buffer of dw x dh BGRA texels the completed command buffer wrote.
-        sampled.title = title.map(|buffer| {
-            unsafe {
-                std::slice::from_raw_parts(
-                    buffer.contents().as_ptr().cast::<u8>(),
-                    dw as usize * dh as usize * 4,
-                )
-            }
-            .to_vec()
-        });
+        sampled.title = title.map(|buffer| unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), dw as usize * dh as usize * 4) }.to_vec());
         if options.whole && super::heaps::front_hold::on() && !super::direct::ever_picked() {
             sampled.above = above_texels(host, &above);
         }
@@ -1254,14 +999,7 @@ fn above_texels(host: &Host, above: &[(Arc<HostTexture>, [u32; 4])]) -> Vec<Stri
         .iter()
         .map(|(texture, source)| {
             let bytes = format::texel_bytes(texture.format.metal).unwrap_or(0) as usize;
-            let mut out = format!(
-                "{}x{} {:p} rect {:?} dxgi {}:",
-                texture.width,
-                texture.height,
-                Arc::as_ptr(texture),
-                source,
-                texture.dxgi
-            );
+            let mut out = format!("{}x{} {:p} rect {:?} dxgi {}:", texture.width, texture.height, Arc::as_ptr(texture), source, texture.dxgi);
             if bytes == 0 {
                 return out + " (no texel size)";
             }
@@ -1270,9 +1008,7 @@ fn above_texels(host: &Host, above: &[(Arc<HostTexture>, [u32; 4])]) -> Vec<Stri
                 let y = (source[1] as f32 + fy * (source[3] - source[1]) as f32) as u32;
                 let at = (x.min(texture.width - 1), y.min(texture.height - 1));
                 match textures::read_texels(host, &texture.texture(), 0, 0, at, (1, 1), bytes) {
-                    Some(t) => {
-                        out += &format!(" ({},{}) {:02x?}", at.0, at.1, &t[..t.len().min(8)])
-                    }
+                    Some(t) => out += &format!(" ({},{}) {:02x?}", at.0, at.1, &t[..t.len().min(8)]),
                     None => out += &format!(" ({},{}) unread", at.0, at.1),
                 }
             }
@@ -1290,52 +1026,30 @@ fn draw_lit_scene_quad(
     if !super::lit::enabled() || show_title() {
         return;
     }
-    let Some(scene) = super::lit::latest() else {
-        return;
-    };
+    let Some(scene) = super::lit::latest() else { return };
     // SAFETY: a sampled 2D colour texture at its slot.
     unsafe { encoder.setFragmentTexture_atIndex(Some(&*scene.0), 0) };
     let albedo = super::lit::albedo().filter(|_| super::lit::ambient() > 0.0);
     // SAFETY: as above (the scene again when there is no albedo: weighted 0).
-    unsafe {
-        encoder.setFragmentTexture_atIndex(Some(albedo.as_ref().map_or(&*scene.0, |a| &*a.0)), 1)
-    };
-    let ambient = if albedo.is_some() {
-        super::lit::ambient()
-    } else {
-        0.0
-    };
+    unsafe { encoder.setFragmentTexture_atIndex(Some(albedo.as_ref().map_or(&*scene.0, |a| &*a.0)), 1) };
+    let ambient = if albedo.is_some() { super::lit::ambient() } else { 0.0 };
     // SAFETY: as above (the scene again without a mean: unused then).
     unsafe { encoder.setFragmentTexture_atIndex(Some(lit_mean.map_or(&*scene.0, |m| &*m.0)), 2) };
     static MODE: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
-    let (mode, level) =
-        *MODE.get_or_init(
-            || match std::env::var("XH_GPU_LIT_MEAN").as_deref().map(str::trim) {
-                Ok("plain") => (0.0, super::lit::key()),
-                Ok("geometric") => (1.0, super::lit::key()),
-                _ => (
-                    2.0 + std::env::var("XH_GPU_LIT_OVER")
-                        .ok()
-                        .and_then(|v| v.trim().parse::<f32>().ok())
-                        .unwrap_or(6.0)
-                        .clamp(1.0, 40.0)
-                        / 100.0,
-                    std::env::var("XH_GPU_LIT_HIGH")
-                        .ok()
-                        .and_then(|v| v.trim().parse().ok())
-                        .unwrap_or(1.0),
-                ),
-            },
-        );
+    let (mode, level) = *MODE.get_or_init(|| match std::env::var("XH_GPU_LIT_MEAN").as_deref().map(str::trim) {
+        Ok("plain") => (0.0, super::lit::key()),
+        Ok("geometric") => (1.0, super::lit::key()),
+        _ => (
+            2.0 + std::env::var("XH_GPU_LIT_OVER").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(6.0).clamp(1.0, 40.0) / 100.0,
+            std::env::var("XH_GPU_LIT_HIGH").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1.0),
+        ),
+    });
     let key = if lit_mean.is_some() { level } else { 0.0 };
     quad(
         encoder,
         &passes.lit,
         rect,
-        Parameters {
-            source: [super::lit::destipple(), 0.0, 1.0, 1.0],
-            color: [super::lit::exposure(), ambient, key, mode],
-        },
+        Parameters { source: [super::lit::destipple(), 0.0, 1.0, 1.0], color: [super::lit::exposure(), ambient, key, mode] },
     );
 }
 
@@ -1357,12 +1071,7 @@ fn composite_fg_target(
     attachment.setTexture(Some(target));
     attachment.setLoadAction(MTLLoadAction::Clear);
     attachment.setStoreAction(MTLStoreAction::Store);
-    attachment.setClearColor(MTLClearColor {
-        red: 0.0,
-        green: 0.0,
-        blue: 0.0,
-        alpha: 1.0,
-    });
+    attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
     let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
     encoder.setLabel(Some(&NSString::from_str(label)));
     // SAFETY: sampler and 2D scene texture at slot 0.
@@ -1374,15 +1083,7 @@ fn composite_fg_target(
         &encoder,
         &passes.plane,
         place,
-        Parameters {
-            source: [0.0, 0.0, 1.0, 1.0],
-            color: [
-                present_exposure_gain(),
-                present_sharpen_strength(),
-                0.0,
-                0.0,
-            ],
-        },
+        Parameters { source: [0.0, 0.0, 1.0, 1.0], color: [present_exposure_gain(), present_sharpen_strength(), 0.0, 0.0] },
     );
     for (ui_tex, ui_src) in above {
         let (tw, th) = (ui_tex.width as f32, ui_tex.height as f32);
@@ -1393,12 +1094,7 @@ fn composite_fg_target(
             &passes.over,
             place,
             Parameters {
-                source: [
-                    ui_src[0] as f32 / tw,
-                    ui_src[1] as f32 / th,
-                    ui_src[2] as f32 / tw,
-                    ui_src[3] as f32 / th,
-                ],
+                source: [ui_src[0] as f32 / tw, ui_src[1] as f32 / th, ui_src[2] as f32 / tw, ui_src[3] as f32 / th],
                 color: [1.0, 0.0, 0.0, 0.0],
             },
         );
@@ -1407,15 +1103,7 @@ fn composite_fg_target(
         const THICK: u32 = 12;
         for (i, (length, color)) in bars_now.iter().copied().enumerate() {
             let y = dh.saturating_sub(THICK * (4 - i as u32));
-            quad(
-                &encoder,
-                &passes.bar,
-                [0, y, length.min(dw), THICK.min(dh - y)],
-                Parameters {
-                    source: [0.0; 4],
-                    color,
-                },
-            );
+            quad(&encoder, &passes.bar, [0, y, length.min(dw), THICK.min(dh - y)], Parameters { source: [0.0; 4], color });
         }
     }
     encoder.endEncoding();
@@ -1423,38 +1111,17 @@ fn composite_fg_target(
 }
 
 /// One triangle over `[x, y, w, h]` of the target with `pipeline`.
-fn quad(
-    encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-    pipeline: &ProtocolObject<dyn MTLRenderPipelineState>,
-    [x, y, w, h]: [u32; 4],
-    parameters: Parameters,
-) {
+fn quad(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, pipeline: &ProtocolObject<dyn MTLRenderPipelineState>, [x, y, w, h]: [u32; 4], parameters: Parameters) {
     if w == 0 || h == 0 {
         return;
     }
     encoder.setRenderPipelineState(pipeline);
-    encoder.setViewport(MTLViewport {
-        originX: f64::from(x),
-        originY: f64::from(y),
-        width: f64::from(w),
-        height: f64::from(h),
-        znear: 0.0,
-        zfar: 1.0,
-    });
-    encoder.setScissorRect(MTLScissorRect {
-        x: x as usize,
-        y: y as usize,
-        width: w as usize,
-        height: h as usize,
-    });
+    encoder.setViewport(MTLViewport { originX: f64::from(x), originY: f64::from(y), width: f64::from(w), height: f64::from(h), znear: 0.0, zfar: 1.0 });
+    encoder.setScissorRect(MTLScissorRect { x: x as usize, y: y as usize, width: w as usize, height: h as usize });
     // SAFETY: the parameters are copied by Metal at this call; one
     // triangle from the vertex id alone.
     unsafe {
-        encoder.setFragmentBytes_length_atIndex(
-            NonNull::from(&parameters).cast(),
-            size_of::<Parameters>(),
-            0,
-        );
+        encoder.setFragmentBytes_length_atIndex(NonNull::from(&parameters).cast(), size_of::<Parameters>(), 0);
         encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
     }
 }
@@ -1496,19 +1163,9 @@ fn title_picture(
     use objc2_metal::{MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage};
     static TARGET: Mutex<Option<super::Texture>> = Mutex::new(None);
     let mut kept = TARGET.lock().unwrap_or_else(|e| e.into_inner());
-    if kept
-        .as_ref()
-        .is_none_or(|t| t.0.width() != dw as usize || t.0.height() != dh as usize)
-    {
+    if kept.as_ref().is_none_or(|t| t.0.width() != dw as usize || t.0.height() != dh as usize) {
         // SAFETY: a plain 2D texture of the drawable's size and format.
-        let descriptor = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                DRAWABLE_FORMAT,
-                dw as usize,
-                dh as usize,
-                false,
-            )
-        };
+        let descriptor = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(DRAWABLE_FORMAT, dw as usize, dh as usize, false) };
         descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
         descriptor.setStorageMode(MTLStorageMode::Private);
         *kept = Some(Shared(host.device.newTextureWithDescriptor(&descriptor)?));
@@ -1520,56 +1177,24 @@ fn title_picture(
     attachment.setTexture(Some(target));
     attachment.setLoadAction(MTLLoadAction::Clear);
     attachment.setStoreAction(MTLStoreAction::Store);
-    attachment.setClearColor(MTLClearColor {
-        red: 0.0,
-        green: 0.0,
-        blue: 0.0,
-        alpha: 1.0,
-    });
+    attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
     let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
-    encoder.setLabel(Some(&NSString::from_str(
-        "XH_GPU_TITLE_SHOT: the title's planes",
-    )));
-    let uv = |t: &HostTexture, s: [u32; 4]| {
-        [
-            s[0] as f32 / t.width as f32,
-            s[1] as f32 / t.height as f32,
-            s[2] as f32 / t.width as f32,
-            s[3] as f32 / t.height as f32,
-        ]
-    };
+    encoder.setLabel(Some(&NSString::from_str("XH_GPU_TITLE_SHOT: the title's planes")));
+    let uv = |t: &HostTexture, s: [u32; 4]| [s[0] as f32 / t.width as f32, s[1] as f32 / t.height as f32, s[2] as f32 / t.width as f32, s[3] as f32 / t.height as f32];
     // SAFETY: sampled 2D colour textures and a sampler at their slots.
     unsafe {
         encoder.setFragmentTexture_atIndex(Some(&plane.texture()), 0);
         encoder.setFragmentSamplerState_atIndex(Some(&passes.sampler), 0);
     }
-    quad(
-        &encoder,
-        &passes.plane,
-        place,
-        Parameters {
-            source: uv(plane, source),
-            color: [1.0, 0.0, 0.0, 0.0],
-        },
-    );
+    quad(&encoder, &passes.plane, place, Parameters { source: uv(plane, source), color: [1.0, 0.0, 0.0, 0.0] });
     for (texture, source) in above {
         // SAFETY: as above.
         unsafe { encoder.setFragmentTexture_atIndex(Some(&texture.texture()), 0) };
-        quad(
-            &encoder,
-            &passes.over,
-            place,
-            Parameters {
-                source: uv(texture, *source),
-                color: [1.0, 0.0, 0.0, 0.0],
-            },
-        );
+        quad(&encoder, &passes.over, place, Parameters { source: uv(texture, *source), color: [1.0, 0.0, 0.0, 0.0] });
     }
     encoder.endEncoding();
     let (w, h) = (dw as usize, dh as usize);
-    let buffer = host
-        .device
-        .newBufferWithLength_options(w * h * 4, MTLResourceOptions::StorageModeShared)?;
+    let buffer = host.device.newBufferWithLength_options(w * h * 4, MTLResourceOptions::StorageModeShared)?;
     let blit = commands.blitCommandEncoder()?;
     // SAFETY: the whole texture into a buffer of its size.
     unsafe {
@@ -1594,8 +1219,7 @@ fn title_picture(
 fn picture_stats(bgra: &[u8]) -> (f64, f64) {
     let (mut sum, mut dark, mut n) = (0f64, 0u64, 0u64);
     for t in bgra.chunks_exact(4).step_by(7) {
-        sum += (0.0722 * f64::from(t[0]) + 0.7152 * f64::from(t[1]) + 0.2126 * f64::from(t[2]))
-            / 255.0;
+        sum += (0.0722 * f64::from(t[0]) + 0.7152 * f64::from(t[1]) + 0.2126 * f64::from(t[2])) / 255.0;
         dark += u64::from(t[0] < 4 && t[1] < 4 && t[2] < 4);
         n += 1;
     }
@@ -1629,10 +1253,7 @@ fn plane_at(planes: u32, parameters: *const u8, index: u32) -> Option<(PlanePara
         return None;
     }
     let mut raw = [0u8; size_of::<PlaneParameters>()];
-    if !crate::null::read_into(
-        parameters.wrapping_add(index as usize * size_of::<PlaneParameters>()),
-        &mut raw,
-    ) {
+    if !crate::null::read_into(parameters.wrapping_add(index as usize * size_of::<PlaneParameters>()), &mut raw) {
         return None;
     }
     // SAFETY: plain data of that size.
@@ -1658,8 +1279,7 @@ struct Shown {
 
 fn screenshot_dir() -> Option<&'static std::path::PathBuf> {
     static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
-    DIR.get_or_init(|| std::env::var_os("XH_GPU_SCREENSHOT").map(std::path::PathBuf::from))
-        .as_ref()
+    DIR.get_or_init(|| std::env::var_os("XH_GPU_SCREENSHOT").map(std::path::PathBuf::from)).as_ref()
 }
 
 /// Encodes copies of the drawable's sample texels (and all of it for a
@@ -1673,9 +1293,7 @@ fn read_drawable(
 ) -> Option<Shown> {
     let (dw, dh) = (target.width(), target.height());
     let len = 4 * SAMPLES.len() + if whole { dw * dh * 4 } else { 0 };
-    let buffer = host
-        .device
-        .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)?;
+    let buffer = host.device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)?;
     let blit = commands.blitCommandEncoder()?;
     for (i, (fx, fy)) in SAMPLES.iter().enumerate() {
         let x = (place[0] as f32 + fx * place[2] as f32) as usize;
@@ -1718,13 +1336,7 @@ fn read_drawable(
 /// Reads a few texels of what was presented: the plane texture's (the
 /// title's back buffer as the host has it) and, if a window showed it, the
 /// drawable's at the same places.
-fn sample_plane(
-    host: &Host,
-    texture: &HostTexture,
-    source: [u32; 4],
-    shown: Option<&Shown>,
-    placed: Option<([u32; 4], (u32, u32))>,
-) -> Sampled {
+fn sample_plane(host: &Host, texture: &HostTexture, source: [u32; 4], shown: Option<&Shown>, placed: Option<([u32; 4], (u32, u32))>) -> Sampled {
     let bytes = format::texel_bytes(texture.format.metal).unwrap_or(0) as usize;
     let mut plane = Vec::new();
     if bytes > 0 && texture.format.class == Class::Color && texture.samples == 1 {
@@ -1732,35 +1344,16 @@ fn sample_plane(
             let x = (source[0] as f32 + fx * (source[2] - source[0]) as f32) as u32;
             let y = (source[1] as f32 + fy * (source[3] - source[1]) as f32) as u32;
             let at = (x.min(texture.width - 1), y.min(texture.height - 1));
-            if let Some(texel) =
-                textures::read_texels(host, &texture.texture(), 0, 0, at, (1, 1), bytes)
-            {
+            if let Some(texel) = textures::read_texels(host, &texture.texture(), 0, 0, at, (1, 1), bytes) {
                 plane.push((at, texel));
             }
         }
     }
-    let mut sampled = Sampled {
-        plane_dxgi: texture.dxgi,
-        plane_metal: texture.format.metal,
-        plane,
-        drawable: None,
-        whole: None,
-        title: None,
-        fg_mid: None,
-        above: Vec::new(),
-    };
+    let mut sampled = Sampled { plane_dxgi: texture.dxgi, plane_metal: texture.format.metal, plane, drawable: None, whole: None, title: None, fg_mid: None, above: Vec::new() };
     if let (Some(shown), Some((place, size))) = (shown, placed) {
         // SAFETY: a shared buffer the completed command buffer wrote.
-        let data = unsafe {
-            std::slice::from_raw_parts(
-                shown.buffer.contents().as_ptr().cast::<u8>(),
-                shown.buffer.length(),
-            )
-        };
-        let texels = data[..4 * SAMPLES.len()]
-            .chunks(4)
-            .map(|t| [t[0], t[1], t[2], t[3]])
-            .collect();
+        let data = unsafe { std::slice::from_raw_parts(shown.buffer.contents().as_ptr().cast::<u8>(), shown.buffer.length()) };
+        let texels = data[..4 * SAMPLES.len()].chunks(4).map(|t| [t[0], t[1], t[2], t[3]]).collect();
         sampled.drawable = Some((texels, place, size));
         sampled.whole = shown.whole.then(|| data[4 * SAMPLES.len()..].to_vec());
     }
@@ -1769,32 +1362,17 @@ fn sample_plane(
 
 /// Logs what a sampling present read back (and writes the screenshot).
 fn log_sample(host: &Host, frame: u64, sampled: &Sampled) {
-    let plane: Vec<String> = sampled
-        .plane
-        .iter()
-        .map(|((x, y), texel)| {
-            format!(
-                "({x},{y})={}",
-                format::describe_texel(sampled.plane_metal, texel)
-            )
-        })
-        .collect();
+    let plane: Vec<String> =
+        sampled.plane.iter().map(|((x, y), texel)| format!("({x},{y})={}", format::describe_texel(sampled.plane_metal, texel))).collect();
     let drawable = sampled.drawable.as_ref().map(|(texels, place, size)| {
-        let texels: Vec<String> = texels
-            .iter()
-            .map(|t| format!("rgba({},{},{},{})", t[2], t[1], t[0], t[3]))
-            .collect();
+        let texels: Vec<String> = texels.iter().map(|t| format!("rgba({},{},{},{})", t[2], t[1], t[0], t[3])).collect();
         (texels, *place, *size)
     });
-    if let (Some(whole), Some((_, _, (dw, dh))), Some(dir)) =
-        (&sampled.whole, &drawable, screenshot_dir())
-    {
+    if let (Some(whole), Some((_, _, (dw, dh))), Some(dir)) = (&sampled.whole, &drawable, screenshot_dir()) {
         let path = dir.join(format!("present-{frame:06}.bmp"));
         let _ = std::fs::create_dir_all(dir);
         match std::fs::write(&path, bmp(whole, *dw, *dh)) {
-            Ok(()) => {
-                tracing::info!(path = %path.display(), "XH_GPU_SCREENSHOT: the presented drawable written")
-            }
+            Ok(()) => tracing::info!(path = %path.display(), "XH_GPU_SCREENSHOT: the presented drawable written"),
             Err(e) => tracing::warn!(error = %e, "XH_GPU_SCREENSHOT: not written"),
         }
         if let Some(fg_mid) = sampled.fg_mid.as_ref().filter(|m| m.len() == whole.len()) {
@@ -1804,22 +1382,12 @@ fn log_sample(host: &Host, frame: u64, sampled: &Sampled) {
             }
         }
         if let Some(title) = sampled.title.as_ref().filter(|t| t.len() == whole.len()) {
-            let _ = std::fs::write(
-                dir.join(format!("title-{frame:06}.bmp")),
-                bmp(title, *dw, *dh),
-            );
+            let _ = std::fs::write(dir.join(format!("title-{frame:06}.bmp")), bmp(title, *dw, *dh));
             let (pair, pw, ph) = side_by_side(title, whole, *dw as usize, *dh as usize);
             let _ = std::fs::write(dir.join(format!("pair-{frame:06}.bmp")), bmp(&pair, pw, ph));
-            let ((title_mean, title_dark), (shown_mean, shown_dark)) =
-                (picture_stats(title), picture_stats(whole));
+            let ((title_mean, title_dark), (shown_mean, shown_dark)) = (picture_stats(title), picture_stats(whole));
             // (How far apart: the mean absolute difference per channel, 0..1.)
-            let differ = title
-                .chunks_exact(4)
-                .zip(whole.chunks_exact(4))
-                .step_by(7)
-                .map(|(a, b)| (0..3).map(|c| f64::from(a[c].abs_diff(b[c]))).sum::<f64>() / 765.0)
-                .sum::<f64>()
-                / (title.len() / 28).max(1) as f64;
+            let differ = title.chunks_exact(4).zip(whole.chunks_exact(4)).step_by(7).map(|(a, b)| (0..3).map(|c| f64::from(a[c].abs_diff(b[c]))).sum::<f64>() / 765.0).sum::<f64>() / (title.len() / 28).max(1) as f64;
             tracing::warn!(
                 frame,
                 title_mean = format!("{title_mean:.4}"),
@@ -1884,27 +1452,10 @@ pub(crate) fn wait_idle() {
 /// stay crisp, and `0.0` otherwise.
 fn parse_sharpen_strength(raw: Option<&str>, upscaler_metalfx: bool) -> f32 {
     match raw.map(str::trim) {
-        Some(v) if v.is_empty() => {
-            if upscaler_metalfx {
-                0.35
-            } else {
-                0.0
-            }
-        }
+        Some(v) if v.is_empty() => if upscaler_metalfx { 0.35 } else { 0.0 },
         Some(v) if v.eq_ignore_ascii_case("off") => 0.0,
-        Some(v) => v
-            .parse::<f32>()
-            .ok()
-            .filter(|x| x.is_finite())
-            .unwrap_or(0.0)
-            .clamp(0.0, 1.0),
-        None => {
-            if upscaler_metalfx {
-                0.35
-            } else {
-                0.0
-            }
-        }
+        Some(v) => v.parse::<f32>().ok().filter(|x| x.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0),
+        None => if upscaler_metalfx { 0.35 } else { 0.0 },
     }
 }
 
@@ -1914,14 +1465,10 @@ fn present_sharpen_strength() -> f32 {
     }
     static STRENGTH: OnceLock<f32> = OnceLock::new();
     *STRENGTH.get_or_init(|| {
-        let metalfx = std::env::var("XH_GPU_UPSCALER")
-            .is_ok_and(|v| v.trim().eq_ignore_ascii_case("metalfx"));
+        let metalfx = std::env::var("XH_GPU_UPSCALER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("metalfx"));
         let s = parse_sharpen_strength(std::env::var("XH_GPU_SHARPEN").ok().as_deref(), metalfx);
         if s > 0.001 {
-            tracing::info!(
-                strength = s,
-                "XH_GPU_SHARPEN: FidelityFX RCAS sharpening active in present pass"
-            );
+            tracing::info!(strength = s, "XH_GPU_SHARPEN: FidelityFX RCAS sharpening active in present pass");
         }
         s
     })
@@ -1961,10 +1508,7 @@ mod tests {
         assert_eq!(&pair[..8], &[10; 8]);
         assert_eq!(&pair[8..], &[200; 8]);
         let (mean, dark) = picture_stats(&[0, 0, 0, 255, 255, 255, 255, 255]);
-        assert!(
-            mean.abs() < 1e-9 && (dark - 1.0).abs() < 1e-9,
-            "every seventh texel from the first: the black one"
-        );
+        assert!(mean.abs() < 1e-9 && (dark - 1.0).abs() < 1e-9, "every seventh texel from the first: the black one");
     }
 
     #[test]
@@ -1992,23 +1536,11 @@ mod tests {
             scale_filter: 0,
             _rest: [0; 3],
         };
-        assert_eq!(
-            source_rect(&plane(&[0, 0, 1600, 900]), 1920, 1080),
-            ([0, 0, 1600, 900], true)
-        );
+        assert_eq!(source_rect(&plane(&[0, 0, 1600, 900]), 1920, 1080), ([0, 0, 1600, 900], true));
         // Not a rectangle inside the texture: the whole texture.
-        assert_eq!(
-            source_rect(&plane(&[0, 0, 4000, 900]), 1920, 1080),
-            ([0, 0, 1920, 1080], false)
-        );
-        assert_eq!(
-            source_rect(&plane(&[9, 9, 9, 9]), 1920, 1080),
-            ([0, 0, 1920, 1080], false)
-        );
-        let none = PlaneParameters {
-            source_rects: 0,
-            ..plane(&[0; 4])
-        };
+        assert_eq!(source_rect(&plane(&[0, 0, 4000, 900]), 1920, 1080), ([0, 0, 1920, 1080], false));
+        assert_eq!(source_rect(&plane(&[9, 9, 9, 9]), 1920, 1080), ([0, 0, 1920, 1080], false));
+        let none = PlaneParameters { source_rects: 0, ..plane(&[0; 4]) };
         assert_eq!(source_rect(&none, 64, 64), ([0, 0, 64, 64], false));
         assert_eq!(std::mem::offset_of!(PlaneParameters, resources), 16);
         assert_eq!(std::mem::offset_of!(PlaneParameters, color_space), 40);
@@ -2021,10 +1553,7 @@ mod tests {
         assert_eq!(file.len(), 54 + 16);
         assert_eq!(&file[..2], b"BM");
         assert_eq!(i32::from_le_bytes(file[22..26].try_into().unwrap()), -2);
-        assert_eq!(
-            file[54..],
-            [1, 2, 3, 4, 5, 6, 0, 0, 7, 8, 9, 10, 11, 12, 0, 0]
-        );
+        assert_eq!(file[54..], [1, 2, 3, 4, 5, 6, 0, 0, 7, 8, 9, 10, 11, 12, 0, 0]);
     }
 
     /// A present, end to end on a real device and a real `CAMetalLayer`
@@ -2033,9 +1562,7 @@ mod tests {
     /// bars are drawn only when asked for.
     #[test]
     fn a_plane_is_shown_scaled_in_the_layers_drawable() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         crate::metal::on_in_this_test(true);
         // A 320x180 back buffer of which the left 160x180 is the picture.
         let desc = crate::resource::ResourceDesc {
@@ -2054,38 +1581,12 @@ mod tests {
         let resource = crate::resource::test_texture_at(desc, 0x10000);
         let texture = textures::of(host, resource).unwrap();
         // Green on the left half, blue on the right, by the backend's clears.
-        let target = textures::Target {
-            texture: texture.clone(),
-            view: texture.texture().clone(),
-            format: texture.format.metal,
-            level: 0,
-            slice: 0,
-            plane: 0,
-        };
+        let target = textures::Target { texture: texture.clone(), view: texture.texture().clone(), format: texture.format.metal, level: 0, slice: 0, plane: 0 };
         autoreleasepool(|_| {
             let commands = host.queue.commandBuffer().unwrap();
-            let rect = |left, right| {
-                [crate::metal::record::Rect {
-                    left,
-                    top: 0,
-                    right,
-                    bottom: 180,
-                }]
-            };
-            assert!(crate::metal::clear::color(
-                host,
-                &commands,
-                &target,
-                [0.0, 1.0, 0.0, 1.0],
-                &rect(0, 160)
-            ));
-            assert!(crate::metal::clear::color(
-                host,
-                &commands,
-                &target,
-                [0.0, 0.0, 1.0, 1.0],
-                &rect(160, 320)
-            ));
+            let rect = |left, right| [crate::metal::record::Rect { left, top: 0, right, bottom: 180 }];
+            assert!(crate::metal::clear::color(host, &commands, &target, [0.0, 1.0, 0.0, 1.0], &rect(0, 160)));
+            assert!(crate::metal::clear::color(host, &commands, &target, [0.0, 0.0, 1.0, 1.0], &rect(160, 320)));
             commands.commit();
         });
         let layer = CAMetalLayer::new();
@@ -2103,65 +1604,26 @@ mod tests {
             scale_filter: 0,
             _rest: [0; 3],
         };
-        let options = Options {
-            sampling: true,
-            whole: true,
-            debug: false,
-        };
-        let shown = show(host, 1, (&raw const plane).cast(), 5, options)
-            .expect("a sampling present reports");
+        let options = Options { sampling: true, whole: true, debug: false };
+        let shown = show(host, 1, (&raw const plane).cast(), 5, options).expect("a sampling present reports");
         assert_eq!(shown.plane.len(), 5);
-        assert!(
-            shown
-                .plane
-                .iter()
-                .all(|(_, texel)| texel == &[0, 255, 0, 255]),
-            "the source rectangle is the green half"
-        );
+        assert!(shown.plane.iter().all(|(_, texel)| texel == &[0, 255, 0, 255]), "the source rectangle is the green half");
         let (texels, place, size) = shown.drawable.clone().expect("the layer gave a drawable");
         // 160x180 in 640x480: 427 wide, full height, centred.
         assert_eq!((place, size), ([106, 0, 427, 480], (640, 480)));
         assert!(texels.iter().all(|t| t == &[0, 255, 0, 255]), "{texels:?}");
         let whole = shown.whole.expect("the whole drawable was asked for");
-        let at =
-            |x: usize, y: usize| -> [u8; 4] { whole[(y * 640 + x) * 4..][..4].try_into().unwrap() };
-        assert_eq!(
-            [at(0, 0), at(105, 240), at(534, 240)],
-            [[0, 0, 0, 255]; 3],
-            "black beside the picture"
-        );
-        assert_eq!(
-            [at(108, 2), at(531, 477), at(320, 240)],
-            [[0, 255, 0, 255]; 3],
-            "the picture, to its edges"
-        );
+        let at = |x: usize, y: usize| -> [u8; 4] { whole[(y * 640 + x) * 4..][..4].try_into().unwrap() };
+        assert_eq!([at(0, 0), at(105, 240), at(534, 240)], [[0, 0, 0, 255]; 3], "black beside the picture");
+        assert_eq!([at(108, 2), at(531, 477), at(320, 240)], [[0, 255, 0, 255]; 3], "the picture, to its edges");
 
         // The same present with the debug bars: white is 4 px per frame.
-        let shown = show(
-            host,
-            1,
-            (&raw const plane).cast(),
-            5,
-            Options {
-                debug: true,
-                ..options
-            },
-        )
-        .unwrap();
+        let shown = show(host, 1, (&raw const plane).cast(), 5, Options { debug: true, ..options }).unwrap();
         let whole = shown.whole.unwrap();
-        let at =
-            |x: usize, y: usize| -> [u8; 4] { whole[(y * 640 + x) * 4..][..4].try_into().unwrap() };
-        assert_eq!(
-            (at(10, 480 - 42), at(19, 480 - 37)),
-            ([255, 255, 255, 255], [255, 255, 255, 255]),
-            "the white bar: 20 px at frame 5"
-        );
+        let at = |x: usize, y: usize| -> [u8; 4] { whole[(y * 640 + x) * 4..][..4].try_into().unwrap() };
+        assert_eq!((at(10, 480 - 42), at(19, 480 - 37)), ([255, 255, 255, 255], [255, 255, 255, 255]), "the white bar: 20 px at frame 5");
         assert_eq!(at(21, 480 - 42), [0, 0, 0, 255], "and no further");
-        assert_eq!(
-            at(320, 100),
-            [0, 255, 0, 255],
-            "the picture is under the bars, untouched elsewhere"
-        );
+        assert_eq!(at(320, 100), [0, 255, 0, 255], "the picture is under the bars, untouched elsewhere");
 
         // No plane: nothing is shown and nothing reported.
         assert!(show(host, 0, std::ptr::null(), 6, options).is_none());
@@ -2176,9 +1638,7 @@ mod tests {
     /// The present pass's own shaders compile on this machine's Metal.
     #[test]
     fn the_present_shaders_compile() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         assert!(passes(host).is_some());
     }
 

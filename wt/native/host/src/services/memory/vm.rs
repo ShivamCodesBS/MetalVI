@@ -138,10 +138,7 @@ pub fn parse_protect(p: u32) -> Result<(u32, i32)> {
     }
     let host = host_of_base(base).ok_or(ERROR_INVALID_PARAMETER)?;
     if modifiers & PAGE_GUARD != 0 {
-        stub_once(
-            &GUARD,
-            "PAGE_GUARD: guard pages get the base protection; no one-shot STATUS_GUARD_PAGE_VIOLATION",
-        );
+        stub_once(&GUARD, "PAGE_GUARD: guard pages get the base protection; no one-shot STATUS_GUARD_PAGE_VIOLATION");
     }
     // NOCACHE / WRITECOMBINE change nothing for CPU access on the host: accepted silently.
     Ok((p & !PAGE_TARGETS, host))
@@ -165,24 +162,15 @@ pub fn parse_protect_lenient(p: u32) -> Result<(u32, i32)> {
         }
     }
     if !ODD.swap(true, Ordering::Relaxed) {
-        eprintln!(
-            "[xhost] memory: protection {p:#x} has several base bits; using the union of their accesses"
-        );
+        eprintln!("[xhost] memory: protection {p:#x} has several base bits; using the union of their accesses");
     }
     let win = win_of_host(host);
-    Ok((
-        win | (p & (PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE)),
-        host,
-    ))
+    Ok((win | (p & (PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE)), host))
 }
 
 /// Host `PROT_*` -> the Windows protection that describes it.
 pub fn win_of_host(prot: i32) -> u32 {
-    let (r, w, x) = (
-        prot & libc::PROT_READ != 0,
-        prot & libc::PROT_WRITE != 0,
-        prot & libc::PROT_EXEC != 0,
-    );
+    let (r, w, x) = (prot & libc::PROT_READ != 0, prot & libc::PROT_WRITE != 0, prot & libc::PROT_EXEC != 0);
     match (r, w, x) {
         (false, false, false) => PAGE_NOACCESS,
         (_, true, true) => PAGE_EXECUTE_READWRITE,
@@ -272,11 +260,7 @@ fn host_region(addr: usize) -> Option<(usize, usize, i32)> {
 unsafe fn mmap_anon(hint: usize, len: usize, prot: i32, fixed: bool) -> Option<usize> {
     let flags = libc::MAP_PRIVATE | libc::MAP_ANON | if fixed { libc::MAP_FIXED } else { 0 };
     let p = unsafe { libc::mmap(hint as *mut libc::c_void, len, prot, flags, -1, 0) };
-    if p == libc::MAP_FAILED {
-        None
-    } else {
-        Some(p as usize)
-    }
+    if p == libc::MAP_FAILED { None } else { Some(p as usize) }
 }
 
 unsafe fn munmap(at: usize, len: usize) {
@@ -317,17 +301,9 @@ pub unsafe fn host_protect(start: usize, len: usize, prot: i32) -> i32 {
     unsafe {
         let end = start + len;
         let (lo, hi, prot) = if prot == libc::PROT_NONE {
-            (
-                (start + HOST_PAGE - 1) & !(HOST_PAGE - 1),
-                end & !(HOST_PAGE - 1),
-                libc::PROT_NONE,
-            )
+            ((start + HOST_PAGE - 1) & !(HOST_PAGE - 1), end & !(HOST_PAGE - 1), libc::PROT_NONE)
         } else {
-            (
-                start & !(HOST_PAGE - 1),
-                (end + HOST_PAGE - 1) & !(HOST_PAGE - 1),
-                libc::PROT_READ | libc::PROT_WRITE,
-            )
+            (start & !(HOST_PAGE - 1), (end + HOST_PAGE - 1) & !(HOST_PAGE - 1), libc::PROT_READ | libc::PROT_WRITE)
         };
         if hi <= lo {
             return 0;
@@ -338,8 +314,7 @@ pub unsafe fn host_protect(start: usize, len: usize, prot: i32) -> i32 {
     }
 }
 
-static PROTECTION_LISTENER: std::sync::OnceLock<fn(usize, usize, bool)> =
-    std::sync::OnceLock::new();
+static PROTECTION_LISTENER: std::sync::OnceLock<fn(usize, usize, bool)> = std::sync::OnceLock::new();
 
 /// Registers the process's one listener for changes of protection made through
 /// [`host_protect`] (every commit and every `VirtualProtect`; the one place they reach
@@ -390,18 +365,9 @@ unsafe fn wipe(at: usize, len: usize) -> bool {
     #[cfg(not(target_arch = "x86_64"))]
     let wiped = unsafe {
         let end = at + len;
-        let (lo, hi) = (
-            (at + HOST_PAGE - 1) & !(HOST_PAGE - 1),
-            end & !(HOST_PAGE - 1),
-        );
+        let (lo, hi) = ((at + HOST_PAGE - 1) & !(HOST_PAGE - 1), end & !(HOST_PAGE - 1));
         let zero = |from: usize, to: usize| {
-            if to > from
-                && libc::mprotect(
-                    (from & !(HOST_PAGE - 1)) as *mut libc::c_void,
-                    ((to + HOST_PAGE - 1) & !(HOST_PAGE - 1)) - (from & !(HOST_PAGE - 1)),
-                    libc::PROT_READ | libc::PROT_WRITE,
-                ) == 0
-            {
+            if to > from && libc::mprotect((from & !(HOST_PAGE - 1)) as *mut libc::c_void, ((to + HOST_PAGE - 1) & !(HOST_PAGE - 1)) - (from & !(HOST_PAGE - 1)), libc::PROT_READ | libc::PROT_WRITE) == 0 {
                 std::ptr::write_bytes(from as *mut u8, 0, to - from);
             }
         };
@@ -440,9 +406,7 @@ pub fn on_mapping_replaced(listener: fn(usize, usize)) -> bool {
 /// [`on_mapping_replaced`] reports. Memory from elsewhere (the host allocator's)
 /// can be exchanged without a report.
 pub fn manages(addr: usize, len: usize) -> bool {
-    let Some(end) = addr.checked_add(len) else {
-        return false;
-    };
+    let Some(end) = addr.checked_add(len) else { return false };
     let vm = look(Who::Query);
     let mut at = addr;
     while at < end {
@@ -648,11 +612,7 @@ pub fn readable_run(at: usize, most: usize) -> VmReadable {
             break;
         }
     }
-    VmReadable::Readable {
-        lo,
-        hi: hi.min(limit),
-        stops,
-    }
+    VmReadable::Readable { lo, hi: hi.min(limit), stops }
 }
 
 fn mapping_replaced(at: usize, len: usize) {
@@ -697,11 +657,7 @@ pub struct Placement {
 
 impl Default for Placement {
     fn default() -> Self {
-        Placement {
-            align: GRANULARITY,
-            lo: 0,
-            hi: USER_MAX,
-        }
+        Placement { align: GRANULARITY, lo: 0, hi: USER_MAX }
     }
 }
 
@@ -711,9 +667,7 @@ static LOW_ASKED: AtomicU64 = AtomicU64::new(0);
 fn no_low_4g() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // (A native arm64 process has nothing below 4 GiB to give: its `__PAGEZERO` covers it.)
-    *ON.get_or_init(|| {
-        cfg!(not(target_arch = "x86_64")) || std::env::var("XH_NO_LOW_4G").is_ok_and(|v| v == "1")
-    })
+    *ON.get_or_init(|| cfg!(not(target_arch = "x86_64")) || std::env::var("XH_NO_LOW_4G").is_ok_and(|v| v == "1"))
 }
 
 /// `XH_PAGE16_LOG=1`: a protection change, decommit or reset whose range is not
@@ -721,9 +675,7 @@ fn no_low_4g() -> bool {
 /// logged: what a host with 16 KiB pages could not do exactly.
 fn page16(kind: &'static str, start: usize, end: usize, detail: u32) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var("XH_PAGE16_LOG").is_ok_and(|v| v == "1"))
-        || (start | end) & 0x3fff == 0
-    {
+    if !*ON.get_or_init(|| std::env::var("XH_PAGE16_LOG").is_ok_and(|v| v == "1")) || (start | end) & 0x3fff == 0 {
         return;
     }
     static SEEN: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
@@ -735,11 +687,7 @@ fn page16(kind: &'static str, start: usize, end: usize, detail: u32) {
     };
     let n = SEEN[slot].fetch_add(1, Ordering::Relaxed);
     if n < 12 || (n + 1).is_power_of_two() {
-        eprintln!(
-            "[xhost] XH_PAGE16_LOG: {kind} of {start:#x}..{end:#x} ({:#x} bytes, protection {detail:#x}) is not on 16 KiB pages, #{} of its kind",
-            end - start,
-            n + 1
-        );
+        eprintln!("[xhost] XH_PAGE16_LOG: {kind} of {start:#x}..{end:#x} ({:#x} bytes, protection {detail:#x}) is not on 16 KiB pages, #{} of its kind", end - start, n + 1);
     }
 }
 
@@ -753,24 +701,11 @@ unsafe fn map_anywhere(size: usize, pl: &Placement) -> Option<usize> {
         if pl.hi <= LOW_4G {
             let n = LOW_ASKED.fetch_add(1, Ordering::Relaxed);
             if n < 24 || (n + 1).is_power_of_two() {
-                eprintln!(
-                    "[xhost] XH_NO_LOW_4G: {size:#x} bytes asked below 4 GiB (window {:#x}..{:#x}) are placed above, request #{}",
-                    pl.lo,
-                    pl.hi,
-                    n + 1
-                );
+                eprintln!("[xhost] XH_NO_LOW_4G: {size:#x} bytes asked below 4 GiB (window {:#x}..{:#x}) are placed above, request #{}", pl.lo, pl.hi, n + 1);
             }
-            moved = Placement {
-                align: pl.align,
-                lo: LOW_4G,
-                hi: 1 << 40,
-            };
+            moved = Placement { align: pl.align, lo: LOW_4G, hi: 1 << 40 };
         } else {
-            moved = Placement {
-                align: pl.align,
-                lo: LOW_4G,
-                hi: pl.hi,
-            };
+            moved = Placement { align: pl.align, lo: LOW_4G, hi: pl.hi };
         }
         &moved
     } else {
@@ -780,15 +715,9 @@ unsafe fn map_anywhere(size: usize, pl: &Placement) -> Option<usize> {
     let len = size.checked_add(align - PAGE)?;
     let hi = pl.hi.min(USER_MAX);
     // The kernel searches upwards from a hint; start at the bottom of the window.
-    let hints = if pl.lo == 0 {
-        vec![0]
-    } else {
-        vec![round_up(pl.lo, align)?, 0]
-    };
+    let hints = if pl.lo == 0 { vec![0] } else { vec![round_up(pl.lo, align)?, 0] };
     for hint in hints {
-        let Some(p) = (unsafe { mmap_anon(hint, len, libc::PROT_NONE, false) }) else {
-            continue;
-        };
+        let Some(p) = (unsafe { mmap_anon(hint, len, libc::PROT_NONE, false) }) else { continue };
         let a = round_up(p, align)?;
         if a < pl.lo || a.checked_add(size).is_none_or(|e| e > hi) {
             unsafe { munmap(p, len) };
@@ -808,10 +737,7 @@ unsafe fn map_exact(base: usize, len: usize) -> bool {
     if no_low_4g() && base < LOW_4G {
         let n = LOW_ASKED.fetch_add(1, Ordering::Relaxed);
         if n < 24 || (n + 1).is_power_of_two() {
-            eprintln!(
-                "[xhost] XH_NO_LOW_4G: {len:#x} bytes asked at {base:#x}, below 4 GiB: refused, request #{}",
-                n + 1
-            );
+            eprintln!("[xhost] XH_NO_LOW_4G: {len:#x} bytes asked at {base:#x}, below 4 GiB: refused, request #{}", n + 1);
         }
         return false;
     }
@@ -838,18 +764,11 @@ pub struct PState {
     pub phys: Option<usize>,
 }
 
-const RESERVED: PState = PState {
-    commit: false,
-    prot: 0,
-    phys: None,
-};
+const RESERVED: PState = PState { commit: false, prot: 0, phys: None };
 
 impl PState {
     fn shifted(self, by: usize) -> PState {
-        PState {
-            phys: self.phys.map(|p| p + by),
-            ..self
-        }
+        PState { phys: self.phys.map(|p| p + by), ..self }
     }
 }
 
@@ -880,22 +799,8 @@ struct Alloc {
 impl Alloc {
     fn new(base: usize, size: usize, protect: u32, kind: Kind, st: PState) -> Alloc {
         let mut segs = BTreeMap::new();
-        segs.insert(
-            base,
-            Seg {
-                end: base + size,
-                st,
-            },
-        );
-        Alloc {
-            base,
-            size,
-            protect,
-            kind,
-            placeholder: false,
-            xflags: 0,
-            segs,
-        }
+        segs.insert(base, Seg { end: base + size, st });
+        Alloc { base, size, protect, kind, placeholder: false, xflags: 0, segs }
     }
 
     fn end(&self) -> usize {
@@ -907,11 +812,7 @@ impl Alloc {
     }
 
     fn seg_at(&self, addr: usize) -> (usize, Seg) {
-        let (&s, &seg) = self
-            .segs
-            .range(..=addr)
-            .next_back()
-            .expect("segments cover the allocation");
+        let (&s, &seg) = self.segs.range(..=addr).next_back().expect("segments cover the allocation");
         (s, seg)
     }
 
@@ -924,20 +825,8 @@ impl Alloc {
         if s == at {
             return;
         }
-        self.segs.insert(
-            s,
-            Seg {
-                end: at,
-                st: seg.st,
-            },
-        );
-        self.segs.insert(
-            at,
-            Seg {
-                end: seg.end,
-                st: seg.st.shifted(at - s),
-            },
-        );
+        self.segs.insert(s, Seg { end: at, st: seg.st });
+        self.segs.insert(at, Seg { end: seg.end, st: seg.st.shifted(at - s) });
     }
 
     fn compatible(a_start: usize, a: &Seg, b_start: usize, b: &Seg) -> bool {
@@ -953,16 +842,9 @@ impl Alloc {
 
     /// Merge compatible neighbours from the segment before `start` through the one at `end`.
     fn coalesce(&mut self, start: usize, end: usize) {
-        let lo = self
-            .segs
-            .range(..start)
-            .next_back()
-            .map(|(k, _)| *k)
-            .unwrap_or(start);
+        let lo = self.segs.range(..start).next_back().map(|(k, _)| *k).unwrap_or(start);
         let keys: Vec<usize> = self.segs.range(lo..=end).map(|(k, _)| *k).collect();
-        let Some((&first, rest)) = keys.split_first() else {
-            return;
-        };
+        let Some((&first, rest)) = keys.split_first() else { return };
         let mut cur = first;
         for &k in rest {
             let a = self.segs[&cur];
@@ -979,10 +861,7 @@ impl Alloc {
     fn assign(&mut self, start: usize, end: usize, st: PState) {
         self.split(start);
         self.split(end);
-        if lockgen::touches_phys(
-            self.segs.range(start..end).map(|(_, seg)| seg.st.phys),
-            st.phys,
-        ) {
+        if lockgen::touches_phys(self.segs.range(start..end).map(|(_, seg)| seg.st.phys), st.phys) {
             phys_changed();
         }
         let keys: Vec<usize> = self.segs.range(start..end).map(|(k, _)| *k).collect();
@@ -996,19 +875,11 @@ impl Alloc {
     fn modify(&mut self, start: usize, end: usize, f: impl Fn(&mut PState)) {
         self.split(start);
         self.split(end);
-        let before = lockgen::touches_phys(
-            self.segs.range(start..end).map(|(_, seg)| seg.st.phys),
-            None,
-        );
+        let before = lockgen::touches_phys(self.segs.range(start..end).map(|(_, seg)| seg.st.phys), None);
         for (_, seg) in self.segs.range_mut(start..end) {
             f(&mut seg.st);
         }
-        if before
-            || lockgen::touches_phys(
-                self.segs.range(start..end).map(|(_, seg)| seg.st.phys),
-                None,
-            )
-        {
+        if before || lockgen::touches_phys(self.segs.range(start..end).map(|(_, seg)| seg.st.phys), None) {
             phys_changed();
         }
         self.coalesce(start, end);
@@ -1037,26 +908,12 @@ impl Alloc {
     }
 
     fn image(m: &module::Module) -> Alloc {
-        let committed = |prot| PState {
-            commit: true,
-            prot,
-            phys: None,
-        };
+        let committed = |prot| PState { commit: true, prot, phys: None };
         // module.rs maps the image read-write, then protects headers and sections.
-        let mut a = Alloc::new(
-            m.base,
-            m.size,
-            PAGE_EXECUTE_WRITECOPY,
-            Kind::Image,
-            committed(PAGE_READWRITE),
-        );
+        let mut a = Alloc::new(m.base, m.size, PAGE_EXECUTE_WRITECOPY, Kind::Image, committed(PAGE_READWRITE));
         let clamp = |v: usize| v.min(m.base + m.size);
         if let Some(h) = page_up(m.info.size_of_headers as usize) {
-            a.assign(
-                m.base,
-                clamp(m.base + h.max(PAGE)),
-                committed(PAGE_READONLY),
-            );
+            a.assign(m.base, clamp(m.base + h.max(PAGE)), committed(PAGE_READONLY));
         }
         for s in &m.info.sections {
             let mut prot = 0;
@@ -1070,10 +927,7 @@ impl Alloc {
                 prot |= libc::PROT_READ | libc::PROT_EXEC;
             }
             let start = clamp(m.base + (s.rva as usize & !0xFFF));
-            let Some(len) = page_up(s.vsize.max(s.raw_size) as usize + (s.rva as usize & 0xFFF))
-            else {
-                continue;
-            };
+            let Some(len) = page_up(s.vsize.max(s.raw_size) as usize + (s.rva as usize & 0xFFF)) else { continue };
             let end = clamp(start + len);
             if start < end {
                 a.assign(start, end, committed(win_of_host(prot)));
@@ -1090,9 +944,7 @@ struct Vm {
 
 /// The manager's state, behind one lock. Every change takes it to write. Without
 /// `XH_MEM_VM_SHORT_LOCK=1` everything takes it to write, as when it was a mutex.
-static VM: RwLock<Vm> = RwLock::new(Vm {
-    allocs: BTreeMap::new(),
-});
+static VM: RwLock<Vm> = RwLock::new(Vm { allocs: BTreeMap::new() });
 
 fn vm() -> RwLockWriteGuard<'static, Vm> {
     VM.write().unwrap_or_else(|e| e.into_inner())
@@ -1156,13 +1008,7 @@ enum Who {
     Census = 4,
 }
 
-const WHO: [&str; 5] = [
-    "renderer questions",
-    "file-backed pass",
-    "free-list pass",
-    "zero-page pass",
-    "census",
-];
+const WHO: [&str; 5] = ["renderer questions", "file-backed pass", "free-list pass", "zero-page pass", "census"];
 static HELD: [lockgen::Times; 5] = [const { lockgen::Times::new() }; 5];
 static WAITED: [lockgen::Times; 5] = [const { lockgen::Times::new() }; 5];
 /// Batches of a pass that found their candidates again because the mappings had changed.
@@ -1223,16 +1069,8 @@ fn look(who: Who) -> Look {
 /// The lock for a question that never waits (fault reports, `pool_of`): `None` while it
 /// is held to write (and, without `XH_MEM_VM_SHORT_LOCK=1`, while held at all).
 fn try_look() -> Option<Look> {
-    let guard = if short_lock() {
-        Guard::Read(VM.try_read().ok()?)
-    } else {
-        Guard::Write(VM.try_write().ok()?)
-    };
-    Some(Look {
-        guard,
-        who: Who::Query,
-        since: None,
-    })
+    let guard = if short_lock() { Guard::Read(VM.try_read().ok()?) } else { Guard::Write(VM.try_write().ok()?) };
+    Some(Look { guard, who: Who::Query, since: None })
 }
 
 /// With `XH_MEM_VM_TIMES=1`: the lock's times since the last call, one line; else `None`.
@@ -1243,36 +1081,17 @@ pub fn times_line() -> Option<String> {
         return None;
     }
     let ms = |ns: u64| ns as f64 / 1e6;
-    let mut out = format!(
-        "[xhost] memory manager lock (since the last line; XH_MEM_VM_SHORT_LOCK={}):",
-        u8::from(short_lock())
-    );
+    let mut out = format!("[xhost] memory manager lock (since the last line; XH_MEM_VM_SHORT_LOCK={}):", u8::from(short_lock()));
     for (i, name) in WHO.iter().enumerate() {
         let (ht, hl, hn) = HELD[i].take();
         let (wt, wl, wn) = WAITED[i].take();
         if i == Who::Query as usize {
-            let _ = write!(
-                out,
-                " {name}: waited {:.1} ms in all, longest {:.2} ms, {wn} asked;",
-                ms(wt),
-                ms(wl)
-            );
+            let _ = write!(out, " {name}: waited {:.1} ms in all, longest {:.2} ms, {wn} asked;", ms(wt), ms(wl));
         } else if hn != 0 || wn != 0 {
-            let _ = write!(
-                out,
-                " {name}: held {:.1} ms in all, longest {:.2} ms, {hn} times (waited {:.1} ms);",
-                ms(ht),
-                ms(hl),
-                ms(wt)
-            );
+            let _ = write!(out, " {name}: held {:.1} ms in all, longest {:.2} ms, {hn} times (waited {:.1} ms);", ms(ht), ms(hl), ms(wt));
         }
     }
-    let _ = write!(
-        out,
-        " batches that found their pages again (mappings changed): {}; {}",
-        FOUND_AGAIN.swap(0, Ordering::Relaxed),
-        super::filed::refill_times()
-    );
+    let _ = write!(out, " batches that found their pages again (mappings changed): {}; {}", FOUND_AGAIN.swap(0, Ordering::Relaxed), super::filed::refill_times());
     Some(out)
 }
 
@@ -1323,10 +1142,7 @@ fn page_range(addr: usize, size: usize) -> Result<(usize, usize)> {
     if size == 0 {
         return Err(ERROR_INVALID_PARAMETER);
     }
-    let end = addr
-        .checked_add(size)
-        .and_then(page_up)
-        .ok_or(ERROR_INVALID_PARAMETER)?;
+    let end = addr.checked_add(size).and_then(page_up).ok_or(ERROR_INVALID_PARAMETER)?;
     Ok((page_down(addr), end))
 }
 
@@ -1343,12 +1159,7 @@ pub struct ReserveOpts {
 
 /// Reserve address space (no memory). `addr` (rounded down to 64 KiB) must be
 /// entirely free, or `None` to let the manager choose. Returns the base.
-pub fn reserve(
-    addr: Option<usize>,
-    size: usize,
-    protect: u32,
-    opts: &ReserveOpts,
-) -> Result<usize> {
+pub fn reserve(addr: Option<usize>, size: usize, protect: u32, opts: &ReserveOpts) -> Result<usize> {
     if size == 0 {
         return Err(ERROR_INVALID_PARAMETER);
     }
@@ -1356,10 +1167,7 @@ pub fn reserve(
     let (base, len) = match addr {
         Some(a) => {
             let base = a & !(GRANULARITY - 1);
-            let end = a
-                .checked_add(size)
-                .and_then(page_up)
-                .ok_or(ERROR_INVALID_PARAMETER)?;
+            let end = a.checked_add(size).and_then(page_up).ok_or(ERROR_INVALID_PARAMETER)?;
             if base == 0 || end > USER_MAX {
                 return Err(ERROR_INVALID_ADDRESS);
             }
@@ -1377,8 +1185,7 @@ pub fn reserve(
             if len >= USER_MAX {
                 return Err(ERROR_NOT_ENOUGH_MEMORY);
             }
-            let base =
-                unsafe { map_anywhere(len, &opts.placement) }.ok_or(ERROR_NOT_ENOUGH_MEMORY)?;
+            let base = unsafe { map_anywhere(len, &opts.placement) }.ok_or(ERROR_NOT_ENOUGH_MEMORY)?;
             (base, len)
         }
     };
@@ -1476,9 +1283,7 @@ pub fn reset(addr: usize, size: usize) -> Result<usize> {
         let (s0, _) = a.seg_at(start);
         a.segs
             .range(s0..end)
-            .filter(|(_, s)| {
-                s.st.commit && s.st.phys.is_none() && s.st.prot & 0xff != PAGE_NOACCESS
-            })
+            .filter(|(_, s)| s.st.commit && s.st.phys.is_none() && s.st.prot & 0xff != PAGE_NOACCESS)
             .map(|(&s, seg)| (s.max(start), seg.end.min(end)))
             .collect()
     };
@@ -1497,15 +1302,8 @@ pub fn reset(addr: usize, size: usize) -> Result<usize> {
     let n = CALLS.fetch_add(1, Ordering::Relaxed);
     if (n < 12 || n.is_power_of_two()) && std::env::var("XH_MEM_WATCH").is_ok_and(|v| v == "1") {
         let bytes: usize = ranges.iter().map(|(s, e)| e - s).sum();
-        let ragged = ranges
-            .iter()
-            .filter(|(s, e)| s % 0x4000 != 0 || e % 0x4000 != 0)
-            .count();
-        eprintln!(
-            "[xhost] XH_MEM_WATCH MEM_RESET #{n} at {addr:#x} +{size:#x}: {} ranges, {bytes:#x} bytes, {ragged} not on 16 KiB bounds (mode {mode}) at {} ms",
-            ranges.len(),
-            now_ms()
-        );
+        let ragged = ranges.iter().filter(|(s, e)| s % 0x4000 != 0 || e % 0x4000 != 0).count();
+        eprintln!("[xhost] XH_MEM_WATCH MEM_RESET #{n} at {addr:#x} +{size:#x}: {} ranges, {bytes:#x} bytes, {ragged} not on 16 KiB bounds (mode {mode}) at {} ms", ranges.len(), now_ms());
     }
     for (s, e) in ranges {
         let (s, e) = match mode {
@@ -1545,9 +1343,7 @@ pub fn protect(addr: usize, size: usize, new: u32) -> Result<u32> {
         return Err(ERROR_INVALID_ADDRESS);
     }
     drop(vm);
-    let (_, mut e, p0) = host_region(start)
-        .filter(|r| r.0 <= start)
-        .ok_or(ERROR_INVALID_ADDRESS)?;
+    let (_, mut e, p0) = host_region(start).filter(|r| r.0 <= start).ok_or(ERROR_INVALID_ADDRESS)?;
     while e < end {
         match host_region(e) {
             Some((s, e2, _)) if s == e => e = e2,
@@ -1589,27 +1385,14 @@ pub fn query(addr: usize) -> Result<Info> {
             alloc_base: a.base,
             alloc_protect: a.protect,
             size: seg.end - p,
-            state: if seg.st.commit {
-                MEM_COMMIT
-            } else {
-                MEM_RESERVE
-            },
+            state: if seg.st.commit { MEM_COMMIT } else { MEM_RESERVE },
             protect: if seg.st.commit { seg.st.prot } else { 0 },
-            typ: if a.kind == Kind::Image {
-                MEM_IMAGE
-            } else {
-                MEM_PRIVATE
-            },
+            typ: if a.kind == Kind::Image { MEM_IMAGE } else { MEM_PRIVATE },
             xflags: a.xflags,
             tracked: true,
         });
     }
-    let next_tracked = vm
-        .allocs
-        .range(p..)
-        .next()
-        .map(|(&b, _)| b)
-        .unwrap_or(USER_MAX);
+    let next_tracked = vm.allocs.range(p..).next().map(|(&b, _)| b).unwrap_or(USER_MAX);
     drop(vm);
     let limit = next_tracked.min(USER_MAX);
     match host_region(p) {
@@ -1656,10 +1439,7 @@ fn map_physical_locked(vm: &mut Vm, addr: usize, len: usize, src: Option<usize>)
     }
     if !a.all(addr, end, |st| !st.commit || st.phys.is_some()) {
         static ONCE: AtomicBool = AtomicBool::new(false);
-        stub_once(
-            &ONCE,
-            "XMemMapPhysicalPages over committed (non-physical) memory: refused",
-        );
+        stub_once(&ONCE, "XMemMapPhysicalPages over committed (non-physical) memory: refused");
         return Err(ERROR_INVALID_ADDRESS);
     }
     note_mapped(addr, len, src.unwrap_or(0));
@@ -1668,15 +1448,7 @@ fn map_physical_locked(vm: &mut Vm, addr: usize, len: usize, src: Option<usize>)
             if !unsafe { alias(addr, src, len) } {
                 return Err(ERROR_NOT_ENOUGH_MEMORY);
             }
-            a.assign(
-                addr,
-                end,
-                PState {
-                    commit: true,
-                    prot: PAGE_READWRITE,
-                    phys: Some(src),
-                },
-            );
+            a.assign(addr, end, PState { commit: true, prot: PAGE_READWRITE, phys: Some(src) });
             // (`filed.rs`: pool pages shown at a new address were committed for something new.)
             super::filed::mapped(src, len);
         }
@@ -1709,19 +1481,13 @@ fn map_physical_locked(vm: &mut Vm, addr: usize, len: usize, src: Option<usize>)
 /// writer waiting between would deadlock both), and what is to be asked first
 /// (`filed::ensure`) is asked by the caller before. `Err`: why not, and `f` did not
 /// run (the lock off, memory this module does not manage, or not all readable).
-pub fn with_readable<R>(
-    at: usize,
-    len: usize,
-    f: impl FnOnce(&[u8]) -> R,
-) -> std::result::Result<R, &'static str> {
+pub fn with_readable<R>(at: usize, len: usize, f: impl FnOnce(&[u8]) -> R) -> std::result::Result<R, &'static str> {
     if !short_lock() {
         return Err("short lock off");
     }
     let end = at.checked_add(len).filter(|_| len != 0).ok_or("empty")?;
     let vm = look(Who::Query);
-    let Some(b) = vm.base_of(at) else {
-        return Err("unmanaged");
-    };
+    let Some(b) = vm.base_of(at) else { return Err("unmanaged") };
     let a = &vm.allocs[&b];
     if !(a.contains(at, end) && a.all(at, end, seg_readable)) {
         return Err("not readable");
@@ -1738,13 +1504,9 @@ pub fn with_readable<R>(
 /// allocation this module manages (a check before a plain read of title
 /// memory by the host).
 pub fn readable(addr: usize, len: usize) -> bool {
-    let Some(end) = addr.checked_add(len) else {
-        return false;
-    };
+    let Some(end) = addr.checked_add(len) else { return false };
     let vm = look(Who::Query);
-    let Some(b) = vm.base_of(addr) else {
-        return false;
-    };
+    let Some(b) = vm.base_of(addr) else { return false };
     let a = &vm.allocs[&b];
     a.contains(addr, end) && a.all(addr, end, |st| st.commit && st.prot & 0xFF != PAGE_NOACCESS)
 }
@@ -1755,16 +1517,12 @@ pub fn readable(addr: usize, len: usize) -> bool {
 /// of a fault in the title ([`page_report`]): pool pages that are shown at
 /// one address, unmapped and shown at another keep whatever a GPU buffer
 /// made over the first address still writes into them.
-static MAPPED: Mutex<std::collections::VecDeque<(u32, usize, usize, usize)>> =
-    Mutex::new(std::collections::VecDeque::new());
+static MAPPED: Mutex<std::collections::VecDeque<(u32, usize, usize, usize)>> = Mutex::new(std::collections::VecDeque::new());
 
 /// Milliseconds since this module's clock started (its first use).
 pub fn now_ms() -> u32 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_millis() as u32
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u32
 }
 
 fn note_mapped(addr: usize, len: usize, src: usize) {
@@ -1779,9 +1537,7 @@ fn note_mapped(addr: usize, len: usize, src: usize) {
 /// Never waits: `false` while the service's lock is held.
 pub fn is_physical(addr: usize) -> bool {
     let Some(vm) = try_look() else { return false };
-    let Some(b) = vm.base_of(addr) else {
-        return false;
-    };
+    let Some(b) = vm.base_of(addr) else { return false };
     vm.allocs[&b].seg_at(addr).1.st.phys.is_some()
 }
 
@@ -1793,12 +1549,8 @@ pub fn page_report(addr: usize) -> (String, Vec<usize>) {
     use std::fmt::Write as _;
     let mut out = String::new();
     let mut former = Vec::new();
-    let Some(vm) = try_look() else {
-        return (out, former);
-    };
-    let Some(b) = vm.base_of(addr) else {
-        return (out, former);
-    };
+    let Some(vm) = try_look() else { return (out, former) };
+    let Some(b) = vm.base_of(addr) else { return (out, former) };
     let a = &vm.allocs[&b];
     let (s, seg) = a.seg_at(addr);
     let phys = seg.st.phys.map(|p| p + (addr - s));
@@ -1816,15 +1568,8 @@ pub fn page_report(addr: usize) -> (String, Vec<usize>) {
         }
     );
     drop(vm);
-    let Ok(mapped) = MAPPED.try_lock() else {
-        return (out, former);
-    };
-    let _ = writeln!(
-        out,
-        "[xhost]   physical mappings kept: {} (now {} ms)",
-        mapped.len(),
-        now_ms()
-    );
+    let Ok(mapped) = MAPPED.try_lock() else { return (out, former) };
+    let _ = writeln!(out, "[xhost]   physical mappings kept: {} (now {} ms)", mapped.len(), now_ms());
     let mut said = 0;
     for &(ms, at, len, src) in mapped.iter().rev() {
         let here = addr >= at && addr < at + len;
@@ -1836,11 +1581,7 @@ pub fn page_report(addr: usize) -> (String, Vec<usize>) {
             let _ = writeln!(
                 out,
                 "[xhost]   at {ms} ms: {at:#x} +{len:#x} {}{}",
-                if src == 0 {
-                    "unmapped".to_string()
-                } else {
-                    format!("shows pool {src:#x}")
-                },
+                if src == 0 { "unmapped".to_string() } else { format!("shows pool {src:#x}") },
                 match (here, same) {
                     (true, true) => " (this address, these pages)",
                     (true, false) => " (this address, other pages)",
@@ -1874,9 +1615,7 @@ pub fn pool_of(addr: usize) -> Option<usize> {
 /// For diagnostics: the title addresses the pool address `pool` was shown at,
 /// newest first (some may show other pages since), at most six.
 pub fn shown_at(pool: usize) -> Vec<usize> {
-    let Ok(mapped) = MAPPED.try_lock() else {
-        return Vec::new();
-    };
+    let Ok(mapped) = MAPPED.try_lock() else { return Vec::new() };
     let mut out = Vec::new();
     for &(_, at, len, src) in mapped.iter().rev() {
         if src != 0 && pool >= src && pool < src + len {
@@ -1895,17 +1634,9 @@ pub fn shown_at(pool: usize) -> Vec<usize> {
 /// For diagnostics: the pool address `[addr, addr+len)` begins to show, if it is
 /// mapped physical memory, and every other range of title memory that shows any
 /// of the same pool pages now (address, length, pool address), at most `most`.
-pub fn other_views(
-    addr: usize,
-    len: usize,
-    most: usize,
-) -> (Option<usize>, Vec<(usize, usize, usize)>) {
-    let Some(vm) = try_look() else {
-        return (None, Vec::new());
-    };
-    let Some(b) = vm.base_of(addr) else {
-        return (None, Vec::new());
-    };
+pub fn other_views(addr: usize, len: usize, most: usize) -> (Option<usize>, Vec<(usize, usize, usize)>) {
+    let Some(vm) = try_look() else { return (None, Vec::new()) };
+    let Some(b) = vm.base_of(addr) else { return (None, Vec::new()) };
     // The pool ranges the range shows.
     let mut mine: Vec<(usize, usize, usize)> = Vec::new();
     {
@@ -1972,11 +1703,7 @@ pub fn views_of_pool(lo: usize, len: usize) -> Vec<(usize, usize)> {
 /// (asked one by one, each pass under this module's lock, they held up the title's own
 /// mapping calls until the world never left its loading screen).
 pub fn views_of_pool_many(ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {
-    let mut sorted: Vec<(usize, usize)> = ranges
-        .iter()
-        .filter(|r| r.1 != 0)
-        .map(|&(lo, len)| (lo, lo.saturating_add(len)))
-        .collect();
+    let mut sorted: Vec<(usize, usize)> = ranges.iter().filter(|r| r.1 != 0).map(|&(lo, len)| (lo, lo.saturating_add(len))).collect();
     sorted.sort_unstable();
     let mut joined: Vec<(usize, usize)> = Vec::with_capacity(sorted.len());
     for (lo, hi) in sorted {
@@ -2016,20 +1743,10 @@ pub fn describe_range(lo: usize, hi: usize) -> String {
     let mut out = String::new();
     let Some(vm) = try_look() else { return out };
     let mut at = lo;
-    let first = vm
-        .allocs
-        .range(..=lo)
-        .next_back()
-        .filter(|(_, a)| a.end() > lo)
-        .map_or(lo, |(&b, _)| b);
+    let first = vm.allocs.range(..=lo).next_back().filter(|(_, a)| a.end() > lo).map_or(lo, |(&b, _)| b);
     for (_, a) in vm.allocs.range(first..hi) {
         if a.base > at {
-            let _ = writeln!(
-                out,
-                "[xhost]   {at:#x}..{:#x} not an allocation ({:#x} bytes)",
-                a.base,
-                a.base - at
-            );
+            let _ = writeln!(out, "[xhost]   {at:#x}..{:#x} not an allocation ({:#x} bytes)", a.base, a.base - at);
         }
         let (mut reserved, mut private, mut physical) = (0usize, 0usize, 0usize);
         for (&s, seg) in &a.segs {
@@ -2069,13 +1786,7 @@ pub fn census_ranges() -> Vec<(usize, usize, u64, bool, bool)> {
     for a in vm.allocs.values() {
         for (&s, seg) in &a.segs {
             if seg.st.commit {
-                out.push((
-                    s,
-                    seg.end,
-                    a.xflags,
-                    a.kind == Kind::Image,
-                    seg.st.phys.is_some(),
-                ));
+                out.push((s, seg.end, a.xflags, a.kind == Kind::Image, seg.st.phys.is_some()));
             }
         }
     }
@@ -2199,9 +1910,7 @@ pub fn drop_zero_pages(ranges: &[(usize, usize)]) -> ZeroPass {
         out.looked += 1;
         let mut vec = [0u8; 16];
         // SAFETY: `vec` has a byte for each host page of the 64 KiB page.
-        let ok =
-            unsafe { libc::mincore(q as *const libc::c_void, PAGE64K, vec.as_mut_ptr().cast()) }
-                == 0;
+        let ok = unsafe { libc::mincore(q as *const libc::c_void, PAGE64K, vec.as_mut_ptr().cast()) } == 0;
         if ok && vec[..n].iter().all(|&v| v & (0x1 | 0x20) == 0) {
             out.untouched += 1;
         } else if zero(q) {
@@ -2218,9 +1927,7 @@ pub fn drop_zero_pages(ranges: &[(usize, usize)]) -> ZeroPass {
         out.looked += 1;
         let mut vec = [0u8; 16];
         // SAFETY: `mincore` safely returns ENOMEM if unmapped concurrently.
-        let ok =
-            unsafe { libc::mincore(at as *const libc::c_void, PAGE64K, vec.as_mut_ptr().cast()) }
-                == 0;
+        let ok = unsafe { libc::mincore(at as *const libc::c_void, PAGE64K, vec.as_mut_ptr().cast()) } == 0;
         if ok && vec[..n].iter().all(|&v| v & (0x1 | 0x20) == 0) {
             out.untouched += 1;
         } else if ok {
@@ -2235,12 +1942,7 @@ pub fn drop_zero_pages(ranges: &[(usize, usize)]) -> ZeroPass {
                 .range(..=at)
                 .next_back()
                 .and_then(|(_, a)| a.segs.range(..=at).next_back())
-                .is_some_and(|(_, seg)| {
-                    seg.end >= at + PAGE64K
-                        && seg.st.commit
-                        && seg.st.phys.is_none()
-                        && seg.st.prot & 0xff == PAGE_READWRITE
-                });
+                .is_some_and(|(_, seg)| seg.end >= at + PAGE64K && seg.st.commit && seg.st.phys.is_none() && seg.st.prot & 0xff == PAGE_READWRITE);
             if !valid {
                 continue;
             }
@@ -2249,21 +1951,14 @@ pub fn drop_zero_pages(ranges: &[(usize, usize)]) -> ZeroPass {
                 continue;
             }
             // SAFETY: `at..at+PAGE64K` is verified committed RW private memory under `vm()` lock.
-            if unsafe { mmap_anon(at, PAGE64K, libc::PROT_READ | libc::PROT_WRITE, true) }
-                != Some(at)
-            {
+            if unsafe { mmap_anon(at, PAGE64K, libc::PROT_READ | libc::PROT_WRITE, true) } != Some(at) {
                 continue;
             }
             mapping_replaced(at, PAGE64K);
             op(OP_ZERO_DROP, at, PAGE64K);
             let noted = super::zeros::given(at);
             out.dropped += 1;
-            if !GIVEN_BACK
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_with(Default::default)
-                .insert(at)
-            {
+            if !GIVEN_BACK.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(at) {
                 out.again += 1;
                 super::zeros::again(noted);
             }
@@ -2274,24 +1969,13 @@ pub fn drop_zero_pages(ranges: &[(usize, usize)]) -> ZeroPass {
     }
     // 3. (locked) check again, and give each back with all its views shown again.
     let vm = look_as(Who::Zero, true);
-    let mut by_pool: Vec<(usize, usize, usize, u32)> = maps(&vm)
-        .into_iter()
-        .map(|(s, e, p, prot)| (p, p + (e - s), s, prot))
-        .collect();
+    let mut by_pool: Vec<(usize, usize, usize, u32)> = maps(&vm).into_iter().map(|(s, e, p, prot)| (p, p + (e - s), s, prot)).collect();
     by_pool.sort_unstable();
     let longest = by_pool.iter().map(|&(p, e, _, _)| e - p).max().unwrap_or(0);
     for q in zeros {
         let lo = by_pool.partition_point(|m| m.0 + longest <= q);
-        let views: Vec<(usize, u32)> = by_pool[lo..]
-            .iter()
-            .take_while(|m| m.0 <= q)
-            .filter(|m| q < m.1)
-            .map(|m| (m.2 + (q - m.0), m.3))
-            .collect();
-        if views.is_empty()
-            || views.iter().any(|&(_, prot)| prot & 0xff != PAGE_READWRITE)
-            || !zero(q)
-        {
+        let views: Vec<(usize, u32)> = by_pool[lo..].iter().take_while(|m| m.0 <= q).filter(|m| q < m.1).map(|m| (m.2 + (q - m.0), m.3)).collect();
+        if views.is_empty() || views.iter().any(|&(_, prot)| prot & 0xff != PAGE_READWRITE) || !zero(q) {
             out.data += 1;
             continue;
         }
@@ -2311,12 +1995,7 @@ pub fn drop_zero_pages(ranges: &[(usize, usize)]) -> ZeroPass {
             noted |= super::zeros::given(view);
         }
         out.dropped += 1;
-        if !GIVEN_BACK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_or_insert_with(Default::default)
-            .insert(q)
-        {
+        if !GIVEN_BACK.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(q) {
             out.again += 1;
             super::zeros::again(noted);
         }
@@ -2382,10 +2061,7 @@ pub fn drop_free_pages(pools: &[(usize, usize)], named: &[(usize, usize)]) -> Fr
     let longest = named.iter().map(|r| r.1 - r.0).max().unwrap_or(0);
     let is_named = |view: usize| {
         let lo = named.partition_point(|r| r.0 + longest <= view);
-        named[lo..]
-            .iter()
-            .take_while(|r| r.0 < view + PAGE64K)
-            .any(|r| r.1 > view)
+        named[lo..].iter().take_while(|r| r.0 < view + PAGE64K).any(|r| r.1 > view)
     };
     // 1. (locked, a sweep) the pages shown in a page pool only. (`XH_MEM_VM_SHORT_LOCK`:
     // only the mappings are copied under the lock, at the count `stamp`; the sweep is not.)
@@ -2399,15 +2075,7 @@ pub fn drop_free_pages(pools: &[(usize, usize)], named: &[(usize, usize)]) -> Fr
     } else {
         (shown_once_in(&look(Who::Freed), pools), 0)
     };
-    let mut found = short.then(|| {
-        lockgen::Known::new(
-            stamp,
-            candidates
-                .iter()
-                .copied()
-                .collect::<std::collections::HashSet<(usize, usize)>>(),
-        )
-    });
+    let mut found = short.then(|| lockgen::Known::new(stamp, candidates.iter().copied().collect::<std::collections::HashSet<(usize, usize)>>()));
     out.single = candidates.len();
     let host_page = 16384usize.max(unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize);
     let n = PAGE64K / host_page;
@@ -2415,17 +2083,11 @@ pub fn drop_free_pages(pools: &[(usize, usize)], named: &[(usize, usize)]) -> Fr
     let mut seen_now = std::collections::HashSet::new();
     let mut due: Vec<(usize, usize, bool)> = Vec::new();
     {
-        let before = FREE_SEEN
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .unwrap_or_default();
+        let before = FREE_SEEN.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
         for (q, view) in candidates {
             let mut vec = [0u8; 16];
             // SAFETY: `vec` has a byte for each host page of the 64 KiB pool page.
-            let ok = unsafe {
-                libc::mincore(q as *const libc::c_void, PAGE64K, vec.as_mut_ptr().cast())
-            } == 0;
+            let ok = unsafe { libc::mincore(q as *const libc::c_void, PAGE64K, vec.as_mut_ptr().cast()) } == 0;
             if !ok || vec[..n].iter().all(|&v| v & (0x1 | 0x20) == 0) {
                 out.untouched += 1;
                 continue;
@@ -2468,8 +2130,7 @@ pub fn drop_free_pages(pools: &[(usize, usize)], named: &[(usize, usize)]) -> Fr
                 continue;
             }
             // SAFETY: replaces the pool's slice q (64 KiB, ours) with fresh memory.
-            if unsafe { mmap_anon(q, PAGE64K, libc::PROT_READ | libc::PROT_WRITE, true) } != Some(q)
-            {
+            if unsafe { mmap_anon(q, PAGE64K, libc::PROT_READ | libc::PROT_WRITE, true) } != Some(q) {
                 continue;
             }
             // SAFETY: the one title view of q, a read-write physical mapping, shown again.
@@ -2477,12 +2138,7 @@ pub fn drop_free_pages(pools: &[(usize, usize)], named: &[(usize, usize)]) -> Fr
             op(OP_FREE_DROP, view, PAGE64K);
             out.dropped += 1;
             out.dropped_resident += usize::from(resident);
-            if !FREE_GIVEN
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_with(Default::default)
-                .insert(q)
-            {
+            if !FREE_GIVEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(q) {
                 out.again += 1;
             }
         }
@@ -2522,32 +2178,20 @@ pub fn pool_frames(at: usize, len: usize) -> Vec<usize> {
 
 /// (pool address, its view in a page pool, its view in a GPU window) of every
 /// pool page that exactly those two title mappings show.
-fn gpu_only_in(
-    vm: &Vm,
-    pools: &[(usize, usize)],
-    windows: &[(usize, usize)],
-) -> Vec<(usize, usize, usize)> {
+fn gpu_only_in(vm: &Vm, pools: &[(usize, usize)], windows: &[(usize, usize)]) -> Vec<(usize, usize, usize)> {
     super::owners::shown_in_both(&phys_maps(vm), pools, windows)
 }
 
 /// See [`gpu_only_in`] (`filed.rs`, a pass's first look).
-pub fn gpu_only_pages(
-    pools: &[(usize, usize)],
-    windows: &[(usize, usize)],
-) -> Vec<(usize, usize, usize)> {
+pub fn gpu_only_pages(pools: &[(usize, usize)], windows: &[(usize, usize)]) -> Vec<(usize, usize, usize)> {
     gpu_only_in(&look(Who::Filed), pools, windows)
 }
 
 /// Runs `f` on the set of [`gpu_only_pages`] with this module's lock held: nothing
 /// is mapped or unmapped while it runs.
-pub fn with_gpu_only<R>(
-    pools: &[(usize, usize)],
-    windows: &[(usize, usize)],
-    f: impl FnOnce(&std::collections::HashSet<(usize, usize, usize)>) -> R,
-) -> R {
+pub fn with_gpu_only<R>(pools: &[(usize, usize)], windows: &[(usize, usize)], f: impl FnOnce(&std::collections::HashSet<(usize, usize, usize)>) -> R) -> R {
     let vm = look(Who::Filed);
-    let set: std::collections::HashSet<(usize, usize, usize)> =
-        gpu_only_in(&vm, pools, windows).into_iter().collect();
+    let set: std::collections::HashSet<(usize, usize, usize)> = gpu_only_in(&vm, pools, windows).into_iter().collect();
     let r = f(&set);
     drop(vm);
     r
@@ -2559,10 +2203,7 @@ pub struct GpuOnly(lockgen::Known<std::collections::HashSet<(usize, usize, usize
 
 /// [`gpu_only_pages`] with only the copy of the mappings under the lock (the sweep
 /// outside it), and the count it stands at, for [`with_gpu_only_found`].
-pub fn gpu_only_found(
-    pools: &[(usize, usize)],
-    windows: &[(usize, usize)],
-) -> (Vec<(usize, usize, usize)>, GpuOnly) {
+pub fn gpu_only_found(pools: &[(usize, usize)], windows: &[(usize, usize)]) -> (Vec<(usize, usize, usize)>, GpuOnly) {
     let (maps, stamp) = {
         let vm = look(Who::Filed);
         (phys_maps(&vm), PHYS_GEN.load(Ordering::Relaxed))
@@ -2575,20 +2216,13 @@ pub fn gpu_only_found(
 /// As [`with_gpu_only`], under the lock taken to read (no map, unmap or commit runs
 /// meanwhile), with the set found before if the mappings have not changed since (the
 /// count is the same), else found again under this lock.
-pub fn with_gpu_only_found<R>(
-    pools: &[(usize, usize)],
-    windows: &[(usize, usize)],
-    found: &mut GpuOnly,
-    f: impl FnOnce(&std::collections::HashSet<(usize, usize, usize)>) -> R,
-) -> R {
+pub fn with_gpu_only_found<R>(pools: &[(usize, usize)], windows: &[(usize, usize)], found: &mut GpuOnly, f: impl FnOnce(&std::collections::HashSet<(usize, usize, usize)>) -> R) -> R {
     let vm = look(Who::Filed);
     let now = PHYS_GEN.load(Ordering::Relaxed);
     if now != found.0.stamp {
         FOUND_AGAIN.fetch_add(1, Ordering::Relaxed);
     }
-    let set = found.0.current(now, || {
-        gpu_only_in(&vm, pools, windows).into_iter().collect()
-    });
+    let set = found.0.current(now, || gpu_only_in(&vm, pools, windows).into_iter().collect());
     let r = f(set);
     drop(vm);
     r
@@ -2612,19 +2246,7 @@ pub unsafe fn replace_quiet(q: usize, views: &[usize]) -> bool {
         let mut t = view as u64;
         let (mut cur, mut max) = (0, 0);
         unsafe {
-            mach_vm_remap(
-                task_self(),
-                &mut t,
-                PAGE64K as u64,
-                0,
-                VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
-                task_self(),
-                q as u64,
-                0,
-                &mut cur,
-                &mut max,
-                VM_INHERIT_NONE,
-            );
+            mach_vm_remap(task_self(), &mut t, PAGE64K as u64, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, task_self(), q as u64, 0, &mut cur, &mut max, VM_INHERIT_NONE);
         }
         op(OP_FILE_DROP, view, PAGE64K);
     }
@@ -2641,9 +2263,7 @@ pub fn alias_pages(to: usize, from: usize, len: usize) -> Result<()> {
         return Err(ERROR_INVALID_PARAMETER);
     }
     let (to_end, from_end) = (to.checked_add(len), from.checked_add(len));
-    let (Some(to_end), Some(from_end)) = (to_end, from_end) else {
-        return Err(ERROR_INVALID_PARAMETER);
-    };
+    let (Some(to_end), Some(from_end)) = (to_end, from_end) else { return Err(ERROR_INVALID_PARAMETER) };
     let mut vm = vm();
     if from == 0 {
         return map_physical_locked(&mut vm, to, len, None);
@@ -2664,9 +2284,7 @@ pub fn alias_pages(to: usize, from: usize, len: usize) -> Result<()> {
         let (s0, _) = a.seg_at(from);
         let mut runs = Vec::new();
         for (&s, seg) in a.segs.range(s0..from_end) {
-            let Some(p) = seg.st.phys else {
-                return Err(ERROR_INVALID_ADDRESS);
-            };
+            let Some(p) = seg.st.phys else { return Err(ERROR_INVALID_ADDRESS) };
             let (lo, hi) = (s.max(from), seg.end.min(from_end));
             runs.push((lo - from, hi - lo, p + (lo - s)));
         }
@@ -2790,14 +2408,7 @@ mod tests {
 
     #[test]
     fn memory_image_protections_follow_sections() {
-        let sec = |name: &str, rva, vsize, chars| Section {
-            name: name.into(),
-            rva,
-            vsize,
-            raw_off: 0,
-            raw_size: 0,
-            chars,
-        };
+        let sec = |name: &str, rva, vsize, chars| Section { name: name.into(), rva, vsize, raw_off: 0, raw_size: 0, chars };
         let info = PeInfo {
             image_base: 0x1_4000_0000,
             size_of_image: 0x5000,
@@ -2829,11 +2440,7 @@ mod tests {
             info,
         };
         let a = Alloc::image(&m);
-        let runs: Vec<(usize, usize, u32)> = a
-            .segs
-            .iter()
-            .map(|(&s, g)| (s - m.base, g.end - s, g.st.prot))
-            .collect();
+        let runs: Vec<(usize, usize, u32)> = a.segs.iter().map(|(&s, g)| (s - m.base, g.end - s, g.st.prot)).collect();
         assert_eq!(
             runs,
             vec![
@@ -2848,49 +2455,19 @@ mod tests {
 
     #[test]
     fn memory_protection_mapping() {
-        assert_eq!(
-            parse_protect(PAGE_EXECUTE_READWRITE),
-            Ok((
-                PAGE_EXECUTE_READWRITE,
-                libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC
-            ))
-        );
-        assert_eq!(
-            parse_protect(PAGE_WRITECOPY).map(|p| p.1),
-            Ok(libc::PROT_READ | libc::PROT_WRITE)
-        );
-        assert_eq!(
-            parse_protect(PAGE_READWRITE | PAGE_NOCACHE).map(|p| p.1),
-            Ok(libc::PROT_READ | libc::PROT_WRITE)
-        );
-        assert_eq!(
-            parse_protect(PAGE_READWRITE | PAGE_NOCACHE | PAGE_WRITECOMBINE),
-            Err(ERROR_INVALID_PARAMETER)
-        );
-        assert_eq!(
-            parse_protect(PAGE_NOACCESS | PAGE_GUARD),
-            Err(ERROR_INVALID_PARAMETER)
-        );
+        assert_eq!(parse_protect(PAGE_EXECUTE_READWRITE), Ok((PAGE_EXECUTE_READWRITE, libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC)));
+        assert_eq!(parse_protect(PAGE_WRITECOPY).map(|p| p.1), Ok(libc::PROT_READ | libc::PROT_WRITE));
+        assert_eq!(parse_protect(PAGE_READWRITE | PAGE_NOCACHE).map(|p| p.1), Ok(libc::PROT_READ | libc::PROT_WRITE));
+        assert_eq!(parse_protect(PAGE_READWRITE | PAGE_NOCACHE | PAGE_WRITECOMBINE), Err(ERROR_INVALID_PARAMETER));
+        assert_eq!(parse_protect(PAGE_NOACCESS | PAGE_GUARD), Err(ERROR_INVALID_PARAMETER));
         assert_eq!(parse_protect(0), Err(ERROR_INVALID_PARAMETER));
-        assert_eq!(
-            parse_protect_lenient(0x21).map(|p| p.1),
-            Ok(libc::PROT_READ | libc::PROT_EXEC)
-        );
-        assert_eq!(
-            win_of_host(libc::PROT_READ | libc::PROT_EXEC),
-            PAGE_EXECUTE_READ
-        );
+        assert_eq!(parse_protect_lenient(0x21).map(|p| p.1), Ok(libc::PROT_READ | libc::PROT_EXEC));
+        assert_eq!(win_of_host(libc::PROT_READ | libc::PROT_EXEC), PAGE_EXECUTE_READ);
     }
 
     #[test]
     fn committed_and_readable_runs_match_segments() {
-        let base = reserve(
-            None,
-            6 * GRANULARITY,
-            PAGE_READWRITE,
-            &ReserveOpts::default(),
-        )
-        .expect("reserve");
+        let base = reserve(None, 6 * GRANULARITY, PAGE_READWRITE, &ReserveOpts::default()).expect("reserve");
         // Reserved only: not committed, unreadable.
         assert_eq!(committed_run(base, base + GRANULARITY), None);
         assert_eq!(readable_run(base, GRANULARITY), VmReadable::Unreadable);
@@ -2898,52 +2475,24 @@ mod tests {
         // Commit pages [1..3) RW and [3..4) RO -> contiguous readable run [1..4).
         commit(base + GRANULARITY, 2 * GRANULARITY, PAGE_READWRITE).expect("commit rw");
         commit(base + 3 * GRANULARITY, GRANULARITY, PAGE_READONLY).expect("commit ro");
-        assert_eq!(
-            committed_run(base + GRANULARITY + 0x100, base + 2 * GRANULARITY),
-            Some((base + GRANULARITY, base + 4 * GRANULARITY))
-        );
-        assert_eq!(
-            committed_run(base + 2 * GRANULARITY, base + 4 * GRANULARITY + 1),
-            None
-        );
+        assert_eq!(committed_run(base + GRANULARITY + 0x100, base + 2 * GRANULARITY), Some((base + GRANULARITY, base + 4 * GRANULARITY)));
+        assert_eq!(committed_run(base + 2 * GRANULARITY, base + 4 * GRANULARITY + 1), None);
         assert_eq!(
             readable_run(base + GRANULARITY + 0x100, 5 * GRANULARITY),
-            VmReadable::Readable {
-                lo: base + GRANULARITY,
-                hi: base + 4 * GRANULARITY,
-                stops: true
-            }
+            VmReadable::Readable { lo: base + GRANULARITY, hi: base + 4 * GRANULARITY, stops: true }
         );
 
         // Protect middle page [2..3) to PAGE_NOACCESS -> splits run into [1..2) and [3..4).
         protect(base + 2 * GRANULARITY, GRANULARITY, PAGE_NOACCESS).expect("noaccess");
-        assert_eq!(
-            committed_run(base + GRANULARITY, base + 2 * GRANULARITY),
-            Some((base + GRANULARITY, base + 2 * GRANULARITY))
-        );
-        assert_eq!(
-            committed_run(base + 2 * GRANULARITY, base + 3 * GRANULARITY),
-            None
-        );
-        assert_eq!(
-            committed_run(base + 3 * GRANULARITY, base + 4 * GRANULARITY),
-            Some((base + 3 * GRANULARITY, base + 4 * GRANULARITY))
-        );
-        assert_eq!(
-            readable_run(base + 2 * GRANULARITY, GRANULARITY),
-            VmReadable::Unreadable
-        );
+        assert_eq!(committed_run(base + GRANULARITY, base + 2 * GRANULARITY), Some((base + GRANULARITY, base + 2 * GRANULARITY)));
+        assert_eq!(committed_run(base + 2 * GRANULARITY, base + 3 * GRANULARITY), None);
+        assert_eq!(committed_run(base + 3 * GRANULARITY, base + 4 * GRANULARITY), Some((base + 3 * GRANULARITY, base + 4 * GRANULARITY)));
+        assert_eq!(readable_run(base + 2 * GRANULARITY, GRANULARITY), VmReadable::Unreadable);
 
         // Unmanaged heap address returns Unmanaged / None.
         let heap = vec![0u8; 4096];
-        assert_eq!(
-            committed_run(heap.as_ptr() as usize, heap.as_ptr() as usize + 64),
-            None
-        );
-        assert_eq!(
-            readable_run(heap.as_ptr() as usize, 4096),
-            VmReadable::Unmanaged
-        );
+        assert_eq!(committed_run(heap.as_ptr() as usize, heap.as_ptr() as usize + 64), None);
+        assert_eq!(readable_run(heap.as_ptr() as usize, 4096), VmReadable::Unmanaged);
 
         release(base).expect("release");
     }
@@ -2969,8 +2518,7 @@ pub const OP_FREE_DROP: u64 = 10;
 pub const OP_FILE_DROP: u64 = 11;
 
 const OPS: usize = 4096;
-static OP_RING: [(AtomicU64, AtomicUsize, AtomicUsize); OPS] =
-    [const { (AtomicU64::new(0), AtomicUsize::new(0), AtomicUsize::new(0)) }; OPS];
+static OP_RING: [(AtomicU64, AtomicUsize, AtomicUsize); OPS] = [const { (AtomicU64::new(0), AtomicUsize::new(0), AtomicUsize::new(0)) }; OPS];
 static OP_NEXT: AtomicUsize = AtomicUsize::new(0);
 
 fn op(kind: u64, at: usize, len: usize) {
@@ -2988,11 +2536,7 @@ pub fn ops_covering(addr: usize, out: &mut [(u64, usize, usize, u32)]) -> usize 
     let mut n = 0;
     for back in 1..=OPS.min(next) {
         let (k, a, l) = &OP_RING[(next - back) % OPS];
-        let (kind, at, len) = (
-            k.load(Ordering::Relaxed),
-            a.load(Ordering::Relaxed),
-            l.load(Ordering::Relaxed),
-        );
+        let (kind, at, len) = (k.load(Ordering::Relaxed), a.load(Ordering::Relaxed), l.load(Ordering::Relaxed));
         if kind != 0 && addr >= at && addr < at.saturating_add(len.max(1)) {
             out[n] = (kind & 0xffff_ffff, at, len, (kind >> 32) as u32);
             n += 1;

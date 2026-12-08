@@ -64,9 +64,7 @@ impl Call<'_> {
             3 => self.gregs[reg::R9],
             // SAFETY: the guest stack is identity-mapped memory the caller laid these
             // arguments on; [rsp] is the stub's return address.
-            _ => unsafe {
-                ((self.gregs[reg::RSP] + 0x28 + (i as u64 - 4) * 8) as *const u64).read_unaligned()
-            },
+            _ => unsafe { ((self.gregs[reg::RSP] + 0x28 + (i as u64 - 4) * 8) as *const u64).read_unaligned() },
         }
     }
 
@@ -79,18 +77,10 @@ impl Call<'_> {
 pub type Service = fn(&mut Call<'_>);
 
 unsafe extern "C" {
-    fn fexb_init(
-        tso: i32,
-        service: unsafe extern "C" fn(*mut c_void, u64, *mut u64, *mut c_void, *mut c_void),
-        user: *mut c_void,
-        callback_return: u64,
-    ) -> i32;
+    fn fexb_init(tso: i32, service: unsafe extern "C" fn(*mut c_void, u64, *mut u64, *mut c_void, *mut c_void), user: *mut c_void, callback_return: u64) -> i32;
     fn fexb_thread_new(stack_top: u64) -> *mut c_void;
     fn fexb_thread_free(thread: *mut c_void);
-    fn fexb_set_hooks(
-        wait: Option<unsafe extern "C" fn(u32, u32)>,
-        fault: Option<unsafe extern "C" fn(i32, u64, i32, i32, u64) -> u64>,
-    );
+    fn fexb_set_hooks(wait: Option<unsafe extern "C" fn(u32, u32)>, fault: Option<unsafe extern "C" fn(i32, u64, i32, i32, u64) -> u64>);
     fn fexb_call(thread: *mut c_void, rip: u64, args: *const u64, count: i32) -> u64;
     fn fexb_gregs(thread: *mut c_void) -> *mut u64;
     fn fexb_set_gs(thread: *mut c_void, base: u64);
@@ -107,24 +97,10 @@ unsafe extern "C" {
 
 static SERVICE: std::sync::OnceLock<Service> = std::sync::OnceLock::new();
 
-unsafe extern "C" fn on_service(
-    _user: *mut c_void,
-    at: u64,
-    gregs: *mut u64,
-    xmm: *mut c_void,
-    thread: *mut c_void,
-) {
+unsafe extern "C" fn on_service(_user: *mut c_void, at: u64, gregs: *mut u64, xmm: *mut c_void, thread: *mut c_void) {
     let Some(service) = SERVICE.get() else { return };
     // SAFETY: FEXCore hands the guest state of the calling thread, alive for the call.
-    let mut call = unsafe {
-        Call {
-            stub: at - SYSCALL_IN_STUB,
-            at,
-            gregs: &mut *gregs.cast(),
-            xmm: &mut *xmm.cast(),
-            thread: Thread(thread),
-        }
-    };
+    let mut call = unsafe { Call { stub: at - SYSCALL_IN_STUB, at, gregs: &mut *gregs.cast(), xmm: &mut *xmm.cast(), thread: Thread(thread) } };
     service(&mut call);
 }
 
@@ -132,18 +108,9 @@ unsafe extern "C" fn on_service(
 /// for guest code that shares memory between threads without locks). `callback_return`: the
 /// address of guest memory holding [`CALLBACK_RETURN`].
 pub fn init(tso: bool, service: Service, callback_return: u64) -> Result<(), &'static str> {
-    SERVICE
-        .set(service)
-        .map_err(|_| "the translator was started already")?;
+    SERVICE.set(service).map_err(|_| "the translator was started already")?;
     // SAFETY: the handler and the address outlive the process's guest.
-    match unsafe {
-        fexb_init(
-            i32::from(tso),
-            on_service,
-            std::ptr::null_mut(),
-            callback_return,
-        )
-    } {
+    match unsafe { fexb_init(i32::from(tso), on_service, std::ptr::null_mut(), callback_return) } {
         0 => Ok(()),
         _ => Err("FEXCore did not start"),
     }
@@ -157,12 +124,7 @@ pub enum Fault {
     NoCode { rip: u64 },
     /// The block's code raises an x86 fault: `signal` (4 SIGILL, 11 SIGSEGV...), `trap` the x86
     /// trap number (6 #UD, 13 #GP, 14 #PF), `address` the faulting address where there is one.
-    Raises {
-        rip: u64,
-        signal: i32,
-        trap: i32,
-        address: u64,
-    },
+    Raises { rip: u64, signal: i32, trap: i32, address: u64 },
 }
 
 impl Fault {
@@ -191,16 +153,7 @@ unsafe extern "C" fn on_wait(ecx: u32, ebx: u32) {
 }
 
 unsafe extern "C" fn on_fault(kind: i32, rip: u64, signal: i32, trap: i32, address: u64) -> u64 {
-    let fault = if kind == 0 {
-        Fault::NoCode { rip }
-    } else {
-        Fault::Raises {
-            rip,
-            signal,
-            trap,
-            address,
-        }
-    };
+    let fault = if kind == 0 { Fault::NoCode { rip } } else { Fault::Raises { rip, signal, trap, address } };
     FAULT.get().and_then(|handler| handler(fault)).unwrap_or(0)
 }
 
@@ -365,7 +318,5 @@ pub fn repairs() -> Vec<(u64, u32, u32)> {
     let (mut pcs, mut words) = ([0u64; 64], [0u64; 64]);
     // SAFETY: two buffers of 64.
     let n = unsafe { fexb_repairs(pcs.as_mut_ptr(), words.as_mut_ptr(), 64) } as usize;
-    (0..n)
-        .map(|i| (pcs[i], (words[i] >> 32) as u32, words[i] as u32))
-        .collect()
+    (0..n).map(|i| (pcs[i], (words[i] >> 32) as u32, words[i] as u32)).collect()
 }

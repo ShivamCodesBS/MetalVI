@@ -24,20 +24,16 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ptr::NonNull;
-use std::sync::atomic::{
-    AtomicBool, AtomicU64,
-    Ordering::{Acquire, Relaxed, Release},
-};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
-    MTLAllocation, MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus,
-    MTLCommandEncoder, MTLCommandQueue, MTLDevice, MTLHazardTrackingMode, MTLHeap,
-    MTLHeapDescriptor, MTLHeapType, MTLOrigin, MTLPixelFormat, MTLPurgeableState, MTLRegion,
-    MTLResidencySet, MTLResidencySetDescriptor, MTLResourceOptions, MTLSize, MTLStorageMode,
-    MTLTexture, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
+    MTLAllocation, MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
+    MTLDevice, MTLHazardTrackingMode, MTLHeap, MTLHeapDescriptor, MTLHeapType, MTLOrigin, MTLPixelFormat, MTLPurgeableState,
+    MTLRegion, MTLResidencySet, MTLResidencySetDescriptor, MTLResourceOptions, MTLSize, MTLStorageMode, MTLTexture,
+    MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
 };
 
 use super::format::{self, Class, Format};
@@ -266,12 +262,7 @@ fn texture_max() -> Option<u32> {
         return v;
     }
     static MAX: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    *MAX.get_or_init(|| {
-        std::env::var("XH_GPU_TEXTURE_MAX")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .filter(|&m| m >= 16)
-    })
+    *MAX.get_or_init(|| std::env::var("XH_GPU_TEXTURE_MAX").ok().and_then(|v| v.trim().parse().ok()).filter(|&m| m >= 16))
 }
 
 /// A switch that is on unless set to `0`.
@@ -314,12 +305,7 @@ const NEIGHBOUR_FRAMES: u32 = 600;
 /// `XH_GPU_TEXTURE_MAX`, whichever leaves out more.
 fn texture_max_kib() -> Option<u64> {
     static MAX: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *MAX.get_or_init(|| {
-        std::env::var("XH_GPU_TEXTURE_MAX_KB")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .filter(|&m| m >= 4)
-    })
+    *MAX.get_or_init(|| std::env::var("XH_GPU_TEXTURE_MAX_KB").ok().and_then(|v| v.trim().parse().ok()).filter(|&m| m >= 4))
 }
 
 /// `XH_GPU_TEXTURE_USED_ONLY` (on by default; `0`: off): of a texture made with
@@ -360,8 +346,7 @@ static WRITTEN: Mutex<BTreeMap<usize, usize>> = Mutex::new(BTreeMap::new());
 /// Non-`host_only` textures written on the GPU (e.g. baked ped BC7/BC5
 /// decoration textures), keyed by title memory address so `View::Placed` aliases
 /// find the GPU-baked Metal texture instead of reading empty CPU memory.
-static WRITTEN_HOST: Mutex<BTreeMap<usize, std::sync::Weak<HostTexture>>> =
-    Mutex::new(BTreeMap::new());
+static WRITTEN_HOST: Mutex<BTreeMap<usize, std::sync::Weak<HostTexture>>> = Mutex::new(BTreeMap::new());
 pub(crate) static ALIASES: AtomicU64 = AtomicU64::new(0);
 
 /// Whether a texture the host writes starts at `address` (a view placed
@@ -369,10 +354,7 @@ pub(crate) static ALIASES: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn host_written_at(address: u64) -> bool {
     aliases()
         && (lock(&WRITTEN).contains_key(&(address as usize))
-            || lock(&WRITTEN_HOST)
-                .get(&(address as usize))
-                .and_then(|w| w.upgrade())
-                .is_some_and(|t| !t.gone()))
+            || lock(&WRITTEN_HOST).get(&(address as usize)).and_then(|w| w.upgrade()).is_some_and(|t| !t.gone()))
 }
 
 const NOT_READABLE: &str = "its memory is not readable";
@@ -422,9 +404,7 @@ fn vm_readable_bytes(at: usize, want: usize) -> Option<usize> {
         return Some(0);
     }
     match xenora_host::services::memory::vm::readable_run(at, want) {
-        xenora_host::services::memory::vm::VmReadable::Readable { hi, .. } => {
-            Some(hi.saturating_sub(at))
-        }
+        xenora_host::services::memory::vm::VmReadable::Readable { hi, .. } => Some(hi.saturating_sub(at)),
         xenora_host::services::memory::vm::VmReadable::Unreadable => Some(0),
         xenora_host::services::memory::vm::VmReadable::Unmanaged => None,
     }
@@ -442,8 +422,7 @@ fn memory_range_nonzero(addr: usize, len: usize) -> bool {
     let probe = |off: usize| -> bool {
         let take = (len - off).min(64);
         let mut buf = [0u8; 64];
-        !crate::null::read_into((addr + off) as *const u8, &mut buf[..take])
-            || buf[..take].iter().any(|&b| b != 0)
+        !crate::null::read_into((addr + off) as *const u8, &mut buf[..take]) || buf[..take].iter().any(|&b| b != 0)
     };
     if probe(0) {
         return true;
@@ -462,9 +441,7 @@ fn memory_range_nonzero(addr: usize, len: usize) -> bool {
     let end = len - 64;
     while off < end {
         let take = (end - off).min(chunk.len());
-        if !crate::null::read_into((addr + off) as *const u8, &mut chunk[..take])
-            || chunk[..take].iter().any(|&b| b != 0)
-        {
+        if !crate::null::read_into((addr + off) as *const u8, &mut chunk[..take]) || chunk[..take].iter().any(|&b| b != 0) {
             return true;
         }
         off += take;
@@ -490,17 +467,13 @@ fn first_resident(desc: &ResourceDesc, memory: usize) -> Residency {
     if vm_first.is_none() && !readable(memory) {
         return Residency::None;
     }
-    let Some(layout) = crate::resource::texture_layout(desc) else {
-        return Residency::Unknown;
-    };
+    let Some(layout) = crate::resource::texture_layout(desc) else { return Residency::Unknown };
     let layout = &layout.planes[0].layout;
     if !layout.addressable() || layout.size == 0 {
         return Residency::Unknown;
     }
     let vm_avail = if vm_first.is_some() {
-        usize::try_from(layout.size)
-            .ok()
-            .and_then(|sz| vm_readable_bytes(memory, sz))
+        usize::try_from(layout.size).ok().and_then(|sz| vm_readable_bytes(memory, sz))
     } else {
         None
     };
@@ -525,22 +498,12 @@ fn first_resident(desc: &ResourceDesc, memory: usize) -> Residency {
 }
 
 /// Bytes of the levels `skip..mips` of a texture of this shape in `format`.
-fn level_bytes(
-    format: &Format,
-    (width, height, depth, slices, mips): (u32, u32, u32, u32, u32),
-    skip: u32,
-) -> u64 {
-    let Some(element) = format::texel_bytes(format.metal) else {
-        return 0;
-    };
+fn level_bytes(format: &Format, (width, height, depth, slices, mips): (u32, u32, u32, u32, u32), skip: u32) -> u64 {
+    let Some(element) = format::texel_bytes(format.metal) else { return 0 };
     let block = if format.class == Class::Block { 4 } else { 1 };
     let sum: u64 = (skip..mips)
         .map(|l| {
-            let (w, h, d) = (
-                (width >> l).max(1),
-                (height >> l).max(1),
-                (depth >> l).max(1),
-            );
+            let (w, h, d) = ((width >> l).max(1), (height >> l).max(1), (depth >> l).max(1));
             u64::from(w.div_ceil(block)) * u64::from(h.div_ceil(block)) * u64::from(d) * element
         })
         .sum();
@@ -552,10 +515,7 @@ fn level_bytes(
 fn skip_for(format: &Format, shape: (u32, u32, u32, u32, u32), max: u32, kib: u64) -> u32 {
     let (width, height, _, _, mips) = shape;
     let mut skip = 0;
-    while skip + 1 < mips
-        && ((max != 0 && (width.max(height) >> skip) > max)
-            || (kib != 0 && level_bytes(format, shape, skip) > kib << 10))
-    {
+    while skip + 1 < mips && ((max != 0 && (width.max(height) >> skip) > max) || (kib != 0 && level_bytes(format, shape, skip) > kib << 10)) {
         skip += 1;
     }
     skip
@@ -595,9 +555,7 @@ pub(crate) static EVICTED_BYTES: AtomicU64 = AtomicU64::new(0);
 /// that are only kept alive in `GRAVEYARD`/`residency.leaving` until the GPU
 /// finishes in-flight command buffers.
 pub(crate) fn effective_filled_bytes() -> u64 {
-    FILLED_LIVE_BYTES
-        .load(Relaxed)
-        .saturating_sub(EVICTING_BYTES.load(Relaxed))
+    FILLED_LIVE_BYTES.load(Relaxed).saturating_sub(EVICTING_BYTES.load(Relaxed))
 }
 
 /// Whether `live.saturating_sub(evicting)` is at or above 96% of `budget`.
@@ -615,21 +573,13 @@ pub(crate) fn is_relieved(live: u64, evicting: u64, budget: u64) -> bool {
 /// Whether the title-filled host textures use 96% of the budget or more
 /// (hysteresis upper bound above the 88% LRU low-water mark and 85% relief mark).
 pub(crate) fn pressed() -> bool {
-    is_pressed(
-        FILLED_LIVE_BYTES.load(Relaxed),
-        EVICTING_BYTES.load(Relaxed),
-        BUDGET_BYTES.load(Relaxed),
-    )
+    is_pressed(FILLED_LIVE_BYTES.load(Relaxed), EVICTING_BYTES.load(Relaxed), BUDGET_BYTES.load(Relaxed))
 }
 
 /// Whether they use less than 85% of it (strictly below the 88% post-LRU
 /// low-water mark so mip recovery only runs once VRAM genuinely eases).
 fn relieved() -> bool {
-    is_relieved(
-        FILLED_LIVE_BYTES.load(Relaxed),
-        EVICTING_BYTES.load(Relaxed),
-        BUDGET_BYTES.load(Relaxed),
-    )
+    is_relieved(FILLED_LIVE_BYTES.load(Relaxed), EVICTING_BYTES.load(Relaxed), BUDGET_BYTES.load(Relaxed))
 }
 
 /// `XH_GPU_TEXTURE_MIN_EVICT_AGE=<frames>` (default 8): minimum age in frames
@@ -637,12 +587,7 @@ fn relieved() -> bool {
 #[cfg(not(test))]
 fn min_evict_age() -> u32 {
     static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("XH_GPU_TEXTURE_MIN_EVICT_AGE")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(8)
-    })
+    *N.get_or_init(|| std::env::var("XH_GPU_TEXTURE_MIN_EVICT_AGE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8))
 }
 
 /// Candidate for LRU eviction of a cold title-filled texture.
@@ -709,12 +654,7 @@ pub(crate) fn select_lru_evictions(
 /// again for the cap once the textures use less than 80% of the budget.
 fn pressure_levels() -> u32 {
     static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("XH_GPU_TEXTURE_PRESSURE")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(1)
-    })
+    *N.get_or_init(|| std::env::var("XH_GPU_TEXTURE_PRESSURE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1))
 }
 
 /// `XH_GPU_PLACED_IDLE_PRESSURE=<frames>` (default 24; `0`: off): the idle
@@ -722,12 +662,7 @@ fn pressure_levels() -> u32 {
 /// budget is [`pressed`] (`XH_GPU_PLACED_IDLE` otherwise).
 fn pressure_idle() -> u32 {
     static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("XH_GPU_PLACED_IDLE_PRESSURE")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(24)
-    })
+    *N.get_or_init(|| std::env::var("XH_GPU_PLACED_IDLE_PRESSURE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(24))
 }
 
 /// `XH_GPU_TEXTURE_BY_USE` (on; `0`: off, the budget as before): the budget
@@ -763,13 +698,7 @@ pub(crate) fn by_use() -> bool {
 /// some 5 KiB against 350 KiB at 512.
 fn floor_texels() -> u32 {
     static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("XH_GPU_TEXTURE_FLOOR")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .filter(|&n| n >= 4)
-            .unwrap_or(64)
-    })
+    *N.get_or_init(|| std::env::var("XH_GPU_TEXTURE_FLOOR").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n >= 4).unwrap_or(64))
 }
 
 /// Title memory addresses of the textures that are to be small
@@ -812,16 +741,8 @@ pub(crate) static BORN_SMALL: AtomicU64 = AtomicU64::new(0);
 fn mip_count(desc: &ResourceDesc) -> u32 {
     match desc.mip_levels {
         0 => {
-            let depth = if desc.dimension == TEXTURE_3D {
-                u32::from(desc.depth_or_array_size)
-            } else {
-                1
-            };
-            32 - (desc.width as u32)
-                .max(desc.height)
-                .max(depth)
-                .max(1)
-                .leading_zeros()
+            let depth = if desc.dimension == TEXTURE_3D { u32::from(desc.depth_or_array_size) } else { 1 };
+            32 - (desc.width as u32).max(desc.height).max(depth).max(1).leading_zeros()
         }
         n => u32::from(n),
     }
@@ -829,11 +750,7 @@ fn mip_count(desc: &ResourceDesc) -> u32 {
 
 /// What a texture is for, from its description's flags.
 pub(crate) fn role(flags: u32) -> &'static str {
-    match (
-        flags & DEPTH != 0,
-        flags & RENDER_TARGET != 0,
-        flags & UNORDERED != 0,
-    ) {
+    match (flags & DEPTH != 0, flags & RENDER_TARGET != 0, flags & UNORDERED != 0) {
         (true, _, true) => "depth + unordered access",
         (true, _, false) => "depth",
         (false, true, true) => "render target + unordered access",
@@ -867,8 +784,7 @@ pub(crate) static LAZY_DESCRIBED: AtomicU64 = AtomicU64::new(0);
 
 /// The last host-only textures made at their first use (Metal texture, frame): for
 /// a failed command buffer's report (`passdesc`).
-static MADE_RECENTLY: Mutex<std::collections::VecDeque<(usize, u32)>> =
-    Mutex::new(std::collections::VecDeque::new());
+static MADE_RECENTLY: Mutex<std::collections::VecDeque<(usize, u32)>> = Mutex::new(std::collections::VecDeque::new());
 
 /// Whether `texture` was made at its first use in `frame`.
 /// (`_frame` is the command list's; the record is in the presented-frame count: a
@@ -876,11 +792,7 @@ static MADE_RECENTLY: Mutex<std::collections::VecDeque<(usize, u32)>> =
 pub(crate) fn made_this_frame(texture: &ProtocolObject<dyn MTLTexture>, _frame: u32) -> bool {
     let p = texture as *const _ as *const () as usize;
     let now = super::stats::C.frames.load(Relaxed) as u32;
-    MADE_RECENTLY
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|&(t, f)| t == p && now.wrapping_sub(f) <= 1)
+    MADE_RECENTLY.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(t, f)| t == p && now.wrapping_sub(f) <= 1)
 }
 
 /// Host-only textures made at their first use, by the place that made them
@@ -891,11 +803,7 @@ pub(crate) fn made_at() -> String {
     let sites = MADE_AT.lock().unwrap_or_else(|e| e.into_inner());
     let mut rows: Vec<_> = sites.iter().collect();
     rows.sort_by(|a, b| b.1.cmp(a.1));
-    rows.iter()
-        .take(8)
-        .map(|((f, l), n)| format!("{}:{l} {n}", f.rsplit('/').next().unwrap_or(f)))
-        .collect::<Vec<_>>()
-        .join(", ")
+    rows.iter().take(8).map(|((f, l), n)| format!("{}:{l} {n}", f.rsplit('/').next().unwrap_or(f))).collect::<Vec<_>>().join(", ")
 }
 
 /// Stand-ins for host-only textures not made yet, by Metal texture type,
@@ -906,13 +814,7 @@ pub(crate) fn made_at() -> String {
 /// then the heap mirror's entry is made anew (`is_stand_in`).
 static STAND_INS: Mutex<BTreeMap<(usize, usize, usize), Texture>> = Mutex::new(BTreeMap::new());
 
-pub(crate) fn stand_in(
-    host: &Host,
-    kind: MTLTextureType,
-    pixel: MTLPixelFormat,
-    class: Class,
-    samples: u32,
-) -> Option<Texture> {
+pub(crate) fn stand_in(host: &Host, kind: MTLTextureType, pixel: MTLPixelFormat, class: Class, samples: u32) -> Option<Texture> {
     let key = (kind.0, pixel.0, samples as usize);
     let mut g = STAND_INS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(t) = g.get(&key) {
@@ -930,14 +832,7 @@ pub(crate) fn stand_in(
         descriptor.setArrayLength(1);
         descriptor.setSampleCount(samples.max(1) as usize);
     }
-    let slices: u32 = if matches!(
-        kind,
-        MTLTextureType::TypeCube | MTLTextureType::TypeCubeArray
-    ) {
-        6
-    } else {
-        1
-    };
+    let slices: u32 = if matches!(kind, MTLTextureType::TypeCube | MTLTextureType::TypeCubeArray) { 6 } else { 1 };
     let is_1d = matches!(kind, MTLTextureType::Type1D | MTLTextureType::Type1DArray);
     let texture = if !is_1d {
         descriptor.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget);
@@ -960,43 +855,29 @@ pub(crate) fn stand_in(
             // `heaps::shader_entry` never falls through and eagerly materializes
             // a full-size lazy host-only texture.
             descriptor.setUsage(MTLTextureUsage::ShaderRead);
-            let shared_zero =
-                samples <= 1 && class == Class::Color && format::texel_bytes(pixel).is_some();
-            descriptor.setStorageMode(if shared_zero {
-                MTLStorageMode::Shared
-            } else {
-                MTLStorageMode::Private
-            });
+            let shared_zero = samples <= 1 && class == Class::Color && format::texel_bytes(pixel).is_some();
+            descriptor.setStorageMode(if shared_zero { MTLStorageMode::Shared } else { MTLStorageMode::Private });
             let texture = host.device.newTextureWithDescriptor(&descriptor)?;
             if shared_zero && let Some(bpp) = format::texel_bytes(pixel) {
                 let bpp = bpp as usize;
                 let zeros = [0u8; 64];
                 let region = MTLRegion {
                     origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                    size: MTLSize {
-                        width: 1,
-                        height: 1,
-                        depth: 1,
-                    },
+                    size: MTLSize { width: 1, height: 1, depth: 1 },
                 };
                 let row = if is_1d { 0 } else { bpp };
-                let img = if kind == MTLTextureType::Type3D {
-                    bpp
-                } else {
-                    0
-                };
+                let img = if kind == MTLTextureType::Type3D { bpp } else { 0 };
                 for slice in 0..slices as usize {
                     // SAFETY: 1x1x1 shared texture; `zeros` holds 64 >= max texel bytes (16).
                     unsafe {
-                        texture
-                            .replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(
-                                region,
-                                0,
-                                slice,
-                                NonNull::from(&zeros).cast(),
-                                row,
-                                img,
-                            );
+                        texture.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(
+                            region,
+                            0,
+                            slice,
+                            NonNull::from(&zeros).cast(),
+                            row,
+                            img,
+                        );
                     }
                 }
             }
@@ -1011,11 +892,7 @@ pub(crate) fn stand_in(
 /// Whether `view` is one of the stand-ins.
 pub(crate) fn is_stand_in(view: &Texture) -> bool {
     let p = Retained::as_ptr(&view.0) as *const () as usize;
-    STAND_INS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .values()
-        .any(|t| Retained::as_ptr(&t.0) as *const () as usize == p)
+    STAND_INS.lock().unwrap_or_else(|e| e.into_inner()).values().any(|t| Retained::as_ptr(&t.0) as *const () as usize == p)
 }
 
 // ---------------------------------------------------------------------------
@@ -1052,8 +929,7 @@ pub(crate) fn texture_heap_on() -> bool {
         if !super::detile::enabled() {
             return false;
         }
-        std::env::var("XH_GPU_TEXTURE_HEAP")
-            .map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false"))
+        std::env::var("XH_GPU_TEXTURE_HEAP").map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false"))
     })
 }
 
@@ -1061,8 +937,7 @@ fn private_filled_on() -> bool {
     texture_heap_on()
         || (!cfg!(test)
             && super::detile::enabled()
-            && std::env::var("XH_GPU_PRIVATE_TEXTURES")
-                .map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false")))
+            && std::env::var("XH_GPU_PRIVATE_TEXTURES").map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false")))
 }
 
 /// Size-classed `(max_item_bytes, heap_bytes)` buckets for `TextureHeapPool`.
@@ -1131,15 +1006,11 @@ fn heap_alloc_of(heap: &MetalHeap) -> HeapAlloc {
     alloc.retain()
 }
 
-fn ensure_heap_residency<'a>(
-    pool: &'a mut TextureHeapPool,
-    host: &Host,
-) -> Option<&'a mut HeapResidency> {
+fn ensure_heap_residency<'a>(pool: &'a mut TextureHeapPool, host: &Host) -> Option<&'a mut HeapResidency> {
     if !super::heaps::residency_set() {
         return None;
     }
-    let queue_ptr =
-        (&*host.queue as *const ProtocolObject<dyn MTLCommandQueue>) as *const () as usize;
+    let queue_ptr = (&*host.queue as *const ProtocolObject<dyn MTLCommandQueue>) as *const () as usize;
     if let Some(res) = pool.residency.as_mut() {
         if res.queue_ptr != queue_ptr {
             MTLCommandQueue::addResidencySet(&*host.queue, &res.set);
@@ -1149,10 +1020,7 @@ fn ensure_heap_residency<'a>(
         return pool.residency.as_mut();
     }
     let desc = MTLResidencySetDescriptor::new();
-    let set = host
-        .device
-        .newResidencySetWithDescriptor_error(&desc)
-        .ok()?;
+    let set = host.device.newResidencySetWithDescriptor_error(&desc).ok()?;
     MTLCommandQueue::addResidencySet(&*host.queue, &set);
     let mut members = HashMap::new();
     for slot in &pool.heaps {
@@ -1162,25 +1030,14 @@ fn ensure_heap_residency<'a>(
         members.insert(key, a);
     }
     let dirty = !members.is_empty();
-    pool.residency = Some(HeapResidency {
-        set,
-        queue_ptr,
-        members,
-        leaving: VecDeque::new(),
-        dirty,
-    });
+    pool.residency = Some(HeapResidency { set, queue_ptr, members, leaving: VecDeque::new(), dirty });
     pool.residency.as_mut()
 }
 
 /// Allocates a `StorageModePrivate` + `MTLHazardTrackingMode::Untracked` texture
 /// from `TextureHeapPool`, returning `(texture, exact_bytes, heap_resident)`.
-fn alloc_from_heap(
-    host: &Host,
-    descriptor: &MTLTextureDescriptor,
-) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, u64, bool)> {
-    let sa = host
-        .device
-        .heapTextureSizeAndAlignWithDescriptor(descriptor);
+fn alloc_from_heap(host: &Host, descriptor: &MTLTextureDescriptor) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, u64, bool)> {
+    let sa = host.device.heapTextureSizeAndAlignWithDescriptor(descriptor);
     if sa.size == 0 {
         return None;
     }
@@ -1237,12 +1094,7 @@ fn alloc_from_heap(
     } else {
         false
     };
-    pool.heaps.push(HeapSlot {
-        heap,
-        size: heap_size,
-        bucket,
-        last_alloc_frame: frame,
-    });
+    pool.heaps.push(HeapSlot { heap, size: heap_size, bucket, last_alloc_frame: frame });
     TEX_HEAP_ALLOCS.fetch_add(1, Relaxed);
     Some((tex, sa.size as u64, heap_resident))
 }
@@ -1250,9 +1102,7 @@ fn alloc_from_heap(
 /// Re-attaches `TextureHeapPool`'s residency set to a renewed command queue (`Queue::renew`).
 pub(crate) fn requeue_heaps(queue: &ProtocolObject<dyn MTLCommandQueue>) {
     let mut pool = TEX_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(res) = pool.residency.as_mut() else {
-        return;
-    };
+    let Some(res) = pool.residency.as_mut() else { return };
     MTLCommandQueue::addResidencySet(queue, &res.set);
     res.queue_ptr = (queue as *const ProtocolObject<dyn MTLCommandQueue>) as *const () as usize;
     res.set.commit();
@@ -1265,9 +1115,7 @@ pub(crate) fn commit_heap_residency() {
     let (done, ..) = super::exec::in_flight::snapshot();
     drain_purge_queue(done);
     let mut pool = TEX_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(res) = pool.residency.as_mut() else {
-        return;
-    };
+    let Some(res) = pool.residency.as_mut() else { return };
     while let Some(front) = res.leaving.front() {
         if front.until <= done {
             let item = res.leaving.pop_front().unwrap();
@@ -1291,13 +1139,7 @@ pub(crate) fn commit_heap_residency() {
 pub(crate) fn heaps_in_set_each(keys: &[usize]) -> (Vec<bool>, usize, usize) {
     let pool = TEX_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
     match pool.residency.as_ref() {
-        Some(res) => (
-            keys.iter()
-                .map(|k| res.members.contains_key(k) || res.leaving.iter().any(|l| l.key == *k))
-                .collect(),
-            pool.heaps.len(),
-            res.members.len(),
-        ),
+        Some(res) => (keys.iter().map(|k| res.members.contains_key(k) || res.leaving.iter().any(|l| l.key == *k)).collect(), pool.heaps.len(), res.members.len()),
         None => (vec![false; keys.len()], pool.heaps.len(), 0),
     }
 }
@@ -1309,12 +1151,7 @@ pub(crate) fn heaps_in_set_each(keys: &[usize]) -> (Vec<bool>, usize, usize) {
 /// Returns the indices of empty heaps to retire, keeping up to `spares_per_bucket`
 /// most-recently-allocated empty heaps per bucket warm to prevent create/destroy
 /// and `MTLResidencySet::commit()` thrashing at bucket boundaries.
-fn select_empty_heaps_to_retire(
-    slots: &[(u8, bool, u64)],
-    frame: u64,
-    min_idle: u64,
-    spares_per_bucket: usize,
-) -> Vec<usize> {
+fn select_empty_heaps_to_retire(slots: &[(u8, bool, u64)], frame: u64, min_idle: u64, spares_per_bucket: usize) -> Vec<usize> {
     let mut by_bucket: [Vec<(usize, u64)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     for (idx, &(bucket, is_empty, last_alloc_frame)) in slots.iter().enumerate() {
         if !is_empty || frame.saturating_sub(last_alloc_frame) < min_idle {
@@ -1343,9 +1180,7 @@ fn select_empty_heaps_to_retire(
 /// size bucket under normal pressure (`larp-amd` `heaps.rs` hysteresis) and
 /// reclaiming all empty heaps immediately under `High`/`Critical` GPU pressure.
 pub(crate) fn trim_empty_heaps(frame: u64, pressure: super::budget::Pressure) {
-    let Ok(mut pool) = TEX_HEAPS.try_lock() else {
-        return;
-    };
+    let Ok(mut pool) = TEX_HEAPS.try_lock() else { return };
     if pool.heaps.is_empty() {
         return;
     }
@@ -1390,24 +1225,13 @@ pub(crate) fn trim_empty_heaps(frame: u64, pressure: super::budget::Pressure) {
         super::exec::let_go_later(retired);
     }
     TEX_HEAP_RECLAIMED.fetch_add(count, Relaxed);
-    tracing::info!(
-        frame,
-        heaps_reclaimed = count,
-        mb = reclaimed_bytes >> 20,
-        ?pressure,
-        spares_kept = spares,
-        "reclaimed empty title-filled MTLHeaps"
-    );
+    tracing::info!(frame, heaps_reclaimed = count, mb = reclaimed_bytes >> 20, ?pressure, spares_kept = spares, "reclaimed empty title-filled MTLHeaps");
 }
 
 /// Allocation count and MiB held in `TextureHeapPool`'s residency set.
 pub(crate) fn heap_residency_members() -> (usize, u64) {
-    let Ok(pool) = TEX_HEAPS.try_lock() else {
-        return (0, 0);
-    };
-    let Some(res) = &pool.residency else {
-        return (0, 0);
-    };
+    let Ok(pool) = TEX_HEAPS.try_lock() else { return (0, 0) };
+    let Some(res) = &pool.residency else { return (0, 0) };
     let active_bytes: u64 = pool.heaps.iter().map(|s| s.size as u64).sum();
     let leaving_bytes: u64 = res.leaving.iter().map(|l| l.size as u64).sum();
     let n = res.members.len() + res.leaving.len();
@@ -1416,9 +1240,7 @@ pub(crate) fn heap_residency_members() -> (usize, u64) {
 
 /// Compact stats summary of `TextureHeapPool` occupancy for the `Metal resources` log line.
 pub(crate) fn heap_pool_summary() -> String {
-    let Ok(pool) = TEX_HEAPS.try_lock() else {
-        return String::new();
-    };
+    let Ok(pool) = TEX_HEAPS.try_lock() else { return String::new() };
     let n = pool.heaps.len();
     let leaving = pool.residency.as_ref().map_or(0, |r| r.leaving.len());
     let reclaimed = TEX_HEAP_RECLAIMED.load(Relaxed);
@@ -1462,8 +1284,7 @@ pub(crate) static HOST_RESTORED_COUNT: AtomicU64 = AtomicU64::new(0);
 /// The latest textures emptied and restored (frame, host texture, Metal
 /// texture, width, height, levels, pixel format, bytes, emptied or
 /// restored), for a failed command buffer's report.
-static PURGE_LOG: Mutex<VecDeque<(u64, usize, usize, usize, usize, usize, u64, u64, bool)>> =
-    Mutex::new(VecDeque::new());
+static PURGE_LOG: Mutex<VecDeque<(u64, usize, usize, usize, usize, usize, u64, u64, bool)>> = Mutex::new(VecDeque::new());
 
 fn note_purge(t: &HostTexture, made: &Texture, emptied: bool) {
     let mut log = PURGE_LOG.lock().unwrap_or_else(|e| e.into_inner());
@@ -1499,10 +1320,7 @@ pub(crate) fn empty_now() -> Vec<(usize, usize)> {
             }
             if let Some(twin) = &t.twin {
                 out.push((Retained::as_ptr(&twin.uint.0) as *const () as usize, host));
-                out.push((
-                    Retained::as_ptr(&twin.stencil.0) as *const () as usize,
-                    host,
-                ));
+                out.push((Retained::as_ptr(&twin.stencil.0) as *const () as usize, host));
             }
             if let Some(uint) = t.depth_uav_twin.as_ref().and_then(|d| d.uint()) {
                 out.push((Retained::as_ptr(&uint.0) as *const () as usize, host));
@@ -1518,9 +1336,7 @@ pub(crate) fn empty_now() -> Vec<(usize, usize)> {
 pub(crate) fn purge_report() -> String {
     use std::fmt::Write as _;
     let log = PURGE_LOG.lock().unwrap_or_else(|e| e.into_inner());
-    let empty_now = lock(&TEXTURES)
-        .as_ref()
-        .map_or(0, |m| m.values().filter(|t| t.purged.load(Relaxed)).count());
+    let empty_now = lock(&TEXTURES).as_ref().map_or(0, |m| m.values().filter(|t| t.purged.load(Relaxed)).count());
     let mut out = format!(
         "idle host-only textures: emptied {} so far ({} MB), restored {}, EMPTY NOW {}; the latest:\n",
         HOST_PURGED_COUNT.load(Relaxed),
@@ -1529,12 +1345,7 @@ pub(crate) fn purge_report() -> String {
         empty_now
     );
     for &(frame, host, metal, w, h, levels, format, bytes, emptied) in log.iter().rev().take(32) {
-        let _ = writeln!(
-            out,
-            "  frame {frame}: {} texture {host:#x} (Metal {metal:#x}) {w}x{h} levels {levels} format {format} {} KB",
-            if emptied { "EMPTIED " } else { "restored" },
-            bytes >> 10
-        );
+        let _ = writeln!(out, "  frame {frame}: {} texture {host:#x} (Metal {metal:#x}) {w}x{h} levels {levels} format {format} {} KB", if emptied { "EMPTIED " } else { "restored" }, bytes >> 10);
     }
     out
 }
@@ -1566,11 +1377,7 @@ pub(crate) fn queue_idle_host_purges(frame: u32, protected: &HashSet<usize>, idl
         let Some(m) = g.as_ref() else { return 0 };
         m.values()
             .filter_map(|t| {
-                if !t.host_only
-                    || t.source.is_some()
-                    || t.made.get().is_none()
-                    || t.purged.load(Relaxed)
-                {
+                if !t.host_only || t.source.is_some() || t.made.get().is_none() || t.purged.load(Relaxed) {
                     return None;
                 }
                 let key = Arc::as_ptr(t) as usize;
@@ -1596,11 +1403,7 @@ pub(crate) fn queue_idle_host_purges(frame: u32, protected: &HashSet<usize>, idl
     for (texture, queued_use) in candidates {
         let key = Arc::as_ptr(&texture) as usize;
         if !q.iter().any(|p| Arc::as_ptr(&p.texture) as usize == key) {
-            q.push_back(PendingPurge {
-                until: barrier,
-                queued_use,
-                texture,
-            });
+            q.push_back(PendingPurge { until: barrier, queued_use, texture });
             added += 1;
         }
     }
@@ -1612,9 +1415,7 @@ pub(crate) fn queue_idle_host_purges(frame: u32, protected: &HashSet<usize>, idl
 pub(crate) fn drain_purge_queue(done: u64) {
     let mut ready = Vec::new();
     {
-        let Ok(mut q) = PURGE_QUEUE.try_lock() else {
-            return;
-        };
+        let Ok(mut q) = PURGE_QUEUE.try_lock() else { return };
         while let Some(front) = q.front() {
             if front.until <= done {
                 ready.push(q.pop_front().unwrap());
@@ -1644,14 +1445,8 @@ pub(crate) fn drain_purge_queue(done: u64) {
         let _ = objc2_metal::MTLResource::setPurgeableState(&*made.0, MTLPurgeableState::Empty);
         note_purge(t, made, true);
         if let Some(twin) = &t.twin {
-            let _ = objc2_metal::MTLResource::setPurgeableState(
-                &*twin.uint.0,
-                MTLPurgeableState::Empty,
-            );
-            let _ = objc2_metal::MTLResource::setPurgeableState(
-                &*twin.stencil.0,
-                MTLPurgeableState::Empty,
-            );
+            let _ = objc2_metal::MTLResource::setPurgeableState(&*twin.uint.0, MTLPurgeableState::Empty);
+            let _ = objc2_metal::MTLResource::setPurgeableState(&*twin.stencil.0, MTLPurgeableState::Empty);
         }
         if let Some(uint) = t.depth_uav_twin.as_ref().and_then(|d| d.uint()) {
             let _ = objc2_metal::MTLResource::setPurgeableState(&*uint.0, MTLPurgeableState::Empty);
@@ -1678,25 +1473,16 @@ pub(crate) fn drain_purge_queue(done: u64) {
 /// Makes the Metal texture of `l`, counts it and zeroes it when it can be
 /// drawn into (a title's texture starts as zeroed memory).
 /// Returns `(texture, allocated_bytes, heap_resident)`.
-fn make_metal(
-    host: &Host,
-    l: &Lazy,
-    host_only: bool,
-) -> Result<(Retained<ProtocolObject<dyn MTLTexture>>, u64, bool), &'static str> {
+fn make_metal(host: &Host, l: &Lazy, host_only: bool) -> Result<(Retained<ProtocolObject<dyn MTLTexture>>, u64, bool), &'static str> {
     let mut usage = l.usage;
     let (texture, bytes, heap_resident) = if !host_only && texture_heap_on() {
         l.descriptor.setStorageMode(MTLStorageMode::Private);
-        l.descriptor
-            .setHazardTrackingMode(MTLHazardTrackingMode::Untracked);
+        l.descriptor.setHazardTrackingMode(MTLHazardTrackingMode::Untracked);
         if let Some(got) = alloc_from_heap(host, &l.descriptor) {
             got
         } else {
-            l.descriptor
-                .setHazardTrackingMode(MTLHazardTrackingMode::Default);
-            let tex = host
-                .device
-                .newTextureWithDescriptor(&l.descriptor)
-                .ok_or("Metal made no texture")?;
+            l.descriptor.setHazardTrackingMode(MTLHazardTrackingMode::Default);
+            let tex = host.device.newTextureWithDescriptor(&l.descriptor).ok_or("Metal made no texture")?;
             let sz = tex.allocatedSize() as u64;
             (tex, sz, false)
         }
@@ -1707,9 +1493,7 @@ fn make_metal(
             None if l.unordered && !l.target && usage.contains(MTLTextureUsage::RenderTarget) => {
                 usage.remove(MTLTextureUsage::RenderTarget);
                 l.descriptor.setUsage(usage);
-                host.device
-                    .newTextureWithDescriptor(&l.descriptor)
-                    .ok_or("Metal made no texture")?
+                host.device.newTextureWithDescriptor(&l.descriptor).ok_or("Metal made no texture")?
             }
             None => return Err("Metal made no texture"),
         };
@@ -1765,24 +1549,14 @@ impl HostTexture {
             self.purged.store(false, Release);
             return;
         };
-        let prev =
-            objc2_metal::MTLResource::setPurgeableState(&*made.0, MTLPurgeableState::NonVolatile);
+        let prev = objc2_metal::MTLResource::setPurgeableState(&*made.0, MTLPurgeableState::NonVolatile);
         note_purge(self, made, false);
         if let Some(twin) = &self.twin {
-            let _ = objc2_metal::MTLResource::setPurgeableState(
-                &*twin.uint.0,
-                MTLPurgeableState::NonVolatile,
-            );
-            let _ = objc2_metal::MTLResource::setPurgeableState(
-                &*twin.stencil.0,
-                MTLPurgeableState::NonVolatile,
-            );
+            let _ = objc2_metal::MTLResource::setPurgeableState(&*twin.uint.0, MTLPurgeableState::NonVolatile);
+            let _ = objc2_metal::MTLResource::setPurgeableState(&*twin.stencil.0, MTLPurgeableState::NonVolatile);
         }
         if let Some(uint) = self.depth_uav_twin.as_ref().and_then(|d| d.uint()) {
-            let _ = objc2_metal::MTLResource::setPurgeableState(
-                &*uint.0,
-                MTLPurgeableState::NonVolatile,
-            );
+            let _ = objc2_metal::MTLResource::setPurgeableState(&*uint.0, MTLPurgeableState::NonVolatile);
         }
         let size = self.alloc_bytes.load(Relaxed);
         let frame = super::stats::C.frames.load(Relaxed) as u32;
@@ -1857,12 +1631,7 @@ impl HostTexture {
                 Err(why) => {
                     // (It was made before at the title's create with this very
                     // description; failing now is the device out of memory.)
-                    tracing::error!(
-                        why,
-                        width = self.width,
-                        height = self.height,
-                        "a host texture made at its first use failed: a 1x1 stand-in"
-                    );
+                    tracing::error!(why, width = self.width, height = self.height, "a host texture made at its first use failed: a 1x1 stand-in");
                     // SAFETY: as in `make`; a smaller size of an accepted description.
                     unsafe {
                         lazy.descriptor.setWidth(1);
@@ -1870,12 +1639,8 @@ impl HostTexture {
                         lazy.descriptor.setDepth(1);
                         lazy.descriptor.setMipmapLevelCount(1);
                     }
-                    let fallback = host
-                        .device
-                        .newTextureWithDescriptor(&lazy.descriptor)
-                        .expect("a 1x1 texture");
-                    self.alloc_bytes
-                        .store(fallback.allocatedSize() as u64, Relaxed);
+                    let fallback = host.device.newTextureWithDescriptor(&lazy.descriptor).expect("a 1x1 texture");
+                    self.alloc_bytes.store(fallback.allocatedSize() as u64, Relaxed);
                     Shared(fallback)
                 }
             }
@@ -1889,30 +1654,19 @@ impl HostTexture {
 
     /// The host texture for a title texture described by `desc` over
     /// `memory`, or why there is none.
-    pub(crate) fn make(
-        host: &Host,
-        desc: &ResourceDesc,
-        memory: usize,
-    ) -> Result<HostTexture, &'static str> {
+    pub(crate) fn make(host: &Host, desc: &ResourceDesc, memory: usize) -> Result<HostTexture, &'static str> {
         let depth_buffer = desc.flags & DEPTH != 0;
         let target = desc.flags & RENDER_TARGET != 0;
         let unordered = desc.flags & UNORDERED != 0;
         let Some(format) = format::of(desc.format, depth_buffer) else {
             return Err("no Metal format");
         };
-        let (width, height) = (
-            u32::try_from(desc.width).map_err(|_| "too wide")?,
-            desc.height.max(1),
-        );
+        let (width, height) = (u32::try_from(desc.width).map_err(|_| "too wide")?, desc.height.max(1));
         if width == 0 || width > 16384 || height > 16384 {
             return Err("size outside Metal's limits");
         }
         let count = u32::from(desc.depth_or_array_size).max(1);
-        let (depth, slices) = if desc.dimension == TEXTURE_3D {
-            (count, 1)
-        } else {
-            (1, count)
-        };
+        let (depth, slices) = if desc.dimension == TEXTURE_3D { (count, 1) } else { (1, count) };
         let samples = desc.sample_count.max(1);
         // Metal stops the process on a description it does not accept, so
         // what it would refuse is refused here.
@@ -1927,11 +1681,7 @@ impl HostTexture {
         }
         // No more levels than the size has, and one for multisampled textures.
         let full = 32 - width.max(height).max(depth).leading_zeros();
-        let mips = if samples > 1 {
-            1
-        } else {
-            mip_count(desc).clamp(1, full)
-        };
+        let mips = if samples > 1 { 1 } else { mip_count(desc).clamp(1, full) };
         let kind = match (desc.dimension, slices, samples) {
             (TEXTURE_3D, ..) => MTLTextureType::Type3D,
             // One-dimensional textures cannot be rendered to on Metal: a
@@ -1940,12 +1690,8 @@ impl HostTexture {
             // made 2D, its shader views were 2D while the translated
             // programs read it as 1D (`PS_CalculateExposure` 00fae014
             // samples a 4096x1 curve so, run xa4).
-            (TEXTURE_1D, 1, _) if !target && (!unordered || unordered_1d()) => {
-                MTLTextureType::Type1D
-            }
-            (TEXTURE_1D, _, _) if !target && (!unordered || unordered_1d()) => {
-                MTLTextureType::Type1DArray
-            }
+            (TEXTURE_1D, 1, _) if !target && (!unordered || unordered_1d()) => MTLTextureType::Type1D,
+            (TEXTURE_1D, _, _) if !target && (!unordered || unordered_1d()) => MTLTextureType::Type1DArray,
             (_, 1, 1) => MTLTextureType::Type2D,
             (_, _, 1) => MTLTextureType::Type2DArray,
             (_, 1, _) => MTLTextureType::Type2DMultisample,
@@ -1954,14 +1700,7 @@ impl HostTexture {
         let host_only = depth_buffer || target || unordered;
         // (`XH_GPU_DEPTH_TWIN`: the class plane of the tiled lighting is
         // 16-bit depth here as on the console.)
-        let format = super::plane::plane_format(
-            desc.format,
-            depth_buffer && unordered,
-            kind == MTLTextureType::Type2D,
-            mips,
-            samples,
-        )
-        .unwrap_or(format);
+        let format = super::plane::plane_format(desc.format, depth_buffer && unordered, kind == MTLTextureType::Type2D, mips, samples).unwrap_or(format);
         // (Non-depth `R32_TYPELESS` + UAV uses `R32Uint` backing so Metal permits
         // `ShaderAtomic` across all 3D slices while still allowing `R32Float`/
         // `R32Uint`/`R32Sint` views via `PixelFormatView`.)
@@ -1974,10 +1713,7 @@ impl HostTexture {
         // machine holds the title's streamed textures no other way;
         // sampling sees a softer texture).
         let shape = (width, height, depth, slices, mips);
-        let cappable = !host_only
-            && samples == 1
-            && desc.dimension != TEXTURE_3D
-            && desc.dimension != TEXTURE_1D;
+        let cappable = !host_only && samples == 1 && desc.dimension != TEXTURE_3D && desc.dimension != TEXTURE_1D;
         let skip = match (texture_max(), texture_max_kib()) {
             (None, None) => 0,
             (max, kib) if cappable => skip_for(&format, shape, max.unwrap_or(0), kib.unwrap_or(0)),
@@ -2013,32 +1749,17 @@ impl HostTexture {
         // while the budget is nearly used up, keeps its small levels only;
         // `full_bytes` is what it takes when it is promoted.)
         let full_bytes = level_bytes(&format, shape, skip);
-        let floor_skip = if cappable && by_use() {
-            skip_for(&format, shape, floor_texels(), 0)
-        } else {
-            0
-        };
+        let floor_skip = if cappable && by_use() { skip_for(&format, shape, floor_texels(), 0) } else { 0 };
         let (cap_skip, skip, degraded, demoted) = if floor_skip > skip {
             let promoting = lock(&PROMOTING).as_mut().is_some_and(|p| p.remove(&memory));
             let listed = lock(&DEMOTED).as_ref().is_some_and(|d| d.contains(&memory));
             let small = !promoting && (listed || pressed() || fill_spent(full_bytes));
             if small && !listed {
                 BORN_SMALL.fetch_add(1, Relaxed);
-                lock(&DEMOTED)
-                    .get_or_insert_with(HashSet::new)
-                    .insert(memory);
+                lock(&DEMOTED).get_or_insert_with(HashSet::new).insert(memory);
             }
-            if small {
-                (cap_skip.max(floor_skip), floor_skip, false, true)
-            } else {
-                (cap_skip, skip, false, false)
-            }
-        } else if !by_use()
-            && cappable
-            && pressure_levels() != 0
-            && (width.max(height) >> skip) > 64
-            && pressed()
-        {
+            if small { (cap_skip.max(floor_skip), floor_skip, false, true) } else { (cap_skip, skip, false, false) }
+        } else if !by_use() && cappable && pressure_levels() != 0 && (width.max(height) >> skip) > 64 && pressed() {
             let more = pressure_levels().min(mips.saturating_sub(1).saturating_sub(skip));
             DEGRADED.fetch_add(u64::from(more > 0), Relaxed);
             (cap_skip + more, skip + more, more > 0, false)
@@ -2050,25 +1771,9 @@ impl HostTexture {
         let mut census_resident = [0u64; 5];
         if !host_only && samples == 1 {
             for (i, cap) in [256, 512, 1024, 2048, 0].into_iter().enumerate() {
-                census[i] = level_bytes(
-                    &format,
-                    shape,
-                    if cappable {
-                        skip_for(&format, shape, cap, 0)
-                    } else {
-                        0
-                    },
-                );
+                census[i] = level_bytes(&format, shape, if cappable { skip_for(&format, shape, cap, 0) } else { 0 });
                 CENSUS[i].fetch_add(census[i], Relaxed);
-                census_resident[i] = level_bytes(
-                    &format,
-                    shape,
-                    if cappable {
-                        skip_for(&format, shape, cap, 0).max(resident_level)
-                    } else {
-                        0
-                    },
-                );
+                census_resident[i] = level_bytes(&format, shape, if cappable { skip_for(&format, shape, cap, 0).max(resident_level) } else { 0 });
                 CENSUS_RESIDENT[i].fetch_add(census_resident[i], Relaxed);
             }
             ABOVE_256.fetch_add(u64::from(census_resident[1] > census_resident[0]), Relaxed);
@@ -2118,10 +1823,7 @@ impl HostTexture {
                 | MTLPixelFormat::BC7_RGBAUnorm
                 | MTLPixelFormat::BC7_RGBAUnorm_sRGB
         );
-        if format.typeless
-            || srgb_viewable
-            || (host_only && format.class == Class::Color && aliases())
-        {
+        if format.typeless || srgb_viewable || (host_only && format.class == Class::Color && aliases()) {
             usage |= MTLTextureUsage::PixelFormatView;
         }
         let pixel_format_view = usage.contains(MTLTextureUsage::PixelFormatView);
@@ -2139,25 +1841,9 @@ impl HostTexture {
             descriptor.setSampleCount(samples as usize);
         }
         descriptor.setUsage(usage);
-        descriptor.setStorageMode(if host_only || private_filled_on() {
-            MTLStorageMode::Private
-        } else {
-            MTLStorageMode::Shared
-        });
-        let zero_meta = host_only.then_some((
-            format.class,
-            (mips, slices, depth),
-            usage.contains(MTLTextureUsage::RenderTarget),
-        ));
-        let lazy = Lazy {
-            descriptor: Shared(descriptor),
-            usage,
-            unordered,
-            target,
-            flags: desc.flags,
-            class: format.class,
-            extent: (mips, slices, depth),
-        };
+        descriptor.setStorageMode(if host_only || private_filled_on() { MTLStorageMode::Private } else { MTLStorageMode::Shared });
+        let zero_meta = host_only.then_some((format.class, (mips, slices, depth), usage.contains(MTLTextureUsage::RenderTarget)));
+        let lazy = Lazy { descriptor: Shared(descriptor), usage, unordered, target, flags: desc.flags, class: format.class, extent: (mips, slices, depth) };
         let made = std::sync::OnceLock::new();
         let mut init_bytes = 0u64;
         let mut init_heap_res = false;
@@ -2172,27 +1858,9 @@ impl HostTexture {
             let _ = made.set(Shared(tex));
             None
         };
-        let init_made_frame = if made.get().is_some() {
-            init_frame.max(1)
-        } else {
-            0
-        };
-        let twin = super::plane::make(
-            host,
-            desc.format,
-            depth_buffer && unordered,
-            kind,
-            (width, height),
-            mips,
-            samples,
-        );
-        let depth_uav_twin = super::plane::lazy_r16_depth(
-            desc.format,
-            depth_buffer && unordered,
-            kind,
-            mips,
-            samples,
-        );
+        let init_made_frame = if made.get().is_some() { init_frame.max(1) } else { 0 };
+        let twin = super::plane::make(host, desc.format, depth_buffer && unordered, kind, (width, height), mips, samples);
+        let depth_uav_twin = super::plane::lazy_r16_depth(desc.format, depth_buffer && unordered, kind, mips, samples);
         Ok(HostTexture {
             made,
             lazy: Mutex::new(lazy),
@@ -2241,9 +1909,7 @@ impl HostTexture {
             heap_resident: AtomicBool::new(init_heap_res),
             made_frame: std::sync::atomic::AtomicU32::new(init_made_frame),
             purged: AtomicBool::new(false),
-            shader_viewed: AtomicBool::new(
-                (desc.flags & UNORDERED) != 0 || is_placed_shader_viewed(memory),
-            ),
+            shader_viewed: AtomicBool::new((desc.flags & UNORDERED) != 0 || is_placed_shader_viewed(memory)),
             aliased: AtomicBool::new(false),
             zero_meta,
         })
@@ -2286,25 +1952,9 @@ impl HostTexture {
         }
     }
 
-    pub(crate) fn shaped_view(
-        &self,
-        format: MTLPixelFormat,
-        kind: MTLTextureType,
-        levels: (u32, u32),
-        slices: (u32, u32),
-        swizzle: u32,
-        make: impl FnOnce() -> Option<Texture>,
-    ) -> Option<Texture> {
+    pub(crate) fn shaped_view(&self, format: MTLPixelFormat, kind: MTLTextureType, levels: (u32, u32), slices: (u32, u32), swizzle: u32, make: impl FnOnce() -> Option<Texture>) -> Option<Texture> {
         self.used(1);
-        let key = [
-            format.0,
-            kind.0,
-            levels.0 as usize,
-            levels.1 as usize,
-            slices.0 as usize,
-            slices.1 as usize,
-            swizzle as usize,
-        ];
+        let key = [format.0, kind.0, levels.0 as usize, levels.1 as usize, slices.0 as usize, slices.1 as usize, swizzle as usize];
         let mut state = self.state();
         if let Some((_, view)) = state.shaped.iter().find(|(k, _)| *k == key) {
             return Some(view.clone());
@@ -2329,10 +1979,7 @@ impl HostTexture {
     /// or when a lazy alias's backing `source` has since been materialized.)
     pub(crate) fn remake(&self) -> bool {
         self.remake.load(Relaxed)
-            || self
-                .source
-                .as_ref()
-                .is_some_and(|s| s.gone() || (self.made.get().is_none() && s.made().is_some()))
+            || self.source.as_ref().is_some_and(|s| s.gone() || (self.made.get().is_none() && s.made().is_some()))
     }
 
     /// The host texture for a view the title placed at the start of the
@@ -2350,33 +1997,21 @@ impl HostTexture {
     /// `None`: not the same shape, or formats Metal does not view as one
     /// another.
     fn alias(source: &Arc<HostTexture>, desc: &ResourceDesc, memory: usize) -> Option<HostTexture> {
-        let format = format::of(desc.format, false)
-            .filter(|f| matches!(f.class, Class::Color | Class::Block) && !f.typeless)?;
+        let format = format::of(desc.format, false).filter(|f| matches!(f.class, Class::Color | Class::Block) && !f.typeless)?;
         // (A view in the narrow format of a texture widened for atomics is
         // that texture: `atomic_textures`.)
-        let format = if super::atomic_textures::same(format.metal, source.format.metal) {
-            source.format
-        } else {
-            format
-        };
-        let same_size = format::texel_bytes(format.metal).is_some()
-            && format::texel_bytes(format.metal) == format::texel_bytes(source.format.metal);
+        let format = if super::atomic_textures::same(format.metal, source.format.metal) { source.format } else { format };
+        let same_size = format::texel_bytes(format.metal).is_some() && format::texel_bytes(format.metal) == format::texel_bytes(source.format.metal);
         let req_count = u32::from(desc.depth_or_array_size).max(1);
         let shape_ok = match (source.kind, desc.dimension) {
-            (MTLTextureType::Type2D, TEXTURE_2D) => {
-                req_count == 1 && source.slices == 1 && source.depth == 1
-            }
-            (MTLTextureType::Type2DArray, TEXTURE_2D) => {
-                req_count == source.slices && source.depth == 1
-            }
+            (MTLTextureType::Type2D, TEXTURE_2D) => req_count == 1 && source.slices == 1 && source.depth == 1,
+            (MTLTextureType::Type2DArray, TEXTURE_2D) => req_count == source.slices && source.depth == 1,
             (MTLTextureType::Type3D, TEXTURE_3D) => req_count == source.depth && source.slices == 1,
             _ => false,
         };
         let host_written = source.host_only || source.is_host_written();
-        let class_ok = format.class == source.format.class
-            && matches!(source.format.class, Class::Color | Class::Block);
-        let format_ok =
-            format.metal == source.format.metal || (same_size && source.pixel_format_view);
+        let class_ok = format.class == source.format.class && matches!(source.format.class, Class::Color | Class::Block);
+        let format_ok = format.metal == source.format.metal || (same_size && source.pixel_format_view);
         let expected_w = (desc.width >> source.skip).max(1);
         let expected_h = (desc.height.max(1) >> source.skip).max(1);
         if !host_written
@@ -2463,9 +2098,7 @@ impl HostTexture {
             host_wrote_flag: std::sync::atomic::AtomicBool::new(true),
             upload_gen: std::sync::atomic::AtomicU32::new(0),
             last_draw_frame: std::sync::atomic::AtomicU32::new(u32::MAX),
-            last_use_frame: std::sync::atomic::AtomicU32::new(
-                super::stats::C.frames.load(Relaxed) as u32
-            ),
+            last_use_frame: std::sync::atomic::AtomicU32::new(super::stats::C.frames.load(Relaxed) as u32),
             evicted: std::sync::atomic::AtomicBool::new(false),
             alloc_bytes: AtomicU64::new(0),
             heap_resident: AtomicBool::new(source.heap_resident()),
@@ -2589,19 +2222,10 @@ impl HostTexture {
     /// only; `false` if that would free nothing (small already, written by
     /// the host, a view of another, on its way out).
     pub(crate) fn demote(&self) -> bool {
-        if !self.can_demote
-            || self.host_only
-            || self.source.is_some()
-            || self.memory == 0
-            || self.host_wrote_flag.load(Relaxed)
-            || self.evicted.load(Relaxed)
-            || self.remake.load(Relaxed)
-        {
+        if !self.can_demote || self.host_only || self.source.is_some() || self.memory == 0 || self.host_wrote_flag.load(Relaxed) || self.evicted.load(Relaxed) || self.remake.load(Relaxed) {
             return false;
         }
-        lock(&DEMOTED)
-            .get_or_insert_with(HashSet::new)
-            .insert(self.memory);
+        lock(&DEMOTED).get_or_insert_with(HashSet::new).insert(self.memory);
         self.remake.store(true, Relaxed);
         kept_events::named(self);
         DEMOTIONS.fetch_add(1, Relaxed);
@@ -2617,9 +2241,7 @@ impl HostTexture {
         if let Some(demoted) = lock(&DEMOTED).as_mut() {
             demoted.remove(&self.memory);
         }
-        lock(&PROMOTING)
-            .get_or_insert_with(HashSet::new)
-            .insert(self.memory);
+        lock(&PROMOTING).get_or_insert_with(HashSet::new).insert(self.memory);
         self.remake.store(true, Relaxed);
         kept_events::named(self);
         PROMOTIONS.fetch_add(1, Relaxed);
@@ -2637,12 +2259,7 @@ impl HostTexture {
     /// HDR texture, say) drove the title's exposure to black: 84 of 140
     /// pictures of the city black in run tx2, none in fp0 without the policy.
     pub(crate) fn fill_before_shown(&self) {
-        if self.host_only
-            || self.source.is_some()
-            || self.host_wrote_flag.load(Relaxed)
-            || self.upload_gen.load(Relaxed) != 0
-            || !self.stale()
-        {
+        if self.host_only || self.source.is_some() || self.host_wrote_flag.load(Relaxed) || self.upload_gen.load(Relaxed) != 0 || !self.stale() {
             return;
         }
         self.looked_at_for_draw(false, None);
@@ -2657,9 +2274,7 @@ impl HostTexture {
     pub(crate) fn host_wrote(&self) {
         self.resident_from.store(0, Relaxed);
         kept_events::named(self);
-        if !self.host_only
-            && self.memory != 0
-            && aliases()
+        if !self.host_only && self.memory != 0 && aliases()
             && let Some(weak) = self.me.get()
         {
             lock(&WRITTEN_HOST).insert(self.memory, weak.clone());
@@ -2697,16 +2312,8 @@ impl HostTexture {
 
     /// Applies an asynchronous GPU fingerprint result (`detile::fingerprint_batch`).
     /// Returns `true` if the texture changed and was marked stale for re-upload.
-    pub(crate) fn apply_gpu_fingerprint(
-        &self,
-        hash: u64,
-        expected_gen: u32,
-        baseline: bool,
-    ) -> bool {
-        if self.host_only
-            || self.host_wrote_flag.load(Relaxed)
-            || self.upload_gen.load(Relaxed) != expected_gen
-        {
+    pub(crate) fn apply_gpu_fingerprint(&self, hash: u64, expected_gen: u32, baseline: bool) -> bool {
+        if self.host_only || self.host_wrote_flag.load(Relaxed) || self.upload_gen.load(Relaxed) != expected_gen {
             return false;
         }
         let mut state = self.state();
@@ -2794,8 +2401,7 @@ impl HostTexture {
         // shortcut: the title could unmap the pages between the query and
         // the read (a fault in the host then); its textures' memory is
         // released through the resource calls this backend sees first.
-        if fingerprint_in_place() && super::buffers::readable_end(start, size) == Some(start + size)
-        {
+        if fingerprint_in_place() && super::buffers::readable_end(start, size) == Some(start + size) {
             xenora_host::services::memory::filed::ensure(4, start, size);
             // SAFETY: mapped readable for all of `size` bytes just now.
             let bytes = unsafe { std::slice::from_raw_parts(start as *const u8, size) };
@@ -2824,8 +2430,7 @@ impl HostTexture {
             crate::null::before_read(start as *const u8, size);
             let asked = timed.map(|t| {
                 let now = std::time::Instant::now();
-                fast::LOCKED_ASK_MICROS
-                    .fetch_add(now.duration_since(t).as_micros() as u64, Relaxed);
+                fast::LOCKED_ASK_MICROS.fetch_add(now.duration_since(t).as_micros() as u64, Relaxed);
                 now
             });
             let mut ip = fast::Prints::new(mode);
@@ -2844,8 +2449,7 @@ impl HostTexture {
                     let read = if whole { size } else { places * 64 };
                     fast::note_locked(read, asked.map(|t| t.elapsed()));
                     if locked == fast::Mode::On {
-                        FINGERPRINT_BYTES[if whole { 0 } else { 2 }]
-                            .fetch_add(read as u64, Relaxed);
+                        FINGERPRINT_BYTES[if whole { 0 } else { 2 }].fetch_add(read as u64, Relaxed);
                         super::heaps::cost::FINGERPRINTED.fetch_add(read as u64, Relaxed);
                         return Some(ip.finish());
                     }
@@ -2855,70 +2459,67 @@ impl HostTexture {
             }
         }
         let copied = (|| {
-            let mut mix = |bytes: &[u8]| prints.feed(bytes);
-            if whole {
-                super::heaps::cost::FINGERPRINTED.fetch_add(size as u64, Relaxed);
-                FINGERPRINT_BYTES[0].fetch_add(size as u64, Relaxed);
-                thread_local! {
-                    static WHOLE_BIG: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
-                }
-                let timed = super::exec::retire::counters_on().then(std::time::Instant::now);
-                let read = WHOLE_BIG.with(|buf| {
-                    let mut buf = buf.borrow_mut();
-                    if buf.len() < size {
-                        buf.resize(size, 0);
-                    }
-                    if !fast::read(start, &mut buf[..size]) {
-                        return false;
-                    }
-                    let copied = timed.map(|t| (t, std::time::Instant::now()));
-                    mix(&buf[..size]);
-                    if let Some((t, c)) = copied {
-                        fast::note_whole(size, c.duration_since(t), c.elapsed());
-                    }
-                    true
-                });
-                return read.then(|| prints.finish());
+        let mut mix = |bytes: &[u8]| prints.feed(bytes);
+        if whole {
+            super::heaps::cost::FINGERPRINTED.fetch_add(size as u64, Relaxed);
+            FINGERPRINT_BYTES[0].fetch_add(size as u64, Relaxed);
+            thread_local! {
+                static WHOLE_BIG: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
             }
-            // (Up to half a megabyte: read in one call and the places taken
-            // from the copy. Each place read by a call of its own, 256 calls
-            // into the kernel a texture, was 12% of the thread that runs the
-            // title's lists, run rd1: some 26,000 textures are kept in a scene.)
-            if size <= 1 << 19 {
-                FINGERPRINT_BYTES[1].fetch_add(size as u64, Relaxed);
-                super::heaps::cost::FINGERPRINTED.fetch_add(size as u64, Relaxed);
-                thread_local! {
-                    static WHOLE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+            let timed = super::exec::retire::counters_on().then(std::time::Instant::now);
+            let read = WHOLE_BIG.with(|buf| {
+                let mut buf = buf.borrow_mut();
+                if buf.len() < size {
+                    buf.resize(size, 0);
                 }
-                let read = WHOLE.with(|whole| {
-                    let mut whole = whole.borrow_mut();
-                    if whole.len() < size {
-                        whole.resize(size, 0);
-                    }
-                    if !fast::read(start, &mut whole[..size]) {
-                        return false;
-                    }
-                    for i in 0..places {
-                        let at = (i * step).min(size - 64);
-                        mix(&whole[at..at + 64]);
-                    }
-                    true
-                });
-                return read.then(|| prints.finish());
-            }
-            FINGERPRINT_BYTES[2].fetch_add(places as u64 * 64, Relaxed);
-            super::heaps::cost::FINGERPRINTED.fetch_add(places as u64 * 64, Relaxed);
-            let mut bytes = [0u8; 64];
-            for i in 0..places {
-                if !crate::null::read_into(
-                    (start + (i * step).min(size - 64)) as *const u8,
-                    &mut bytes,
-                ) {
-                    return None;
+                if !fast::read(start, &mut buf[..size]) {
+                    return false;
                 }
-                mix(&bytes);
+                let copied = timed.map(|t| (t, std::time::Instant::now()));
+                mix(&buf[..size]);
+                if let Some((t, c)) = copied {
+                    fast::note_whole(size, c.duration_since(t), c.elapsed());
+                }
+                true
+            });
+            return read.then(|| prints.finish());
+        }
+        // (Up to half a megabyte: read in one call and the places taken
+        // from the copy. Each place read by a call of its own, 256 calls
+        // into the kernel a texture, was 12% of the thread that runs the
+        // title's lists, run rd1: some 26,000 textures are kept in a scene.)
+        if size <= 1 << 19 {
+            FINGERPRINT_BYTES[1].fetch_add(size as u64, Relaxed);
+            super::heaps::cost::FINGERPRINTED.fetch_add(size as u64, Relaxed);
+            thread_local! {
+                static WHOLE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
             }
-            Some(prints.finish())
+            let read = WHOLE.with(|whole| {
+                let mut whole = whole.borrow_mut();
+                if whole.len() < size {
+                    whole.resize(size, 0);
+                }
+                if !fast::read(start, &mut whole[..size]) {
+                    return false;
+                }
+                for i in 0..places {
+                    let at = (i * step).min(size - 64);
+                    mix(&whole[at..at + 64]);
+                }
+                true
+            });
+            return read.then(|| prints.finish());
+        }
+        FINGERPRINT_BYTES[2].fetch_add(places as u64 * 64, Relaxed);
+        super::heaps::cost::FINGERPRINTED.fetch_add(places as u64 * 64, Relaxed);
+        let mut bytes = [0u8; 64];
+        for i in 0..places {
+            if !crate::null::read_into((start + (i * step).min(size - 64)) as *const u8, &mut bytes) {
+                return None;
+            }
+            mix(&bytes);
+        }
+        Some(prints.finish())
         })();
         if let Some(ip) = in_place {
             fast::locked_checked(ip, copied);
@@ -2977,10 +2578,7 @@ impl HostTexture {
         if !self.stale_flag.load(Relaxed) {
             self.last_draw_frame.store(frame, Relaxed);
         }
-        super::stats::add(
-            &super::stats::C.upload_micros,
-            started.elapsed().as_micros() as u64,
-        );
+        super::stats::add(&super::stats::C.upload_micros, started.elapsed().as_micros() as u64);
     }
 
     /// As [`Self::for_draw`], for the heap mirror's once-a-frame look at
@@ -2996,45 +2594,36 @@ impl HostTexture {
     /// Batched variant of [`Self::for_kept_look`]: when `gpu_batch` is provided
     /// and GPU fingerprinting is active, enqueues GPU hash jobs over `arena`
     /// slabs instead of reading guest RAM through `mach_vm_read_overwrite`.
-    pub(crate) fn for_kept_look_batched(
-        &self,
-        gpu_batch: Option<(&Host, &mut Vec<super::detile::FingerprintReq>)>,
-    ) {
+    pub(crate) fn for_kept_look_batched(&self, gpu_batch: Option<(&Host, &mut Vec<super::detile::FingerprintReq>)>) {
         if self.host_only || self.host_wrote_flag.load(Relaxed) {
             return;
         }
-        self.seen
-            .store(super::stats::C.frames.load(Relaxed) as u32, Relaxed);
+        self.seen.store(super::stats::C.frames.load(Relaxed) as u32, Relaxed);
         self.try_schedule_upgrade();
         self.looked_at_for_draw(true, gpu_batch);
     }
 
-    fn looked_at_for_draw(
-        &self,
-        kept_look: bool,
-        gpu_batch: Option<(&Host, &mut Vec<super::detile::FingerprintReq>)>,
-    ) {
+    fn looked_at_for_draw(&self, kept_look: bool, gpu_batch: Option<(&Host, &mut Vec<super::detile::FingerprintReq>)>) {
         let frame = super::stats::C.frames.load(Relaxed) as u32;
         // (An upload that failed is not tried again at once: a texture
         // whose memory is gone was tried in every frame, 205,000 failures in
         // run nh1. With `XH_GPU_TEXTURE_RESIDENT`, one whose memory cannot
         // be read at all is let go and made again when there is memory.)
-        let upload =
-            |precomputed_print: Option<u64>| match self.upload_with_print(precomputed_print) {
-                Ok(_) => self.state().retry = 0,
-                Err(why) => {
-                    UPLOADS_FAILED.fetch_add(1, Relaxed);
-                    super::direct::upload_failed(kept_look);
-                    super::stats::unsupported(why);
-                    let mut state = self.state();
-                    state.failed = frame;
-                    state.retry = (state.retry * 2).clamp(8, 256);
-                    if why == NOT_READABLE && resident_only() {
-                        self.remake.store(true, Relaxed);
-                        kept_events::named(self);
-                    }
+        let upload = |precomputed_print: Option<u64>| match self.upload_with_print(precomputed_print) {
+            Ok(_) => self.state().retry = 0,
+            Err(why) => {
+                UPLOADS_FAILED.fetch_add(1, Relaxed);
+                super::direct::upload_failed(kept_look);
+                super::stats::unsupported(why);
+                let mut state = self.state();
+                state.failed = frame;
+                state.retry = (state.retry * 2).clamp(8, 256);
+                if why == NOT_READABLE && resident_only() {
+                    self.remake.store(true, Relaxed);
+                    kept_events::named(self);
                 }
-            };
+            }
+        };
         if self.stale() {
             {
                 let state = self.state();
@@ -3050,16 +2639,9 @@ impl HostTexture {
             // rest stay as they are until a later frame; a draw that reads
             // one through a table uploads it at once, as before.)
             if kept_look {
-                static SPENT: (AtomicU64, AtomicU64) =
-                    (AtomicU64::new(u64::MAX), AtomicU64::new(0));
+                static SPENT: (AtomicU64, AtomicU64) = (AtomicU64::new(u64::MAX), AtomicU64::new(0));
                 static BUDGET: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-                let budget = *BUDGET.get_or_init(|| {
-                    std::env::var("XH_GPU_KEPT_UPLOAD_MS")
-                        .ok()
-                        .and_then(|v| v.trim().parse::<u64>().ok())
-                        .unwrap_or(50)
-                        * 1000
-                });
+                let budget = *BUDGET.get_or_init(|| std::env::var("XH_GPU_KEPT_UPLOAD_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(50) * 1000);
                 if SPENT.0.swap(u64::from(frame), Relaxed) != u64::from(frame) {
                     SPENT.1.store(0, Relaxed);
                 }
@@ -3069,9 +2651,7 @@ impl HostTexture {
                 }
                 let started = std::time::Instant::now();
                 upload(None);
-                SPENT
-                    .1
-                    .fetch_add(started.elapsed().as_micros() as u64, Relaxed);
+                SPENT.1.fetch_add(started.elapsed().as_micros() as u64, Relaxed);
                 return;
             }
             return upload(None);
@@ -3086,8 +2666,7 @@ impl HostTexture {
         if (room || cramped) && probing() {
             let due = {
                 let mut state = self.state();
-                let due = !state.host_wrote
-                    && (arrived || frame.wrapping_sub(state.probed) >= state.probe_every.max(4));
+                let due = !state.host_wrote && (arrived || frame.wrapping_sub(state.probed) >= state.probe_every.max(4));
                 if due {
                     state.probed = frame;
                 }
@@ -3145,11 +2724,7 @@ impl HostTexture {
                 // upload still did not take it: looked for less often, not
                 // uploaded again every fourth frame, 40,000 times in run nh1.)
                 let mut state = self.state();
-                state.probe_every = if self.resident_from.load(Relaxed) < before {
-                    4
-                } else {
-                    (state.probe_every.max(4) * 2).min(256)
-                };
+                state.probe_every = if self.resident_from.load(Relaxed) < before { 4 } else { (state.probe_every.max(4) * 2).min(256) };
                 return;
             }
         }
@@ -3185,12 +2760,7 @@ impl HostTexture {
             // Start their periodic re-hash backoff at 256 frames so `kept_look`
             // does not immediately re-wrap and read 700+ MB of cold guest texture
             // RAM through `arena` slabs right after upload.
-            if state.looked == 0
-                && state.changes == 0
-                && !self.written_piecewise()
-                && self.format.class == Class::Block
-                && self.mips > 1
-            {
+            if state.looked == 0 && state.changes == 0 && !self.written_piecewise() && self.format.class == Class::Block && self.mips > 1 {
                 state.looked = frame;
                 state.every = 256;
                 return;
@@ -3205,8 +2775,7 @@ impl HostTexture {
         {
             let (start, end) = self.memory_range();
             let timed = super::exec::retire::counters_on().then(std::time::Instant::now);
-            let gone =
-                xenora_host::services::memory::filed::any_gone(start, end.saturating_sub(start));
+            let gone = xenora_host::services::memory::filed::any_gone(start, end.saturating_sub(start));
             if let Some(t) = timed {
                 fast::GONE_ASKS.fetch_add(1, Relaxed);
                 fast::GONE_ASK_MICROS.fetch_add(t.elapsed().as_micros() as u64, Relaxed);
@@ -3238,8 +2807,7 @@ impl HostTexture {
             }
         };
         if let Some(started) = timed {
-            stripes::LOOK_MICROS[usize::from(kept_look)]
-                .fetch_add(started.elapsed().as_micros() as u64, Relaxed);
+            stripes::LOOK_MICROS[usize::from(kept_look)].fetch_add(started.elapsed().as_micros() as u64, Relaxed);
             stripes::LOOKS[usize::from(kept_look)].fetch_add(1, Relaxed);
         }
         let made_fast = fast::LAST.take();
@@ -3256,13 +2824,7 @@ impl HostTexture {
             // pyramid its culling tests against; seen up to eight frames late,
             // the culling of a frame used the occluders of an earlier view.)
             static SMALL: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-            let small = *SMALL.get_or_init(|| {
-                std::env::var("XH_GPU_TEXTURE_LOOK_KB")
-                    .ok()
-                    .and_then(|v| v.trim().parse::<usize>().ok())
-                    .unwrap_or(1024)
-                    << 10
-            });
+            let small = *SMALL.get_or_init(|| std::env::var("XH_GPU_TEXTURE_LOOK_KB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1024) << 10);
             let most = match (self.written_piecewise(), state.changes) {
                 (true, _) if mem_size <= small && !kept_look => 1,
                 // Actively drawn dynamic piecewise textures (e.g. Bink2 4K/1080p Y/Cr/Cb
@@ -3276,11 +2838,7 @@ impl HostTexture {
                 (false, _) if self.format.class == Class::Block => 256,
                 (false, _) => 64,
             };
-            state.every = if changed {
-                1
-            } else {
-                (state.every.max(1) * 2).min(most)
-            };
+            state.every = if changed { 1 } else { (state.every.max(1) * 2).min(most) };
             if state.print.is_none() {
                 state.print = print;
             }
@@ -3295,23 +2853,12 @@ impl HostTexture {
     /// Where the title's levels lie in its memory ([`Self::ranges`]).
     fn level_ranges(&self) -> &[(usize, usize)] {
         self.ranges.get_or_init(|| {
-            if self.slices != 1
-                || self.depth != 1
-                || self.samples != 1
-                || self.desc.dimension == TEXTURE_3D
-                || self.host_only
-            {
+            if self.slices != 1 || self.depth != 1 || self.samples != 1 || self.desc.dimension == TEXTURE_3D || self.host_only {
                 return Vec::new();
             }
-            let Some(layout) = crate::resource::texture_layout(&self.desc) else {
-                return Vec::new();
-            };
+            let Some(layout) = crate::resource::texture_layout(&self.desc) else { return Vec::new() };
             let layout = &layout.planes[0].layout;
-            if layout.slices != 1
-                || layout.thick
-                || layout.mips.is_empty()
-                || layout.mips.len() > 32
-            {
+            if layout.slices != 1 || layout.thick || layout.mips.is_empty() || layout.mips.len() > 32 {
                 return Vec::new();
             }
             // (The console layout: the smallest levels share the first block,
@@ -3319,11 +2866,7 @@ impl HostTexture {
             let tail = (layout.first_tail_mip as usize).min(layout.mips.len());
             (0..tail)
                 .map(|level| {
-                    let end = if level == 0 {
-                        layout.slice_size
-                    } else {
-                        layout.mips[level - 1].offset
-                    };
+                    let end = if level == 0 { layout.slice_size } else { layout.mips[level - 1].offset };
                     (layout.mips[level].offset as usize, end as usize)
                 })
                 .collect()
@@ -3356,10 +2899,7 @@ impl HostTexture {
     /// single-slice 2D textures (`level_ranges`) and multi-slice 2D arrays /
     /// cubemaps (`slices > 1`).
     fn level_arrived(&self, level: u32) -> bool {
-        if self.resident_from.load(Relaxed) == 0
-            && level < self.skip
-            && !self.level_end_readable(level)
-        {
+        if self.resident_from.load(Relaxed) == 0 && level < self.skip && !self.level_end_readable(level) {
             return false;
         }
         let sample_span = |base: usize, from: usize, to: usize| -> bool {
@@ -3378,43 +2918,28 @@ impl HostTexture {
             }
             return sample_span(self.memory, from, to);
         }
-        if self.slices > 1
-            && self.depth == 1
-            && self.samples == 1
-            && self.desc.dimension != TEXTURE_3D
-            && !self.host_only
-        {
+        if self.slices > 1 && self.depth == 1 && self.samples == 1 && self.desc.dimension != TEXTURE_3D && !self.host_only {
             if !self.level_end_readable(level) {
                 return false;
             }
-            let Some(t) = crate::resource::texture_layout(&self.desc) else {
-                return false;
-            };
+            let Some(t) = crate::resource::texture_layout(&self.desc) else { return false };
             let layout = &t.planes[0].layout;
             let tail = (layout.first_tail_mip as usize).min(layout.mips.len());
             if layout.thick || layout.slices <= 1 || (level as usize) >= tail {
                 return false;
             }
-            let Ok(total_end) = usize::try_from(layout.bytes_from(level)) else {
-                return false;
-            };
+            let Ok(total_end) = usize::try_from(layout.bytes_from(level)) else { return false };
             if neighbour_on() && self.next_start(total_end).is_some_and(|at| at < total_end) {
                 return false;
             }
             let from = layout.mips[level as usize].offset as usize;
-            let to = (if level == 0 {
-                layout.slice_size
-            } else {
-                layout.mips[level as usize - 1].offset
-            }) as usize;
+            let to = (if level == 0 { layout.slice_size } else { layout.mips[level as usize - 1].offset }) as usize;
             let slice_bytes = layout.slice_size as usize;
             let n = layout.slices as usize;
             // Check final slice first, then slice 0 and two interior slices so a
             // blank slice never masks newly streamed array mips.
             let candidates = [n - 1, 0, n / 2, n / 4];
-            return candidates
-                .into_iter()
-                .any(|s| sample_span(self.memory + s * slice_bytes, from, to));
+            return candidates.into_iter().any(|s| sample_span(self.memory + s * slice_bytes, from, to));
         }
         false
     }
@@ -3423,9 +2948,7 @@ impl HostTexture {
     /// title's memory now that it did not have when the texture was
     /// uploaded: readable, not all zero (and not another texture's).
     fn next_level_arrived(&self) -> bool {
-        let Some(level) = (self.resident_from.load(Relaxed) + self.skip).checked_sub(1) else {
-            return false;
-        };
+        let Some(level) = (self.resident_from.load(Relaxed) + self.skip).checked_sub(1) else { return false };
         self.level_arrived(level)
     }
 
@@ -3440,16 +2963,12 @@ impl HostTexture {
     /// Whether the last byte of the title's level `level` (and so, by the
     /// layout, of every smaller one) can be read: [`first_resident`]'s test.
     fn level_end_readable(&self, level: u32) -> bool {
-        let Some(layout) = crate::resource::texture_layout(&self.desc) else {
-            return false;
-        };
+        let Some(layout) = crate::resource::texture_layout(&self.desc) else { return false };
         let have = layout.planes[0].layout.bytes_from(level);
         if have == 0 {
             return false;
         }
-        let Ok(have) = usize::try_from(have) else {
-            return false;
-        };
+        let Ok(have) = usize::try_from(have) else { return false };
         if let Some(avail) = vm_readable_bytes(self.memory, have) {
             return avail >= have;
         }
@@ -3460,19 +2979,11 @@ impl HostTexture {
     /// Texels across and down at mip `level`.
     /// The first mip level with the title's data (see `resident_from`).
     pub(crate) fn resident_from(&self) -> u32 {
-        if self.host_only {
-            0
-        } else {
-            self.resident_from.load(Relaxed)
-        }
+        if self.host_only { 0 } else { self.resident_from.load(Relaxed) }
     }
 
     pub(crate) fn level_size(&self, level: u32) -> (u32, u32, u32) {
-        (
-            (self.width >> level).max(1),
-            (self.height >> level).max(1),
-            (self.depth >> level).max(1),
-        )
+        ((self.width >> level).max(1), (self.height >> level).max(1), (self.depth >> level).max(1))
     }
 
     /// The texture's one plane in the console's layout and where it lies in
@@ -3484,10 +2995,7 @@ impl HostTexture {
     /// with, the default layout of every texture the title allows as a
     /// render target or depth buffer; without it those are refused, as
     /// before the layout library had their tables.
-    pub(crate) fn title_plane(
-        &self,
-        xor: Option<victory_formats::texture::PipeConfig>,
-    ) -> Result<(victory_formats::texture::Layout, usize), &'static str> {
+    pub(crate) fn title_plane(&self, xor: Option<victory_formats::texture::PipeConfig>) -> Result<(victory_formats::texture::Layout, usize), &'static str> {
         if self.memory == 0 {
             return Err("it has no title memory");
         }
@@ -3498,41 +3006,26 @@ impl HostTexture {
             return Err("multisampled");
         }
         let t = crate::resource::texture_layout(&self.desc).ok_or("no console layout for it")?;
-        let [plane] = &t.planes[..] else {
-            return Err("more than one plane");
-        };
+        let [plane] = &t.planes[..] else { return Err("more than one plane") };
         let layout = match xor {
             Some(config) if !plane.layout.addressable() => plane.layout.clone().with_xor(config),
             _ => plane.layout.clone(),
         };
         if !layout.addressable() {
             return Err(if layout.desc.swizzle.xor() {
-                if xor.is_some() {
-                    "an XOR tiling mode without tables"
-                } else {
-                    "an XOR tiling mode (XH_GPU_TEXTURE_BACK_XOR=1 addresses these)"
-                }
+                if xor.is_some() { "an XOR tiling mode without tables" } else { "an XOR tiling mode (XH_GPU_TEXTURE_BACK_XOR=1 addresses these)" }
             } else {
                 "a tiling mode the layout library does not address"
             });
         }
-        Ok((
-            layout,
-            self.memory
-                + usize::try_from(plane.offset)
-                    .map_err(|_| "its plane lies past the address space")?,
-        ))
+        Ok((layout, self.memory + usize::try_from(plane.offset).map_err(|_| "its plane lies past the address space")?))
     }
 
     /// What a refusal of [`Self::title_plane`] is about: the title's
     /// description of the texture and where it lies.
     pub(crate) fn title_facts(&self) -> String {
-        let swizzle = crate::resource::texture_layout(&self.desc)
-            .and_then(|t| t.planes.first().map(|p| p.layout.desc.swizzle.0));
-        format!(
-            "memory {:#x} flags {:#x} layout {:#x} swizzle {:?} samples {} host_only {}",
-            self.memory, self.desc.flags, self.desc.layout, swizzle, self.samples, self.host_only
-        )
+        let swizzle = crate::resource::texture_layout(&self.desc).and_then(|t| t.planes.first().map(|p| p.layout.desc.swizzle.0));
+        format!("memory {:#x} flags {:#x} layout {:#x} swizzle {:?} samples {} host_only {}", self.memory, self.desc.flags, self.desc.layout, swizzle, self.samples, self.host_only)
     }
 
     /// Fills the texture from the title's memory: every mip level and array
@@ -3553,8 +3046,7 @@ impl HostTexture {
         if self.samples > 1 {
             return Err("multisampled");
         }
-        let layout =
-            crate::resource::texture_layout(&self.desc).ok_or("no console layout for it")?;
+        let layout = crate::resource::texture_layout(&self.desc).ok_or("no console layout for it")?;
         let layout = &layout.planes[0].layout;
         if !layout.addressable() {
             return Err("a tiling mode the layout library does not address");
@@ -3563,11 +3055,7 @@ impl HostTexture {
         // The levels from the first the host texture has (`XH_GPU_TEXTURE_USED_ONLY`:
         // those the cap left out are not read), if all of them are there,
         // else the smaller levels from the first that is.
-        let mut first_level = if used_only() {
-            self.skip.min((self.mips + self.skip).saturating_sub(1))
-        } else {
-            0
-        };
+        let mut first_level = if used_only() { self.skip.min((self.mips + self.skip).saturating_sub(1)) } else { 0 };
         let last = (self.mips + self.skip).saturating_sub(1);
 
         // Zero-copy GPU detile path (`XH_GPU_DETILE`): reads AMD RDNA2 tiled bytes
@@ -3591,16 +3079,13 @@ impl HostTexture {
             let mut gpu_first = first_level;
             let mut have = 0usize;
             loop {
-                let need =
-                    usize::try_from(layout.bytes_from(gpu_first)).map_err(|_| "too large")?;
+                let need = usize::try_from(layout.bytes_from(gpu_first)).map_err(|_| "too large")?;
                 if need <= avail {
                     have = need;
                     break;
                 }
                 gpu_first += 1;
-                if gpu_first >= self.mips + self.skip
-                    || layout.bytes_from(gpu_first) as usize >= need
-                {
+                if gpu_first >= self.mips + self.skip || layout.bytes_from(gpu_first) as usize >= need {
                     return Err(NOT_READABLE);
                 }
             }
@@ -3617,21 +3102,15 @@ impl HostTexture {
                 let ranges = self.level_ranges();
                 let before = gpu_first;
                 while gpu_first < last {
-                    let Some(&(from, to)) = ranges.get(gpu_first as usize) else {
-                        break;
-                    };
-                    if !(from < to && to <= have)
-                        || memory_range_nonzero(self.memory + from, to - from)
-                    {
+                    let Some(&(from, to)) = ranges.get(gpu_first as usize) else { break };
+                    if !(from < to && to <= have) || memory_range_nonzero(self.memory + from, to - from) {
                         break;
                     }
                     gpu_first += 1;
                 }
                 ZEROED_LEVELS.fetch_add(u64::from(gpu_first - before), Relaxed);
             }
-            have = usize::try_from(layout.bytes_from(gpu_first))
-                .unwrap_or(have)
-                .min(have);
+            have = usize::try_from(layout.bytes_from(gpu_first)).unwrap_or(have).min(have);
             if have > 0
                 && let Some(src_view) = super::arena::lookup_or_wrap(host, self.memory, have)
             {
@@ -3692,31 +3171,20 @@ impl HostTexture {
                     UPLOADED_BYTES.fetch_add(uploaded.bytes, Relaxed);
                     {
                         let mut by = lock(&UPLOADED_BY);
-                        let e = by.entry(self.memory).or_insert((
-                            0,
-                            0,
-                            self.dxgi,
-                            self.width,
-                            self.height,
-                            self.mips,
-                            self.skip,
-                        ));
+                        let e = by.entry(self.memory).or_insert((0, 0, self.dxgi, self.width, self.height, self.mips, self.skip));
                         e.0 += 1;
                         e.1 += uploaded.bytes;
                     }
-                    self.resident_from
-                        .store(uploaded.first_level.saturating_sub(self.skip), Relaxed);
+                    self.resident_from.store(uploaded.first_level.saturating_sub(self.skip), Relaxed);
                     kept_events::named(self);
-                    self.last_use_frame
-                        .store(super::stats::C.frames.load(Relaxed) as u32, Relaxed);
+                    self.last_use_frame.store(super::stats::C.frames.load(Relaxed) as u32, Relaxed);
                     note_filled(self);
                     return Ok(uploaded);
                 }
             }
         }
 
-        let mut tiled =
-            vec![0u8; usize::try_from(layout.bytes_from(first_level)).map_err(|_| "too large")?];
+        let mut tiled = vec![0u8; usize::try_from(layout.bytes_from(first_level)).map_err(|_| "too large")?];
         let not_read = size.saturating_sub(tiled.len());
         loop {
             let have = usize::try_from(layout.bytes_from(first_level)).map_err(|_| "too large")?;
@@ -3725,9 +3193,7 @@ impl HostTexture {
                 break;
             }
             first_level += 1;
-            if first_level >= self.mips + self.skip
-                || layout.bytes_from(first_level) as usize >= have
-            {
+            if first_level >= self.mips + self.skip || layout.bytes_from(first_level) as usize >= have {
                 return Err(NOT_READABLE);
             }
         }
@@ -3749,9 +3215,7 @@ impl HostTexture {
             let ranges = self.level_ranges();
             let before = first_level;
             while first_level < last {
-                let Some(&(from, to)) = ranges.get(first_level as usize) else {
-                    break;
-                };
+                let Some(&(from, to)) = ranges.get(first_level as usize) else { break };
                 // (A level this cannot place in the bytes read counts as resident.)
                 if !(from < to && to <= tiled.len()) || tiled[from..to].iter().any(|&b| b != 0) {
                     break;
@@ -3762,35 +3226,24 @@ impl HostTexture {
         }
         let nonzero = tiled.iter().any(|&b| b != 0);
         let element = layout.desc.element_bytes as usize;
-        let mut uploaded = Uploaded {
-            first_level,
-            subresources: 0,
-            bytes: 0,
-            nonzero,
-        };
+        let mut uploaded = Uploaded { first_level, subresources: 0, bytes: 0, nonzero };
         let mut linear = Vec::new();
         for level in first_level.max(self.skip)..self.mips + self.skip {
-            let Some(mip) = layout.mips.get(level as usize) else {
-                break;
-            };
+            let Some(mip) = layout.mips.get(level as usize) else { break };
             let row = mip.width as usize * element;
             let image = row * mip.height as usize;
             let (w, h, d) = self.level_size(level - self.skip);
             for slice in 0..self.slices {
                 linear.clear();
                 linear.resize(image * mip.depth as usize, 0);
-                layout
-                    .detile(&tiled, level, slice, &mut linear, row, image)
-                    .map_err(|_| "detiling failed")?;
+                layout.detile(&tiled, level, slice, &mut linear, row, image).map_err(|_| "detiling failed")?;
                 let tex = self.texture();
                 if objc2_metal::MTLResource::storageMode(&*tex.0) == MTLStorageMode::Private {
                     #[cfg(test)]
                     let host = super::test_host();
                     #[cfg(not(test))]
                     let host = super::host();
-                    let Some(host) = host else {
-                        return Err("no host for private texture upload");
-                    };
+                    let Some(host) = host else { return Err("no host for private texture upload") };
                     let Some(staging) = (unsafe {
                         host.device.newBufferWithBytes_length_options(
                             NonNull::new_unchecked(linear.as_mut_ptr().cast()),
@@ -3822,11 +3275,7 @@ impl HostTexture {
                 } else {
                     let region = MTLRegion {
                         origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                        size: MTLSize {
-                            width: w as usize,
-                            height: h as usize,
-                            depth: d as usize,
-                        },
+                        size: MTLSize { width: w as usize, height: h as usize, depth: d as usize },
                     };
                     // SAFETY: `linear` holds `depth` images of `image` bytes in
                     // rows of `row`, which is what the region of this level is
@@ -3859,23 +3308,13 @@ impl HostTexture {
         {
             // (Which textures the uploads are of: `most_uploaded`.)
             let mut by = lock(&UPLOADED_BY);
-            let e = by.entry(self.memory).or_insert((
-                0,
-                0,
-                self.dxgi,
-                self.width,
-                self.height,
-                self.mips,
-                self.skip,
-            ));
+            let e = by.entry(self.memory).or_insert((0, 0, self.dxgi, self.width, self.height, self.mips, self.skip));
             e.0 += 1;
             e.1 += uploaded.bytes;
         }
-        self.resident_from
-            .store(uploaded.first_level.saturating_sub(self.skip), Relaxed);
+        self.resident_from.store(uploaded.first_level.saturating_sub(self.skip), Relaxed);
         kept_events::named(self);
-        self.last_use_frame
-            .store(super::stats::C.frames.load(Relaxed) as u32, Relaxed);
+        self.last_use_frame.store(super::stats::C.frames.load(Relaxed) as u32, Relaxed);
         note_filled(self);
         Ok(uploaded)
     }
@@ -3889,12 +3328,7 @@ impl HostTexture {
             let layout = crate::resource::texture_layout(&self.desc);
             let size = layout.as_ref().map_or(0, |t| t.size as usize);
             let used = match &layout {
-                Some(t) if used_only() && self.skip > 0 && !self.host_only => {
-                    usize::try_from(t.planes[0].layout.bytes_from(self.skip))
-                        .ok()
-                        .filter(|&b| b != 0)
-                        .map_or(size, |b| b.min(size))
-                }
+                Some(t) if used_only() && self.skip > 0 && !self.host_only => usize::try_from(t.planes[0].layout.bytes_from(self.skip)).ok().filter(|&b| b != 0).map_or(size, |b| b.min(size)),
                 _ => size,
             };
             (self.memory, self.memory + used)
@@ -3932,27 +3366,14 @@ impl HostTexture {
 ///
 /// shortcut: a target with more than 64 subresources, and an
 /// unordered-access texture that is no render target, start undefined.
-fn zero(
-    host: &Host,
-    texture: &ProtocolObject<dyn MTLTexture>,
-    class: Class,
-    (mips, slices, depth): (u32, u32, u32),
-) {
-    use objc2_metal::{
-        MTLClearColor, MTLCommandEncoder, MTLLoadAction, MTLRenderPassDescriptor, MTLStoreAction,
-    };
+fn zero(host: &Host, texture: &ProtocolObject<dyn MTLTexture>, class: Class, (mips, slices, depth): (u32, u32, u32)) {
+    use objc2_metal::{MTLClearColor, MTLCommandEncoder, MTLLoadAction, MTLRenderPassDescriptor, MTLStoreAction};
     if u64::from(mips) * u64::from(slices) * u64::from(depth) > 64 {
         return;
     }
-    let Some(commands) = host.queue.commandBuffer() else {
-        return;
-    };
+    let Some(commands) = host.queue.commandBuffer() else { return };
     for level in 0..mips {
-        let planes = if depth > 1 {
-            (depth >> level).max(1)
-        } else {
-            1
-        };
+        let planes = if depth > 1 { (depth >> level).max(1) } else { 1 };
         for slice in 0..slices {
             for plane in 0..planes {
                 let pass = MTLRenderPassDescriptor::new();
@@ -3977,20 +3398,14 @@ fn zero(
                     }
                     _ => {
                         // SAFETY: attachment 0 exists.
-                        let attachment =
-                            unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+                        let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
                         attachment.setTexture(Some(texture));
                         attachment.setLevel(level as usize);
                         attachment.setSlice(slice as usize);
                         attachment.setDepthPlane(plane as usize);
                         attachment.setLoadAction(MTLLoadAction::Clear);
                         attachment.setStoreAction(MTLStoreAction::Store);
-                        attachment.setClearColor(MTLClearColor {
-                            red: 0.0,
-                            green: 0.0,
-                            blue: 0.0,
-                            alpha: 0.0,
-                        });
+                        attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
                     }
                 }
                 if let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) {
@@ -4009,8 +3424,7 @@ static TEXTURES: Mutex<Option<HashMap<usize, Arc<HostTexture>>>> = Mutex::new(No
 static REFUSED: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 /// Uploaded title-filled textures by the start of their memory, for
 /// [`memory_written`]: `(used_end, cap_end, texture)`.
-static FILLED: Mutex<BTreeMap<usize, (usize, usize, std::sync::Weak<HostTexture>)>> =
-    Mutex::new(BTreeMap::new());
+static FILLED: Mutex<BTreeMap<usize, (usize, usize, std::sync::Weak<HostTexture>)>> = Mutex::new(BTreeMap::new());
 /// The longest range in `FILLED`.
 static LONGEST: AtomicU64 = AtomicU64::new(0);
 
@@ -4067,23 +3481,16 @@ impl Drop for HostTexture {
         let Some(made) = self.made.get() else { return };
         let size = self.alloc_bytes.load(Relaxed);
         if !self.purged.load(Relaxed) {
-            let _ =
-                LIVE_BYTES.fetch_update(Relaxed, Relaxed, |live| Some(live.saturating_sub(size)));
+            let _ = LIVE_BYTES.fetch_update(Relaxed, Relaxed, |live| Some(live.saturating_sub(size)));
             census_add(self.desc.flags, made.0.pixelFormat().0 as u64, size, false);
         }
         if !self.host_only {
-            let _ = FILLED_LIVE_BYTES
-                .fetch_update(Relaxed, Relaxed, |live| Some(live.saturating_sub(size)));
+            let _ = FILLED_LIVE_BYTES.fetch_update(Relaxed, Relaxed, |live| Some(live.saturating_sub(size)));
             if self.evicted.load(Relaxed) {
-                let _ = EVICTING_BYTES
-                    .fetch_update(Relaxed, Relaxed, |ev| Some(ev.saturating_sub(size)));
+                let _ = EVICTING_BYTES.fetch_update(Relaxed, Relaxed, |ev| Some(ev.saturating_sub(size)));
             }
         }
-        for (total, mine) in CENSUS
-            .iter()
-            .zip(self.census)
-            .chain(CENSUS_RESIDENT.iter().zip(self.census_resident))
-        {
+        for (total, mine) in CENSUS.iter().zip(self.census).chain(CENSUS_RESIDENT.iter().zip(self.census_resident)) {
             let _ = total.fetch_update(Relaxed, Relaxed, |live| Some(live.saturating_sub(mine)));
         }
         if self.census_resident[1] > self.census_resident[0] {
@@ -4093,35 +3500,19 @@ impl Drop for HostTexture {
 }
 /// Uploads by texture (its memory): how often, bytes, format, host size,
 /// levels and levels left out.
-static UPLOADED_BY: Mutex<BTreeMap<usize, (u64, u64, u32, u32, u32, u32, u32)>> =
-    Mutex::new(BTreeMap::new());
+static UPLOADED_BY: Mutex<BTreeMap<usize, (u64, u64, u32, u32, u32, u32, u32)>> = Mutex::new(BTreeMap::new());
 
 /// The textures uploaded most (by bytes) since this was last asked, for the
 /// log: a few textures the title rewrites in every frame can be most of a
 /// frame's uploads.
 pub(crate) fn most_uploaded() -> String {
     let mut by = lock(&UPLOADED_BY);
-    let mut all: Vec<(usize, (u64, u64, u32, u32, u32, u32, u32))> =
-        by.iter().map(|(k, v)| (*k, *v)).collect();
+    let mut all: Vec<(usize, (u64, u64, u32, u32, u32, u32, u32))> = by.iter().map(|(k, v)| (*k, *v)).collect();
     by.clear();
     let (times, bytes) = all.iter().fold((0, 0), |(t, b), (_, v)| (t + v.0, b + v.1));
     all.sort_unstable_by_key(|(_, v)| std::cmp::Reverse(v.1));
-    let top: Vec<String> = all
-        .iter()
-        .take(10)
-        .map(|(at, (n, b, dxgi, w, h, mips, skip))| {
-            format!(
-                "{at:x} dxgi {dxgi} {w}x{h} levels {mips} left out {skip}: {n} times {} KiB",
-                b >> 10
-            )
-        })
-        .collect();
-    format!(
-        "{} textures {times} uploads {} MiB | {}",
-        all.len(),
-        bytes >> 20,
-        top.join(" | ")
-    )
+    let top: Vec<String> = all.iter().take(10).map(|(at, (n, b, dxgi, w, h, mips, skip))| format!("{at:x} dxgi {dxgi} {w}x{h} levels {mips} left out {skip}: {n} times {} KiB", b >> 10)).collect();
+    format!("{} textures {times} uploads {} MiB | {}", all.len(), bytes >> 20, top.join(" | "))
 }
 
 /// Uploads the kept look left for a later frame (`XH_GPU_KEPT_UPLOAD_MS`).
@@ -4176,8 +3567,7 @@ fn note_filled(texture: &HostTexture) {
 
 /// The host texture of title texture `resource`, made now if it is not
 /// there; `None` for buffers and for what the host has no texture for.
-static PLACED_SHADER_VIEWED: std::sync::RwLock<Option<HashSet<usize>>> =
-    std::sync::RwLock::new(None);
+static PLACED_SHADER_VIEWED: std::sync::RwLock<Option<HashSet<usize>>> = std::sync::RwLock::new(None);
 
 fn is_placed_shader_viewed(memory: usize) -> bool {
     memory != 0
@@ -4189,11 +3579,7 @@ fn is_placed_shader_viewed(memory: usize) -> bool {
 }
 
 pub(crate) fn mark_resource_shader_viewed(resource: usize) {
-    if let Some(found) = lock(&TEXTURES)
-        .as_ref()
-        .and_then(|t| t.get(&resource))
-        .cloned()
-    {
+    if let Some(found) = lock(&TEXTURES).as_ref().and_then(|t| t.get(&resource)).cloned() {
         found.mark_shader_viewed();
     }
 }
@@ -4206,12 +3592,12 @@ pub(crate) fn mark_placed_shader_viewed(memory: usize) {
         return;
     }
     let newly_added = {
-        let mut guard = PLACED_SHADER_VIEWED
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = PLACED_SHADER_VIEWED.write().unwrap_or_else(|e| e.into_inner());
         guard.get_or_insert_with(HashSet::new).insert(memory)
     };
-    if newly_added && let Some(map) = lock(&TEXTURES).as_ref() {
+    if newly_added
+        && let Some(map) = lock(&TEXTURES).as_ref()
+    {
         for tex in map.values() {
             if tex.memory == memory {
                 tex.mark_shader_viewed();
@@ -4293,8 +3679,7 @@ pub(crate) fn of(host: &Host, resource: This) -> Option<Arc<HostTexture>> {
 /// Host textures of textures the title placed in memory itself and views
 /// without a resource object, by address and description (the words of the
 /// description but its filler, as `resource::texture_at` keys them).
-static PLACED: Mutex<Option<HashMap<(u64, [u32; 14]), Option<Arc<HostTexture>>>>> =
-    Mutex::new(None);
+static PLACED: Mutex<Option<HashMap<(u64, [u32; 14]), Option<Arc<HostTexture>>>>> = Mutex::new(None);
 
 /// The host texture of a texture placed at `address` with the resource
 /// description `desc` (as words), made on first use.
@@ -4319,22 +3704,12 @@ pub(crate) fn placed(host: &Host, address: u64, desc: &[u32; 14]) -> Option<Arc<
             .get(&(address as usize))
             .copied()
             .and_then(|resource| of(host, resource as This))
-            .or_else(|| {
-                lock(&WRITTEN_HOST)
-                    .get(&(address as usize))
-                    .and_then(|w| w.upgrade())
-                    .filter(|t| !t.gone())
-            })
+            .or_else(|| lock(&WRITTEN_HOST).get(&(address as usize)).and_then(|w| w.upgrade()).filter(|t| !t.gone()))
     } else {
         None
     };
-    let alias = source.and_then(|source| {
-        autoreleasepool(|_| HostTexture::alias(&source, &description, address as usize))
-    });
-    let made = match alias.map_or_else(
-        || autoreleasepool(|_| HostTexture::make(host, &description, address as usize)),
-        Ok,
-    ) {
+    let alias = source.and_then(|source| autoreleasepool(|_| HostTexture::alias(&source, &description, address as usize)));
+    let made = match alias.map_or_else(|| autoreleasepool(|_| HostTexture::make(host, &description, address as usize)), Ok) {
         Ok(texture) => Some(Arc::new(texture)),
         Err(why) if why == NOT_RESIDENT => {
             // Not remembered: asked again when a slot that names it is next
@@ -4348,14 +3723,7 @@ pub(crate) fn placed(host: &Host, address: u64, desc: &[u32; 14]) -> Option<Arc<
         }
         Err(why) => {
             REFUSALS.fetch_add(1, Relaxed);
-            tracing::warn!(
-                format = description.format,
-                name = format::name(description.format),
-                width = description.width,
-                height = description.height,
-                why,
-                "no host texture for a texture placed in memory"
-            );
+            tracing::warn!(format = description.format, name = format::name(description.format), width = description.width, height = description.height, why, "no host texture for a texture placed in memory");
             None
         }
     };
@@ -4363,9 +3731,7 @@ pub(crate) fn placed(host: &Host, address: u64, desc: &[u32; 14]) -> Option<Arc<
         let mut placed = lock(&PLACED);
         let placed = placed.get_or_insert_with(HashMap::new);
         match placed.get(&(address, key)) {
-            Some(there) if !there.as_ref().is_some_and(|t| t.remake() || t.is_evicted()) => {
-                there.clone()
-            }
+            Some(there) if !there.as_ref().is_some_and(|t| t.remake() || t.is_evicted()) => there.clone(),
             _ => {
                 placed.insert((address, key), made.clone());
                 made
@@ -4399,31 +3765,19 @@ pub(crate) static PLACED_LIVE: AtomicU64 = AtomicU64::new(0);
 /// textures.
 pub(crate) fn sweep_placed(frame: u32) {
     static IDLE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    let idle = *IDLE.get_or_init(|| {
-        std::env::var("XH_GPU_PLACED_IDLE")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(300)
-    });
+    let idle = *IDLE.get_or_init(|| std::env::var("XH_GPU_PLACED_IDLE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(300));
     // (Under pressure ([`pressure_idle`]): the idle time is short.)
-    let idle = if idle != 0 && pressure_idle() != 0 && pressed() {
-        idle.min(pressure_idle())
-    } else {
-        idle
-    };
+    let idle = if idle != 0 && pressure_idle() != 0 && pressed() { idle.min(pressure_idle()) } else { idle };
     {
         let mut placed = lock(&PLACED);
-        let Some(placed) = placed.as_mut() else {
-            return;
-        };
+        let Some(placed) = placed.as_mut() else { return };
         if idle != 0 {
             let before = placed.len();
             placed.retain(|_, texture| match texture {
                 Some(texture) => {
                     !texture.is_evicted()
                         && !texture.remake()
-                        && (Arc::strong_count(texture) > 1
-                            || frame.saturating_sub(texture.last_use_frame()) < idle)
+                        && (Arc::strong_count(texture) > 1 || frame.saturating_sub(texture.last_use_frame()) < idle)
                 }
                 None => true,
             });
@@ -4459,13 +3813,7 @@ static BUFFERS: Mutex<BTreeMap<usize, (usize, usize)>> = Mutex::new(BTreeMap::ne
 /// table census).
 pub(crate) fn buffers_alive() -> (usize, usize) {
     let buffers = lock(&BUFFERS);
-    (
-        buffers.len(),
-        buffers
-            .iter()
-            .map(|(&at, &(end, _))| end.saturating_sub(at))
-            .sum(),
-    )
+    (buffers.len(), buffers.iter().map(|(&at, &(end, _))| end.saturating_sub(at)).sum())
 }
 
 /// Host textures alive by their larger side (up to 64, 256, 1024, more
@@ -4475,12 +3823,7 @@ pub(crate) fn textures_by_size() -> [usize; 5] {
     let mut n = [0usize; 5];
     for t in all.iter().flat_map(|m| m.values()) {
         let side = t.width.max(t.height);
-        n[match side {
-            0..=64 => 0,
-            65..=256 => 1,
-            257..=1024 => 2,
-            _ => 3,
-        }] += 1;
+        n[match side { 0..=64 => 0, 65..=256 => 1, 257..=1024 => 2, _ => 3 }] += 1;
         n[4] += 1;
     }
     n
@@ -4521,9 +3864,7 @@ pub(crate) fn buffer_released(resource: usize, data: usize) {
 
 /// The host texture of `resource` if it was made.
 pub(crate) fn existing(resource: This) -> Option<Arc<HostTexture>> {
-    lock(&TEXTURES)
-        .as_ref()
-        .and_then(|t| t.get(&(resource as usize)).cloned())
+    lock(&TEXTURES).as_ref().and_then(|t| t.get(&(resource as usize)).cloned())
 }
 
 /// The title released `resource`: lists that recorded its host texture
@@ -4543,10 +3884,7 @@ pub(crate) fn released(resource: usize) {
             && let Some(placed) = lock(&PLACED).as_mut()
         {
             let before = placed.len();
-            placed.retain(|_, t| {
-                !t.as_ref()
-                    .is_some_and(|a| a.source.as_ref().is_some_and(|s| s.gone()))
-            });
+            placed.retain(|_, t| !t.as_ref().is_some_and(|a| a.source.as_ref().is_some_and(|s| s.gone())));
             if placed.len() < before {
                 PLACED_FREED.fetch_add((before - placed.len()) as u64, Relaxed);
                 PLACED_LIVE.store(placed.values().flatten().count() as u64, Relaxed);
@@ -4560,10 +3898,7 @@ pub(crate) fn released(resource: usize) {
         && !texture.host_only
     {
         let mut filled = lock(&FILLED);
-        if filled
-            .get(&texture.memory)
-            .is_some_and(|(_, _, t)| t.as_ptr() == Arc::as_ptr(&texture))
-        {
+        if filled.get(&texture.memory).is_some_and(|(_, _, t)| t.as_ptr() == Arc::as_ptr(&texture)) {
             filled.remove(&texture.memory);
         }
     }
@@ -4621,23 +3956,12 @@ pub(crate) mod stripes {
 
     fn whole_every() -> u32 {
         static N: OnceLock<u32> = OnceLock::new();
-        *N.get_or_init(|| {
-            std::env::var("XH_GPU_STRIPES_WHOLE_EVERY")
-                .ok()
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(8)
-        })
+        *N.get_or_init(|| std::env::var("XH_GPU_STRIPES_WHOLE_EVERY").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8))
     }
 
     fn min_bytes() -> usize {
         static N: OnceLock<usize> = OnceLock::new();
-        *N.get_or_init(|| {
-            std::env::var("XH_GPU_STRIPES_MIN_KB")
-                .ok()
-                .and_then(|v| v.trim().parse::<usize>().ok())
-                .unwrap_or(256)
-                << 10
-        })
+        *N.get_or_init(|| std::env::var("XH_GPU_STRIPES_MIN_KB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(256) << 10)
     }
 
     /// Where the stripes of `size` bytes begin: spread evenly, the last ending at the end.
@@ -4671,13 +3995,7 @@ pub(crate) mod stripes {
     /// The pure rule: given the stripes' print at the last look and now, the
     /// looks since the last whole read, and whether a whole print is known.
     /// Returns (skip the whole read, looks since the whole read after this one).
-    pub(crate) fn rule(
-        before: Option<u64>,
-        now: Option<u64>,
-        looks: u32,
-        known: bool,
-        every: u32,
-    ) -> (bool, u32) {
+    pub(crate) fn rule(before: Option<u64>, now: Option<u64>, looks: u32, known: bool, every: u32) -> (bool, u32) {
         match (before, now) {
             (Some(b), Some(n)) if b == n && known && looks + 1 < every.max(1) => (true, looks + 1),
             _ => (false, 0),
@@ -4686,23 +4004,13 @@ pub(crate) mod stripes {
 
     pub(crate) fn decide(texture: &HostTexture, size: usize) -> Decision {
         let mode = mode();
-        if mode == 0
-            || !texture.written_piecewise()
-            || size <= min_bytes()
-            || size > super::piecewise_whole_bytes()
-        {
+        if mode == 0 || !texture.written_piecewise() || size <= min_bytes() || size > super::piecewise_whole_bytes() {
             return Decision::Whole;
         }
         let now = print(texture);
         STRIPE_LOOKS.fetch_add(1, Relaxed);
         let mut state = texture.state();
-        let (skip, looks) = rule(
-            state.stripes,
-            now,
-            state.stripe_looks,
-            state.print.is_some(),
-            whole_every(),
-        );
+        let (skip, looks) = rule(state.stripes, now, state.stripe_looks, state.print.is_some(), whole_every());
         state.stripes = now;
         state.stripe_looks = looks;
         let known = state.print;
@@ -4720,27 +4028,13 @@ pub(crate) mod stripes {
 
     /// `check`: the stripes said unchanged (`said` holds the print then known) and
     /// the whole read says otherwise.
-    pub(crate) fn checked(
-        texture: &HostTexture,
-        said: Option<Option<u64>>,
-        whole: Option<u64>,
-        size: usize,
-    ) {
+    pub(crate) fn checked(texture: &HostTexture, said: Option<Option<u64>>, whole: Option<u64>, size: usize) {
         let Some(known) = said else { return };
         if whole.is_some() && known.is_some() && whole != known {
             let n = MISSED.fetch_add(1, Relaxed) + 1;
             if n <= 20 {
                 let (start, _) = texture.memory_range();
-                tracing::warn!(
-                    n,
-                    memory = format_args!("{start:#x}"),
-                    kb = size >> 10,
-                    width = texture.width,
-                    height = texture.height,
-                    dxgi = texture.dxgi,
-                    frame = super::super::stats::C.frames.load(Relaxed),
-                    "XH_GPU_PIECEWISE_STRIPES=check: the stripes said unchanged, the whole memory changed"
-                );
+                tracing::warn!(n, memory = format_args!("{start:#x}"), kb = size >> 10, width = texture.width, height = texture.height, dxgi = texture.dxgi, frame = super::super::stats::C.frames.load(Relaxed), "XH_GPU_PIECEWISE_STRIPES=check: the stripes said unchanged, the whole memory changed");
             }
         }
     }
@@ -4755,9 +4049,7 @@ pub(crate) mod stripes {
                 return None;
             }
             for word in buf.chunks_exact(8) {
-                print = (print ^ u64::from_le_bytes(word.try_into().unwrap_or_default()))
-                    .wrapping_mul(0x0000_0100_0000_01b3)
-                    .rotate_left(23);
+                print = (print ^ u64::from_le_bytes(word.try_into().unwrap_or_default())).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23);
             }
         }
         Some(print)
@@ -4808,15 +4100,7 @@ fn fingerprint_said(size: usize) {
     LARGEST.fetch_max(size as u64, Relaxed);
     if N.fetch_add(1, Relaxed) % 8192 == 8191 {
         let mb = |i: usize| FINGERPRINT_BYTES[i].load(Relaxed) >> 20;
-        tracing::info!(
-            fingerprints = N.load(Relaxed),
-            piecewise_whole_mb = mb(0),
-            small_whole_mb = mb(1),
-            sampled_mb = mb(2),
-            largest_kb = LARGEST.load(Relaxed) >> 10,
-            frame = super::stats::C.frames.load(Relaxed),
-            "texture fingerprints: what they read of title memory (totals)"
-        );
+        tracing::info!(fingerprints = N.load(Relaxed), piecewise_whole_mb = mb(0), small_whole_mb = mb(1), sampled_mb = mb(2), largest_kb = LARGEST.load(Relaxed) >> 10, frame = super::stats::C.frames.load(Relaxed), "texture fingerprints: what they read of title memory (totals)");
     }
 }
 
@@ -4834,13 +4118,7 @@ fn fingerprint_in_place() -> bool {
 
 fn piecewise_whole_bytes() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("XH_GPU_PIECEWISE_WHOLE_KB")
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(65536)
-            << 10
-    })
+    *N.get_or_init(|| std::env::var("XH_GPU_PIECEWISE_WHOLE_KB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(65536) << 10)
 }
 
 /// Title memory `[at, at + len)` was written behind the title's back (the
@@ -4858,9 +4136,7 @@ pub(crate) fn memory_written(at: usize, len: usize) {
         if start >= end || *cap_stop <= at {
             continue;
         }
-        let Some(texture) = texture.upgrade() else {
-            continue;
-        };
+        let Some(texture) = texture.upgrade() else { continue };
         let hits_used = *stop > at;
         let hits_cap = *cap_stop > *stop && end > *stop;
         let mut state = texture.state();
@@ -4912,16 +4188,10 @@ pub(crate) fn census_uses() -> String {
     use std::fmt::Write as _;
     let frame = super::stats::C.frames.load(Relaxed) as u32;
     let g = lock(&TEXTURES);
-    let Some(m) = g.as_ref() else {
-        return String::new();
-    };
-    let mut list: Vec<&Arc<HostTexture>> = m
-        .values()
-        .filter(|t| t.host_only && t.source.is_none())
-        .collect();
+    let Some(m) = g.as_ref() else { return String::new() };
+    let mut list: Vec<&Arc<HostTexture>> = m.values().filter(|t| t.host_only && t.source.is_none()).collect();
     list.sort_by_key(|t| std::cmp::Reverse(t.made().map_or(0, |m| m.0.allocatedSize())));
-    let (mut never, mut only_attached, mut idle, mut all) =
-        ((0u64, 0u32), (0u64, 0u32), (0u64, 0u32), 0u64);
+    let (mut never, mut only_attached, mut idle, mut all) = ((0u64, 0u32), (0u64, 0u32), (0u64, 0u32), 0u64);
     for t in &list {
         let bytes = t.made().map_or(0, |m| m.0.allocatedSize()) as u64;
         all += bytes;
@@ -4960,11 +4230,7 @@ pub(crate) fn census_uses() -> String {
             t.slices.max(t.depth),
             t.format.metal.0,
             t.made().map_or(0, |m| m.0.allocatedSize()) >> 20,
-            if last == 0 {
-                "never".to_string()
-            } else {
-                frame.wrapping_sub(last).to_string()
-            }
+            if last == 0 { "never".to_string() } else { frame.wrapping_sub(last).to_string() }
         );
     }
     out
@@ -5028,30 +4294,10 @@ pub(crate) fn owner_ranges() -> Vec<(u8, usize, usize)> {
             // (8: what no policy of the host's reads, the levels the cap alone
             // leaves out; 9: of a texture a draw read in the last two frames;
             // 10: of a texture whose readable memory ends where its layout ends).
-            let cappable =
-                t.samples == 1 && t.desc.dimension != TEXTURE_3D && t.desc.dimension != TEXTURE_1D;
-            let title_shape = (
-                t.width << t.skip,
-                t.height << t.skip,
-                t.depth,
-                t.slices,
-                t.mips + t.skip,
-            );
-            let cap_skip = if cappable {
-                skip_for(
-                    &t.format,
-                    title_shape,
-                    texture_max().unwrap_or(0),
-                    texture_max_kib().unwrap_or(0),
-                )
-            } else {
-                0
-            };
-            let kept = layout
-                .as_ref()
-                .and_then(|l| usize::try_from(l.planes[0].layout.bytes_from(cap_skip)).ok())
-                .filter(|&b| b != 0)
-                .unwrap_or(size);
+            let cappable = t.samples == 1 && t.desc.dimension != TEXTURE_3D && t.desc.dimension != TEXTURE_1D;
+            let title_shape = (t.width << t.skip, t.height << t.skip, t.depth, t.slices, t.mips + t.skip);
+            let cap_skip = if cappable { skip_for(&t.format, title_shape, texture_max().unwrap_or(0), texture_max_kib().unwrap_or(0)) } else { 0 };
+            let kept = layout.as_ref().and_then(|l| usize::try_from(l.planes[0].layout.bytes_from(cap_skip)).ok()).filter(|&b| b != 0).unwrap_or(size);
             if cap_skip > 0 && readable > kept {
                 let (from, to) = (t.memory + kept, t.memory + readable);
                 out.push((8, from, to));
@@ -5140,14 +4386,7 @@ pub(crate) fn target(host: &Host, record: &RtvRecord, depth: bool) -> Option<Tar
     note_view_format(desc.map_or(0, |d| d[0]), texture.dxgi, format, depth);
     texture.used(0);
     let view = texture.view(format);
-    Some(Target {
-        texture,
-        view,
-        format,
-        level,
-        slice,
-        plane,
-    })
+    Some(Target { texture, view, format, level, slice, plane })
 }
 
 /// Whether Metal can attach the target to a render pass (a texture made for
@@ -5159,12 +4398,7 @@ pub(crate) fn attachable(target: &Target) -> bool {
 
 /// One subresource of a title texture as an attachment, seen in DXGI
 /// format `view` (0: the texture's own): for resolves.
-pub(crate) fn subresource_target(
-    host: &Host,
-    resource: This,
-    subresource: u32,
-    view: u32,
-) -> Option<Target> {
+pub(crate) fn subresource_target(host: &Host, resource: This, subresource: u32, view: u32) -> Option<Target> {
     let texture = of(host, resource)?;
     let (level, slice) = (subresource % texture.mips, subresource / texture.mips);
     if slice >= texture.slices {
@@ -5174,14 +4408,7 @@ pub(crate) fn subresource_target(
     let format = format::of_view(view, texture.format, depth);
     texture.used(0);
     let view = texture.view(format);
-    Some(Target {
-        texture,
-        view,
-        format,
-        level,
-        slice,
-        plane: 0,
-    })
+    Some(Target { texture, view, format, level, slice, plane: 0 })
 }
 
 /// Every distinct format a title texture was described in, by role, with
@@ -5197,12 +4424,7 @@ static UNTRIED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 fn upload_test() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("XH_GPU_UPLOAD_TEST")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(0)
-    })
+    *N.get_or_init(|| std::env::var("XH_GPU_UPLOAD_TEST").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
 }
 
 /// The title created a resource: counted, and a texture's format logged the
@@ -5212,10 +4434,7 @@ pub(crate) fn note_resource(resource: This, desc: &ResourceDesc) {
     if desc.dimension == BUFFER {
         CREATED[0].fetch_add(1, Relaxed);
         if let Some((data, len)) = crate::resource::buffer_bytes(resource) {
-            lock(&BUFFERS).insert(
-                data as usize,
-                (data as usize + len as usize, resource as usize),
-            );
+            lock(&BUFFERS).insert(data as usize, (data as usize + len as usize, resource as usize));
         }
         return;
     }
@@ -5242,8 +4461,7 @@ pub(crate) fn note_resource(resource: This, desc: &ResourceDesc) {
     if *seen == 1 {
         let depth = desc.flags & DEPTH != 0;
         let unordered = desc.flags & UNORDERED != 0;
-        let metal = format::of(desc.format, depth)
-            .map(|f| format::backing(desc.format, f, unordered, depth, desc.sample_count.max(1)));
+        let metal = format::of(desc.format, depth).map(|f| format::backing(desc.format, f, unordered, depth, desc.sample_count.max(1)));
         tracing::info!(
             dxgi = desc.format,
             name = format::name(desc.format),
@@ -5275,10 +4493,7 @@ fn note_view_format(view: u32, texture: u32, metal: MTLPixelFormat, depth: bool)
 
 /// The formats seen so far, for the log's summary: `(number, role, count)`.
 pub(crate) fn formats_seen() -> Vec<(u32, &'static str, u64)> {
-    lock(&FORMATS)
-        .iter()
-        .map(|(&(f, role), &n)| (f, role, n))
-        .collect()
+    lock(&FORMATS).iter().map(|(&(f, role), &n)| (f, role, n)).collect()
 }
 
 /// `XH_GPU_UPLOAD_TEST`: uploads up to the asked number of title-filled
@@ -5342,9 +4557,7 @@ pub(crate) fn read_texels(
         super::detile::flush();
         let row = w as usize * bytes;
         let len = row * h as usize;
-        let buffer = host
-            .device
-            .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)?;
+        let buffer = host.device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)?;
         let commands = host.queue.commandBuffer()?;
         let blit = commands.blitCommandEncoder()?;
         // SAFETY: the region lies inside the level (the callers clamp it)
@@ -5369,10 +4582,7 @@ pub(crate) fn read_texels(
             return None;
         }
         // SAFETY: a shared buffer of `len` bytes the GPU has finished with.
-        Some(
-            unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), len) }
-                .to_vec(),
-        )
+        Some(unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), len) }.to_vec())
     })
 }
 
@@ -5385,8 +4595,7 @@ mod tests {
     fn host_only_textures_are_described_until_first_use_and_made_once() {
         let Some(host) = test_host() else { return };
         // A render target: a description only, no Metal allocation.
-        let target =
-            HostTexture::make(host, &desc(28, 512, 256, 1, RENDER_TARGET), 0x2000).unwrap();
+        let target = HostTexture::make(host, &desc(28, 512, 256, 1, RENDER_TARGET), 0x2000).unwrap();
         assert!(target.made().is_none());
         assert_eq!((target.width, target.height), (512, 256));
         // Its first use makes it, once; later uses get the same texture.
@@ -5400,8 +4609,7 @@ mod tests {
         let _ = depth.view(depth.format.metal);
         assert!(depth.made().is_some());
         // Released while never made: nothing to free, nothing counted back.
-        let never =
-            HostTexture::make(host, &desc(28, 4096, 4096, 1, RENDER_TARGET), 0x4000).unwrap();
+        let never = HostTexture::make(host, &desc(28, 4096, 4096, 1, RENDER_TARGET), 0x4000).unwrap();
         assert!(never.made().is_none());
         drop(never);
         // A texture the title fills is made at once.
@@ -5414,8 +4622,7 @@ mod tests {
         let Some(host) = test_host() else { return };
         let target = HostTexture::make(host, &desc(28, 16, 16, 1, RENDER_TARGET), 0x6000).unwrap();
         // (Read back after the zeroing: same queue, committed before.)
-        let texels =
-            read_texels(host, &target.texture().0, 0, 0, (0, 0), (16, 16), 4).expect("read back");
+        let texels = read_texels(host, &target.texture().0, 0, 0, (0, 0), (16, 16), 4).expect("read back");
         assert!(texels.iter().all(|&b| b == 0));
     }
 
@@ -5466,26 +4673,15 @@ mod tests {
                 let row = mip.width as usize * bytes;
                 let mut linear = vec![0u8; row * mip.height as usize];
                 for (i, b) in linear.iter_mut().enumerate() {
-                    *b = (i as u8)
-                        .wrapping_mul(13)
-                        .wrapping_add(level as u8 * 31 + 7);
+                    *b = (i as u8).wrapping_mul(13).wrapping_add(level as u8 * 31 + 7);
                 }
-                layout
-                    .tile(&mut tiled, level as u32, 0, &linear, row, linear.len())
-                    .unwrap();
+                layout.tile(&mut tiled, level as u32, 0, &linear, row, linear.len()).unwrap();
                 levels.push(linear);
             }
             let texture = HostTexture::make(host, &d, tiled.as_ptr() as usize).unwrap();
             assert_eq!(texture.mips, 9);
             let uploaded = texture.upload().unwrap();
-            assert_eq!(
-                (
-                    uploaded.first_level,
-                    uploaded.subresources,
-                    uploaded.nonzero
-                ),
-                (0, 9, true)
-            );
+            assert_eq!((uploaded.first_level, uploaded.subresources, uploaded.nonzero), (0, 9, true));
             assert!(!texture.stale());
             for (level, linear) in levels.iter().enumerate() {
                 let (w, h, _) = texture.level_size(level as u32);
@@ -5495,21 +4691,15 @@ mod tests {
                 let mut back = vec![0u8; ew as usize * eh as usize * bytes];
                 // SAFETY: `back` holds the level in rows of its elements.
                 unsafe {
-                    texture
-                        .texture()
-                        .getBytes_bytesPerRow_fromRegion_mipmapLevel(
-                            NonNull::new(back.as_mut_ptr().cast()).unwrap(),
-                            ew as usize * bytes,
-                            MTLRegion {
-                                origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                                size: MTLSize {
-                                    width: w as usize,
-                                    height: h as usize,
-                                    depth: 1,
-                                },
-                            },
-                            level,
-                        );
+                    texture.texture().getBytes_bytesPerRow_fromRegion_mipmapLevel(
+                        NonNull::new(back.as_mut_ptr().cast()).unwrap(),
+                        ew as usize * bytes,
+                        MTLRegion {
+                            origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                            size: MTLSize { width: w as usize, height: h as usize, depth: 1 },
+                        },
+                        level,
+                    );
                 }
                 assert_eq!(&back, linear, "format {format} level {level}");
             }
@@ -5538,40 +4728,20 @@ mod tests {
     fn targets_are_made_viewed_and_read_back() {
         use objc2_metal::{MTLClearColor, MTLLoadAction, MTLRenderPassDescriptor, MTLStoreAction};
         let Some(host) = test_host() else { return };
-        for (format, flags) in [
-            (28, 1),
-            (27, 1),
-            (10, 1),
-            (24, 1),
-            (26, 5),
-            (39, 2),
-            (44, 2),
-            (19, 2),
-            (53, 2),
-            (118, 2),
-        ] {
+        for (format, flags) in [(28, 1), (27, 1), (10, 1), (24, 1), (26, 5), (39, 2), (44, 2), (19, 2), (53, 2), (118, 2)] {
             let texture = HostTexture::make(host, &desc(format, 96, 64, 1, flags), 0).unwrap();
             assert!(texture.host_only, "format {format}");
         }
         let texture = HostTexture::make(host, &desc(27, 96, 64, 1, 1), 0).unwrap();
         // A new target is zeros, as the memory the title allocated it in.
-        assert_eq!(
-            read_texels(host, &texture.texture(), 0, 0, (95, 63), (1, 1), 4).unwrap(),
-            [0; 4]
-        );
+        assert_eq!(read_texels(host, &texture.texture(), 0, 0, (95, 63), (1, 1), 4).unwrap(), [0; 4]);
         let mipped = HostTexture::make(host, &desc(28, 64, 64, 0, 1), 0).unwrap();
         assert_eq!(mipped.mips, 7);
-        assert_eq!(
-            read_texels(host, &mipped.texture(), 3, 0, (7, 7), (1, 1), 4).unwrap(),
-            [0; 4]
-        );
+        assert_eq!(read_texels(host, &mipped.texture(), 3, 0, (7, 7), (1, 1), 4).unwrap(), [0; 4]);
         let srgb = texture.view(MTLPixelFormat::RGBA8Unorm_sRGB);
         assert_eq!(srgb.pixelFormat(), MTLPixelFormat::RGBA8Unorm_sRGB);
         // The view is kept.
-        assert!(std::ptr::eq(
-            &*texture.view(MTLPixelFormat::RGBA8Unorm_sRGB).0,
-            &*srgb.0
-        ));
+        assert!(std::ptr::eq(&*texture.view(MTLPixelFormat::RGBA8Unorm_sRGB).0, &*srgb.0));
         autoreleasepool(|_| {
             let pass = MTLRenderPassDescriptor::new();
             // SAFETY: attachment 0 exists.
@@ -5579,17 +4749,9 @@ mod tests {
             color.setTexture(Some(&texture.texture()));
             color.setLoadAction(MTLLoadAction::Clear);
             color.setStoreAction(MTLStoreAction::Store);
-            color.setClearColor(MTLClearColor {
-                red: 1.0,
-                green: 0.5,
-                blue: 0.25,
-                alpha: 1.0,
-            });
+            color.setClearColor(MTLClearColor { red: 1.0, green: 0.5, blue: 0.25, alpha: 1.0 });
             let commands = host.queue.commandBuffer().unwrap();
-            commands
-                .renderCommandEncoderWithDescriptor(&pass)
-                .unwrap()
-                .endEncoding();
+            commands.renderCommandEncoderWithDescriptor(&pass).unwrap().endEncoding();
             commands.commit();
             commands.waitUntilCompleted();
         });
@@ -5616,10 +4778,7 @@ mod tests {
         texture.upload().unwrap();
         texture.host_wrote();
         memory_written(memory.as_ptr() as usize, 1);
-        assert!(
-            !texture.stale(),
-            "a texture the host wrote is not uploaded over"
-        );
+        assert!(!texture.stale(), "a texture the host wrote is not uploaded over");
         assert!(existing(resource).is_some());
         released(resource as usize);
         assert!(existing(resource).is_none());
@@ -5659,8 +4818,7 @@ mod tests {
             }
         }
         let Some(host) = test_host() else { return };
-        let _guard =
-            ResetTestEnabled(super::super::detile::TEST_ENABLED.with(|c| c.replace(Some(true))));
+        let _guard = ResetTestEnabled(super::super::detile::TEST_ENABLED.with(|c| c.replace(Some(true))));
         // 512x512 R8_UNORM (256 KiB > 128 KiB): single-level uncompressed video plane.
         let d = desc(61, 512, 512, 1, 0);
         let size = crate::resource::texture_layout(&d).unwrap().size as usize;
@@ -5673,38 +4831,25 @@ mod tests {
         let base_frame = super::super::stats::C.frames.fetch_add(10, Relaxed) + 10;
         super::super::stats::C.frames.store(base_frame, Relaxed);
         texture.for_draw();
-        assert_eq!(
-            read_texels(host, texture.texture(), 0, 0, (100, 100), (1, 1), 1).unwrap(),
-            [0x11]
-        );
+        assert_eq!(read_texels(host, texture.texture(), 0, 0, (100, 100), (1, 1), 1).unwrap(), [0x11]);
 
         // CPU writes next video frame; `for_draw()` on the next frame must upload it immediately.
         memory.fill(0x42);
         super::super::stats::C.frames.store(base_frame + 1, Relaxed);
         texture.for_draw();
-        assert_eq!(
-            read_texels(host, texture.texture(), 0, 0, (100, 100), (1, 1), 1).unwrap(),
-            [0x42]
-        );
+        assert_eq!(read_texels(host, texture.texture(), 0, 0, (100, 100), (1, 1), 1).unwrap(), [0x42]);
 
         // Unchanged memory on the following frame must not re-upload.
         let uploads_before = UPLOADS.load(Relaxed);
         super::super::stats::C.frames.store(base_frame + 2, Relaxed);
         texture.for_draw();
-        assert_eq!(
-            UPLOADS.load(Relaxed),
-            uploads_before,
-            "unchanged video plane must not re-upload"
-        );
+        assert_eq!(UPLOADS.load(Relaxed), uploads_before, "unchanged video plane must not re-upload");
 
         // Another video frame write must be detected and uploaded immediately.
         memory.fill(0x99);
         super::super::stats::C.frames.store(base_frame + 3, Relaxed);
         texture.for_draw();
-        assert_eq!(
-            read_texels(host, texture.texture(), 0, 0, (100, 100), (1, 1), 1).unwrap(),
-            [0x99]
-        );
+        assert_eq!(read_texels(host, texture.texture(), 0, 0, (100, 100), (1, 1), 1).unwrap(), [0x99]);
 
         released(resource as usize);
     }
@@ -5739,49 +4884,28 @@ mod tests {
             flags: UNORDERED,
         };
         let src_cube = Arc::new(HostTexture::make(host, &uav_cube_desc, 0x1_0000_0000).unwrap());
-        assert_eq!(
-            src_cube.texture().textureType(),
-            MTLTextureType::Type2DArray
-        );
+        assert_eq!(src_cube.texture().textureType(), MTLTextureType::Type2DArray);
         assert_eq!(src_cube.slices, 6);
         assert_eq!(src_cube.depth, 1);
 
-        let alias_cube_desc = ResourceDesc {
-            format: 67,
-            flags: 0,
-            ..uav_cube_desc
-        };
+        let alias_cube_desc = ResourceDesc { format: 67, flags: 0, ..uav_cube_desc };
         let aliased_cube = HostTexture::alias(&src_cube, &alias_cube_desc, 0x1_0000_0000)
             .expect("Type2DArray R9G9B9E5 alias over R32_UINT UAV must succeed");
         assert!(aliased_cube.is_alias());
         assert_eq!(aliased_cube.format.metal, MTLPixelFormat::RGB9E5Float);
-        assert_eq!(
-            aliased_cube.texture().textureType(),
-            MTLTextureType::Type2DArray
-        );
+        assert_eq!(aliased_cube.texture().textureType(), MTLTextureType::Type2DArray);
         assert_eq!(aliased_cube.slices, 6);
         assert_eq!(aliased_cube.depth, 1);
         // Must support TypeCube view creation for cubemap sky sampling.
         let cube_view = unsafe {
-            aliased_cube
-                .texture()
-                .newTextureViewWithPixelFormat_textureType_levels_slices(
-                    MTLPixelFormat::RGB9E5Float,
-                    MTLTextureType::TypeCube,
-                    objc2_foundation::NSRange {
-                        location: 0,
-                        length: 1,
-                    },
-                    objc2_foundation::NSRange {
-                        location: 0,
-                        length: 6,
-                    },
-                )
+            aliased_cube.texture().newTextureViewWithPixelFormat_textureType_levels_slices(
+                MTLPixelFormat::RGB9E5Float,
+                MTLTextureType::TypeCube,
+                objc2_foundation::NSRange { location: 0, length: 1 },
+                objc2_foundation::NSRange { location: 0, length: 6 },
+            )
         };
-        assert!(
-            cube_view.is_some(),
-            "6-slice RGB9E5Float alias must support TypeCube view"
-        );
+        assert!(cube_view.is_some(), "6-slice RGB9E5Float alias must support TypeCube view");
 
         // 2. Type3D (depth 8): R32_UINT UAV -> R9G9B9E5_SHAREDEXP alias
         let uav_3d_desc = ResourceDesc {
@@ -5802,11 +4926,7 @@ mod tests {
         assert_eq!(src_3d.depth, 8);
         assert_eq!(src_3d.slices, 1);
 
-        let alias_3d_desc = ResourceDesc {
-            format: 67,
-            flags: 0,
-            ..uav_3d_desc
-        };
+        let alias_3d_desc = ResourceDesc { format: 67, flags: 0, ..uav_3d_desc };
         let aliased_3d = HostTexture::alias(&src_3d, &alias_3d_desc, 0x1_0001_0000)
             .expect("Type3D R9G9B9E5 alias over R32_UINT UAV must succeed");
         assert!(aliased_3d.is_alias());
@@ -5819,36 +4939,12 @@ mod tests {
     #[test]
     fn select_lru_evictions_protects_recent_and_picks_coldest_largest_first() {
         let mut cands = vec![
-            EvictCandidate {
-                key: 1,
-                last_use: 99,
-                bytes: 10 << 20,
-            }, // hot (age 1 < 4): NEVER evict
-            EvictCandidate {
-                key: 2,
-                last_use: 97,
-                bytes: 10 << 20,
-            }, // hot (age 3 < 4): NEVER evict
-            EvictCandidate {
-                key: 3,
-                last_use: 92,
-                bytes: 8 << 20,
-            }, // warm (age 8 in [4, 16))
-            EvictCandidate {
-                key: 4,
-                last_use: 50,
-                bytes: 4 << 20,
-            }, // cold (age 50 >= 16), smaller
-            EvictCandidate {
-                key: 5,
-                last_use: 50,
-                bytes: 12 << 20,
-            }, // cold (age 50 >= 16), larger tie -> first!
-            EvictCandidate {
-                key: 6,
-                last_use: 70,
-                bytes: 6 << 20,
-            }, // cold (age 30 >= 16)
+            EvictCandidate { key: 1, last_use: 99, bytes: 10 << 20 },  // hot (age 1 < 4): NEVER evict
+            EvictCandidate { key: 2, last_use: 97, bytes: 10 << 20 },  // hot (age 3 < 4): NEVER evict
+            EvictCandidate { key: 3, last_use: 92, bytes: 8 << 20 },   // warm (age 8 in [4, 16))
+            EvictCandidate { key: 4, last_use: 50, bytes: 4 << 20 },   // cold (age 50 >= 16), smaller
+            EvictCandidate { key: 5, last_use: 50, bytes: 12 << 20 },  // cold (age 50 >= 16), larger tie -> first!
+            EvictCandidate { key: 6, last_use: 70, bytes: 6 << 20 },   // cold (age 30 >= 16)
         ];
         // Request 14 MiB: picks key 5 (12 MiB) then key 4 (4 MiB) = 16 MiB >= 14 MiB; stops.
         let picked = select_lru_evictions(&mut cands, 100, 14 << 20, 16, 4);
@@ -5864,46 +4960,25 @@ mod tests {
     fn effective_filled_bytes_and_pressure_hysteresis() {
         let budget = 1000u64 << 20;
         let live = 980u64 << 20;
-        assert!(
-            is_pressed(live, 0, budget),
-            "98% of budget should be pressed"
-        );
-        assert!(
-            !is_relieved(live, 0, budget),
-            "98% of budget should not be relieved"
-        );
+        assert!(is_pressed(live, 0, budget), "98% of budget should be pressed");
+        assert!(!is_relieved(live, 0, budget), "98% of budget should not be relieved");
 
         // Evicting 100 MiB down to 88% low-water mark immediately clears pressure
         // without prematurely triggering degraded-mip upgrades (which wait until < 85%).
         let evicting = 100u64 << 20;
         assert_eq!(live.saturating_sub(evicting), 880 << 20);
-        assert!(
-            !is_pressed(live, evicting, budget),
-            "88% effective should not be pressed"
-        );
-        assert!(
-            !is_relieved(live, evicting, budget),
-            "88% post-LRU should not immediately trigger upgrade thrash"
-        );
+        assert!(!is_pressed(live, evicting, budget), "88% effective should not be pressed");
+        assert!(!is_relieved(live, evicting, budget), "88% post-LRU should not immediately trigger upgrade thrash");
 
         // Below 85%: cleanly relieved for smooth mip recovery.
         let low = 840u64 << 20;
         assert!(!is_pressed(low, 0, budget), "84% should not be pressed");
-        assert!(
-            is_relieved(low, 0, budget),
-            "84% should be relieved for mip recovery"
-        );
+        assert!(is_relieved(low, 0, budget), "84% should be relieved for mip recovery");
 
         // In the hysteresis band [85%, 96%): neither pressed nor relieved.
         let mid = 940u64 << 20;
-        assert!(
-            !is_pressed(mid, 0, budget),
-            "94% should not trigger pressure degradation"
-        );
-        assert!(
-            !is_relieved(mid, 0, budget),
-            "94% should not trigger upgrade thrash"
-        );
+        assert!(!is_pressed(mid, 0, budget), "94% should not trigger pressure degradation");
+        assert!(!is_relieved(mid, 0, budget), "94% should not trigger upgrade thrash");
     }
 
     #[test]
@@ -5937,43 +5012,23 @@ mod tests {
             assert!(tex.format.typeless);
             let mtl = tex.texture();
             assert_eq!(mtl.pixelFormat(), MTLPixelFormat::R32Uint);
-            assert!(
-                mtl.usage().contains(MTLTextureUsage::PixelFormatView),
-                "must have PixelFormatView"
-            );
+            assert!(mtl.usage().contains(MTLTextureUsage::PixelFormatView), "must have PixelFormatView");
             // Note: Apple's AGX driver masks `MTLTextureUsageShaderAtomic` (0x20) out of
             // `MTLTexture::usage()` readback even when enabled on the descriptor; assert the
             // descriptor's `atomic_textures::usage` directly.
             assert!(
-                crate::metal::atomic_textures::usage(tex.format.metal, tex.kind, tex.samples)
-                    .contains(MTLTextureUsage::ShaderAtomic),
+                crate::metal::atomic_textures::usage(tex.format.metal, tex.kind, tex.samples).contains(MTLTextureUsage::ShaderAtomic),
                 "must request ShaderAtomic on descriptor"
             );
-            assert!(
-                mtl.usage().contains(MTLTextureUsage::ShaderWrite),
-                "must have ShaderWrite"
-            );
+            assert!(mtl.usage().contains(MTLTextureUsage::ShaderWrite), "must have ShaderWrite");
 
             // Direct format views: R32Float, R32Uint, R32Sint all work seamlessly.
-            assert_eq!(
-                tex.view(MTLPixelFormat::R32Float).pixelFormat(),
-                MTLPixelFormat::R32Float
-            );
-            assert_eq!(
-                tex.view(MTLPixelFormat::R32Uint).pixelFormat(),
-                MTLPixelFormat::R32Uint
-            );
-            assert_eq!(
-                tex.view(MTLPixelFormat::R32Sint).pixelFormat(),
-                MTLPixelFormat::R32Sint
-            );
+            assert_eq!(tex.view(MTLPixelFormat::R32Float).pixelFormat(), MTLPixelFormat::R32Float);
+            assert_eq!(tex.view(MTLPixelFormat::R32Uint).pixelFormat(), MTLPixelFormat::R32Uint);
+            assert_eq!(tex.view(MTLPixelFormat::R32Sint).pixelFormat(), MTLPixelFormat::R32Sint);
 
             // Placed R32_FLOAT (41) alias view over the R32_TYPELESS UAV succeeds cleanly.
-            let alias_desc = ResourceDesc {
-                format: 41,
-                flags: 0,
-                ..uav_desc
-            };
+            let alias_desc = ResourceDesc { format: 41, flags: 0, ..uav_desc };
             let aliased = HostTexture::alias(&tex, &alias_desc, 0x2_0000_0000)
                 .expect("R32Float alias over R32_TYPELESS UAV must succeed");
             assert!(aliased.is_alias());
@@ -6014,67 +5069,28 @@ mod tests {
         assert!(src.made().is_none(), "host-only texture should start lazy");
 
         // A mismatched alias check must NOT materialize `src`.
-        let wrong_size = ResourceDesc {
-            format: 67,
-            width: 32,
-            flags: 0,
-            ..uav_desc
-        };
+        let wrong_size = ResourceDesc { format: 67, width: 32, flags: 0, ..uav_desc };
         assert!(HostTexture::alias(&src, &wrong_size, 0x3_0000_0000).is_none());
-        assert!(
-            src.made().is_none(),
-            "rejected alias must not materialize lazy source"
-        );
+        assert!(src.made().is_none(), "rejected alias must not materialize lazy source");
 
         // A matching placed alias materializes `src` and wraps the pixel-format view directly.
-        let ok_desc = ResourceDesc {
-            format: 67,
-            flags: 0,
-            ..uav_desc
-        };
-        let alias =
-            HostTexture::alias(&src, &ok_desc, 0x3_0000_0000).expect("placed alias should succeed");
-        assert!(
-            src.made().is_some(),
-            "matching placed alias materializes source texture"
-        );
-        assert!(
-            alias.made().is_some(),
-            "placed alias holds materialized pixel-format view"
-        );
+        let ok_desc = ResourceDesc { format: 67, flags: 0, ..uav_desc };
+        let alias = HostTexture::alias(&src, &ok_desc, 0x3_0000_0000).expect("placed alias should succeed");
+        assert!(src.made().is_some(), "matching placed alias materializes source texture");
+        assert!(alias.made().is_some(), "placed alias holds materialized pixel-format view");
         assert_eq!(alias.texture().pixelFormat(), MTLPixelFormat::RGB9E5Float);
         assert!(!alias.remake());
 
         // `stand_in` must succeed for 1D textures and non-renderable formats instead of returning None.
-        let s1d = stand_in(
-            host,
-            MTLTextureType::Type1D,
-            MTLPixelFormat::R32Float,
-            Class::Color,
-            1,
-        );
-        assert!(
-            s1d.is_some(),
-            "1D stand-in must succeed without RenderTarget"
-        );
-        let srgb9e5 = stand_in(
-            host,
-            MTLTextureType::Type2D,
-            MTLPixelFormat::RGB9E5Float,
-            Class::Color,
-            1,
-        );
-        assert!(
-            srgb9e5.is_some(),
-            "RGB9E5Float stand-in must succeed without RenderTarget"
-        );
+        let s1d = stand_in(host, MTLTextureType::Type1D, MTLPixelFormat::R32Float, Class::Color, 1);
+        assert!(s1d.is_some(), "1D stand-in must succeed without RenderTarget");
+        let srgb9e5 = stand_in(host, MTLTextureType::Type2D, MTLPixelFormat::RGB9E5Float, Class::Color, 1);
+        assert!(srgb9e5.is_some(), "RGB9E5Float stand-in must succeed without RenderTarget");
     }
 
     #[test]
     fn texture_heap_pool_suballocates_private_and_host_only_purges_and_restores() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         // 1. Verify `TextureHeapPool` sub-allocates Private textures, accounts bytes,
         // and updates heap residency cleanly.
         struct HeapGuard;
@@ -6100,47 +5116,20 @@ mod tests {
         };
         let before_allocs = TEX_HEAP_ALLOCS.load(Relaxed);
         let t1 = HostTexture::make(host, &filled_desc, 0).expect("heap-backed filled texture");
-        assert!(
-            TEX_HEAP_ALLOCS.load(Relaxed) > before_allocs,
-            "title-filled texture should sub-allocate from TextureHeapPool"
-        );
-        let heap = objc2_metal::MTLResource::heap(&*t1.texture().0)
-            .expect("MTLTexture <= 512 KiB should be backed by an MTLHeap");
-        assert!(
-            heap.size() <= (8 << 20),
-            "size-classed heap must be <= 8 MiB, got {}",
-            heap.size()
-        );
-        assert_eq!(
-            objc2_metal::MTLResource::storageMode(&*t1.texture().0),
-            MTLStorageMode::Private
-        );
-        assert!(
-            t1.allocated_bytes() > 0,
-            "heap-backed texture must account exact sub-allocated bytes"
-        );
+        assert!(TEX_HEAP_ALLOCS.load(Relaxed) > before_allocs, "title-filled texture should sub-allocate from TextureHeapPool");
+        let heap = objc2_metal::MTLResource::heap(&*t1.texture().0).expect("MTLTexture <= 512 KiB should be backed by an MTLHeap");
+        assert!(heap.size() <= (8 << 20), "size-classed heap must be <= 8 MiB, got {}", heap.size());
+        assert_eq!(objc2_metal::MTLResource::storageMode(&*t1.texture().0), MTLStorageMode::Private);
+        assert!(t1.allocated_bytes() > 0, "heap-backed texture must account exact sub-allocated bytes");
         // Verify a large (> 512 KiB) title-filled texture allocates standalone Private (no heap pinning).
-        let big_desc = ResourceDesc {
-            width: 1024,
-            height: 1024,
-            ..filled_desc
-        };
+        let big_desc = ResourceDesc { width: 1024, height: 1024, ..filled_desc };
         let t_big = HostTexture::make(host, &big_desc, 0).expect("large standalone filled texture");
-        assert!(
-            objc2_metal::MTLResource::heap(&*t_big.texture().0).is_none(),
-            "> 512 KiB texture should allocate standalone Private"
-        );
-        assert_eq!(
-            objc2_metal::MTLResource::storageMode(&*t_big.texture().0),
-            MTLStorageMode::Private
-        );
+        assert!(objc2_metal::MTLResource::heap(&*t_big.texture().0).is_none(), "> 512 KiB texture should allocate standalone Private");
+        assert_eq!(objc2_metal::MTLResource::storageMode(&*t_big.texture().0), MTLStorageMode::Private);
         drop(t_big);
         // Verify adding the backing MTLHeap to an MTLResidencySet and committing works on real Metal.
         let rdesc = MTLResidencySetDescriptor::new();
-        let rset = host
-            .device
-            .newResidencySetWithDescriptor_error(&rdesc)
-            .expect("residency set");
+        let rset = host.device.newResidencySetWithDescriptor_error(&rdesc).expect("residency set");
         let halloc: &ProtocolObject<dyn MTLAllocation> = ProtocolObject::from_ref(&*heap);
         rset.addAllocation(halloc);
         rset.commit();
@@ -6171,36 +5160,19 @@ mod tests {
         assert!(!rt.purged.load(Relaxed));
         // Enqueue directly via PURGE_QUEUE with barrier = 0 and matching queued_use.
         let queued_use = rt.last_activity_frame();
-        PURGE_QUEUE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back(PendingPurge {
-                until: 0,
-                queued_use,
-                texture: rt.clone(),
-            });
+        PURGE_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back(PendingPurge {
+            until: 0,
+            queued_use,
+            texture: rt.clone(),
+        });
         drain_purge_queue(u64::MAX);
-        assert!(
-            rt.purged.load(Relaxed),
-            "drain_purge_queue must purge idle host_only texture"
-        );
-        assert_eq!(
-            rt.allocated_bytes(),
-            0,
-            "purged texture should report 0 live bytes"
-        );
+        assert!(rt.purged.load(Relaxed), "drain_purge_queue must purge idle host_only texture");
+        assert_eq!(rt.allocated_bytes(), 0, "purged texture should report 0 live bytes");
 
         // Accessing `rt.texture()` restores it to NonVolatile and accounts bytes again.
         let _ = rt.texture();
-        assert!(
-            !rt.purged.load(Relaxed),
-            "texture() must restore purged host_only texture"
-        );
-        assert_eq!(
-            rt.allocated_bytes(),
-            bytes,
-            "restored texture must recover its live bytes"
-        );
+        assert!(!rt.purged.load(Relaxed), "texture() must restore purged host_only texture");
+        assert_eq!(rt.allocated_bytes(), bytes, "restored texture must recover its live bytes");
     }
 
     #[test]
@@ -6263,10 +5235,7 @@ mod tests {
         }
         let _mmap = MmapGuard(raw, total);
         let base = raw as usize;
-        assert_eq!(
-            unsafe { libc::mprotect(raw, tail_bytes, libc::PROT_READ | libc::PROT_WRITE) },
-            0
-        );
+        assert_eq!(unsafe { libc::mprotect(raw, tail_bytes, libc::PROT_READ | libc::PROT_WRITE) }, 0);
         unsafe { std::slice::from_raw_parts_mut(raw.cast::<u8>(), tail_bytes) }.fill(0x5a);
 
         let resource = crate::resource::test_texture_at(d, base);
@@ -6282,9 +5251,7 @@ mod tests {
 
         // Simulate a texture whose periodic probe backed off to 256 frames while off-camera.
         let base_frame = (super::super::stats::C.frames.fetch_add(20, Relaxed) + 20) as u32;
-        super::super::stats::C
-            .frames
-            .store(u64::from(base_frame), Relaxed);
+        super::super::stats::C.frames.store(u64::from(base_frame), Relaxed);
         {
             let mut st = tex.state();
             st.probed = base_frame;
@@ -6298,42 +5265,22 @@ mod tests {
 
         // Now stream in the 256x256 mip at [64 KiB, 128 KiB).
         let mip2_ptr = unsafe { raw.cast::<u8>().add(tail_bytes) };
-        assert_eq!(
-            unsafe {
-                libc::mprotect(
-                    mip2_ptr.cast(),
-                    cap_bytes - tail_bytes,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                )
-            },
-            0
-        );
+        assert_eq!(unsafe { libc::mprotect(mip2_ptr.cast(), cap_bytes - tail_bytes, libc::PROT_READ | libc::PROT_WRITE) }, 0);
         unsafe { std::slice::from_raw_parts_mut(mip2_ptr, cap_bytes - tail_bytes) }.fill(0xa5);
         let before_wake = MIP_WAKEUPS.load(Relaxed);
         memory_written(base + tail_bytes, cap_bytes - tail_bytes);
 
         // Must wake `mip_pending()` WITHOUT marking the existing small upload stale.
-        assert!(
-            !tex.stale(),
-            "write above used_end must not force an early small re-upload"
-        );
-        assert!(
-            tex.mip_pending(),
-            "mapping into [used_end, cap_end) must set mip_pending"
-        );
+        assert!(!tex.stale(), "write above used_end must not force an early small re-upload");
+        assert!(tex.mip_pending(), "mapping into [used_end, cap_end) must set mip_pending");
         assert!(MIP_WAKEUPS.load(Relaxed) > before_wake);
 
         // On the very next frame (delta = 1 << 256), `for_kept_look` must immediately remake it.
         let before_outgrown = OUTGROWN.load(Relaxed);
-        super::super::stats::C
-            .frames
-            .store(u64::from(base_frame + 1), Relaxed);
+        super::super::stats::C.frames.store(u64::from(base_frame + 1), Relaxed);
         tex.for_kept_look();
         assert!(!tex.mip_pending());
-        assert!(
-            tex.remake(),
-            "cramped texture at cap_skip must request remake immediately"
-        );
+        assert!(tex.remake(), "cramped texture at cap_skip must request remake immediately");
         assert!(OUTGROWN.load(Relaxed) > before_outgrown);
 
         // Looking up `of(host, resource)` now replaces it with the 256x256 host texture.
@@ -6400,10 +5347,7 @@ mod tests {
         }
         let _mmap = MmapGuard(raw, total);
         let base = raw as usize;
-        assert_eq!(
-            unsafe { libc::mprotect(raw, init_bytes, libc::PROT_READ | libc::PROT_WRITE) },
-            0
-        );
+        assert_eq!(unsafe { libc::mprotect(raw, init_bytes, libc::PROT_READ | libc::PROT_WRITE) }, 0);
         // Fill slice 0 (including its 256x256 mip) with non-zero data while leaving slice 3's
         // 256x256 mip zeroed once mapped, verifying multi-slice sampling handles blank slices.
         unsafe { std::slice::from_raw_parts_mut(raw.cast::<u8>(), init_bytes) }.fill(0x3c);
@@ -6418,28 +5362,14 @@ mod tests {
 
         // Map [init_bytes, cap_bytes) as zeros (slice 3's 256x256 mip is blank, slice 0's is 0x3c).
         let more_ptr = unsafe { raw.cast::<u8>().add(init_bytes) };
-        assert_eq!(
-            unsafe {
-                libc::mprotect(
-                    more_ptr.cast(),
-                    cap_bytes - init_bytes,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                )
-            },
-            0
-        );
+        assert_eq!(unsafe { libc::mprotect(more_ptr.cast(), cap_bytes - init_bytes, libc::PROT_READ | libc::PROT_WRITE) }, 0);
         memory_written(base + init_bytes, cap_bytes - init_bytes);
         assert!(tex.mip_pending());
 
         let frame = (super::super::stats::C.frames.fetch_add(5, Relaxed) + 5) as u32;
-        super::super::stats::C
-            .frames
-            .store(u64::from(frame), Relaxed);
+        super::super::stats::C.frames.store(u64::from(frame), Relaxed);
         tex.for_kept_look();
-        assert!(
-            tex.remake(),
-            "2DArray texture must detect newly mapped cap mip across slices"
-        );
+        assert!(tex.remake(), "2DArray texture must detect newly mapped cap mip across slices");
 
         let upgraded = of(host, resource).expect("upgraded 2DArray texture");
         assert_eq!(upgraded.skip, 1);
@@ -6483,23 +5413,13 @@ pub(crate) mod fast {
     pub(crate) fn mode() -> Mode {
         static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
         *MODE.get_or_init(|| {
-            let mode = match std::env::var("XH_GPU_FINGERPRINT_FAST")
-                .map(|v| v.trim().to_ascii_lowercase())
-            {
+            let mode = match std::env::var("XH_GPU_FINGERPRINT_FAST").map(|v| v.trim().to_ascii_lowercase()) {
                 Ok(v) if v == "1" => Mode::On,
                 Ok(v) if v == "check" => Mode::Check,
                 _ => Mode::Off,
             };
             if mode != Mode::Off {
-                eprintln!(
-                    "[xhost] XH_GPU_FINGERPRINT_FAST={}: texture looks checksum in eight lanes{}",
-                    if mode == Mode::On { "1" } else { "check" },
-                    if mode == Mode::Check {
-                        " beside the old checksum, which decides; verdicts compared"
-                    } else {
-                        ""
-                    }
-                );
+                eprintln!("[xhost] XH_GPU_FINGERPRINT_FAST={}: texture looks checksum in eight lanes{}", if mode == Mode::On { "1" } else { "check" }, if mode == Mode::Check { " beside the old checksum, which decides; verdicts compared" } else { "" });
             }
             mode
         })
@@ -6668,19 +5588,12 @@ pub(crate) mod fast {
             for (i, lane) in lanes.iter_mut().enumerate() {
                 *lane = SEED ^ (i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
             }
-            Prints {
-                mode,
-                old: SEED,
-                lanes,
-                words: 0,
-            }
+            Prints { mode, old: SEED, lanes, words: 0 }
         }
 
         #[inline]
         fn step(h: u64, word: &[u8]) -> u64 {
-            (h ^ u64::from_le_bytes(word.try_into().unwrap_or_default()))
-                .wrapping_mul(K)
-                .rotate_left(23)
+            (h ^ u64::from_le_bytes(word.try_into().unwrap_or_default())).wrapping_mul(K).rotate_left(23)
         }
 
         /// The bytes' whole 8-byte words (a last part shorter than 8 is left
@@ -6722,9 +5635,7 @@ pub(crate) mod fast {
         fn lanes_folded(&self) -> u64 {
             let mut h = self.words.wrapping_mul(K);
             for lane in self.lanes {
-                h = (h ^ lane)
-                    .wrapping_mul(0x9e37_79b9_7f4a_7c15)
-                    .rotate_left(29);
+                h = (h ^ lane).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
             }
             h
         }
@@ -6756,13 +5667,7 @@ pub(crate) mod fast {
     /// `check`, at a look's verdict (`changed`, by the old print): whether the
     /// fast print's verdict over the same bytes is the same. The first 20 that
     /// differ are logged.
-    pub(super) fn compare(
-        t: &HostTexture,
-        state: &mut State,
-        print: Option<u64>,
-        made_fast: Option<u64>,
-        changed: bool,
-    ) {
+    pub(super) fn compare(t: &HostTexture, state: &mut State, print: Option<u64>, made_fast: Option<u64>, changed: bool) {
         if mode() != Mode::Check {
             return;
         }
@@ -6778,18 +5683,7 @@ pub(crate) mod fast {
                     let n = DIFFERED.fetch_add(1, Relaxed);
                     if n < 20 {
                         let (start, end) = t.memory_range();
-                        tracing::warn!(
-                            n,
-                            address = format_args!("{start:#x}"),
-                            kb = (end - start) >> 10,
-                            width = t.width,
-                            height = t.height,
-                            dxgi = t.dxgi,
-                            old_changed = changed,
-                            fast_changed,
-                            frame = super::super::stats::C.frames.load(Relaxed),
-                            "XH_GPU_FINGERPRINT_FAST=check: the fast checksum's verdict differs from the old one's"
-                        );
+                        tracing::warn!(n, address = format_args!("{start:#x}"), kb = (end - start) >> 10, width = t.width, height = t.height, dxgi = t.dxgi, old_changed = changed, fast_changed, frame = super::super::stats::C.frames.load(Relaxed), "XH_GPU_FINGERPRINT_FAST=check: the fast checksum's verdict differs from the old one's");
                     }
                 }
             }
@@ -6882,9 +5776,7 @@ pub(crate) mod fast {
             // The old checksum, written out as it was.
             let mut old = SEED;
             for word in bytes.chunks_exact(8) {
-                old = (old ^ u64::from_le_bytes(word.try_into().unwrap()))
-                    .wrapping_mul(K)
-                    .rotate_left(23);
+                old = (old ^ u64::from_le_bytes(word.try_into().unwrap())).wrapping_mul(K).rotate_left(23);
             }
             assert_eq!(print(Mode::Off, &[&bytes]), (old, None));
             let (decides, fast) = print(Mode::Check, &[&bytes]);
@@ -6939,19 +5831,16 @@ mod empty_heap_hysteresis_tests {
     fn keeps_one_newest_empty_spare_per_bucket_at_normal_pressure() {
         // (bucket, is_empty, last_alloc_frame)
         let slots = [
-            (0, true, 10), // bucket 0 oldest empty -> retire
-            (0, true, 40), // bucket 0 newest empty -> keep as spare
-            (0, false, 5), // bucket 0 in use -> never retire
-            (1, true, 20), // bucket 1 sole empty -> keep as spare
-            (2, true, 12), // bucket 2 oldest empty -> retire
-            (2, true, 30), // bucket 2 mid empty -> retire
-            (2, true, 50), // bucket 2 newest empty -> keep as spare
-            (2, true, 95), // bucket 2 too recent (< 15 idle at frame 100) -> skip
+            (0, true, 10),  // bucket 0 oldest empty -> retire
+            (0, true, 40),  // bucket 0 newest empty -> keep as spare
+            (0, false, 5),  // bucket 0 in use -> never retire
+            (1, true, 20),  // bucket 1 sole empty -> keep as spare
+            (2, true, 12),  // bucket 2 oldest empty -> retire
+            (2, true, 30),  // bucket 2 mid empty -> retire
+            (2, true, 50),  // bucket 2 newest empty -> keep as spare
+            (2, true, 95),  // bucket 2 too recent (< 15 idle at frame 100) -> skip
         ];
-        assert_eq!(
-            select_empty_heaps_to_retire(&slots, 100, 15, 1),
-            vec![0, 4, 5]
-        );
+        assert_eq!(select_empty_heaps_to_retire(&slots, 100, 15, 1), vec![0, 4, 5]);
     }
 
     #[test]
@@ -6963,9 +5852,6 @@ mod empty_heap_hysteresis_tests {
             (1, true, 20),
             (2, true, 97), // only 3 frames idle (< 4) -> skip
         ];
-        assert_eq!(
-            select_empty_heaps_to_retire(&slots, 100, 4, 0),
-            vec![0, 1, 3]
-        );
+        assert_eq!(select_empty_heaps_to_retire(&slots, 100, 4, 0), vec![0, 1, 3]);
     }
 }

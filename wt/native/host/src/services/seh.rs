@@ -51,19 +51,17 @@ mod tests;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::cpu;
 use crate::registry::Registry;
+use crate::cpu;
 
 #[cfg(target_arch = "x86_64")]
 pub use context::RtlCaptureContext;
-#[cfg(not(target_arch = "x86_64"))]
-pub use dispatch::{REGISTER_NAMES, synchronous_fault};
 #[cfg(target_arch = "x86_64")]
 pub use dispatch::{dispatch_fault, dispatch_fault_with_access};
 pub use dispatch::{dispatch_signal, signal_code};
-pub use lookup::{
-    RtlLookupFunctionEntry, RtlPcToFileHeader, add_function_table, remove_function_table,
-};
+#[cfg(not(target_arch = "x86_64"))]
+pub use dispatch::{REGISTER_NAMES, synchronous_fault};
+pub use lookup::{RtlLookupFunctionEntry, RtlPcToFileHeader, add_function_table, remove_function_table};
 pub use unwind::RtlVirtualUnwind;
 
 // ---------------------------------------------------------------------------------------------
@@ -97,8 +95,7 @@ pub const CONTEXT_INTEGER: u32 = CONTEXT_AMD64 | 0x2;
 pub const CONTEXT_SEGMENTS: u32 = CONTEXT_AMD64 | 0x4;
 pub const CONTEXT_FLOATING_POINT: u32 = CONTEXT_AMD64 | 0x8;
 /// What `RtlCaptureContext` reports: CONTEXT_FULL plus the segment registers.
-pub const CONTEXT_CAPTURED: u32 =
-    CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_SEGMENTS | CONTEXT_FLOATING_POINT;
+pub const CONTEXT_CAPTURED: u32 = CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_SEGMENTS | CONTEXT_FLOATING_POINT;
 
 /// XMM_SAVE_AREA32, the FXSAVE image inside CONTEXT.
 #[repr(C)]
@@ -189,15 +186,7 @@ pub struct ExceptionRecord {
 
 impl ExceptionRecord {
     pub fn new(code: u32, flags: u32, address: u64) -> ExceptionRecord {
-        ExceptionRecord {
-            code,
-            flags,
-            record: std::ptr::null_mut(),
-            address,
-            nparams: 0,
-            _pad: 0,
-            info: [0; 15],
-        }
+        ExceptionRecord { code, flags, record: std::ptr::null_mut(), address, nparams: 0, _pad: 0, info: [0; 15] }
     }
 }
 
@@ -379,35 +368,17 @@ pub fn register(r: &mut Registry) {
     // assembly entry points rather than `guest_fn!` bodies.
     #[cfg(target_arch = "x86_64")]
     {
-        r.add(
-            "RtlCaptureContext",
-            context::RtlCaptureContext as *const () as usize,
-        );
-        r.add(
-            "RaiseException",
-            context::RaiseException as *const () as usize,
-        );
+        r.add("RtlCaptureContext", context::RtlCaptureContext as *const () as usize);
+        r.add("RaiseException", context::RaiseException as *const () as usize);
         r.add("RtlUnwindEx", context::RtlUnwindEx as *const () as usize);
         r.add("RtlUnwind", context::RtlUnwind as *const () as usize);
-        r.add(
-            "RtlCaptureStackBackTrace",
-            context::RtlCaptureStackBackTrace as *const () as usize,
-        );
+        r.add("RtlCaptureStackBackTrace", context::RtlCaptureStackBackTrace as *const () as usize);
     }
     // (Where the guest is translated they are services that read the caller's registers out of
     // the translator's state: see `seh/context_translated.rs`.)
     #[cfg(not(target_arch = "x86_64"))]
     {
-        use context::{
-            RaiseException, RtlCaptureContext, RtlCaptureStackBackTrace, RtlUnwind, RtlUnwindEx,
-        };
-        reg!(
-            r,
-            RtlCaptureContext,
-            RaiseException,
-            RtlUnwindEx,
-            RtlUnwind,
-            RtlCaptureStackBackTrace
-        );
+        use context::{RaiseException, RtlCaptureContext, RtlCaptureStackBackTrace, RtlUnwind, RtlUnwindEx};
+        reg!(r, RtlCaptureContext, RaiseException, RtlUnwindEx, RtlUnwind, RtlCaptureStackBackTrace);
     }
 }

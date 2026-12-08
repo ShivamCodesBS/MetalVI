@@ -88,11 +88,7 @@ struct Queue {
     total: usize,
 }
 
-static QUEUE: Mutex<Queue> = Mutex::new(Queue {
-    tasks: VecDeque::new(),
-    idle: 0,
-    total: 0,
-});
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { tasks: VecDeque::new(), idle: 0, total: 0 });
 static QUEUE_CV: Condvar = Condvar::new();
 
 fn enqueue(task: Task) {
@@ -163,21 +159,13 @@ fn worker() {
             c.queued -= 1;
             c.running += 1;
         }
-        let inst = Instance {
-            magic: INSTANCE_MAGIC,
-            released: AtomicBool::new(false),
-            task: task.clone(),
-        };
+        let inst = Instance { magic: INSTANCE_MAGIC, released: AtomicBool::new(false), task: task.clone() };
         let ip = &inst as *const Instance as u64;
         let _ = CURRENT_INSTANCE.try_with(|c| c.set(ip as usize));
         unsafe {
             match &task {
-                Task::Work(w) => {
-                    cpu::call3(w.callback as usize, ip, w.context, Arc::as_ptr(w) as u64)
-                }
-                Task::Timer(t) => {
-                    cpu::call3(t.callback as usize, ip, t.context, Arc::as_ptr(t) as u64)
-                }
+                Task::Work(w) => cpu::call3(w.callback as usize, ip, w.context, Arc::as_ptr(w) as u64),
+                Task::Timer(t) => cpu::call3(t.callback as usize, ip, t.context, Arc::as_ptr(t) as u64),
             };
         }
         let _ = CURRENT_INSTANCE.try_with(|c| c.set(0));
@@ -240,20 +228,14 @@ guest_fn! {
 }
 
 fn now_filetime() -> i64 {
-    let d = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
+    let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     (d.as_secs() as i64 + 11_644_473_600) * 10_000_000 + d.subsec_nanos() as i64 / 100
 }
 
 /// FILETIME due time: negative = relative (100 ns units), positive = absolute, 0 = now.
 fn due_instant(ft: i64) -> Instant {
     let now = Instant::now();
-    let rel_100ns = if ft < 0 {
-        ft.unsigned_abs()
-    } else {
-        (ft - now_filetime()).max(0) as u64
-    };
+    let rel_100ns = if ft < 0 { ft.unsigned_abs() } else { (ft - now_filetime()).max(0) as u64 };
     now + Duration::from_nanos(rel_100ns.saturating_mul(100).min(u64::MAX / 2))
 }
 
@@ -290,12 +272,7 @@ fn timer_thread() {
         }
         g = match next {
             None => TIMER_CV.wait(g).unwrap(),
-            Some(d) => {
-                TIMER_CV
-                    .wait_timeout(g, d.saturating_duration_since(Instant::now()))
-                    .unwrap()
-                    .0
-            }
+            Some(d) => TIMER_CV.wait_timeout(g, d.saturating_duration_since(Instant::now())).unwrap().0,
         };
     }
 }
@@ -486,9 +463,7 @@ mod tests {
     #[test]
     fn pool_timers() {
         unsafe { teb::setup_thread() };
-        let t = unsafe {
-            CreateThreadpoolTimer(tick_cb as *const () as u64, &TICKS as *const _ as u64, 0)
-        };
+        let t = unsafe { CreateThreadpoolTimer(tick_cb as *const () as u64, &TICKS as *const _ as u64, 0) };
         assert_ne!(t, 0);
         assert_eq!(unsafe { IsThreadpoolTimerSet(t) }, 0);
         let due: i64 = -20 * 10_000; // 20 ms relative
@@ -503,17 +478,11 @@ mod tests {
         unsafe { WaitForThreadpoolTimerCallbacks(t, 1) };
         let n = TICKS.load(Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(
-            TICKS.load(Ordering::SeqCst),
-            n,
-            "cancelled timer kept firing"
-        );
+        assert_eq!(TICKS.load(Ordering::SeqCst), n, "cancelled timer kept firing");
         unsafe { CloseThreadpoolTimer(t) };
 
         // One-shot with an absolute due time.
-        let t = unsafe {
-            CreateThreadpoolTimer(tick_cb as *const () as u64, &ONESHOT as *const _ as u64, 0)
-        };
+        let t = unsafe { CreateThreadpoolTimer(tick_cb as *const () as u64, &ONESHOT as *const _ as u64, 0) };
         let due = now_filetime() + 20 * 10_000;
         unsafe { SetThreadpoolTimer(t, &due, 0, 0) };
         std::thread::sleep(Duration::from_millis(120));

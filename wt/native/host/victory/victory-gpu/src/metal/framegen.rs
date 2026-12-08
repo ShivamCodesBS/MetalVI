@@ -98,24 +98,9 @@ pub(crate) fn shot_enabled() -> bool {
 fn pace_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let software_pace = std::env::var("XH_GPU_FRAMEGEN_PACE").map_or(true, |v| {
-            !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off")
-        });
-        software_pace || vsync_active()
+        std::env::var("XH_GPU_FRAMEGEN_PACE")
+            .map_or(true, |v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off"))
     })
-}
-
-pub(crate) fn vsync_active() -> bool {
-    super::present::vsync_enabled() && !warmup_active()
-}
-
-fn warmup_active() -> bool {
-    std::env::var("XH_GPU_WARMUP")
-        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
-}
-
-pub(crate) fn vsync_interval_s(real_frame_s: f32, factor: usize) -> f64 {
-    (f64::from(real_frame_s) / factor.max(1) as f64).clamp(1.0 / 240.0, 0.080)
 }
 
 /// Optional user multiplier `XH_GPU_FRAMEGEN_MV_SCALE=<sx>,<sy>` (default `[1.0, 1.0]`).
@@ -165,8 +150,7 @@ pub(crate) fn sanitize_planes(camera_near: f32, camera_far: f32) -> (f32, f32) {
 
 /// Converts FSR's `cameraFovAngleVertical` (radians) to degrees for `MTLFXFrameInterpolator.fieldOfView`.
 pub(crate) fn sanitize_fov_degrees(camera_fov_rad: f32) -> f32 {
-    if camera_fov_rad.is_finite() && camera_fov_rad > 0.05 && camera_fov_rad < std::f32::consts::PI
-    {
+    if camera_fov_rad.is_finite() && camera_fov_rad > 0.05 && camera_fov_rad < std::f32::consts::PI {
         camera_fov_rad.to_degrees().clamp(10.0, 160.0)
     } else {
         60.0
@@ -254,13 +238,7 @@ impl OwnedTex {
         let raw = host.device.newTextureWithDescriptor(&desc)?;
         raw.setLabel(Some(&NSString::from_str(label)));
         let tex = Shared(raw);
-        *slot = Some(Self {
-            tex: tex.clone(),
-            width,
-            height,
-            format,
-            usage,
-        });
+        *slot = Some(Self { tex: tex.clone(), width, height, format, usage });
         Some(tex)
     }
 }
@@ -328,8 +306,7 @@ fn make_interpolator_with_key(host: &Host, key: &Key) -> Option<Interpolator> {
     // SAFETY: documented `MTLFXFrameInterpolatorDescriptor` / `MTLFXFrameInterpolator` selectors on a live device.
     unsafe {
         let device: &ProtocolObject<dyn MTLDevice> = &host.device;
-        let supported: Bool =
-            msg_send![class!(MTLFXFrameInterpolatorDescriptor), supportsDevice: device];
+        let supported: Bool = msg_send![class!(MTLFXFrameInterpolatorDescriptor), supportsDevice: device];
         if !supported.as_bool() {
             return None;
         }
@@ -343,21 +320,13 @@ fn make_interpolator_with_key(host: &Host, key: &Key) -> Option<Interpolator> {
         let _: () = msg_send![&*d, setOutputWidth: key.output_size.0];
         let _: () = msg_send![&*d, setOutputHeight: key.output_size.1];
         let _: () = msg_send![&*d, setRequiresPrevColorTexture: Bool::YES];
-        let object: Option<Retained<AnyObject>> =
-            msg_send![&*d, newFrameInterpolatorWithDevice: device];
+        let object: Option<Retained<AnyObject>> = msg_send![&*d, newFrameInterpolatorWithDevice: device];
         let object = object?;
         let color_usage: MTLTextureUsage = msg_send![&*object, colorTextureUsage];
         let output_usage: MTLTextureUsage = msg_send![&*object, outputTextureUsage];
         let depth_usage: MTLTextureUsage = msg_send![&*object, depthTextureUsage];
         let motion_usage: MTLTextureUsage = msg_send![&*object, motionTextureUsage];
-        Some(Interpolator {
-            key: *key,
-            object,
-            color_usage,
-            output_usage,
-            depth_usage,
-            motion_usage,
-        })
+        Some(Interpolator { key: *key, object, color_usage, output_usage, depth_usage, motion_usage })
     }
 }
 
@@ -393,10 +362,7 @@ fn ensure_interpolator<'a>(
     };
     let made = make_interpolator_with_key(host, &primary).or_else(|| {
         if src_depth_fmt == MTLPixelFormat::Depth32Float_Stencil8 {
-            let fallback = Key {
-                depth: MTLPixelFormat::Depth32Float,
-                ..primary
-            };
+            let fallback = Key { depth: MTLPixelFormat::Depth32Float, ..primary };
             make_interpolator_with_key(host, &fallback)
         } else {
             None
@@ -456,16 +422,8 @@ pub(crate) fn capture_upscale(
         });
         return;
     }
-    let out_w = if up.upscale[0] > 0 {
-        up.upscale[0] as usize
-    } else {
-        dw
-    };
-    let out_h = if up.upscale[1] > 0 {
-        up.upscale[1] as usize
-    } else {
-        dh
-    };
+    let out_w = if up.upscale[0] > 0 { up.upscale[0] as usize } else { dw };
+    let out_h = if up.upscale[1] > 0 { up.upscale[1] as usize } else { dh };
 
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let (target_depth_fmt, depth_usage, motion_usage) = if matches!(mode(), Mode::Mvfg(_)) {
@@ -474,21 +432,9 @@ pub(crate) fn capture_upscale(
         } else {
             dfmt
         };
-        (
-            fmt,
-            MTLTextureUsage::ShaderRead,
-            MTLTextureUsage::ShaderRead,
-        )
+        (fmt, MTLTextureUsage::ShaderRead, MTLTextureUsage::ShaderRead)
     } else {
-        let Some(interp) = ensure_interpolator(
-            host,
-            &mut state,
-            dfmt,
-            mfmt,
-            (dw, dh),
-            (out_w, out_h),
-            frame,
-        ) else {
+        let Some(interp) = ensure_interpolator(host, &mut state, dfmt, mfmt, (dw, dh), (out_w, out_h), frame) else {
             return;
         };
         (
@@ -506,11 +452,7 @@ pub(crate) fn capture_upscale(
         dh,
         target_depth_fmt,
         depth_usage,
-        if slot_idx == 0 {
-            "xh_fg_depth_0"
-        } else {
-            "xh_fg_depth_1"
-        },
+        if slot_idx == 0 { "xh_fg_depth_0" } else { "xh_fg_depth_1" },
     ) else {
         return;
     };
@@ -521,26 +463,14 @@ pub(crate) fn capture_upscale(
         mh,
         mfmt,
         motion_usage,
-        if slot_idx == 0 {
-            "xh_fg_motion_0"
-        } else {
-            "xh_fg_motion_1"
-        },
+        if slot_idx == 0 { "xh_fg_motion_0" } else { "xh_fg_motion_1" },
     ) else {
         return;
     };
 
-    let Some(blit) = commands.blitCommandEncoder() else {
-        return;
-    };
-    blit.setLabel(Some(&NSString::from_str(
-        "XH_GPU_FRAMEGEN: snapshot depth & motion",
-    )));
-    let size = MTLSize {
-        width: dw,
-        height: dh,
-        depth: 1,
-    };
+    let Some(blit) = commands.blitCommandEncoder() else { return };
+    blit.setLabel(Some(&NSString::from_str("XH_GPU_FRAMEGEN: snapshot depth & motion")));
+    let size = MTLSize { width: dw, height: dh, depth: 1 };
     let zero = MTLOrigin { x: 0, y: 0, z: 0 };
 
     if target_depth_fmt == dfmt {
@@ -554,11 +484,7 @@ pub(crate) fn capture_upscale(
         // `Depth32Float_Stencil8` -> `Depth32Float` extraction via private buffer.
         let row_bytes = dw * 4;
         let total_bytes = row_bytes * dh;
-        if state
-            .depth_extract_buf
-            .as_ref()
-            .is_none_or(|(_, len)| *len < total_bytes)
-        {
+        if state.depth_extract_buf.as_ref().is_none_or(|(_, len)| *len < total_bytes) {
             let Some(buf) = host
                 .device
                 .newBufferWithLength_options(total_bytes, MTLResourceOptions::StorageModePrivate)
@@ -631,26 +557,11 @@ pub(crate) fn target_scene_size(fallback: (u32, u32)) -> (u32, u32) {
 pub(crate) fn prepare_scene_target(host: &Host, (scene_w, scene_h): (u32, u32)) -> Option<Texture> {
     let (w, h) = (scene_w.max(1) as usize, scene_h.max(1) as usize);
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let interp_color_usage = state
-        .interpolator
-        .as_ref()
-        .map_or(MTLTextureUsage::empty(), |i| i.color_usage);
+    let interp_color_usage = state.interpolator.as_ref().map_or(MTLTextureUsage::empty(), |i| i.color_usage);
     let usage = MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead | interp_color_usage;
     let idx = state.curr_idx;
-    let label = if idx == 0 {
-        "xh_fg_scene_0"
-    } else {
-        "xh_fg_scene_1"
-    };
-    OwnedTex::ensure(
-        &mut state.color_pair[idx],
-        host,
-        w,
-        h,
-        SCENE_FORMAT,
-        usage,
-        label,
-    )
+    let label = if idx == 0 { "xh_fg_scene_0" } else { "xh_fg_scene_1" };
+    OwnedTex::ensure(&mut state.color_pair[idx], host, w, h, SCENE_FORMAT, usage, label)
 }
 
 pub(crate) struct SceneResult {
@@ -673,9 +584,7 @@ pub(crate) fn finish_scene_and_interpolate(
     let measured_dt_s = state
         .last_present_at
         .replace(now)
-        .map_or(state.ema_dt_s, |prev| {
-            now.duration_since(prev).as_secs_f32()
-        });
+        .map_or(state.ema_dt_s, |prev| now.duration_since(prev).as_secs_f32());
     if measured_dt_s.is_finite() && measured_dt_s > 0.002 && measured_dt_s < 1.0 {
         state.ema_dt_s = (0.8 * state.ema_dt_s + 0.2 * measured_dt_s).clamp(0.008, 0.25);
     }
@@ -689,10 +598,7 @@ pub(crate) fn finish_scene_and_interpolate(
         // Front-end / menu / video frame with no `Op::Upscale`: do not interpolate.
         state.has_prev = false;
         state.encoded_since_reset = 0;
-        return Some(SceneResult {
-            curr_scene,
-            interpolated: None,
-        });
+        return Some(SceneResult { curr_scene, interpolated: None });
     };
 
     let (w, h) = (scene_w.max(1) as usize, scene_h.max(1) as usize);
@@ -704,9 +610,7 @@ pub(crate) fn finish_scene_and_interpolate(
             && state.prev_size == (scene_w, scene_h)
             && !cap.up.reset
             && state.prev_up.is_some()
-            && state.color_pair[prev_idx]
-                .as_ref()
-                .is_some_and(|c| c.width == w && c.height == h)
+            && state.color_pair[prev_idx].as_ref().is_some_and(|c| c.width == w && c.height == h)
             && state.depth_pair[prev_idx].is_some()
             && state.motion_pair[prev_idx].is_some()
             && state.depth_pair[curr_idx].is_some()
@@ -744,10 +648,7 @@ pub(crate) fn finish_scene_and_interpolate(
         state.curr_idx ^= 1;
         state.has_prev = true;
         state.prev_size = (scene_w, scene_h);
-        return Some(SceneResult {
-            curr_scene,
-            interpolated,
-        });
+        return Some(SceneResult { curr_scene, interpolated });
     }
 
     let Some(_) = ensure_interpolator(
@@ -761,17 +662,13 @@ pub(crate) fn finish_scene_and_interpolate(
     ) else {
         state.has_prev = false;
         state.encoded_since_reset = 0;
-        return Some(SceneResult {
-            curr_scene,
-            interpolated: None,
-        });
+        return Some(SceneResult { curr_scene, interpolated: None });
     };
 
     let color_usage = state.interpolator.as_ref().unwrap().color_usage
         | MTLTextureUsage::RenderTarget
         | MTLTextureUsage::ShaderRead;
-    let output_usage =
-        state.interpolator.as_ref().unwrap().output_usage | MTLTextureUsage::ShaderRead;
+    let output_usage = state.interpolator.as_ref().unwrap().output_usage | MTLTextureUsage::ShaderRead;
 
     let curr_usage_ok = state.color_pair[curr_idx]
         .as_ref()
@@ -779,10 +676,7 @@ pub(crate) fn finish_scene_and_interpolate(
     if !curr_usage_ok {
         state.has_prev = false;
         state.encoded_since_reset = 0;
-        return Some(SceneResult {
-            curr_scene,
-            interpolated: None,
-        });
+        return Some(SceneResult { curr_scene, interpolated: None });
     }
 
     let Some(interp_tex) = OwnedTex::ensure(
@@ -797,10 +691,7 @@ pub(crate) fn finish_scene_and_interpolate(
         state.curr_idx ^= 1;
         state.prev_size = (scene_w, scene_h);
         state.encoded_since_reset = 0;
-        return Some(SceneResult {
-            curr_scene,
-            interpolated: None,
-        });
+        return Some(SceneResult { curr_scene, interpolated: None });
     };
 
     let (Some(depth_tex), Some(motion_tex)) = (
@@ -809,19 +700,13 @@ pub(crate) fn finish_scene_and_interpolate(
     ) else {
         state.curr_idx ^= 1;
         state.encoded_since_reset = 0;
-        return Some(SceneResult {
-            curr_scene,
-            interpolated: None,
-        });
+        return Some(SceneResult { curr_scene, interpolated: None });
     };
 
     if depth_tex.0.width() != cap.input_size.0 || depth_tex.0.height() != cap.input_size.1 {
         state.curr_idx ^= 1;
         state.encoded_since_reset = 0;
-        return Some(SceneResult {
-            curr_scene,
-            interpolated: None,
-        });
+        return Some(SceneResult { curr_scene, interpolated: None });
     }
 
     let prev_valid = state.has_prev
@@ -832,10 +717,7 @@ pub(crate) fn finish_scene_and_interpolate(
             .is_some_and(|c| c.width == w && c.height == h && c.usage.contains(color_usage));
 
     let (prev_tex, reset_history) = if prev_valid {
-        (
-            state.color_pair[prev_idx].as_ref().unwrap().tex.clone(),
-            false,
-        )
+        (state.color_pair[prev_idx].as_ref().unwrap().tex.clone(), false)
     } else {
         // Seed call 1 of the interpolator's optical-flow history with `(curr_scene, curr_scene, reset = YES)`.
         state.encoded_since_reset = 0;
@@ -865,10 +747,7 @@ pub(crate) fn finish_scene_and_interpolate(
     // `_MFXFrameInterpolatorEffect` warms its internal 3-frame optical-flow history on calls 1..=3
     // (copying `curr_scene` to `outputTexture`) and generates true midpoint frames from call 4 on.
     let interpolated = (state.encoded_since_reset >= 4).then_some((vec![interp_tex], ema_dt_s));
-    Some(SceneResult {
-        curr_scene,
-        interpolated,
-    })
+    Some(SceneResult { curr_scene, interpolated })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -916,11 +795,7 @@ fn encode_interpolator_object(
 
 /// Allocates/reuses `count` (`1..=3`) ping-pong `dw x dh` private `BGRA8Unorm` textures to hold
 /// the composited remaining generated frames + real frame `F_N` for `xh-fg-pacer`.
-pub(crate) fn acquire_staged_batch(
-    host: &Host,
-    (dw, dh): (u32, u32),
-    count: usize,
-) -> Option<Vec<Texture>> {
+pub(crate) fn acquire_staged_batch(host: &Host, (dw, dh): (u32, u32), count: usize) -> Option<Vec<Texture>> {
     let n = count.clamp(1, 3);
     let (w, h) = (dw.max(1) as usize, dh.max(1) as usize);
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -966,7 +841,6 @@ struct PacedItem {
     render_cmd: CmdHandle,
     staged: Texture,
     due_at: Instant,
-    min_duration_s: f64,
     is_real: bool,
 }
 
@@ -986,10 +860,7 @@ struct Pacer {
 static PACER: OnceLock<Pacer> = OnceLock::new();
 
 fn cmd_done(cmd: &ProtocolObject<dyn MTLCommandBuffer>) -> bool {
-    matches!(
-        cmd.status(),
-        MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error
-    )
+    matches!(cmd.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error)
 }
 
 fn ensure_pacer(host: &Host) -> Option<&'static Pacer> {
@@ -1008,20 +879,16 @@ fn ensure_pacer(host: &Host) -> Option<&'static Pacer> {
             wake_cv: Condvar::new(),
             done_cv: Condvar::new(),
         };
-        let _ = std::thread::Builder::new()
-            .name("xh-fg-pacer".to_owned())
-            .spawn(move || {
-                pacer_loop(queue);
-            });
+        let _ = std::thread::Builder::new().name("xh-fg-pacer".to_owned()).spawn(move || {
+            pacer_loop(queue);
+        });
         p
     });
     Some(pacer)
 }
 
 fn pacer_loop(queue: Shared<ProtocolObject<dyn MTLCommandQueue>>) {
-    let pacer = PACER
-        .get()
-        .expect("PACER initialized before spawning xh-fg-pacer");
+    let pacer = PACER.get().expect("PACER initialized before spawning xh-fg-pacer");
     let mut prev_blit_cmd: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> = None;
 
     loop {
@@ -1045,10 +912,7 @@ fn pacer_loop(queue: Shared<ProtocolObject<dyn MTLCommandQueue>>) {
                         break taken;
                     }
                     let wait = front.due_at.saturating_duration_since(now);
-                    let (guard, _) = pacer
-                        .wake_cv
-                        .wait_timeout(st, wait)
-                        .unwrap_or_else(|e| e.into_inner());
+                    let (guard, _) = pacer.wake_cv.wait_timeout(st, wait).unwrap_or_else(|e| e.into_inner());
                     st = guard;
                 } else {
                     st = pacer.wake_cv.wait(st).unwrap_or_else(|e| e.into_inner());
@@ -1096,16 +960,7 @@ fn pacer_loop(queue: Shared<ProtocolObject<dyn MTLCommandQueue>>) {
                             );
                         }
                         blit.endEncoding();
-                        if vsync_active() {
-                            cmd.presentDrawable_afterMinimumDuration(
-                                ProtocolObject::<dyn MTLDrawable>::from_ref(&*drawable),
-                                item.min_duration_s,
-                            );
-                        } else {
-                            cmd.presentDrawable(ProtocolObject::<dyn MTLDrawable>::from_ref(
-                                &*drawable,
-                            ));
-                        }
+                        cmd.presentDrawable(ProtocolObject::<dyn MTLDrawable>::from_ref(&*drawable));
                         cmd.commit();
                         add(&C.presented, 1);
                         prev_blit_cmd = Some(cmd);
@@ -1134,12 +989,9 @@ pub(crate) fn schedule_paced_batch(
     if staged_frames.is_empty() {
         return;
     }
-    let Some(pacer) = ensure_pacer(host) else {
-        return;
-    };
+    let Some(pacer) = ensure_pacer(host) else { return };
     let total_slots = (staged_frames.len() + 1) as f32;
     let step_s = (ema_dt_s / total_slots).clamp(0.002, 0.080);
-    let min_duration_s = vsync_interval_s(ema_dt_s, total_slots as usize);
     let now = Instant::now();
     let pace = pace_enabled();
     let last_idx = staged_frames.len() - 1;
@@ -1160,7 +1012,6 @@ pub(crate) fn schedule_paced_batch(
             render_cmd: CmdHandle(render_cmd.clone()),
             staged,
             due_at: now + delay,
-            min_duration_s,
             is_real: i == last_idx,
         });
     }
@@ -1253,15 +1104,10 @@ mod tests {
 
     #[test]
     fn frame_interpolator_runs_on_this_gpu() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
 
         // Exercise both standard `Depth32Float` and the game's `Depth32Float_Stencil8` (format 260)!
-        for depth_fmt in [
-            MTLPixelFormat::Depth32Float,
-            MTLPixelFormat::Depth32Float_Stencil8,
-        ] {
+        for depth_fmt in [MTLPixelFormat::Depth32Float, MTLPixelFormat::Depth32Float_Stencil8] {
             let key = Key {
                 color: SCENE_FORMAT,
                 output: SCENE_FORMAT,
@@ -1275,10 +1121,7 @@ mod tests {
                     (depth_fmt == MTLPixelFormat::Depth32Float_Stencil8).then(|| {
                         make_interpolator_with_key(
                             host,
-                            &Key {
-                                depth: MTLPixelFormat::Depth32Float,
-                                ..key
-                            },
+                            &Key { depth: MTLPixelFormat::Depth32Float, ..key },
                         )
                     })?
                 })
@@ -1369,11 +1212,7 @@ mod tests {
             );
             cmd.commit();
             cmd.waitUntilCompleted();
-            assert_eq!(
-                cmd.status(),
-                MTLCommandBufferStatus::Completed,
-                "depth_fmt={depth_fmt:?}"
-            );
+            assert_eq!(cmd.status(), MTLCommandBufferStatus::Completed, "depth_fmt={depth_fmt:?}");
         }
     }
 
@@ -1394,9 +1233,7 @@ mod tests {
 
     #[test]
     fn motion_vector_scale_and_warmup_place_moving_edge_at_midpoint() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         wait_idle();
 
         let (in_w, in_h) = (640usize, 360usize);
@@ -1408,16 +1245,7 @@ mod tests {
 
         let make_src = |w, h, fmt| {
             let mut slot = None;
-            OwnedTex::ensure(
-                &mut slot,
-                host,
-                w,
-                h,
-                fmt,
-                MTLTextureUsage::ShaderRead,
-                "fg_e2e_src",
-            )
-            .unwrap()
+            OwnedTex::ensure(&mut slot, host, w, h, fmt, MTLTextureUsage::ShaderRead, "fg_e2e_src").unwrap()
         };
         // Use the title's exact `Depth32Float_Stencil8` (260) + `RG16Float` (65) formats!
         let src_depth = make_src(in_w, in_h, MTLPixelFormat::Depth32Float_Stencil8);
@@ -1445,11 +1273,7 @@ mod tests {
             let mut v = Vec::with_capacity(in_w * in_h * 4);
             for _y in 0..in_h {
                 for x in 0..in_w {
-                    let d = if (bar_x_in..bar_x_in + bar_w_in).contains(&x) {
-                        0.8f32
-                    } else {
-                        0.02f32
-                    };
+                    let d = if (bar_x_in..bar_x_in + bar_w_in).contains(&x) { 0.8f32 } else { 0.02f32 };
                     v.extend_from_slice(&d.to_le_bytes());
                 }
             }
@@ -1461,11 +1285,7 @@ mod tests {
             let mut v = Vec::with_capacity(in_w * in_h * 4);
             for _y in 0..in_h {
                 for x in 0..in_w {
-                    let mx = if (bar_x_in..bar_x_in + bar_w_in).contains(&x) {
-                        bx
-                    } else {
-                        zero
-                    };
+                    let mx = if (bar_x_in..bar_x_in + bar_w_in).contains(&x) { bx } else { zero };
                     v.extend_from_slice(&mx.to_le_bytes());
                     v.extend_from_slice(&zero.to_le_bytes());
                 }
@@ -1508,23 +1328,9 @@ mod tests {
             let is_cut = step == 5;
             let bx_in = if is_cut { 300 } else { 80 + step * shift_in };
             let bx_out = bx_in * ratio;
-            upload(
-                &make_depth(bx_in),
-                in_w * 4,
-                &src_depth,
-                MTLBlitOption::DepthFromDepthStencil,
-            );
-            let mv = if step == 0 || is_cut {
-                0.0
-            } else {
-                -(shift_in as f32)
-            };
-            upload(
-                &make_motion(bx_in, mv),
-                in_w * 4,
-                &src_motion,
-                MTLBlitOption::None,
-            );
+            upload(&make_depth(bx_in), in_w * 4, &src_depth, MTLBlitOption::DepthFromDepthStencil);
+            let mv = if step == 0 || is_cut { 0.0 } else { -(shift_in as f32) };
+            upload(&make_motion(bx_in, mv), in_w * 4, &src_motion, MTLBlitOption::None);
 
             let up = Upscale {
                 motion_scale: [1.0, 1.0],
@@ -1544,16 +1350,10 @@ mod tests {
             cmd_cap.commit();
 
             let target = prepare_scene_target(host, (out_w as u32, out_h as u32)).unwrap();
-            upload(
-                &make_scene_bgra(bx_out),
-                out_w * 4,
-                &target,
-                MTLBlitOption::None,
-            );
+            upload(&make_scene_bgra(bx_out), out_w * 4, &target, MTLBlitOption::None);
 
             let cmd_fg = host.queue.commandBuffer().unwrap();
-            let res =
-                finish_scene_and_interpolate(host, &cmd_fg, (out_w as u32, out_h as u32)).unwrap();
+            let res = finish_scene_and_interpolate(host, &cmd_fg, (out_w as u32, out_h as u32)).unwrap();
             cmd_fg.commit();
             cmd_fg.waitUntilCompleted();
             assert_eq!(cmd_fg.status(), MTLCommandBufferStatus::Completed);
@@ -1564,16 +1364,11 @@ mod tests {
                     "step {step} (is_cut={is_cut}) must suppress duplicate warmup/cut output"
                 );
             } else {
-                let (interp_frames, _) = res
-                    .interpolated
-                    .expect("step >= 3 must produce interpolated midpoint");
+                let (interp_frames, _) = res.interpolated.expect("step >= 3 must produce interpolated midpoint");
                 let interp_tex = &interp_frames[0];
                 let readback = host
                     .device
-                    .newBufferWithLength_options(
-                        out_w * out_h * 4,
-                        MTLResourceOptions::StorageModeShared,
-                    )
+                    .newBufferWithLength_options(out_w * out_h * 4, MTLResourceOptions::StorageModeShared)
                     .unwrap();
                 let cmd_r = host.queue.commandBuffer().unwrap();
                 let blit = cmd_r.blitCommandEncoder().unwrap();
@@ -1594,10 +1389,7 @@ mod tests {
                 cmd_r.commit();
                 cmd_r.waitUntilCompleted();
                 let bytes = unsafe {
-                    std::slice::from_raw_parts(
-                        readback.contents().as_ptr().cast::<u8>(),
-                        out_w * out_h * 4,
-                    )
+                    std::slice::from_raw_parts(readback.contents().as_ptr().cast::<u8>(), out_w * out_h * 4)
                 };
                 let y = out_h / 2;
                 let (mut wx, mut wsum) = (0.0f32, 0.0f32);
@@ -1607,8 +1399,7 @@ mod tests {
                     wsum += lum;
                 }
                 let centroid = wx / wsum;
-                let prev_c =
-                    ((80 + (step - 1) * shift_in) * ratio) as f32 + (bar_w_out as f32 - 1.0) * 0.5;
+                let prev_c = ((80 + (step - 1) * shift_in) * ratio) as f32 + (bar_w_out as f32 - 1.0) * 0.5;
                 let curr_c = bx_out as f32 + (bar_w_out as f32 - 1.0) * 0.5;
                 let expected_mid = 0.5 * (prev_c + curr_c);
                 assert!(

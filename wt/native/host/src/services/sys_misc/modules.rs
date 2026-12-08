@@ -15,35 +15,15 @@ const ERROR_PROC_NOT_FOUND: u32 = 127;
 const FROM_ADDRESS: u32 = 4;
 
 const HOST_DLLS: &[&str] = &[
-    "kernel32.dll",
-    "kernelbase.dll",
-    "ntdll.dll",
-    "advapi32.dll",
-    "user32.dll",
-    "ucrtbase.dll",
-    "ole32.dll",
-    "combase.dll",
-    "bcrypt.dll",
-    "ws2_32.dll",
-    "winhttp.dll",
-    "xgameruntime.dll",
-    "d3d12_xs.dll",
-    "xg_xs.dll",
-    "xmem.dll",
-    "gameinput.dll",
-    "xaudio2_9.dll",
-    "acphal.dll",
-    "xapu.dll",
-    "chad.dll",
-    "xcrdapi.dll",
-    "mfplat.dll",
-    "mfreadwrite.dll",
+    "kernel32.dll", "kernelbase.dll", "ntdll.dll", "advapi32.dll", "user32.dll", "ucrtbase.dll", "ole32.dll",
+    "combase.dll", "bcrypt.dll", "ws2_32.dll", "winhttp.dll", "xgameruntime.dll", "d3d12_xs.dll", "xg_xs.dll",
+    "xmem.dll", "gameinput.dll", "xaudio2_9.dll", "acphal.dll", "xapu.dll", "chad.dll", "xcrdapi.dll",
+    "mfplat.dll", "mfreadwrite.dll",
     // The title loads both optionally (game+0x55e8858): MiniDumpWriteDump from dbghelp and
     // UuidCreate from rpcrt4 are looked up with GetProcAddress and each is skipped when
     // the module or the function is missing. Present as host modules; whatever the host
     // does not implement misses (NULL, logged).
-    "dbghelp.dll",
-    "rpcrt4.dll",
+    "dbghelp.dll", "rpcrt4.dll",
 ];
 
 #[derive(Default)]
@@ -105,21 +85,15 @@ fn load_library(name: &str) -> usize {
             // The loader does not run DllMain for late loads.
             unsafe { cpu::call3(m.entry, m.base as u64, 1, 0) };
         }
-        log_once(&format!("ll:{norm}"), || {
-            format!("[xhost] LoadLibrary {name} -> guest module {:#x}", m.base)
-        });
+        log_once(&format!("ll:{norm}"), || format!("[xhost] LoadLibrary {name} -> guest module {:#x}", m.base));
         return m.base;
     }
     if is_host_dll(&norm) {
         let h = pseudo_handle(&norm);
-        log_once(&format!("ll:{norm}"), || {
-            format!("[xhost] LoadLibrary {name} -> host module {h:#x}")
-        });
+        log_once(&format!("ll:{norm}"), || format!("[xhost] LoadLibrary {name} -> host module {h:#x}"));
         return h;
     }
-    log_once(&format!("ll:{norm}"), || {
-        format!("[xhost] LoadLibrary {name} -> NOT FOUND")
-    });
+    log_once(&format!("ll:{norm}"), || format!("[xhost] LoadLibrary {name} -> NOT FOUND"));
     set_last_error(ERROR_MOD_NOT_FOUND);
     0
 }
@@ -132,9 +106,7 @@ fn miss(dll: &str, label: &str) -> usize {
     if stub_wanted(dll) {
         return thunk::unimplemented(dll, label);
     }
-    log_once(&format!("gpa:{dll}!{label}"), || {
-        format!("[xhost] GetProcAddress miss {dll}!{label}")
-    });
+    log_once(&format!("gpa:{dll}!{label}"), || format!("[xhost] GetProcAddress miss {dll}!{label}"));
     set_last_error(ERROR_PROC_NOT_FOUND);
     0
 }
@@ -242,16 +214,8 @@ guest_fn! {
 
 pub fn register(r: &mut Registry) {
     reg!(
-        r,
-        GetModuleHandleW,
-        GetModuleHandleA,
-        GetModuleHandleExW,
-        LoadLibraryW,
-        LoadLibraryA,
-        LoadLibraryExW,
-        LoadLibraryExA,
-        FreeLibrary,
-        GetProcAddress
+        r, GetModuleHandleW, GetModuleHandleA, GetModuleHandleExW, LoadLibraryW, LoadLibraryA, LoadLibraryExW,
+        LoadLibraryExA, FreeLibrary, GetProcAddress
     );
 }
 
@@ -287,24 +251,15 @@ mod tests {
     fn unknown_dll_fails() {
         unsafe {
             crate::teb::setup_thread();
-            assert_eq!(
-                LoadLibraryA(c"nonexistent_thing.dll".as_ptr() as *const u8),
-                0
-            );
+            assert_eq!(LoadLibraryA(c"nonexistent_thing.dll".as_ptr() as *const u8), 0);
             assert_eq!(crate::teb::last_error(), ERROR_MOD_NOT_FOUND);
-            assert_eq!(
-                GetModuleHandleA(c"nonexistent_thing.dll".as_ptr() as *const u8),
-                0
-            );
+            assert_eq!(GetModuleHandleA(c"nonexistent_thing.dll".as_ptr() as *const u8), 0);
             assert_eq!(crate::teb::last_error(), ERROR_MOD_NOT_FOUND);
             assert_eq!(GetModuleHandleW(std::ptr::null()), 0); // no main module loaded
             let mut out = 7usize;
             assert_eq!(GetModuleHandleExW(0, w("zzz.dll").as_ptr(), &mut out), 0);
             assert_eq!(out, 0);
-            assert_eq!(
-                GetModuleHandleExW(FROM_ADDRESS, 0x1234 as *const u16, &mut out),
-                0
-            );
+            assert_eq!(GetModuleHandleExW(FROM_ADDRESS, 0x1234 as *const u16, &mut out), 0);
         }
     }
 
@@ -313,10 +268,7 @@ mod tests {
         unsafe {
             crate::teb::setup_thread();
             let h = LoadLibraryA(c"kernel32.dll".as_ptr() as *const u8);
-            assert_eq!(
-                GetProcAddress(h, c"NoSuchFunctionAnywhere".as_ptr() as *const u8),
-                0
-            );
+            assert_eq!(GetProcAddress(h, c"NoSuchFunctionAnywhere".as_ptr() as *const u8), 0);
             assert_eq!(crate::teb::last_error(), ERROR_PROC_NOT_FOUND);
             crate::teb::set_last_error(0);
             assert_eq!(GetProcAddress(h, 12345usize as *const u8), 0);
@@ -343,10 +295,7 @@ mod tests {
             assert!(d != 0 && r != 0 && d != r);
             assert_eq!(host_module_name(r).as_deref(), Some("rpcrt4.dll"));
             // What the host does not implement is NULL with ERROR_PROC_NOT_FOUND.
-            assert_eq!(
-                GetProcAddress(d, c"MiniDumpWriteDump".as_ptr() as *const u8),
-                0
-            );
+            assert_eq!(GetProcAddress(d, c"MiniDumpWriteDump".as_ptr() as *const u8), 0);
             assert_eq!(crate::teb::last_error(), ERROR_PROC_NOT_FOUND);
         }
     }

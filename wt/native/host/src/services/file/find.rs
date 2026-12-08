@@ -8,10 +8,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use super::{
-    attributes_of, err, fail, guest_wpath, is_dir, is_drive_root, lstat_path, path_errno,
-    stat_path, times_of,
-};
+use super::{attributes_of, err, fail, guest_wpath, is_dir, is_drive_root, lstat_path, path_errno, stat_path, times_of};
 use crate::handles::{self, INVALID_HANDLE_VALUE, KObject};
 use crate::registry::Registry;
 use crate::{paths, util};
@@ -102,16 +99,10 @@ impl FindObj {
             *i += 1;
             let path = match name.as_str() {
                 "." => self.dir.clone(),
-                ".." => self
-                    .dir
-                    .parent()
-                    .map(|p| p.to_path_buf())
-                    .unwrap_or_else(|| self.dir.clone()),
+                ".." => self.dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| self.dir.clone()),
                 n => self.dir.join(n),
             };
-            let Ok(st) = stat_path(&path).or_else(|_| lstat_path(&path)) else {
-                continue;
-            };
+            let Ok(st) = stat_path(&path).or_else(|_| lstat_path(&path)) else { continue };
             if self.dirs_only && !is_dir(&st) {
                 continue;
             }
@@ -163,11 +154,7 @@ fn find_first(guest: &str, out: *mut FindDataW, dirs_only: bool) -> u64 {
     if pattern.is_empty() {
         return fail(err::FILE_NOT_FOUND, BAD);
     }
-    let dir_guest = if dir_part.is_empty() {
-        "G:\\"
-    } else {
-        dir_part
-    };
+    let dir_guest = if dir_part.is_empty() { "G:\\" } else { dir_part };
     let dir = paths::to_host(dir_guest);
     match stat_path(&dir) {
         Ok(st) if is_dir(&st) => {}
@@ -178,11 +165,8 @@ fn find_first(guest: &str, out: *mut FindDataW, dirs_only: bool) -> u64 {
         Ok(r) => r,
         Err(e) => return fail(super::io_code(&e), BAD),
     };
-    let mut names: Vec<String> = rd
-        .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| wildcard_match(pattern, n))
-        .collect();
+    let mut names: Vec<String> =
+        rd.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| wildcard_match(pattern, n)).collect();
     names.sort_by_key(|n| n.to_uppercase());
     if !is_drive_root(dir_guest, &dir) {
         for dot in ["..", "."] {
@@ -191,12 +175,7 @@ fn find_first(guest: &str, out: *mut FindDataW, dirs_only: bool) -> u64 {
             }
         }
     }
-    let obj = FindObj {
-        dir,
-        entries: names,
-        next: Mutex::new(0),
-        dirs_only,
-    };
+    let obj = FindObj { dir, entries: names, next: Mutex::new(0), dirs_only };
     if !obj.next_into(out) {
         return fail(err::FILE_NOT_FOUND, BAD);
     }
@@ -249,11 +228,5 @@ guest_fn! {
 }
 
 pub fn register(r: &mut Registry) {
-    reg!(
-        r,
-        FindFirstFileW,
-        FindFirstFileExW,
-        FindNextFileW,
-        FindClose
-    );
+    reg!(r, FindFirstFileW, FindFirstFileExW, FindNextFileW, FindClose);
 }

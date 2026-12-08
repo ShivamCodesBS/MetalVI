@@ -59,9 +59,7 @@ pub fn parse_sites(text: &str) -> Vec<Site> {
                 _ => return None,
             };
             let hex = f.next()?;
-            let bytes = (0..hex.len() / 2)
-                .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
-                .collect::<Option<Vec<u8>>>()?;
+            let bytes = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()).collect::<Option<Vec<u8>>>()?;
             Some(Site { rva, kind, bytes })
         })
         .collect()
@@ -103,10 +101,7 @@ fn is_clwb(b: &[u8]) -> bool {
 /// For `clzero; add rax,0x40; cmp rax,L; jb -12`: the three `cmp` bytes, if that is what
 /// `b` is and L is a register the routine may compare with (not rax, rsp or r11).
 fn clzero_loop_cmp(b: &[u8]) -> Option<[u8; 3]> {
-    if b.len() != 12
-        || b[..7] != [0x0F, 0x01, 0xFC, 0x48, 0x83, 0xC0, 0x40]
-        || b[10..] != [0x72, 0xF4]
-    {
+    if b.len() != 12 || b[..7] != [0x0F, 0x01, 0xFC, 0x48, 0x83, 0xC0, 0x40] || b[10..] != [0x72, 0xF4] {
         return None;
     }
     let (rex, op, modrm) = (b[7], b[8], b[9]);
@@ -160,9 +155,7 @@ fn insertq_operands(b: &[u8]) -> Option<(u8, u8, u8, u8)> {
         [0xF2, 0x0F, 0x78, rest @ ..] => (0, rest),
         _ => return None,
     };
-    let &[modrm, len, idx] = rest else {
-        return None;
-    };
+    let &[modrm, len, idx] = rest else { return None };
     if modrm >> 6 != 3 || rex & 0x0A != 0 {
         return None;
     }
@@ -210,11 +203,7 @@ fn sse_rsp(c: &mut Vec<u8>, prefix: u8, op: u8, reg: u8) {
 /// ```
 pub fn insertq_routine(at: usize, d: u8, s: u8, len: u8, idx: u8) -> Vec<u8> {
     let t = (0..16u8).find(|&r| r != d && r != s).unwrap_or(2);
-    let field: u64 = (if len == 64 {
-        u64::MAX
-    } else {
-        (1u64 << len) - 1
-    }) << idx;
+    let field: u64 = (if len == 64 { u64::MAX } else { (1u64 << len) - 1 }) << idx;
     let build = |field_at: usize| {
         let mut c = vec![0x48, 0x8D, 0x64, 0x24, 0xE8]; // lea rsp, [rsp-24]
         sse_rsp(&mut c, 0xF3, 0x7F, t); // movdqu [rsp], xmmT
@@ -278,43 +267,24 @@ unsafe fn write_code(at: usize, bytes: &[u8]) -> bool {
     unsafe {
         let page = at & !0xFFF;
         let span = ((at + bytes.len() + 0xFFF) & !0xFFF) - page;
-        if libc::mprotect(
-            page as *mut libc::c_void,
-            span,
-            libc::PROT_READ | libc::PROT_WRITE,
-        ) != 0
-        {
+        if libc::mprotect(page as *mut libc::c_void, span, libc::PROT_READ | libc::PROT_WRITE) != 0 {
             return false;
         }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len());
-        libc::mprotect(
-            page as *mut libc::c_void,
-            span,
-            libc::PROT_READ | libc::PROT_EXEC,
-        ) == 0
+        libc::mprotect(page as *mut libc::c_void, span, libc::PROT_READ | libc::PROT_EXEC) == 0
     }
 }
 
 /// Patches the listed sites of the image at `base` (`size` bytes mapped). Must run before
 /// any code of the image has executed.
-pub unsafe fn apply(
-    base: usize,
-    size: usize,
-    sites: &[Site],
-    mut routines: Option<&mut Routines>,
-) -> Counts {
+pub unsafe fn apply(base: usize, size: usize, sites: &[Site], mut routines: Option<&mut Routines>) -> Counts {
     let mut counts = Counts::default();
     for site in sites {
         let at = base + site.rva as usize;
         let len = site.bytes.len();
-        if site.rva as usize + len > size
-            || unsafe { std::slice::from_raw_parts(at as *const u8, len) } != site.bytes.as_slice()
-        {
+        if site.rva as usize + len > size || unsafe { std::slice::from_raw_parts(at as *const u8, len) } != site.bytes.as_slice() {
             counts.mismatched += 1;
-            eprintln!(
-                "[xhost] patch: the bytes at image+{:#x} are not the listed ones; left as they are",
-                site.rva
-            );
+            eprintln!("[xhost] patch: the bytes at image+{:#x} are not the listed ones; left as they are", site.rva);
             continue;
         }
         match site.kind {
@@ -323,30 +293,18 @@ pub unsafe fn apply(
                     counts.clwb += 1;
                 } else {
                     counts.mismatched += 1;
-                    eprintln!(
-                        "[xhost] patch: image+{:#x} is listed as clwb but is not one; left as it is",
-                        site.rva
-                    );
+                    eprintln!("[xhost] patch: image+{:#x} is listed as clwb but is not one; left as it is", site.rva);
                 }
             }
             Kind::ClzeroLoop | Kind::Insertq => {
                 // The routine's code for a given address, if the bytes are what the kind says.
                 let make: Option<Box<dyn Fn(usize) -> Vec<u8>>> = match site.kind {
-                    Kind::ClzeroLoop => clzero_loop_cmp(&site.bytes).map(|cmp| {
-                        Box::new(move |_at: usize| clzero_routine(cmp))
-                            as Box<dyn Fn(usize) -> Vec<u8>>
-                    }),
-                    _ => insertq_operands(&site.bytes).map(|(d, s, l, i)| {
-                        Box::new(move |at: usize| insertq_routine(at, d, s, l, i))
-                            as Box<dyn Fn(usize) -> Vec<u8>>
-                    }),
+                    Kind::ClzeroLoop => clzero_loop_cmp(&site.bytes).map(|cmp| Box::new(move |_at: usize| clzero_routine(cmp)) as Box<dyn Fn(usize) -> Vec<u8>>),
+                    _ => insertq_operands(&site.bytes).map(|(d, s, l, i)| Box::new(move |at: usize| insertq_routine(at, d, s, l, i)) as Box<dyn Fn(usize) -> Vec<u8>>),
                 };
                 let Some(make) = make else {
                     counts.mismatched += 1;
-                    eprintln!(
-                        "[xhost] patch: image+{:#x} is not what the list says ({:?}); left as it is",
-                        site.rva, site.kind
-                    );
+                    eprintln!("[xhost] patch: image+{:#x} is not what the list says ({:?}); left as it is", site.rva, site.kind);
                     continue;
                 };
                 let placed = routines.as_deref_mut().and_then(|r| {
@@ -357,13 +315,7 @@ pub unsafe fn apply(
                     let rel = target as i64 - (at as i64 + 5);
                     (start + code.len() <= r.len && i32::try_from(rel).is_ok()).then(|| {
                         // SAFETY: room checked; the area is writable until we return.
-                        unsafe {
-                            std::ptr::copy_nonoverlapping(
-                                code.as_ptr(),
-                                target as *mut u8,
-                                code.len(),
-                            )
-                        };
+                        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), target as *mut u8, code.len()) };
                         r.used = start + code.len();
                         rel as i32
                     })
@@ -401,21 +353,12 @@ unsafe fn write_title(base: usize, rva: usize, bytes: &[u8], code: bool) -> bool
         let page_size = libc::sysconf(libc::_SC_PAGESIZE).max(0x1000) as usize;
         let page = (base + rva) & !(page_size - 1);
         let span = ((base + rva + bytes.len() + page_size - 1) & !(page_size - 1)) - page;
-        if libc::mprotect(
-            page as *mut libc::c_void,
-            span,
-            libc::PROT_READ | libc::PROT_WRITE,
-        ) != 0
-        {
+        if libc::mprotect(page as *mut libc::c_void, span, libc::PROT_READ | libc::PROT_WRITE) != 0 {
             return false;
         }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), (base + rva) as *mut u8, bytes.len());
         if code {
-            let back = if cfg!(target_arch = "x86_64") {
-                libc::PROT_READ | libc::PROT_EXEC
-            } else {
-                libc::PROT_READ
-            };
+            let back = if cfg!(target_arch = "x86_64") { libc::PROT_READ | libc::PROT_EXEC } else { libc::PROT_READ };
             libc::mprotect(page as *mut libc::c_void, span, back);
         }
         true
@@ -428,49 +371,22 @@ type CodeSite = (usize, &'static [u8], &'static [u8]);
 /// `xor eax, eax; ret`: a function that answers false (all its callers test `al`).
 const FALSE: &[u8] = &[0x31, 0xC0, 0xC3];
 /// Every ray scene "not usable" (`0`): `rtScene__slot_usable` (image+0x4FD8570), the common test.
-const RT_ALL: [CodeSite; 1] = [(
-    0x4FD_8570,
-    &[
-        0x48, 0x8B, 0x41, 0x08, 0x89, 0xD2, 0x48, 0x83, 0x3C, 0xD0, 0x00, 0x0F, 0x85, 0x0F, 0x00,
-        0x00, 0x00, 0x31, 0xC0, 0xC3,
-    ],
-    FALSE,
-)];
+const RT_ALL: [CodeSite; 1] = [(0x4FD_8570, &[0x48, 0x8B, 0x41, 0x08, 0x89, 0xD2, 0x48, 0x83, 0x3C, 0xD0, 0x00, 0x0F, 0x85, 0x0F, 0x00, 0x00, 0x00, 0x31, 0xC0, 0xC3], FALSE)];
 /// The sun's ray scene off (`no_sun`): its gate (image+0x5374FF0, which otherwise falls back to the
 /// indirect-light scene), the GI-based gate that picks the traced sun image for the lighting
 /// (image+0x6B6EB0: the fixed resource instead), and the filler's loop (image+0x22A7B5: `jle` to
 /// the filler's end becomes `jmp` there, the same target).
 const RT_SUN: [CodeSite; 3] = [
-    (
-        0x537_4FF0,
-        &[0x48, 0x83, 0xEC, 0x28, 0xF6, 0xC1, 0x01],
-        FALSE,
-    ),
-    (
-        0x6B_6EB0,
-        &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20],
-        FALSE,
-    ),
-    (
-        0x22_A7B5,
-        &[0x0F, 0x8E, 0x90, 0x00, 0x00, 0x00],
-        &[0xE9, 0x91, 0x00, 0x00, 0x00, 0x90],
-    ),
+    (0x537_4FF0, &[0x48, 0x83, 0xEC, 0x28, 0xF6, 0xC1, 0x01], FALSE),
+    (0x6B_6EB0, &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20], FALSE),
+    (0x22_A7B5, &[0x0F, 0x8E, 0x90, 0x00, 0x00, 0x00], &[0xE9, 0x91, 0x00, 0x00, 0x00, 0x90]),
 ];
 /// The local lights' ray scene not traced (`no_local`): `rtSceneShadows__usable` (image+0x49BE10).
-const RT_LOCAL: [CodeSite; 1] = [(
-    0x49_BE10,
-    &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x0D],
-    FALSE,
-)];
+const RT_LOCAL: [CodeSite; 1] = [(0x49_BE10, &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x0D], FALSE)];
 /// ... and not filled, so not built (`no_local` with `no_sun`): the filler's test of the
 /// `rtDynamicShadows` setting (image+0x10783AA) jumps always to the end it takes when the setting
 /// is off (begin the frame, add nothing, clear the frame's lists).
-const RT_LOCAL_FILL: [CodeSite; 1] = [(
-    0x107_83AA,
-    &[0x0F, 0x84, 0xA3, 0x03, 0x00, 0x00],
-    &[0xE9, 0xA4, 0x03, 0x00, 0x00, 0x90],
-)];
+const RT_LOCAL_FILL: [CodeSite; 1] = [(0x107_83AA, &[0x0F, 0x84, 0xA3, 0x03, 0x00, 0x00], &[0xE9, 0xA4, 0x03, 0x00, 0x00, 0x90])];
 
 /// What `XH_TITLE_RT_SCENES` asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -516,14 +432,10 @@ pub fn parse_rt_scenes(spec: &str) -> (RtScenes, Vec<String>) {
 /// # Safety
 /// As [`apply`].
 unsafe fn rt_scenes(base: usize, size: usize) {
-    let Ok(spec) = std::env::var("XH_TITLE_RT_SCENES") else {
-        return;
-    };
+    let Ok(spec) = std::env::var("XH_TITLE_RT_SCENES") else { return };
     let (asked, unknown) = parse_rt_scenes(&spec);
     for name in unknown {
-        eprintln!(
-            "[xhost] patch: XH_TITLE_RT_SCENES: {name} is not one of 0, no_sun, no_local; ignored"
-        );
+        eprintln!("[xhost] patch: XH_TITLE_RT_SCENES: {name} is not one of 0, no_sun, no_local; ignored");
     }
     let mut groups: Vec<(&str, &[CodeSite])> = Vec::new();
     if asked.all {
@@ -537,27 +449,14 @@ unsafe fn rt_scenes(base: usize, size: usize) {
         if asked.no_sun {
             groups.push(("no_local (filler, with no_sun)", &RT_LOCAL_FILL));
         } else {
-            eprintln!(
-                "[xhost] patch: XH_TITLE_RT_SCENES: no_local without no_sun: the local scene is still filled and built (the sun's leak-plug tracers bind it)"
-            );
+            eprintln!("[xhost] patch: XH_TITLE_RT_SCENES: no_local without no_sun: the local scene is still filled and built (the sun's leak-plug tracers bind it)");
         }
     }
     for (what, sites) in groups {
         // SAFETY: inside the mapped image (checked first).
-        let found = |rva: usize, len: usize| {
-            (rva + len <= size)
-                .then(|| unsafe { std::slice::from_raw_parts((base + rva) as *const u8, len) })
-        };
-        if let Some(&(rva, was, _)) = sites
-            .iter()
-            .find(|&&(rva, was, _)| found(rva, was.len()) != Some(was))
-        {
-            let hex = |b: &[u8]| {
-                b.iter()
-                    .map(|x| format!("{x:02x}"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            };
+        let found = |rva: usize, len: usize| (rva + len <= size).then(|| unsafe { std::slice::from_raw_parts((base + rva) as *const u8, len) });
+        if let Some(&(rva, was, _)) = sites.iter().find(|&&(rva, was, _)| found(rva, was.len()) != Some(was)) {
+            let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ");
             eprintln!(
                 "[xhost] patch: XH_TITLE_RT_SCENES={what}: image+{rva:#x} holds [{}], not the decoded [{}]; nothing of it changed",
                 found(rva, was.len()).map_or_else(|| "outside the image".to_owned(), hex),
@@ -570,15 +469,8 @@ unsafe fn rt_scenes(base: usize, size: usize) {
             // SAFETY: the caller's; checked inside the image.
             done += usize::from(unsafe { write_title(base, rva, now, true) });
         }
-        let at = sites
-            .iter()
-            .map(|s| format!("{:#x}", s.0))
-            .collect::<Vec<_>>()
-            .join(", ");
-        eprintln!(
-            "[xhost] patch: XH_TITLE_RT_SCENES={what}: {done} of {} sites patched (image+{at})",
-            sites.len()
-        );
+        let at = sites.iter().map(|s| format!("{:#x}", s.0)).collect::<Vec<_>>().join(", ");
+        eprintln!("[xhost] patch: XH_TITLE_RT_SCENES={what}: {done} of {} sites patched (image+{at})", sites.len());
     }
 }
 
@@ -586,23 +478,11 @@ unsafe fn rt_scenes(base: usize, size: usize) {
 /// `XH_TITLE_RT_SCENES`, `XH_TITLE_RENDER_SCALE`), on every host architecture. Call after the
 /// images are mapped and before any title code runs.
 pub fn apply_title_switches() {
-    let Some(m) = module::main_module() else {
-        return;
-    };
+    let Some(m) = module::main_module() else { return };
     // SAFETY: the loader mapped the image's headers at its base.
     let timestamp = unsafe {
-        let pe = (m.base as *const u8)
-            .add(0x3C)
-            .cast::<u32>()
-            .read_unaligned() as usize;
-        if pe + 12 <= m.info.size_of_headers as usize {
-            (m.base as *const u8)
-                .add(pe + 8)
-                .cast::<u32>()
-                .read_unaligned()
-        } else {
-            0
-        }
+        let pe = (m.base as *const u8).add(0x3C).cast::<u32>().read_unaligned() as usize;
+        if pe + 12 <= m.info.size_of_headers as usize { (m.base as *const u8).add(pe + 8).cast::<u32>().read_unaligned() } else { 0 }
     };
     if m.name != IMAGE_NAME || timestamp != IMAGE_TIMESTAMP || m.info.size_of_image != IMAGE_SIZE {
         return;
@@ -671,8 +551,7 @@ pub fn screen_output(area: (f64, f64)) -> Option<(u32, u32)> {
 pub fn parse_output(spec: &str) -> Option<(u32, u32)> {
     let (w, h) = spec.trim().split_once(['x', 'X'])?;
     let (w, h) = (w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?);
-    ((640..=7680).contains(&w) && (360..=4320).contains(&h) && w % 2 == 0 && h % 2 == 0)
-        .then_some((w, h))
+    ((640..=7680).contains(&w) && (360..=4320).contains(&h) && w % 2 == 0 && h % 2 == 0).then_some((w, h))
 }
 
 /// The size the title puts out: [`asked_output`], else its own 1920x1080.
@@ -702,10 +581,7 @@ pub fn output_note() -> Option<String> {
             std::slice::from_raw_parts((m.base + OUTPUT) as *const u8, 12).to_vec(),
         )
     };
-    Some(format!(
-        "XH_TITLE_OUTPUT={}x{}: the title's screen size is {}x{} now; image+{OUTPUT:#x} holds {code:02x?}",
-        asked.0, asked.1, w as i32, h as i32
-    ))
+    Some(format!("XH_TITLE_OUTPUT={}x{}: the title's screen size is {}x{} now; image+{OUTPUT:#x} holds {code:02x?}", asked.0, asked.1, w as i32, h as i32))
 }
 
 /// The title's block that applies its settings' output size (image+0x224352b, in its settings
@@ -717,10 +593,9 @@ pub fn output_note() -> Option<String> {
 /// into image+0xA943960), so a size of another shape than 16:9 is drawn in that shape.
 const OUTPUT: usize = 0x224_352B;
 const OUTPUT_WAS: [u8; 61] = [
-    0x8b, 0x0d, 0x9b, 0x03, 0x70, 0x08, 0x8b, 0x86, 0x04, 0x02, 0x00, 0x00, 0x39, 0xc1, 0x75, 0x0d,
-    0x8b, 0x96, 0x08, 0x02, 0x00, 0x00, 0xe8, 0xea, 0x4b, 0x23, 0x00, 0xeb, 0x20, 0x8b, 0xbe, 0x08,
-    0x02, 0x00, 0x00, 0x8b, 0x2d, 0x7c, 0x03, 0x70, 0x08, 0x89, 0xc1, 0x89, 0xfa, 0xe8, 0xd3, 0x4b,
-    0x23, 0x00, 0x39, 0xfd, 0x74, 0x07, 0xb1, 0x01, 0xe8, 0x38, 0x8e, 0xb4, 0xfe,
+    0x8b, 0x0d, 0x9b, 0x03, 0x70, 0x08, 0x8b, 0x86, 0x04, 0x02, 0x00, 0x00, 0x39, 0xc1, 0x75, 0x0d, 0x8b, 0x96, 0x08, 0x02, 0x00,
+    0x00, 0xe8, 0xea, 0x4b, 0x23, 0x00, 0xeb, 0x20, 0x8b, 0xbe, 0x08, 0x02, 0x00, 0x00, 0x8b, 0x2d, 0x7c, 0x03, 0x70, 0x08, 0x89,
+    0xc1, 0x89, 0xfa, 0xe8, 0xd3, 0x4b, 0x23, 0x00, 0x39, 0xfd, 0x74, 0x07, 0xb1, 0x01, 0xe8, 0x38, 0x8e, 0xb4, 0xfe,
 ];
 const SET_SCREEN_SIZE: usize = 0x247_8130;
 const SCREEN_HEIGHT: usize = 0xA94_38D0;
@@ -741,10 +616,7 @@ const POOL_CHECK_WAS: [u8; 9] = [0x48, 0x3d, 0xff, 0xff, 0x1f, 0x00, 0x76, 0x01,
 /// before the window is made, without the setter [`OUTPUT`] hands to. Seen in run `disp_c`:
 /// with [`OUTPUT`] alone the window was still asked for at 1920x1080.
 const DEFAULT_SIZE: usize = 0x5B3_7A20;
-const DEFAULT_SIZE_WAS: [u8; 18] = [
-    0x48, 0xb8, 0x80, 0x07, 0x00, 0x00, 0x38, 0x04, 0x00, 0x00, 0x48, 0x89, 0x81, 0x04, 0x02, 0x00,
-    0x00, 0xc3,
-];
+const DEFAULT_SIZE_WAS: [u8; 18] = [0x48, 0xb8, 0x80, 0x07, 0x00, 0x00, 0x38, 0x04, 0x00, 0x00, 0x48, 0x89, 0x81, 0x04, 0x02, 0x00, 0x00, 0xc3];
 
 /// The title's own list of display modes (image+0x615C0C0, made into the device's list by
 /// image+0x5A38910): five entries of width, height, 60, 1 (1280x720, 1664x936, 1920x1080,
@@ -753,9 +625,7 @@ const DEFAULT_SIZE_WAS: [u8; 18] = [
 /// not in the list would come out as one that is. The 1920x1080 entry (the third) is made the
 /// size asked for.
 const MODE_ENTRY: usize = 0x615_C0E0;
-const MODE_ENTRY_WAS: [u8; 16] = [
-    0x80, 0x07, 0x00, 0x00, 0x38, 0x04, 0x00, 0x00, 0x3c, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
-];
+const MODE_ENTRY_WAS: [u8; 16] = [0x80, 0x07, 0x00, 0x00, 0x38, 0x04, 0x00, 0x00, 0x3c, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00];
 
 /// What goes at [`MODE_ENTRY`] for `width` x `height`: that size, at the same 60 Hz.
 fn mode_entry(width: u32, height: u32) -> [u8; 16] {
@@ -821,20 +691,11 @@ unsafe fn write_site(base: usize, rva: usize, now: &[u8]) -> bool {
         let page_size = libc::sysconf(libc::_SC_PAGESIZE).max(0x1000) as usize;
         let page = (base + rva) & !(page_size - 1);
         let span = ((base + rva + now.len() + page_size - 1) & !(page_size - 1)) - page;
-        if libc::mprotect(
-            page as *mut libc::c_void,
-            span,
-            libc::PROT_READ | libc::PROT_WRITE,
-        ) != 0
-        {
+        if libc::mprotect(page as *mut libc::c_void, span, libc::PROT_READ | libc::PROT_WRITE) != 0 {
             return false;
         }
         std::ptr::copy_nonoverlapping(now.as_ptr(), (base + rva) as *mut u8, now.len());
-        let back = if cfg!(target_arch = "x86_64") {
-            libc::PROT_READ | libc::PROT_EXEC
-        } else {
-            libc::PROT_READ
-        };
+        let back = if cfg!(target_arch = "x86_64") { libc::PROT_READ | libc::PROT_EXEC } else { libc::PROT_READ };
         libc::mprotect(page as *mut libc::c_void, span, back);
         true
     }
@@ -848,55 +709,23 @@ unsafe fn write_site(base: usize, rva: usize, now: &[u8]) -> bool {
 /// # Safety
 /// As [`apply`].
 unsafe fn output_size(base: usize, size: usize) {
-    let Some((width, height)) = asked_output() else {
-        return;
-    };
+    let Some((width, height)) = asked_output() else { return };
     let pool = pool_bytes(width, height);
     let mut pool_code = POOL_SIZE_WAS;
     pool_code[1..].copy_from_slice(&pool.to_le_bytes());
     let mut check = POOL_CHECK_WAS;
     check[6] = 0xeb; // jbe +1 -> jmp +1, over the int3
     let sites: [(&str, usize, &[u8], &[u8]); 5] = [
-        (
-            "the settings' default size",
-            DEFAULT_SIZE,
-            &DEFAULT_SIZE_WAS,
-            &default_size_code(width, height),
-        ),
-        (
-            "the display mode of that size",
-            MODE_ENTRY,
-            &MODE_ENTRY_WAS,
-            &mode_entry(width, height),
-        ),
-        (
-            "the settings' output size",
-            OUTPUT,
-            &OUTPUT_WAS,
-            &output_code(width, height),
-        ),
-        (
-            "the back buffers' pool size",
-            POOL_SIZE,
-            &POOL_SIZE_WAS,
-            &pool_code,
-        ),
-        (
-            "the pool's left-over check",
-            POOL_CHECK,
-            &POOL_CHECK_WAS,
-            &check,
-        ),
+        ("the settings' default size", DEFAULT_SIZE, &DEFAULT_SIZE_WAS, &default_size_code(width, height)),
+        ("the display mode of that size", MODE_ENTRY, &MODE_ENTRY_WAS, &mode_entry(width, height)),
+        ("the settings' output size", OUTPUT, &OUTPUT_WAS, &output_code(width, height)),
+        ("the back buffers' pool size", POOL_SIZE, &POOL_SIZE_WAS, &pool_code),
+        ("the pool's left-over check", POOL_CHECK, &POOL_CHECK_WAS, &check),
     ];
     // SAFETY: inside the mapped image (checked).
-    let fits = sites.iter().all(|&(_, rva, was, _)| {
-        rva + was.len() <= size
-            && unsafe { std::slice::from_raw_parts((base + rva) as *const u8, was.len()) } == was
-    });
+    let fits = sites.iter().all(|&(_, rva, was, _)| rva + was.len() <= size && unsafe { std::slice::from_raw_parts((base + rva) as *const u8, was.len()) } == was);
     if !fits {
-        eprintln!(
-            "[xhost] patch: XH_TITLE_OUTPUT={width}x{height}: the title's bytes are not the decoded ones; nothing changed (the output stays 1920x1080)"
-        );
+        eprintln!("[xhost] patch: XH_TITLE_OUTPUT={width}x{height}: the title's bytes are not the decoded ones; nothing changed (the output stays 1920x1080)");
         return;
     }
     let mut done = 0;
@@ -932,169 +761,43 @@ unsafe fn gi_budgets(base: usize, size: usize) {
     const QUARTER: &[u8] = &[0x00, 0x00, 0x80, 0x3E];
     const EIGHTH: &[u8] = &[0x00, 0x00, 0x00, 0x3E];
     const SIXTEENTH: &[u8] = &[0x00, 0x00, 0x80, 0x3D];
-    const ONE3: &[u8] = &[
-        0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x80, 0x3F,
-    ];
-    const HALF3: &[u8] = &[
-        0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x00, 0x3F,
-    ];
+    const ONE3: &[u8] = &[0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x80, 0x3F];
+    const HALF3: &[u8] = &[0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x00, 0x3F];
     const SETS: &[(&str, &[Site])] = &[
-        (
-            "p1",
-            &[
-                (
-                    0x357_7032,
-                    &[0x8B, 0x05, 0xD4, 0x6D, 0x5D, 0x03],
-                    MOV128,
-                    true,
-                ),
-                (
-                    0x357_7048,
-                    &[0x8B, 0x05, 0xC2, 0x6D, 0x5D, 0x03],
-                    MOV128,
-                    true,
-                ),
-                (
-                    0x358_A94A,
-                    &[0x8B, 0x05, 0x30, 0x34, 0x5C, 0x03],
-                    MOV128,
-                    true,
-                ),
-                (
-                    0x358_A960,
-                    &[0x8B, 0x05, 0x1E, 0x34, 0x5C, 0x03],
-                    MOV128,
-                    true,
-                ),
-            ],
-        ),
-        (
-            "p2",
-            &[
-                (0x6B4_D768, ONE, HALF, false),
-                (0x6B4_D868, ONE, HALF, false),
-                (0x6B4_D968, ONE, HALF, false),
-                (0x6B4_DA68, ONE, HALF, false),
-            ],
-        ),
-        (
-            "p2a",
-            &[
-                (0x6B4_D768, ONE, QUARTER, false),
-                (0x6B4_D868, ONE, QUARTER, false),
-                (0x6B4_D968, ONE, QUARTER, false),
-                (0x6B4_DA68, ONE, QUARTER, false),
-            ],
-        ),
-        (
-            "p2b",
-            &[
-                (0x6B4_D768, ONE, EIGHTH, false),
-                (0x6B4_D868, ONE, EIGHTH, false),
-                (0x6B4_D968, ONE, EIGHTH, false),
-                (0x6B4_DA68, ONE, EIGHTH, false),
-            ],
-        ),
-        (
-            "p2c",
-            &[
-                (0x6B4_D768, ONE, SIXTEENTH, false),
-                (0x6B4_D868, ONE, SIXTEENTH, false),
-                (0x6B4_D968, ONE, SIXTEENTH, false),
-                (0x6B4_DA68, ONE, SIXTEENTH, false),
-            ],
-        ),
-        (
-            "p3",
-            &[
-                (0x6B4_D864, &[4, 0, 0, 0], &[2, 0, 0, 0], false),
-                (0x6B4_D964, &[4, 0, 0, 0], &[2, 0, 0, 0], false),
-            ],
-        ),
-        (
-            "p4",
-            &[
-                (0x6B4_D958, &[5, 0, 0, 0], &[3, 0, 0, 0], false),
-                (0x6B4_DA58, &[5, 0, 0, 0], &[3, 0, 0, 0], false),
-                (0x6B4_DB58, &[5, 0, 0, 0], &[3, 0, 0, 0], false),
-            ],
-        ),
-        (
-            "p5",
-            &[(
-                0x545_1E10,
-                &[0x83, 0xF9, 0x03, 0xB8, 0x03, 0x00, 0x00, 0x00],
-                &[0x48, 0x8D, 0x05, 0x49, 0xB9, 0x6F, 0x01, 0xC3],
-                true,
-            )],
-        ),
+        ("p1", &[
+            (0x357_7032, &[0x8B, 0x05, 0xD4, 0x6D, 0x5D, 0x03], MOV128, true),
+            (0x357_7048, &[0x8B, 0x05, 0xC2, 0x6D, 0x5D, 0x03], MOV128, true),
+            (0x358_A94A, &[0x8B, 0x05, 0x30, 0x34, 0x5C, 0x03], MOV128, true),
+            (0x358_A960, &[0x8B, 0x05, 0x1E, 0x34, 0x5C, 0x03], MOV128, true),
+        ]),
+        ("p2", &[(0x6B4_D768, ONE, HALF, false), (0x6B4_D868, ONE, HALF, false), (0x6B4_D968, ONE, HALF, false), (0x6B4_DA68, ONE, HALF, false)]),
+        ("p2a", &[(0x6B4_D768, ONE, QUARTER, false), (0x6B4_D868, ONE, QUARTER, false), (0x6B4_D968, ONE, QUARTER, false), (0x6B4_DA68, ONE, QUARTER, false)]),
+        ("p2b", &[(0x6B4_D768, ONE, EIGHTH, false), (0x6B4_D868, ONE, EIGHTH, false), (0x6B4_D968, ONE, EIGHTH, false), (0x6B4_DA68, ONE, EIGHTH, false)]),
+        ("p2c", &[(0x6B4_D768, ONE, SIXTEENTH, false), (0x6B4_D868, ONE, SIXTEENTH, false), (0x6B4_D968, ONE, SIXTEENTH, false), (0x6B4_DA68, ONE, SIXTEENTH, false)]),
+        ("p3", &[(0x6B4_D864, &[4, 0, 0, 0], &[2, 0, 0, 0], false), (0x6B4_D964, &[4, 0, 0, 0], &[2, 0, 0, 0], false)]),
+        ("p4", &[(0x6B4_D958, &[5, 0, 0, 0], &[3, 0, 0, 0], false), (0x6B4_DA58, &[5, 0, 0, 0], &[3, 0, 0, 0], false), (0x6B4_DB58, &[5, 0, 0, 0], &[3, 0, 0, 0], false)]),
+        ("p5", &[(0x545_1E10, &[0x83, 0xF9, 0x03, 0xB8, 0x03, 0x00, 0x00, 0x00], &[0x48, 0x8D, 0x05, 0x49, 0xB9, 0x6F, 0x01, 0xC3], true)]),
         // The volumetrics (the ray-marched clouds and fog), `analysis/host/agents/xq/budgets/REPORT.md`
         // part 2: `v1` the march's step-length scale of the row in use 200 -> 400 (read-only data the
         // title's initializer reads once); `v2` the most sun-cascade taps along a step 8 -> 4 (the
         // read of the tunable replaced by a load of 4.0); `v3` the title's own low volumetrics row
         // (the index setter always stores 0).
-        (
-            "v1",
-            &[(
-                0x616_D77C,
-                &[0x00, 0x00, 0x48, 0x43],
-                &[0x00, 0x00, 0xC8, 0x43],
-                true,
-            )],
-        ),
-        (
-            "v2",
-            &[(
-                0x545_D1E4,
-                &[0xC5, 0xD2, 0x2A, 0x05, 0x4C, 0x06, 0x68, 0x01],
-                &[0xC5, 0xFA, 0x10, 0x05, 0x94, 0x05, 0xD1, 0x00],
-                true,
-            )],
-        ),
-        (
-            "v3",
-            &[(
-                0x5ED_7BA0,
-                &[
-                    0x89, 0x0D, 0x92, 0x31, 0x5C, 0x02, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC,
-                ],
-                &[
-                    0xC7, 0x05, 0x8E, 0x31, 0x5C, 0x02, 0x00, 0x00, 0x00, 0x00, 0xC3,
-                ],
-                true,
-            )],
-        ),
-        (
-            "p6",
-            &[
-                (0x6B4_D810, ONE3, HALF3, false),
-                (0x6B4_D910, ONE3, HALF3, false),
-                (0x6B4_DA10, ONE3, HALF3, false),
-                (0x6B4_DB10, ONE3, HALF3, false),
-            ],
-        ),
+        ("v1", &[(0x616_D77C, &[0x00, 0x00, 0x48, 0x43], &[0x00, 0x00, 0xC8, 0x43], true)]),
+        ("v2", &[(0x545_D1E4, &[0xC5, 0xD2, 0x2A, 0x05, 0x4C, 0x06, 0x68, 0x01], &[0xC5, 0xFA, 0x10, 0x05, 0x94, 0x05, 0xD1, 0x00], true)]),
+        ("v3", &[(0x5ED_7BA0, &[0x89, 0x0D, 0x92, 0x31, 0x5C, 0x02, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC], &[0xC7, 0x05, 0x8E, 0x31, 0x5C, 0x02, 0x00, 0x00, 0x00, 0x00, 0xC3], true)]),
+        ("p6", &[(0x6B4_D810, ONE3, HALF3, false), (0x6B4_D910, ONE3, HALF3, false), (0x6B4_DA10, ONE3, HALF3, false), (0x6B4_DB10, ONE3, HALF3, false)]),
     ];
-    let Ok(spec) = std::env::var("XH_TITLE_GI") else {
-        return;
-    };
+    let Ok(spec) = std::env::var("XH_TITLE_GI") else { return };
     for name in spec.split(',').map(str::trim).filter(|n| !n.is_empty()) {
         let Some((_, sites)) = SETS.iter().find(|(n, _)| *n == name) else {
-            eprintln!(
-                "[xhost] patch: XH_TITLE_GI: {name} is not one of p1..p6, p2a, p2b, p2c, v1, v2, v3; ignored"
-            );
+            eprintln!("[xhost] patch: XH_TITLE_GI: {name} is not one of p1..p6, p2a, p2b, p2c, v1, v2, v3; ignored");
             continue;
         };
         // All of a set or none of it: check every site's bytes first.
         // SAFETY: inside the mapped image (checked).
-        let fits = sites.iter().all(|&(rva, was, _, _)| {
-            rva + was.len() <= size
-                && unsafe { std::slice::from_raw_parts((base + rva) as *const u8, was.len()) }
-                    == was
-        });
+        let fits = sites.iter().all(|&(rva, was, _, _)| rva + was.len() <= size && unsafe { std::slice::from_raw_parts((base + rva) as *const u8, was.len()) } == was);
         if !fits {
-            eprintln!(
-                "[xhost] patch: XH_TITLE_GI={name}: the bytes are not the decoded ones; nothing of {name} changed"
-            );
+            eprintln!("[xhost] patch: XH_TITLE_GI={name}: the bytes are not the decoded ones; nothing of {name} changed");
             continue;
         }
         let mut done = 0;
@@ -1105,29 +808,17 @@ unsafe fn gi_budgets(base: usize, size: usize) {
                 let page_size = libc::sysconf(libc::_SC_PAGESIZE).max(0x1000) as usize;
                 let page = (base + rva) & !(page_size - 1);
                 let span = ((base + rva + now.len() + page_size - 1) & !(page_size - 1)) - page;
-                if libc::mprotect(
-                    page as *mut libc::c_void,
-                    span,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                ) == 0
-                {
+                if libc::mprotect(page as *mut libc::c_void, span, libc::PROT_READ | libc::PROT_WRITE) == 0 {
                     std::ptr::copy_nonoverlapping(now.as_ptr(), (base + rva) as *mut u8, now.len());
                     if code {
-                        let back = if cfg!(target_arch = "x86_64") {
-                            libc::PROT_READ | libc::PROT_EXEC
-                        } else {
-                            libc::PROT_READ
-                        };
+                        let back = if cfg!(target_arch = "x86_64") { libc::PROT_READ | libc::PROT_EXEC } else { libc::PROT_READ };
                         libc::mprotect(page as *mut libc::c_void, span, back);
                     }
                     done += 1;
                 }
             }
         }
-        eprintln!(
-            "[xhost] patch: XH_TITLE_GI={name}: {done} of {} sites patched",
-            sites.len()
-        );
+        eprintln!("[xhost] patch: XH_TITLE_GI={name}: {done} of {} sites patched", sites.len());
     }
 }
 
@@ -1146,13 +837,12 @@ unsafe fn gi_budgets(base: usize, size: usize) {
 unsafe fn render_scale(base: usize, size: usize) {
     const FFX: usize = 0x28E_F680;
     const FFX_WAS: [u8; 104] = [
-        0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x28, 0x44, 0x89, 0xcb, 0x4c, 0x89, 0xc6,
-        0x48, 0x89, 0xd7, 0x49, 0x89, 0xce, 0xe8, 0xa6, 0x5a, 0x78, 0xfd, 0x0f, 0xb6, 0xc0, 0x41,
-        0x89, 0x86, 0x90, 0x00, 0x00, 0x00, 0x84, 0xc0, 0x75, 0x0a, 0xc5, 0xfa, 0x10, 0x05, 0x28,
-        0x78, 0x6d, 0x03, 0xeb, 0x08, 0xc5, 0xfa, 0x10, 0x05, 0xa2, 0xe2, 0x86, 0x03, 0xc5, 0xf2,
-        0x2a, 0x54, 0x24, 0x70, 0xc5, 0xf2, 0x2a, 0xcb, 0xc5, 0xfa, 0x59, 0xc9, 0xc5, 0xfa, 0x2c,
-        0xc1, 0x89, 0x07, 0xc5, 0xfa, 0x59, 0xc2, 0xc5, 0xfa, 0x2c, 0xc0, 0x89, 0x06, 0x48, 0x83,
-        0xc4, 0x28, 0x5b, 0x5f, 0x5e, 0x41, 0x5e, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+        0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x28, 0x44, 0x89, 0xcb, 0x4c, 0x89, 0xc6, 0x48, 0x89, 0xd7, 0x49, 0x89,
+        0xce, 0xe8, 0xa6, 0x5a, 0x78, 0xfd, 0x0f, 0xb6, 0xc0, 0x41, 0x89, 0x86, 0x90, 0x00, 0x00, 0x00, 0x84, 0xc0, 0x75, 0x0a,
+        0xc5, 0xfa, 0x10, 0x05, 0x28, 0x78, 0x6d, 0x03, 0xeb, 0x08, 0xc5, 0xfa, 0x10, 0x05, 0xa2, 0xe2, 0x86, 0x03, 0xc5, 0xf2,
+        0x2a, 0x54, 0x24, 0x70, 0xc5, 0xf2, 0x2a, 0xcb, 0xc5, 0xfa, 0x59, 0xc9, 0xc5, 0xfa, 0x2c, 0xc1, 0x89, 0x07, 0xc5, 0xfa,
+        0x59, 0xc2, 0xc5, 0xfa, 0x2c, 0xc0, 0x89, 0x06, 0x48, 0x83, 0xc4, 0x28, 0x5b, 0x5f, 0x5e, 0x41, 0x5e, 0xc3, 0xcc, 0xcc,
+        0xcc, 0xcc, 0xcc, 0xcc,
     ];
     const OWN: usize = 0x28F_1E78;
     const OWN_WAS: [u8; 10] = [0xc7, 0x81, 0x90, 0x00, 0x00, 0x00, 0xab, 0xaa, 0x2a, 0x3f];
@@ -1161,48 +851,25 @@ unsafe fn render_scale(base: usize, size: usize) {
         if let Ok(asked) = std::env::var("XH_TITLE_RENDER_SCALE")
             && asked.trim().parse::<f32>().ok() != Some(1.0)
         {
-            eprintln!(
-                "[xhost] patch: XH_GPU_UPSCALER=native: XH_TITLE_RENDER_SCALE={asked} is not used; the title renders at its output's size"
-            );
+            eprintln!("[xhost] patch: XH_GPU_UPSCALER=native: XH_TITLE_RENDER_SCALE={asked} is not used; the title renders at its output's size");
         }
         "1.0".to_owned()
     } else {
-        let Ok(spec) = std::env::var("XH_TITLE_RENDER_SCALE") else {
-            return;
-        };
+        let Ok(spec) = std::env::var("XH_TITLE_RENDER_SCALE") else { return };
         spec
     };
-    let Some(scale) = spec
-        .trim()
-        .parse::<f32>()
-        .ok()
-        .filter(|s| (0.25..=1.0).contains(s))
-    else {
-        eprintln!(
-            "[xhost] patch: XH_TITLE_RENDER_SCALE={spec}: expected 0.25 to 1.0; nothing changed"
-        );
+    let Some(scale) = spec.trim().parse::<f32>().ok().filter(|s| (0.25..=1.0).contains(s)) else {
+        eprintln!("[xhost] patch: XH_TITLE_RENDER_SCALE={spec}: expected 0.25 to 1.0; nothing changed");
         return;
     };
     let out = title_output();
     let ffx = ffx_scale_code(&FFX_WAS, scale);
     let mut own = OWN_WAS;
     own[6..].copy_from_slice(&scale.to_le_bytes());
-    for (what, rva, was, now) in [
-        ("FidelityFX's render size", FFX, &FFX_WAS[..], &ffx[..]),
-        (
-            "the title's own upscaler's scale",
-            OWN,
-            &OWN_WAS[..],
-            &own[..],
-        ),
-    ] {
+    for (what, rva, was, now) in [("FidelityFX's render size", FFX, &FFX_WAS[..], &ffx[..]), ("the title's own upscaler's scale", OWN, &OWN_WAS[..], &own[..])] {
         // SAFETY: inside the mapped image (checked).
-        if rva + was.len() > size
-            || unsafe { std::slice::from_raw_parts((base + rva) as *const u8, was.len()) } != was
-        {
-            eprintln!(
-                "[xhost] patch: XH_TITLE_RENDER_SCALE={scale}: the bytes at image+{rva:#x} ({what}) are not the decoded ones; not changed"
-            );
+        if rva + was.len() > size || unsafe { std::slice::from_raw_parts((base + rva) as *const u8, was.len()) } != was {
+            eprintln!("[xhost] patch: XH_TITLE_RENDER_SCALE={scale}: the bytes at image+{rva:#x} ({what}) are not the decoded ones; not changed");
             continue;
         }
         // SAFETY: the caller's; whole pages of the mapped image; the code goes back readable (it
@@ -1211,31 +878,18 @@ unsafe fn render_scale(base: usize, size: usize) {
             let page_size = libc::sysconf(libc::_SC_PAGESIZE).max(0x1000) as usize;
             let page = (base + rva) & !(page_size - 1);
             let span = ((base + rva + now.len() + page_size - 1) & !(page_size - 1)) - page;
-            if libc::mprotect(
-                page as *mut libc::c_void,
-                span,
-                libc::PROT_READ | libc::PROT_WRITE,
-            ) != 0
-            {
+            if libc::mprotect(page as *mut libc::c_void, span, libc::PROT_READ | libc::PROT_WRITE) != 0 {
                 false
             } else {
                 std::ptr::copy_nonoverlapping(now.as_ptr(), (base + rva) as *mut u8, now.len());
-                let back = if cfg!(target_arch = "x86_64") {
-                    libc::PROT_READ | libc::PROT_EXEC
-                } else {
-                    libc::PROT_READ
-                };
+                let back = if cfg!(target_arch = "x86_64") { libc::PROT_READ | libc::PROT_EXEC } else { libc::PROT_READ };
                 libc::mprotect(page as *mut libc::c_void, span, back);
                 true
             }
         };
         eprintln!(
             "[xhost] patch: XH_TITLE_RENDER_SCALE={scale}: {what} (image+{rva:#x}): {} ({}x{} of {}x{})",
-            if done {
-                "patched"
-            } else {
-                "NOT patched (the page could not be written)"
-            },
+            if done { "patched" } else { "NOT patched (the page could not be written)" },
             (out.0 as f32 * scale) as u32,
             (out.1 as f32 * scale) as u32,
             out.0,
@@ -1261,29 +915,15 @@ fn ffx_scale_code(was: &[u8; 104], scale: f32) -> [u8; 104] {
 /// the images are mapped and before any title code runs.
 pub fn apply_to_main_image() {
     if std::env::var("XH_PATCH").is_ok_and(|v| v == "0") {
-        eprintln!(
-            "[xhost] patch: off (XH_PATCH=0); untranslated instructions are emulated by traps"
-        );
+        eprintln!("[xhost] patch: off (XH_PATCH=0); untranslated instructions are emulated by traps");
         return;
     }
-    let Some(m) = module::main_module() else {
-        return;
-    };
+    let Some(m) = module::main_module() else { return };
     // The COFF header's TimeDateStamp, from the mapped headers.
     // SAFETY: the loader mapped the image's headers at its base.
     let timestamp = unsafe {
-        let pe = (m.base as *const u8)
-            .add(0x3C)
-            .cast::<u32>()
-            .read_unaligned() as usize;
-        if pe + 12 <= m.info.size_of_headers as usize {
-            (m.base as *const u8)
-                .add(pe + 8)
-                .cast::<u32>()
-                .read_unaligned()
-        } else {
-            0
-        }
+        let pe = (m.base as *const u8).add(0x3C).cast::<u32>().read_unaligned() as usize;
+        if pe + 12 <= m.info.size_of_headers as usize { (m.base as *const u8).add(pe + 8).cast::<u32>().read_unaligned() } else { 0 }
     };
     if m.name != IMAGE_NAME || timestamp != IMAGE_TIMESTAMP || m.info.size_of_image != IMAGE_SIZE {
         eprintln!(
@@ -1297,32 +937,13 @@ pub fn apply_to_main_image() {
     const ROOM: usize = 0x2000;
     let hint = (m.base + m.size + 0xFFFF) & !0xFFFF;
     // SAFETY: an anonymous mapping of our own; the hint is only a wish.
-    let area = unsafe {
-        libc::mmap(
-            hint as *mut libc::c_void,
-            ROOM,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANON,
-            -1,
-            0,
-        )
-    };
-    let mut routines = (area != libc::MAP_FAILED).then(|| Routines {
-        at: area as *mut u8,
-        len: ROOM,
-        used: 0,
-    });
+    let area = unsafe { libc::mmap(hint as *mut libc::c_void, ROOM, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) };
+    let mut routines = (area != libc::MAP_FAILED).then(|| Routines { at: area as *mut u8, len: ROOM, used: 0 });
     // SAFETY: the image is mapped and none of its code has run yet.
     let counts = unsafe { apply(m.base, m.size, &sites, routines.as_mut()) };
     if let Some(r) = &routines {
         // SAFETY: our own mapping; from now on it only executes.
-        unsafe {
-            libc::mprotect(
-                r.at as *mut libc::c_void,
-                r.len,
-                libc::PROT_READ | libc::PROT_EXEC,
-            )
-        };
+        unsafe { libc::mprotect(r.at as *mut libc::c_void, r.len, libc::PROT_READ | libc::PROT_EXEC) };
     }
     eprintln!(
         "[xhost] patch: {} of {} listed sites replaced before the title runs: {} clwb (NOP), {} clzero loops and {} insertq (routines at {:#x}); {} mismatched, {} out of reach",
@@ -1356,19 +977,12 @@ mod title_switch_tests {
     fn the_filler_skips_jump_where_the_decoded_branch_went() {
         for (rva, was, now) in [RT_SUN[2], RT_LOCAL_FILL[0]] {
             assert_eq!(was.len(), now.len());
-            assert_eq!(
-                jump_target(rva, now),
-                jump_target(rva, was),
-                "image+{rva:#x}"
-            );
+            assert_eq!(jump_target(rva, now), jump_target(rva, was), "image+{rva:#x}");
             assert_eq!(now[5], 0x90, "the byte after the 5-byte jmp is a NOP");
         }
         // The ends the decode names: the sun filler's unlock, the local filler's list clearing.
         assert_eq!(jump_target(RT_SUN[2].0, RT_SUN[2].2), 0x22_A84B);
-        assert_eq!(
-            jump_target(RT_LOCAL_FILL[0].0, RT_LOCAL_FILL[0].2),
-            0x107_8753
-        );
+        assert_eq!(jump_target(RT_LOCAL_FILL[0].0, RT_LOCAL_FILL[0].2), 0x107_8753);
     }
 
     #[test]
@@ -1381,49 +995,16 @@ mod title_switch_tests {
 
     #[test]
     fn the_scene_list_is_read_as_documented() {
-        assert_eq!(
-            parse_rt_scenes("0"),
-            (
-                RtScenes {
-                    all: true,
-                    ..Default::default()
-                },
-                vec![]
-            )
-        );
-        assert_eq!(
-            parse_rt_scenes(" no_sun , no_local,"),
-            (
-                RtScenes {
-                    no_sun: true,
-                    no_local: true,
-                    ..Default::default()
-                },
-                vec![]
-            )
-        );
-        assert_eq!(
-            parse_rt_scenes("gi,no_local"),
-            (
-                RtScenes {
-                    no_local: true,
-                    ..Default::default()
-                },
-                vec!["gi".to_owned()]
-            )
-        );
+        assert_eq!(parse_rt_scenes("0"), (RtScenes { all: true, ..Default::default() }, vec![]));
+        assert_eq!(parse_rt_scenes(" no_sun , no_local,"), (RtScenes { no_sun: true, no_local: true, ..Default::default() }, vec![]));
+        assert_eq!(parse_rt_scenes("gi,no_local"), (RtScenes { no_local: true, ..Default::default() }, vec!["gi".to_owned()]));
         assert_eq!(parse_rt_scenes(""), (RtScenes::default(), vec![]));
     }
 
     /// The calls and loads of the title's block are the ones the replacement keeps.
     #[test]
     fn the_output_code_keeps_the_titles_path_for_a_changed_size() {
-        let target = |code: &[u8], op_end: usize| {
-            (OUTPUT + op_end) as i64
-                + i64::from(i32::from_le_bytes(
-                    code[op_end - 4..op_end].try_into().unwrap(),
-                ))
-        };
+        let target = |code: &[u8], op_end: usize| (OUTPUT + op_end) as i64 + i64::from(i32::from_le_bytes(code[op_end - 4..op_end].try_into().unwrap()));
         let b = OUTPUT_WAS;
         assert_eq!(target(&b, 27), SET_SCREEN_SIZE as i64);
         assert_eq!(target(&b, 50), SET_SCREEN_SIZE as i64);
@@ -1439,11 +1020,7 @@ mod title_switch_tests {
         assert_eq!(c[37..40], [0x39, 0xfd, 0x74]);
         assert_eq!(41 + c[40] as usize, 61, "je lands at the block's end");
         assert_eq!((c[43], target(&c, 48)), (0xe8, HEIGHT_CHANGED as i64));
-        assert_eq!(
-            (c[48], 50 + c[49] as usize),
-            (0xeb, 61),
-            "jmp lands at the block's end"
-        );
+        assert_eq!((c[48], 50 + c[49] as usize), (0xeb, 61), "jmp lands at the block's end");
         assert!(c[50..].iter().all(|&x| x == 0xcc));
     }
 
@@ -1451,33 +1028,17 @@ mod title_switch_tests {
     fn the_default_size_code_changes_the_two_numbers_only() {
         assert_eq!(default_size_code(1920, 1080), DEFAULT_SIZE_WAS);
         let c = default_size_code(2560, 1600);
-        assert_eq!(
-            u64::from_le_bytes(c[2..10].try_into().unwrap()),
-            2560 | 1600 << 32
-        );
-        assert_eq!(
-            (&c[..2], &c[10..]),
-            (&DEFAULT_SIZE_WAS[..2], &DEFAULT_SIZE_WAS[10..])
-        );
+        assert_eq!(u64::from_le_bytes(c[2..10].try_into().unwrap()), 2560 | 1600 << 32);
+        assert_eq!((&c[..2], &c[10..]), (&DEFAULT_SIZE_WAS[..2], &DEFAULT_SIZE_WAS[10..]));
     }
 
     #[test]
     fn the_mode_entry_keeps_its_rate_and_the_screen_gives_1080_lines() {
         assert_eq!(mode_entry(1920, 1080), MODE_ENTRY_WAS);
         let m = mode_entry(1728, 1080);
-        assert_eq!(
-            (
-                u32::from_le_bytes(m[..4].try_into().unwrap()),
-                u32::from_le_bytes(m[4..8].try_into().unwrap())
-            ),
-            (1728, 1080)
-        );
+        assert_eq!((u32::from_le_bytes(m[..4].try_into().unwrap()), u32::from_le_bytes(m[4..8].try_into().unwrap())), (1728, 1080));
         assert_eq!(m[8..], MODE_ENTRY_WAS[8..]);
-        assert_eq!(
-            screen_output((1470.0, 919.0)),
-            Some((1728, 1080)),
-            "16:10 below the camera housing"
-        );
+        assert_eq!(screen_output((1470.0, 919.0)), Some((1728, 1080)), "16:10 below the camera housing");
         assert_eq!(screen_output((1512.0, 945.0)), Some((1728, 1080)));
         assert_eq!(screen_output((1920.0, 1080.0)), None, "the title's own");
         assert_eq!(screen_output((3440.0, 1440.0)), Some((2580, 1080)));
@@ -1509,16 +1070,9 @@ mod title_switch_tests {
             let disp = i32::from_le_bytes(code[load + 4..load + 8].try_into().unwrap());
             assert_eq!(load as i32 + 8 + disp, 0x64);
         }
-        assert_eq!(
-            f32::from_le_bytes(code[0x64..0x68].try_into().unwrap()),
-            0.4448
-        );
+        assert_eq!(f32::from_le_bytes(code[0x64..0x68].try_into().unwrap()), 0.4448);
         was[0] = 1;
-        assert_eq!(
-            ffx_scale_code(&was, 0.5)[0],
-            1,
-            "the rest is left as it was"
-        );
+        assert_eq!(ffx_scale_code(&was, 0.5)[0], 1, "the rest is left as it was");
     }
 }
 
@@ -1532,29 +1086,18 @@ mod tests {
     fn the_checked_in_list_is_well_formed() {
         let sites = parse_sites(SITES);
         assert_eq!(sites.iter().filter(|s| s.kind == Kind::Clwb).count(), 8);
-        assert_eq!(
-            sites.iter().filter(|s| s.kind == Kind::ClzeroLoop).count(),
-            6
-        );
+        assert_eq!(sites.iter().filter(|s| s.kind == Kind::ClzeroLoop).count(), 6);
         assert_eq!(sites.iter().filter(|s| s.kind == Kind::Insertq).count(), 19);
         for s in &sites {
             match s.kind {
                 Kind::Clwb => assert!(is_clwb(&s.bytes), "{:#x}", s.rva),
                 Kind::ClzeroLoop => assert!(clzero_loop_cmp(&s.bytes).is_some(), "{:#x}", s.rva),
-                Kind::Insertq => assert!(
-                    insertq_operands(&s.bytes).is_some() && s.bytes.len() >= 5,
-                    "{:#x}",
-                    s.rva
-                ),
+                Kind::Insertq => assert!(insertq_operands(&s.bytes).is_some() && s.bytes.len() >= 5, "{:#x}", s.rva),
             }
             assert!(u64::from(s.rva) + s.bytes.len() as u64 <= u64::from(IMAGE_SIZE));
         }
         // Sorted and not overlapping.
-        assert!(
-            sites
-                .windows(2)
-                .all(|w| w[0].rva as usize + w[0].bytes.len() <= w[1].rva as usize)
-        );
+        assert!(sites.windows(2).all(|w| w[0].rva as usize + w[0].bytes.len() <= w[1].rva as usize));
     }
 
     #[test]
@@ -1572,18 +1115,10 @@ mod tests {
     fn kinds_are_recognised_exactly() {
         assert!(is_clwb(&[0x66, 0x0F, 0xAE, 0x31])); // clwb [rcx]
         assert!(is_clwb(&[0x66, 0x41, 0x0F, 0xAE, 0x30])); // clwb [r8]
-        assert!(
-            !is_clwb(&[0x66, 0x0F, 0xAE, 0x39]),
-            "clflushopt [rcx] is /7"
-        );
-        assert!(
-            !is_clwb(&[0x66, 0x0F, 0xAE, 0xF1]),
-            "register form is another instruction"
-        );
+        assert!(!is_clwb(&[0x66, 0x0F, 0xAE, 0x39]), "clflushopt [rcx] is /7");
+        assert!(!is_clwb(&[0x66, 0x0F, 0xAE, 0xF1]), "register form is another instruction");
         assert!(!is_clwb(&[0x0F, 0xAE, 0x31]), "without 66 it is xsaveopt");
-        let good = [
-            0x0F, 0x01, 0xFC, 0x48, 0x83, 0xC0, 0x40, 0x4C, 0x39, 0xD0, 0x72, 0xF4,
-        ];
+        let good = [0x0F, 0x01, 0xFC, 0x48, 0x83, 0xC0, 0x40, 0x4C, 0x39, 0xD0, 0x72, 0xF4];
         assert_eq!(clzero_loop_cmp(&good), Some([0x4C, 0x39, 0xD0]));
         let mut bad = good;
         bad[11] = 0xF0; // does not jump back to the clzero
@@ -1599,25 +1134,11 @@ mod tests {
     /// An "image": two pages, code written into the first, the second for routines.
     unsafe fn image(code: &[u8]) -> *mut u8 {
         unsafe {
-            let p = libc::mmap(
-                std::ptr::null_mut(),
-                0x2000,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            ) as *mut u8;
+            let p = libc::mmap(std::ptr::null_mut(), 0x2000, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) as *mut u8;
             assert_ne!(p as *mut libc::c_void, libc::MAP_FAILED);
             std::ptr::write_bytes(p, 0xCC, 0x2000);
             std::ptr::copy_nonoverlapping(code.as_ptr(), p, code.len());
-            assert_eq!(
-                libc::mprotect(
-                    p as *mut libc::c_void,
-                    0x1000,
-                    libc::PROT_READ | libc::PROT_EXEC
-                ),
-                0
-            );
+            assert_eq!(libc::mprotect(p as *mut libc::c_void, 0x1000, libc::PROT_READ | libc::PROT_EXEC), 0);
             p
         }
     }
@@ -1639,74 +1160,30 @@ mod tests {
         let _serial = crate::insn::test_serial();
         const ARITH: u64 = 0x8D5; // CF PF AF ZF SF OF
         // cmp rax, r8 (mov r8, rsi) and cmp rax, rdx (mov rdx, rsi).
-        for (cmp, load) in [
-            ([0x4C, 0x39, 0xC0], [0x49, 0x89, 0xF0]),
-            ([0x48, 0x39, 0xD0], [0x48, 0x89, 0xF2]),
-        ] {
+        for (cmp, load) in [([0x4C, 0x39, 0xC0], [0x49, 0x89, 0xF0]), ([0x48, 0x39, 0xD0], [0x48, 0x89, 0xF2])] {
             let (code, at) = clzero_function(cmp, &load);
             unsafe {
                 // The same code twice: one copy stays as it is (emulated), one is patched.
                 let (plain, patched) = (image(&code), image(&code));
-                let site = Site {
-                    rva: at,
-                    kind: Kind::ClzeroLoop,
-                    bytes: code[at as usize..at as usize + 12].to_vec(),
-                };
-                let mut routines = Routines {
-                    at: patched.add(0x1000),
-                    len: 0x1000,
-                    used: 0,
-                };
-                let counts = apply(
-                    patched as usize,
-                    0x1000,
-                    std::slice::from_ref(&site),
-                    Some(&mut routines),
-                );
-                assert_eq!(
-                    counts,
-                    Counts {
-                        clzero_loops: 1,
-                        ..Counts::default()
-                    }
-                );
-                assert_eq!(
-                    libc::mprotect(
-                        patched.add(0x1000) as *mut libc::c_void,
-                        0x1000,
-                        libc::PROT_READ | libc::PROT_EXEC
-                    ),
-                    0
-                );
-                let f = |p: *mut u8| {
-                    std::mem::transmute::<*mut u8, extern "sysv64" fn(u64, u64) -> u128>(p)
-                };
+                let site = Site { rva: at, kind: Kind::ClzeroLoop, bytes: code[at as usize..at as usize + 12].to_vec() };
+                let mut routines = Routines { at: patched.add(0x1000), len: 0x1000, used: 0 };
+                let counts = apply(patched as usize, 0x1000, std::slice::from_ref(&site), Some(&mut routines));
+                assert_eq!(counts, Counts { clzero_loops: 1, ..Counts::default() });
+                assert_eq!(libc::mprotect(patched.add(0x1000) as *mut libc::c_void, 0x1000, libc::PROT_READ | libc::PROT_EXEC), 0);
+                let f = |p: *mut u8| std::mem::transmute::<*mut u8, extern "sysv64" fn(u64, u64) -> u128>(p);
                 for span in [1u64, 64, 65, 200, 4096, 4097, 0] {
                     for offset in [0u64, 8, 63] {
                         let mut a = vec![0xAAu8; 3 * 4096];
                         let mut b = a.clone();
-                        let start =
-                            |v: &mut Vec<u8>| ((v.as_mut_ptr() as u64 + 4096 + 63) & !63) + offset;
+                        let start = |v: &mut Vec<u8>| ((v.as_mut_ptr() as u64 + 4096 + 63) & !63) + offset;
                         let (sa, sb) = (start(&mut a), start(&mut b));
                         let ra = f(plain)(sa, sa + span);
                         let before = EMULATED.load(Ordering::SeqCst);
                         let rb = f(patched)(sb, sb + span);
-                        assert_eq!(
-                            EMULATED.load(Ordering::SeqCst),
-                            before,
-                            "the patched loop traps"
-                        );
+                        assert_eq!(EMULATED.load(Ordering::SeqCst), before, "the patched loop traps");
                         // rax relative to its start, and the arithmetic flags.
-                        assert_eq!(
-                            ra as u64 - sa,
-                            rb as u64 - sb,
-                            "span {span} offset {offset}: rax"
-                        );
-                        assert_eq!(
-                            (ra >> 64) as u64 & ARITH,
-                            (rb >> 64) as u64 & ARITH,
-                            "span {span} offset {offset}: flags"
-                        );
+                        assert_eq!(ra as u64 - sa, rb as u64 - sb, "span {span} offset {offset}: rax");
+                        assert_eq!((ra >> 64) as u64 & ARITH, (rb >> 64) as u64 & ARITH, "span {span} offset {offset}: flags");
                         assert_eq!(a, b, "span {span} offset {offset}: memory");
                         assert!(a.iter().any(|&x| x == 0), "something was cleared");
                     }
@@ -1719,45 +1196,20 @@ mod tests {
     fn a_patched_clwb_is_a_nop_and_other_bytes_are_left_alone() {
         let _serial = crate::insn::test_serial();
         // fn(p) -> p: mov rax, rdi; clwb [rax]; clwb [rdi+8] (not listed); ret
-        let code = [
-            0x48, 0x89, 0xF8, 0x66, 0x0F, 0xAE, 0x30, 0x66, 0x0F, 0xAE, 0x77, 0x08, 0xC3,
-        ];
+        let code = [0x48, 0x89, 0xF8, 0x66, 0x0F, 0xAE, 0x30, 0x66, 0x0F, 0xAE, 0x77, 0x08, 0xC3];
         unsafe {
             let p = image(&code);
             let sites = [
-                Site {
-                    rva: 3,
-                    kind: Kind::Clwb,
-                    bytes: vec![0x66, 0x0F, 0xAE, 0x30],
-                },
+                Site { rva: 3, kind: Kind::Clwb, bytes: vec![0x66, 0x0F, 0xAE, 0x30] },
                 // Wrong expectation: must be skipped.
-                Site {
-                    rva: 7,
-                    kind: Kind::Clwb,
-                    bytes: vec![0x66, 0x0F, 0xAE, 0x31],
-                },
+                Site { rva: 7, kind: Kind::Clwb, bytes: vec![0x66, 0x0F, 0xAE, 0x31] },
                 // Past the image.
-                Site {
-                    rva: 0xFFE,
-                    kind: Kind::Clwb,
-                    bytes: vec![0x66, 0x0F, 0xAE, 0x30],
-                },
+                Site { rva: 0xFFE, kind: Kind::Clwb, bytes: vec![0x66, 0x0F, 0xAE, 0x30] },
                 // Listed as clwb, but the bytes (matching) are a mov.
-                Site {
-                    rva: 0,
-                    kind: Kind::Clwb,
-                    bytes: vec![0x48, 0x89, 0xF8],
-                },
+                Site { rva: 0, kind: Kind::Clwb, bytes: vec![0x48, 0x89, 0xF8] },
             ];
             let counts = apply(p as usize, 0x1000, &sites, None);
-            assert_eq!(
-                counts,
-                Counts {
-                    clwb: 1,
-                    mismatched: 3,
-                    ..Counts::default()
-                }
-            );
+            assert_eq!(counts, Counts { clwb: 1, mismatched: 3, ..Counts::default() });
             let now = std::slice::from_raw_parts(p, code.len());
             assert_eq!(&now[..3], &code[..3]);
             assert_eq!(&now[3..7], nops(4).as_slice());
@@ -1766,11 +1218,7 @@ mod tests {
             let mut word = 7u64;
             let before = EMULATED.load(Ordering::SeqCst);
             assert_eq!(f(&raw mut word as u64), &raw mut word as u64);
-            assert_eq!(
-                EMULATED.load(Ordering::SeqCst) - before,
-                1,
-                "only the unlisted clwb still traps"
-            );
+            assert_eq!(EMULATED.load(Ordering::SeqCst) - before, 1, "only the unlisted clwb still traps");
             assert_eq!(word, 7);
         }
     }
@@ -1785,11 +1233,7 @@ mod tests {
             if x >= 8 {
                 c.push(0x44);
             }
-            c.extend([
-                0x0F,
-                if store { 0x7F } else { 0x6F },
-                0x80 | ((x & 7) << 3) | if base_rsi { 6 } else { 7 },
-            ]);
+            c.extend([0x0F, if store { 0x7F } else { 0x6F }, 0x80 | ((x & 7) << 3) | if base_rsi { 6 } else { 7 }]);
             c.extend((16 * u32::from(x)).to_le_bytes());
         };
         for x in 0..16 {
@@ -1812,14 +1256,14 @@ mod tests {
         // The forms the title has: different registers (some needing REX), the same
         // register twice, byte and word fields at several places.
         let forms: [&[u8]; 8] = [
-            &[0xF2, 0x0F, 0x78, 0xC1, 0x10, 0x10], // insertq xmm0, xmm1, 16, 16
+            &[0xF2, 0x0F, 0x78, 0xC1, 0x10, 0x10],       // insertq xmm0, xmm1, 16, 16
             &[0xF2, 0x44, 0x0F, 0x78, 0xC7, 0x18, 0x00], // insertq xmm8, xmm7, 24, 0
             &[0xF2, 0x44, 0x0F, 0x78, 0xCF, 0x08, 0x00], // insertq xmm9, xmm7, 8, 0
             &[0xF2, 0x45, 0x0F, 0x78, 0xF5, 0x10, 0x10], // insertq xmm14, xmm13, 16, 16
-            &[0xF2, 0x0F, 0x78, 0xE5, 0x10, 0x30], // insertq xmm4, xmm5, 16, 48
-            &[0xF2, 0x0F, 0x78, 0xC0, 0x08, 0x18], // insertq xmm0, xmm0, 8, 24
-            &[0xF2, 0x0F, 0x78, 0xC9, 0x08, 0x10], // insertq xmm1, xmm1, 8, 16
-            &[0xF2, 0x0F, 0x78, 0xD0, 0x20, 0x20], // insertq xmm2, xmm0, 32, 32
+            &[0xF2, 0x0F, 0x78, 0xE5, 0x10, 0x30],       // insertq xmm4, xmm5, 16, 48
+            &[0xF2, 0x0F, 0x78, 0xC0, 0x08, 0x18],       // insertq xmm0, xmm0, 8, 24
+            &[0xF2, 0x0F, 0x78, 0xC9, 0x08, 0x10],       // insertq xmm1, xmm1, 8, 16
+            &[0xF2, 0x0F, 0x78, 0xD0, 0x20, 0x20],       // insertq xmm2, xmm0, 32, 32
         ];
         let mut seed = 0x9E37_79B9_7F4A_7C15u64;
         let mut next = move || {
@@ -1837,44 +1281,12 @@ mod tests {
                 // for flags: under Rosetta they are not reliably carried across a trap when
                 // nothing before the instruction consumed them.)
                 let untouched = image(&xmm_function(&nops(insn.len())).0);
-                let site = Site {
-                    rva: at,
-                    kind: Kind::Insertq,
-                    bytes: insn.to_vec(),
-                };
-                let mut routines = Routines {
-                    at: patched.add(0x1000),
-                    len: 0x1000,
-                    used: 0,
-                };
-                let counts = apply(
-                    patched as usize,
-                    0x1000,
-                    std::slice::from_ref(&site),
-                    Some(&mut routines),
-                );
-                assert_eq!(
-                    counts,
-                    Counts {
-                        insertq: 1,
-                        ..Counts::default()
-                    },
-                    "{insn:02x?}"
-                );
-                assert_eq!(
-                    libc::mprotect(
-                        patched.add(0x1000) as *mut libc::c_void,
-                        0x1000,
-                        libc::PROT_READ | libc::PROT_EXEC
-                    ),
-                    0
-                );
-                let f = |p: *mut u8| {
-                    std::mem::transmute::<
-                        *mut u8,
-                        extern "sysv64" fn(*const [u64; 32], *mut [u64; 32]) -> u64,
-                    >(p)
-                };
+                let site = Site { rva: at, kind: Kind::Insertq, bytes: insn.to_vec() };
+                let mut routines = Routines { at: patched.add(0x1000), len: 0x1000, used: 0 };
+                let counts = apply(patched as usize, 0x1000, std::slice::from_ref(&site), Some(&mut routines));
+                assert_eq!(counts, Counts { insertq: 1, ..Counts::default() }, "{insn:02x?}");
+                assert_eq!(libc::mprotect(patched.add(0x1000) as *mut libc::c_void, 0x1000, libc::PROT_READ | libc::PROT_EXEC), 0);
+                let f = |p: *mut u8| std::mem::transmute::<*mut u8, extern "sysv64" fn(*const [u64; 32], *mut [u64; 32]) -> u64>(p);
                 for _ in 0..50 {
                     let input: [u64; 32] = std::array::from_fn(|_| next());
                     let (mut a, mut b) = ([0u64; 32], [0u64; 32]);
@@ -1883,11 +1295,7 @@ mod tests {
                     let flags = f(untouched)(&input, &mut c);
                     let before = EMULATED.load(Ordering::SeqCst);
                     let fb = f(patched)(&input, &mut b);
-                    assert_eq!(
-                        EMULATED.load(Ordering::SeqCst),
-                        before,
-                        "the patched instruction traps"
-                    );
+                    assert_eq!(EMULATED.load(Ordering::SeqCst), before, "the patched instruction traps");
                     assert_eq!(a, b, "{insn:02x?}: registers");
                     assert_eq!(fb, flags, "{insn:02x?}: flags");
                     assert_eq!(c, input, "the reference changes no register");
@@ -1896,19 +1304,10 @@ mod tests {
             }
         }
         // Fields that run past bit 63, and the register-controlled form, are not taken.
-        assert_eq!(
-            insertq_operands(&[0xF2, 0x0F, 0x78, 0xC1, 0x20, 0x30]),
-            None
-        );
+        assert_eq!(insertq_operands(&[0xF2, 0x0F, 0x78, 0xC1, 0x20, 0x30]), None);
         assert_eq!(insertq_operands(&[0xF2, 0x0F, 0x79, 0xC1]), None);
-        assert_eq!(
-            insertq_operands(&[0xF2, 0x0F, 0x78, 0xC1, 0x10, 0x10]),
-            Some((0, 1, 16, 16))
-        );
-        assert_eq!(
-            insertq_operands(&[0xF2, 0x45, 0x0F, 0x78, 0xF5, 0x10, 0x10]),
-            Some((14, 13, 16, 16))
-        );
+        assert_eq!(insertq_operands(&[0xF2, 0x0F, 0x78, 0xC1, 0x10, 0x10]), Some((0, 1, 16, 16)));
+        assert_eq!(insertq_operands(&[0xF2, 0x45, 0x0F, 0x78, 0xF5, 0x10, 0x10]), Some((14, 13, 16, 16)));
     }
 
     #[test]
@@ -1916,35 +1315,12 @@ mod tests {
         let (code, at) = clzero_function([0x4C, 0x39, 0xC0], &[0x49, 0x89, 0xF0]);
         unsafe {
             let p = image(&code);
-            let site = Site {
-                rva: at,
-                kind: Kind::ClzeroLoop,
-                bytes: code[at as usize..at as usize + 12].to_vec(),
-            };
+            let site = Site { rva: at, kind: Kind::ClzeroLoop, bytes: code[at as usize..at as usize + 12].to_vec() };
             let counts = apply(p as usize, 0x1000, std::slice::from_ref(&site), None);
-            assert_eq!(
-                counts,
-                Counts {
-                    out_of_reach: 1,
-                    ..Counts::default()
-                }
-            );
+            assert_eq!(counts, Counts { out_of_reach: 1, ..Counts::default() });
             assert_eq!(std::slice::from_raw_parts(p, code.len()), code.as_slice());
-            let mut tiny = Routines {
-                at: p.add(0x1000),
-                len: 8,
-                used: 0,
-            };
-            assert_eq!(
-                apply(
-                    p as usize,
-                    0x1000,
-                    std::slice::from_ref(&site),
-                    Some(&mut tiny)
-                )
-                .out_of_reach,
-                1
-            );
+            let mut tiny = Routines { at: p.add(0x1000), len: 8, used: 0 };
+            assert_eq!(apply(p as usize, 0x1000, std::slice::from_ref(&site), Some(&mut tiny)).out_of_reach, 1);
         }
     }
 }

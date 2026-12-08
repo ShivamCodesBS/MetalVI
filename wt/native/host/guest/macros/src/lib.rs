@@ -65,36 +65,18 @@ pub fn guest(attr: TokenStream, item: TokenStream) -> TokenStream {
         _ => return error("#[guest] takes nothing, or `abi`"),
     };
     let tokens: Vec<TokenTree> = item.clone().into_iter().collect();
-    let Some(ext) = tokens.iter().position(|t| is_ident(t, "extern")) else {
-        return error("#[guest] is for an `extern \"win64\" fn`");
-    };
+    let Some(ext) = tokens.iter().position(|t| is_ident(t, "extern")) else { return error("#[guest] is for an `extern \"win64\" fn`") };
     if !matches!(tokens.get(ext + 1), Some(TokenTree::Literal(l)) if l.to_string() == "\"win64\"") {
         return error("#[guest] is for an `extern \"win64\" fn`");
     }
-    let Some(func) = tokens
-        .iter()
-        .skip(ext)
-        .position(|t| is_ident(t, "fn"))
-        .map(|i| i + ext)
-    else {
-        return error("#[guest]: no `fn`");
-    };
-    let Some(TokenTree::Ident(name)) = tokens.get(func + 1) else {
-        return error("#[guest]: no function name");
-    };
+    let Some(func) = tokens.iter().skip(ext).position(|t| is_ident(t, "fn")).map(|i| i + ext) else { return error("#[guest]: no `fn`") };
+    let Some(TokenTree::Ident(name)) = tokens.get(func + 1) else { return error("#[guest]: no function name") };
     let name = name.to_string();
     let generic = tokens.get(func + 2).is_some_and(|t| is_punct(t, '<'));
-    let Some(params_at) = tokens
-        .iter()
-        .skip(func)
-        .position(|t| matches!(t, TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis))
-        .map(|i| i + func)
-    else {
+    let Some(params_at) = tokens.iter().skip(func).position(|t| matches!(t, TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis)).map(|i| i + func) else {
         return error("#[guest]: no parameter list");
     };
-    let TokenTree::Group(params) = &tokens[params_at] else {
-        unreachable!()
-    };
+    let TokenTree::Group(params) = &tokens[params_at] else { unreachable!() };
 
     // The same item with the C convention.
     let mut native = tokens.clone();
@@ -113,9 +95,7 @@ pub fn guest(attr: TokenStream, item: TokenStream) -> TokenStream {
         return out;
     }
     if generic {
-        return error(
-            "#[guest]: a generic function has no one marshaller; use #[guest(abi)] and hand the guest a stub made by hand",
-        );
+        return error("#[guest]: a generic function has no one marshaller; use #[guest(abi)] and hand the guest a stub made by hand");
     }
 
     // The marshaller: each parameter's type, in order.
@@ -132,20 +112,16 @@ pub fn guest(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
     // The result: what follows `->` up to the body (or nothing).
     let after = &tokens[params_at + 1..];
-    let diverges = after.len() >= 3
-        && is_punct(&after[0], '-')
-        && is_punct(&after[1], '>')
-        && is_punct(&after[2], '!');
+    let diverges = after.len() >= 3 && is_punct(&after[0], '-') && is_punct(&after[1], '>') && is_punct(&after[2], '!');
     // The visibility: `pub`, with its restriction if it has one, before `unsafe`/`extern`.
     let mut visibility = String::new();
     for (i, t) in tokens[..ext].iter().enumerate() {
         if is_ident(t, "pub") {
             visibility = "pub".into();
-            if let Some(TokenTree::Group(g)) = tokens.get(i + 1)
-                && g.delimiter() == Delimiter::Parenthesis
-                && i + 1 < ext
-            {
-                visibility += &g.to_string();
+            if let Some(TokenTree::Group(g)) = tokens.get(i + 1) {
+                if g.delimiter() == Delimiter::Parenthesis && i + 1 < ext {
+                    visibility += &g.to_string();
+                }
             }
         }
     }
@@ -156,21 +132,12 @@ pub fn guest(attr: TokenStream, item: TokenStream) -> TokenStream {
         "pub(super)" => "pub(in super::super)".to_owned(),
         v => v.to_owned(),
     };
-    let takes: String = (0..types.len())
-        .map(|i| {
-            format!(
-                "let a{i} = unsafe {{ <{} as ::xh_guest::Arg>::take(frame, &mut slot) }};",
-                types[i]
-            )
-        })
-        .collect();
+    let takes: String = (0..types.len()).map(|i| format!("let a{i} = unsafe {{ <{} as ::xh_guest::Arg>::take(frame, &mut slot) }};", types[i])).collect();
     let args: String = (0..types.len()).map(|i| format!("a{i},")).collect();
     let call = if diverges {
         format!("unsafe {{ super::{name}({args}) }}")
     } else {
-        format!(
-            "let result = unsafe {{ super::{name}({args}) }}; ::xh_guest::Ret::put(result, frame);"
-        )
+        format!("let result = unsafe {{ super::{name}({args}) }}; ::xh_guest::Ret::put(result, frame);")
     };
     let module = format!(
         "#[cfg(not(target_arch = \"x86_64\"))]
@@ -189,16 +156,8 @@ pub fn guest(attr: TokenStream, item: TokenStream) -> TokenStream {
     );
     match module.parse::<TokenStream>() {
         Ok(module) => out.extend(module),
-        Err(_) => {
-            return error(
-                "#[guest]: the marshaller does not parse (a parameter type this macro cannot print)",
-            );
-        }
+        Err(_) => return error("#[guest]: the marshaller does not parse (a parameter type this macro cannot print)"),
     }
-    let _ = (
-        Group::new(Delimiter::None, TokenStream::new()),
-        Ident::new("x", Span::call_site()),
-        Punct::new(',', Spacing::Alone),
-    );
+    let _ = (Group::new(Delimiter::None, TokenStream::new()), Ident::new("x", Span::call_site()), Punct::new(',', Spacing::Alone));
     out
 }

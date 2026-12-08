@@ -42,21 +42,8 @@ struct Submap {
 
 unsafe extern "C" {
     static mach_task_self_: u32;
-    fn mach_vm_region_recurse(
-        task: u32,
-        address: *mut u64,
-        size: *mut u64,
-        depth: *mut u32,
-        info: *mut i32,
-        count: *mut u32,
-    ) -> i32;
-    fn mach_vm_page_range_query(
-        task: u32,
-        address: u64,
-        size: u64,
-        dispositions: u64,
-        count: *mut u64,
-    ) -> i32;
+    fn mach_vm_region_recurse(task: u32, address: *mut u64, size: *mut u64, depth: *mut u32, info: *mut i32, count: *mut u32) -> i32;
+    fn mach_vm_page_range_query(task: u32, address: u64, size: u64, dispositions: u64, count: *mut u64) -> i32;
 }
 
 const PAGE: u64 = 0x4000;
@@ -120,30 +107,15 @@ fn pass(files: bool, budget: u64, p: &mut Pass) {
     }
     let skip_gpu_win = super::filed::on();
     loop {
-        let (mut size, mut depth, mut info, mut count) = (
-            0u64,
-            0u32,
-            Submap::default(),
-            (std::mem::size_of::<Submap>() / 4) as u32,
-        );
-        let kr = unsafe {
-            mach_vm_region_recurse(
-                task,
-                &mut at,
-                &mut size,
-                &mut depth,
-                (&mut info as *mut Submap).cast(),
-                &mut count,
-            )
-        };
+        let (mut size, mut depth, mut info, mut count) = (0u64, 0u32, Submap::default(), (std::mem::size_of::<Submap>() / 4) as u32);
+        let kr = unsafe { mach_vm_region_recurse(task, &mut at, &mut size, &mut depth, (&mut info as *mut Submap).cast(), &mut count) };
         if kr != 0 {
             break;
         }
         let (start, end) = (at, at + size);
         at = end;
         p.regions += 1;
-        if info.is_submap != 0 || info.protection & 1 == 0 || GRAPHICS_TAGS.contains(&info.user_tag)
-        {
+        if info.is_submap != 0 || info.protection & 1 == 0 || GRAPHICS_TAGS.contains(&info.user_tag) {
             continue;
         }
         // Skip the physical backing pool (`1 << 44`), `RegisterPagePoolX` pool views,
@@ -170,11 +142,7 @@ fn pass(files: bool, budget: u64, p: &mut Pass) {
         while a < end & !(PAGE - 1) {
             let n = (((end & !(PAGE - 1)) - a) / PAGE).min(disp.len() as u64);
             let mut got = n;
-            if unsafe {
-                mach_vm_page_range_query(task, a, n * PAGE, disp.as_mut_ptr() as u64, &mut got)
-            } != 0
-                || got == 0
-            {
+            if unsafe { mach_vm_page_range_query(task, a, n * PAGE, disp.as_mut_ptr() as u64, &mut got) } != 0 || got == 0 {
                 break;
             }
             let mut i = 0usize;
@@ -195,10 +163,7 @@ fn pass(files: bool, budget: u64, p: &mut Pass) {
                     p.last_errno = -1;
                     return;
                 }
-                if unsafe {
-                    libc::mlock((a + j0 as u64 * PAGE) as *const libc::c_void, len as usize)
-                } == 0
-                {
+                if unsafe { libc::mlock((a + j0 as u64 * PAGE) as *const libc::c_void, len as usize) } == 0 {
                     PINNED.fetch_add(len, Ordering::Relaxed);
                     p.new_bytes += len;
                     p.were_out_bytes += out * PAGE;
@@ -260,26 +225,17 @@ mod tests {
     fn want_pin_skips_clean_reusable_and_already_wired_pages() {
         const PAGE_PRESENT: i32 = 0x0001;
         assert!(!want_pin(0));
-        assert!(
-            !want_pin(PAGE_PRESENT),
-            "clean zero-fill page must not be dirtied by mlock"
-        );
+        assert!(!want_pin(PAGE_PRESENT), "clean zero-fill page must not be dirtied by mlock");
         assert!(want_pin(PAGE_PRESENT | PAGE_DIRTY));
         assert!(want_pin(PAGE_PAGED_OUT));
         assert!(!want_pin(PAGE_PRESENT | PAGE_DIRTY | PAGE_REUSABLE));
-        assert!(
-            !want_pin(PAGE_PRESENT | PAGE_DIRTY | PAGE_WIRED),
-            "already-wired physical page must not double-charge pmap ledger"
-        );
+        assert!(!want_pin(PAGE_PRESENT | PAGE_DIRTY | PAGE_WIRED), "already-wired physical page must not double-charge pmap ledger");
         assert!(!want_pin(PAGE_PAGED_OUT | PAGE_WIRED));
     }
 
     #[test]
     fn overlaps_any_detects_pool_aliases() {
-        let spans = [
-            (0x76_0000_0000usize, 0x1_0000_0000usize),
-            (1usize << 44, 1usize << 36),
-        ];
+        let spans = [(0x76_0000_0000usize, 0x1_0000_0000usize), (1usize << 44, 1usize << 36)];
         assert!(!overlaps_any(0x70_0000_0000, 0x70_1000_0000, &spans));
         assert!(overlaps_any(0x76_8000_0000, 0x76_8800_0000, &spans));
         assert!(overlaps_any(0x1000_2000_0000, 0x1000_2800_0000, &spans));

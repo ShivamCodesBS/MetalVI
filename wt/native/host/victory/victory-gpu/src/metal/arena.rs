@@ -27,10 +27,7 @@ use std::sync::{Mutex, RwLock};
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{
-    MTLAllocation, MTLBuffer, MTLCommandQueue, MTLDevice, MTLResidencySet,
-    MTLResidencySetDescriptor, MTLResourceOptions,
-};
+use objc2_metal::{MTLAllocation, MTLBuffer, MTLCommandQueue, MTLDevice, MTLResidencySet, MTLResidencySetDescriptor, MTLResourceOptions};
 
 use super::buffers::View;
 use super::{Buffer, Host, Shared};
@@ -190,14 +187,7 @@ fn buffer_key(buffer: &Buffer) -> usize {
 fn retire_or_hold(state: &mut State, buffer: &Buffer, why: &'static str, pins: u32) {
     if pins > 0 && hold_pinned() {
         HELD_EVER.fetch_add(1, Relaxed);
-        state.held.insert(
-            buffer_key(buffer),
-            Held {
-                buffer: buffer.clone(),
-                pins,
-                since: current_frame(),
-            },
-        );
+        state.held.insert(buffer_key(buffer), Held { buffer: buffer.clone(), pins, since: current_frame() });
         return;
     }
     retire_from_residency(&mut state.residency, buffer, why, pins);
@@ -211,19 +201,12 @@ fn unpin_held(buffer: &Buffer) {
     }
     let mut state = ARENA.write().unwrap_or_else(|e| e.into_inner());
     let key = buffer_key(buffer);
-    let Some(held) = state.held.get_mut(&key) else {
-        return;
-    };
+    let Some(held) = state.held.get_mut(&key) else { return };
     held.pins = held.pins.saturating_sub(1);
     if held.pins == 0 {
         let held = state.held.remove(&key).expect("just found");
         HELD_LET_GO.fetch_add(1, Relaxed);
-        retire_from_residency(
-            &mut state.residency,
-            &held.buffer,
-            "unpinned after it was replaced (held till then)",
-            0,
-        );
+        retire_from_residency(&mut state.residency, &held.buffer, "unpinned after it was replaced (held till then)", 0);
     }
 }
 
@@ -254,21 +237,11 @@ fn let_go_old_held(frame: u64) {
         }
     }
     let mut state = ARENA.write().unwrap_or_else(|e| e.into_inner());
-    let old: Vec<usize> = state
-        .held
-        .iter()
-        .filter(|(_, h)| h.since + HOLD_FRAMES < frame)
-        .map(|(&k, _)| k)
-        .collect();
+    let old: Vec<usize> = state.held.iter().filter(|(_, h)| h.since + HOLD_FRAMES < frame).map(|(&k, _)| k).collect();
     for key in old {
         if let Some(held) = state.held.remove(&key) {
             HELD_EXPIRED.fetch_add(1, Relaxed);
-            retire_from_residency(
-                &mut state.residency,
-                &held.buffer,
-                "held too long after it was replaced",
-                held.pins,
-            );
+            retire_from_residency(&mut state.residency, &held.buffer, "held too long after it was replaced", held.pins);
         }
     }
 }
@@ -278,11 +251,7 @@ fn let_go_old_held(frame: u64) {
 unsafe impl Send for State {}
 unsafe impl Sync for State {}
 
-static ARENA: RwLock<State> = RwLock::new(State {
-    slabs: BTreeMap::new(),
-    residency: None,
-    held: BTreeMap::new(),
-});
+static ARENA: RwLock<State> = RwLock::new(State { slabs: BTreeMap::new(), residency: None, held: BTreeMap::new() });
 /// Pending invalidations reported by `vm.rs` under its lock; drained in `settle()`.
 static INVALIDATED: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 /// Bumped on every invalidation; prevents caching a slab created concurrently with an unmap/remap.
@@ -294,8 +263,7 @@ pub(crate) static RACED: AtomicU64 = AtomicU64::new(0);
 /// since the miss touched the slab's memory.
 pub(crate) static RACED_ELSEWHERE: AtomicU64 = AtomicU64::new(0);
 /// The latest invalidations with the `SEQ` each made (`race_by_range`).
-static RECENT: Mutex<std::collections::VecDeque<(u64, usize, usize)>> =
-    Mutex::new(std::collections::VecDeque::new());
+static RECENT: Mutex<std::collections::VecDeque<(u64, usize, usize)>> = Mutex::new(std::collections::VecDeque::new());
 const RECENT_KEPT: usize = 4096;
 
 /// `XH_MEM_ARENA_RACE_BY_RANGE=1` (off by default). `SEQ` counts every invalidation of
@@ -323,11 +291,7 @@ fn raced_over(seq: u64, lo: usize, hi: usize) -> bool {
         Some(&(first, _, _)) if first <= seq + 1 => {}
         _ => return true,
     }
-    recent
-        .iter()
-        .rev()
-        .take_while(|&&(n, _, _)| n > seq)
-        .any(|&(_, at, end)| at < hi && end > lo)
+    recent.iter().rev().take_while(|&&(n, _, _)| n > seq).any(|&(_, at, end)| at < hi && end > lo)
 }
 
 pub(crate) static HITS: AtomicU64 = AtomicU64::new(0);
@@ -362,9 +326,7 @@ pub(crate) fn requeue(queue: &ProtocolObject<dyn MTLCommandQueue>) {
         return;
     }
     let mut state = ARENA.write().unwrap_or_else(|e| e.into_inner());
-    let Some(res) = state.residency.as_mut() else {
-        return;
-    };
+    let Some(res) = state.residency.as_mut() else { return };
     MTLCommandQueue::addResidencySet(queue, &res.set);
     res.queue_ptr = (queue as *const ProtocolObject<dyn MTLCommandQueue>) as *const () as usize;
     res.set.commit();
@@ -376,8 +338,7 @@ fn ensure_residency<'a>(state: &'a mut State, host: &Host) -> Option<&'a mut Res
     if !arena_residency_enabled() {
         return None;
     }
-    let queue_ptr = (&*host.queue as *const ProtocolObject<dyn objc2_metal::MTLCommandQueue>)
-        as *const () as usize;
+    let queue_ptr = (&*host.queue as *const ProtocolObject<dyn objc2_metal::MTLCommandQueue>) as *const () as usize;
     if let Some(res) = state.residency.as_mut() {
         if res.queue_ptr != queue_ptr {
             MTLCommandQueue::addResidencySet(&*host.queue, &res.set);
@@ -387,10 +348,7 @@ fn ensure_residency<'a>(state: &'a mut State, host: &Host) -> Option<&'a mut Res
         return state.residency.as_mut();
     }
     let desc = MTLResidencySetDescriptor::new();
-    let set = host
-        .device
-        .newResidencySetWithDescriptor_error(&desc)
-        .ok()?;
+    let set = host.device.newResidencySetWithDescriptor_error(&desc).ok()?;
     MTLCommandQueue::addResidencySet(&*host.queue, &set);
     let mut members = HashMap::new();
     for slab in state.slabs.values().filter(|s| s.resident) {
@@ -399,14 +357,7 @@ fn ensure_residency<'a>(state: &'a mut State, host: &Host) -> Option<&'a mut Res
         members.insert(alloc_key(&alloc), alloc);
     }
     let dirty = !members.is_empty();
-    state.residency = Some(Residency {
-        set,
-        queue_ptr,
-        members,
-        leaving: VecDeque::new(),
-        leaving_latest: HashMap::new(),
-        dirty,
-    });
+    state.residency = Some(Residency { set, queue_ptr, members, leaving: VecDeque::new(), leaving_latest: HashMap::new(), dirty });
     state.residency.as_mut()
 }
 
@@ -429,12 +380,7 @@ fn add_to_residency(state: &mut State, host: &Host, buffer: &Buffer) -> bool {
     true
 }
 
-fn retire_from_residency(
-    residency: &mut Option<Residency>,
-    buffer: &Buffer,
-    why: &'static str,
-    pins: u32,
-) {
+fn retire_from_residency(residency: &mut Option<Residency>, buffer: &Buffer, why: &'static str, pins: u32) {
     let Some(res) = residency.as_mut() else {
         return;
     };
@@ -445,14 +391,7 @@ fn retire_from_residency(
         let (_done, _last, barrier, _unfinished) = super::exec::in_flight::snapshot();
         let bytes = MTLAllocation::allocatedSize(&*alloc) as u64;
         res.leaving_latest.insert(key, (barrier, bytes));
-        res.leaving.push_back(Leaving {
-            until: barrier,
-            key,
-            allocation: alloc,
-            why,
-            pins,
-            frame: current_frame(),
-        });
+        res.leaving.push_back(Leaving { until: barrier, key, allocation: alloc, why, pins, frame: current_frame() });
     }
 }
 
@@ -503,9 +442,7 @@ fn note_removed(item: &Leaving, last: u64) {
     use objc2::runtime::NSObjectProtocol;
     // (Asked first: not every allocation answers these, and a message an
     // object does not answer raises an exception; see `heaps::note_removal`.)
-    let buffer = item.allocation.respondsToSelector(objc2::sel!(gpuAddress))
-        && item.allocation.respondsToSelector(objc2::sel!(contents))
-        && item.allocation.respondsToSelector(objc2::sel!(length));
+    let buffer = item.allocation.respondsToSelector(objc2::sel!(gpuAddress)) && item.allocation.respondsToSelector(objc2::sel!(contents)) && item.allocation.respondsToSelector(objc2::sel!(length));
     // SAFETY: selectors of MTLBuffer, asked only of an object that answers them.
     let (start, gpu, len) = if buffer {
         unsafe {
@@ -524,17 +461,7 @@ fn note_removed(item: &Leaving, last: u64) {
     if ring.len() >= 1024 {
         ring.pop_front();
     }
-    ring.push_back(Removed {
-        key: item.key,
-        start,
-        len,
-        gpu,
-        why: item.why,
-        pins: item.pins,
-        retired_frame: item.frame,
-        removed_frame: current_frame(),
-        removed_at: last,
-    });
+    ring.push_back(Removed { key: item.key, start, len, gpu, why: item.why, pins: item.pins, retired_frame: item.frame, removed_frame: current_frame(), removed_at: last });
 }
 
 fn removed_line(r: &Removed) -> String {
@@ -556,10 +483,7 @@ fn removed_line(r: &Removed) -> String {
 pub(crate) fn in_set_each(keys: &[usize]) -> Vec<bool> {
     let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
     match state.residency.as_ref() {
-        Some(res) => keys
-            .iter()
-            .map(|k| res.members.contains_key(k) || res.leaving_latest.contains_key(k))
-            .collect(),
+        Some(res) => keys.iter().map(|k| res.members.contains_key(k) || res.leaving_latest.contains_key(k)).collect(),
         None => vec![false; keys.len()],
     }
 }
@@ -581,11 +505,7 @@ pub(crate) fn relied(buffer: &Buffer) {
     RELIED.with(|r| {
         let mut r = r.borrow_mut();
         if r.len() < 1 << 16 && !r.iter().rev().take(8).any(|e| e.0 == key) {
-            r.push((
-                key,
-                buffer.contents().as_ptr() as usize,
-                buffer.gpuAddress(),
-            ));
+            r.push((key, buffer.contents().as_ptr() as usize, buffer.gpuAddress()));
         }
     });
 }
@@ -617,10 +537,7 @@ pub(crate) static FOUND_COMMITS: AtomicU64 = AtomicU64::new(0);
 /// What is known of how the allocation at `key` left the set.
 pub(crate) fn how_removed(key: usize) -> String {
     let ring = REMOVED.lock().unwrap_or_else(|e| e.into_inner());
-    ring.iter().rev().find(|r| r.key == key).map_or_else(
-        || "not among the last 1024 removals (never in the set, or long gone)".to_owned(),
-        removed_line,
-    )
+    ring.iter().rev().find(|r| r.key == key).map_or_else(|| "not among the last 1024 removals (never in the set, or long gone)".to_owned(), removed_line)
 }
 
 /// [`check_on`]: a finding for command buffer `serial`.
@@ -628,25 +545,15 @@ pub(crate) fn found(serial: u64, frame: u64, text: String) {
     // (Texture findings are rare and said apart: the pieces' would drown them.)
     static SAID: AtomicU64 = AtomicU64::new(0);
     static SAID_TEXTURES: AtomicU64 = AtomicU64::new(0);
-    let n = if text.starts_with("TEXTURE") {
-        SAID_TEXTURES.fetch_add(1, Relaxed).min(255)
-    } else {
-        SAID.fetch_add(1, Relaxed)
-    };
-    if (text.starts_with("TEXTURE") && n < 255)
-        || (!text.starts_with("TEXTURE") && (n < 32 || n.is_power_of_two()))
-    {
+    let n = if text.starts_with("TEXTURE") { SAID_TEXTURES.fetch_add(1, Relaxed).min(255) } else { SAID.fetch_add(1, Relaxed) };
+    if (text.starts_with("TEXTURE") && n < 255) || (!text.starts_with("TEXTURE") && (n < 32 || n.is_power_of_two())) {
         tracing::warn!(n, serial, frame, "XH_GPU_ARENA_CHECK: {text}");
     }
     let mut ring = FINDINGS.lock().unwrap_or_else(|e| e.into_inner());
     if ring.len() >= 4096 {
         ring.pop_front();
     }
-    ring.push_back(Finding {
-        serial,
-        frame,
-        text,
-    });
+    ring.push_back(Finding { serial, frame, text });
 }
 
 /// [`check_on`], for the command buffer about to be committed as number
@@ -663,14 +570,7 @@ pub(crate) fn check_views(serial: u64, frame: u64) -> usize {
         if !in_set {
             bad += 1;
             FOUND_VIEWS.fetch_add(1, Relaxed);
-            found(
-                serial,
-                frame,
-                format!(
-                    "ROOT VIEW not named and not resident: buffer title {start:#x} gpu {gpu:#x}; {}",
-                    how_removed(key)
-                ),
-            );
+            found(serial, frame, format!("ROOT VIEW not named and not resident: buffer title {start:#x} gpu {gpu:#x}; {}", how_removed(key)));
         }
     }
     bad
@@ -698,16 +598,7 @@ pub(crate) fn check_report(serial: u64) -> String {
             own.len(),
             own.iter().filter(|f| f.text.starts_with("TEXTURE")).count()
         );
-        for f in own
-            .iter()
-            .filter(|f| f.text.starts_with("TEXTURE"))
-            .take(32)
-            .chain(
-                own.iter()
-                    .filter(|f| !f.text.starts_with("TEXTURE"))
-                    .take(24),
-            )
-        {
+        for f in own.iter().filter(|f| f.text.starts_with("TEXTURE")).take(32).chain(own.iter().filter(|f| !f.text.starts_with("TEXTURE")).take(24)) {
             let _ = writeln!(out, "  AT ITS COMMIT {}", f.text);
         }
         let _ = writeln!(
@@ -717,27 +608,15 @@ pub(crate) fn check_report(serial: u64) -> String {
             super::heaps::HELD_BACK_UNDER_WORK.load(Relaxed),
             super::heaps::HELD_BACK_WRITTEN.load(Relaxed)
         );
-        let _ = writeln!(
-            out,
-            "arena check: the latest findings of other command buffers:"
-        );
+        let _ = writeln!(out, "arena check: the latest findings of other command buffers:");
         for f in ring.iter().rev().filter(|f| f.serial != serial).take(16) {
-            let _ = writeln!(
-                out,
-                "  command buffer {} frame {}: {}",
-                f.serial, f.frame, f.text
-            );
+            let _ = writeln!(out, "  command buffer {} frame {}: {}", f.serial, f.frame, f.text);
         }
     } else {
         out.push_str("arena check: off (XH_GPU_ARENA_CHECK=1 looks, at every commit, for heap pieces and root views that count on the arena's residency set and are not in it)\n");
     }
     let ring = REMOVED.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = writeln!(
-        out,
-        "arena: slabs taken out of the residency set while heap pieces pinned them, so far: {}; the latest removals ({} kept):",
-        REMOVED_PINNED.load(Relaxed),
-        ring.len()
-    );
+    let _ = writeln!(out, "arena: slabs taken out of the residency set while heap pieces pinned them, so far: {}; the latest removals ({} kept):", REMOVED_PINNED.load(Relaxed), ring.len());
     for r in ring.iter().rev().take(24) {
         let _ = writeln!(out, "  {}", removed_line(r));
     }
@@ -762,10 +641,7 @@ pub(crate) fn invalidate(at: usize, len: usize) {
         SEQ.fetch_add(1, SeqCst);
     }
     if enabled() {
-        INVALIDATED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((at, len));
+        INVALIDATED.lock().unwrap_or_else(|e| e.into_inner()).push((at, len));
     }
 }
 
@@ -807,12 +683,7 @@ pub(crate) fn settle() -> (usize, usize) {
         if let Some(slab) = state.slabs.remove(&start) {
             super::direct::slab_gone(slab.start, slab.end, slab.buffer.gpuAddress(), None);
             if slab.resident {
-                retire_or_hold(
-                    &mut state,
-                    &slab.buffer,
-                    "evicted (its mapping was replaced or protected)",
-                    slab.pin_count.load(Relaxed),
-                );
+                retire_or_hold(&mut state, &slab.buffer, "evicted (its mapping was replaced or protected)", slab.pin_count.load(Relaxed));
                 resident_evicted += 1;
             } else if !res_on {
                 resident_evicted += 1;
@@ -848,8 +719,7 @@ pub(crate) fn commit_residency() {
     } else {
         0
     };
-    if res.dirty || res.leaving.len() >= 32 || leaving_bytes >= (32 << 20) || cfg!(test) || eager()
-    {
+    if res.dirty || res.leaving.len() >= 32 || leaving_bytes >= (32 << 20) || cfg!(test) || eager() {
         let mut removed = 0u64;
         let mut removed_bytes = 0u64;
         while let Some(front) = res.leaving.front() {
@@ -858,10 +728,7 @@ pub(crate) fn commit_residency() {
                 // Only remove from `res.set` if the buffer was NOT re-pinned into
                 // `res.members` and no newer unpin supersedes this entry's serial.
                 if !res.members.contains_key(&item.key)
-                    && res
-                        .leaving_latest
-                        .get(&item.key)
-                        .is_some_and(|&(u, _)| u <= done)
+                    && res.leaving_latest.get(&item.key).is_some_and(|&(u, _)| u <= done)
                     && let Some((_, bytes)) = res.leaving_latest.remove(&item.key)
                 {
                     res.set.removeAllocation(&item.allocation);
@@ -884,10 +751,7 @@ pub(crate) fn commit_residency() {
         res.set.commit();
         RESIDENCY_COMMITS.fetch_add(1, Relaxed);
         super::stats::add(&super::stats::C.residency_commits, 1);
-        super::stats::add(
-            &super::stats::C.residency_commit_micros,
-            started.elapsed().as_micros() as u64,
-        );
+        super::stats::add(&super::stats::C.residency_commit_micros, started.elapsed().as_micros() as u64);
     }
     drop(state);
     sweep_idle_non_resident();
@@ -911,17 +775,15 @@ pub(crate) fn trim_cold_slabs(current_frame: u64) {
     {
         let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
         let any_cold = state.slabs.values().any(|slab| {
-            slab.pin_count.load(Relaxed) == 0
-                && slab.last_used_frame.load(Relaxed).saturating_add(idle) < current_frame
-                && {
-                    // (Stage 3 of direct bind: a slab a record's view begins in is in use
-                    // whatever the frame it was last asked for: looked at again later.)
-                    let held = super::direct::pinned_in(slab.start, slab.end);
-                    if held {
-                        slab.last_used_frame.store(current_frame, Relaxed);
-                    }
-                    !held
+            slab.pin_count.load(Relaxed) == 0 && slab.last_used_frame.load(Relaxed).saturating_add(idle) < current_frame && {
+                // (Stage 3 of direct bind: a slab a record's view begins in is in use
+                // whatever the frame it was last asked for: looked at again later.)
+                let held = super::direct::pinned_in(slab.start, slab.end);
+                if held {
+                    slab.last_used_frame.store(current_frame, Relaxed);
                 }
+                !held
+            }
         });
         if !any_cold {
             return;
@@ -931,10 +793,7 @@ pub(crate) fn trim_cold_slabs(current_frame: u64) {
     let mut evict = Vec::new();
     let mut demote = Vec::new();
     for (&start, slab) in &state.slabs {
-        if slab.pin_count.load(Relaxed) == 0
-            && slab.last_used_frame.load(Relaxed).saturating_add(idle) < current_frame
-            && !super::direct::pinned_in(slab.start, slab.end)
-        {
+        if slab.pin_count.load(Relaxed) == 0 && slab.last_used_frame.load(Relaxed).saturating_add(idle) < current_frame && !super::direct::pinned_in(slab.start, slab.end) {
             if !slab.resident {
                 evict.push(start);
             } else {
@@ -983,10 +842,7 @@ fn sweep_idle_non_resident() {
     if frame < last + 30 {
         return;
     }
-    if LAST_SWEEP
-        .compare_exchange(last, frame, Relaxed, Relaxed)
-        .is_err()
-    {
+    if LAST_SWEEP.compare_exchange(last, frame, Relaxed, Relaxed).is_err() {
         return;
     }
     trim_cold_slabs(frame);
@@ -997,22 +853,18 @@ fn sweep_idle_non_resident() {
 /// table then has pages two slabs share).
 fn page64_rule() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    super::direct::on()
-        && *ON
-            .get_or_init(|| std::env::var("XH_GPU_DIRECT_ARENA").map_or(true, |v| v.trim() != "0"))
+    super::direct::on() && *ON.get_or_init(|| std::env::var("XH_GPU_DIRECT_ARENA").map_or(true, |v| v.trim() != "0"))
 }
 
 /// Whether a slab made in place of another grows by a share of it ([`lookup_or_wrap`]).
 /// `XH_MEM_ARENA_GROW=1|0`; by default with `XH_GPU_DIRECT_BIND` only.
 fn grow_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(
-        || match std::env::var("XH_MEM_ARENA_GROW").as_deref().map(str::trim) {
-            Ok("1") => true,
-            Ok("0") => false,
-            _ => super::direct::on(),
-        },
-    )
+    *ON.get_or_init(|| match std::env::var("XH_MEM_ARENA_GROW").as_deref().map(str::trim) {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => super::direct::on(),
+    })
 }
 
 /// Slabs made larger than asked because they took another's place ([`grow_on`]).
@@ -1067,10 +919,7 @@ pub(crate) fn lookup_or_wrap(host: &Host, at: usize, len: usize) -> Option<View>
         let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
         let (mut lo, mut hi) = (page_lo, page_hi);
         for _ in 0..8 {
-            let (mut l, mut h) = (
-                (lo & !(PAGE64 - 1)).max(run_lo).min(lo),
-                hi.checked_next_multiple_of(PAGE64)?.min(run_hi).max(hi),
-            );
+            let (mut l, mut h) = ((lo & !(PAGE64 - 1)).max(run_lo).min(lo), hi.checked_next_multiple_of(PAGE64)?.min(run_hi).max(hi));
             let (reach_lo, reach_hi) = (lo & !(PAGE64 - 1), hi.checked_next_multiple_of(PAGE64)?);
             if let Some((&s, slab)) = state.slabs.range(..reach_lo).next_back()
                 && slab.end > reach_lo
@@ -1144,15 +993,8 @@ pub(crate) fn lookup_or_wrap(host: &Host, at: usize, len: usize) -> Option<View>
         if grow_on() {
             let share = |len: usize| (len / 2).clamp(s, 32 << 20).next_multiple_of(1 << 16);
             let (mut up, mut down) = (0usize, 0usize);
-            let before = state
-                .slabs
-                .range(..page_lo)
-                .next_back()
-                .filter(|(_, slab)| slab.end > page_lo);
-            for (&lo, slab) in before
-                .into_iter()
-                .chain(state.slabs.range(page_lo..page_hi))
-            {
+            let before = state.slabs.range(..page_lo).next_back().filter(|(_, slab)| slab.end > page_lo);
+            for (&lo, slab) in before.into_iter().chain(state.slabs.range(page_lo..page_hi)) {
                 let len = slab.end - lo;
                 if len < s || lo < run_lo || slab.end > run_hi {
                     continue;
@@ -1198,18 +1040,10 @@ pub(crate) fn lookup_or_wrap(host: &Host, at: usize, len: usize) -> Option<View>
 
     // Wrap `[win_lo, win_hi)` via Metal without holding the arena lock.
     // (`XH_MEM_FILE_BACKED`: pages beside the view that were given back stay out of the slab.)
-    let (win_lo, win_hi) =
-        xenora_host::services::memory::filed::trim(win_lo, page_lo, page_hi, win_hi);
+    let (win_lo, win_hi) = xenora_host::services::memory::filed::trim(win_lo, page_lo, page_hi, win_hi);
     // (`XH_GPU_DIRECT_BIND`: what the slab takes beyond what it must hold is whole 64 KiB
     // pages: it reaches into no page a neighbour is in.)
-    let (win_lo, win_hi) = if page64_rule() {
-        (
-            win_lo.next_multiple_of(1 << 16).min(page_lo),
-            (win_hi & !0xffff).max(page_hi),
-        )
-    } else {
-        (win_lo, win_hi)
-    };
+    let (win_lo, win_hi) = if page64_rule() { (win_lo.next_multiple_of(1 << 16).min(page_lo), (win_hi & !0xffff).max(page_hi)) } else { (win_lo, win_hi) };
     let mut wrap_lo = win_lo;
     let mut wrap_hi = win_hi;
     // (`XH_MEM_TOUCH`: a no-copy buffer wires what it is made over, the view asked
@@ -1218,33 +1052,20 @@ pub(crate) fn lookup_or_wrap(host: &Host, at: usize, len: usize) -> Option<View>
     {
         use xenora_host::services::memory::zeros;
         zeros::touched(zeros::T_ARENA_ROUND, win_lo, view_lo.saturating_sub(win_lo));
-        zeros::touched(
-            if view_hi - view_lo > s {
-                zeros::T_ARENA_LONG
-            } else {
-                zeros::T_ARENA_VIEW
-            },
-            view_lo,
-            view_hi - view_lo,
-        );
-        zeros::touched(
-            zeros::T_ARENA_ROUND,
-            view_hi,
-            win_hi.saturating_sub(view_hi),
-        );
+        zeros::touched(if view_hi - view_lo > s { zeros::T_ARENA_LONG } else { zeros::T_ARENA_VIEW }, view_lo, view_hi - view_lo);
+        zeros::touched(zeros::T_ARENA_ROUND, view_hi, win_hi.saturating_sub(view_hi));
     }
     // (`XH_MEM_FILE_BACKED`: what was given back of the slab's memory is read again from
     // its files first; later views into the slab find it there.)
     xenora_host::services::memory::filed::ensure(0, wrap_lo, wrap_hi - wrap_lo);
     let buf_opts = super::shared_buffer_options();
     let made = unsafe {
-        host.device
-            .newBufferWithBytesNoCopy_length_options_deallocator(
-                NonNull::new(wrap_lo as *mut std::ffi::c_void)?,
-                wrap_hi - wrap_lo,
-                buf_opts,
-                None,
-            )
+        host.device.newBufferWithBytesNoCopy_length_options_deallocator(
+            NonNull::new(wrap_lo as *mut std::ffi::c_void)?,
+            wrap_hi - wrap_lo,
+            buf_opts,
+            None,
+        )
     };
     let raw = match made {
         Some(buf) => buf,
@@ -1253,13 +1074,12 @@ pub(crate) fn lookup_or_wrap(host: &Host, at: usize, len: usize) -> Option<View>
             wrap_lo = page_lo;
             wrap_hi = page_hi;
             let exact = unsafe {
-                host.device
-                    .newBufferWithBytesNoCopy_length_options_deallocator(
-                        NonNull::new(wrap_lo as *mut std::ffi::c_void)?,
-                        wrap_hi - wrap_lo,
-                        buf_opts,
-                        None,
-                    )
+                host.device.newBufferWithBytesNoCopy_length_options_deallocator(
+                    NonNull::new(wrap_lo as *mut std::ffi::c_void)?,
+                    wrap_hi - wrap_lo,
+                    buf_opts,
+                    None,
+                )
             };
             match exact {
                 Some(buf) => buf,
@@ -1269,13 +1089,12 @@ pub(crate) fn lookup_or_wrap(host: &Host, at: usize, len: usize) -> Option<View>
                     wrap_lo = view_lo;
                     wrap_hi = view_hi;
                     unsafe {
-                        host.device
-                            .newBufferWithBytesNoCopy_length_options_deallocator(
-                                NonNull::new(wrap_lo as *mut std::ffi::c_void)?,
-                                wrap_hi - wrap_lo,
-                                buf_opts,
-                                None,
-                            )?
+                        host.device.newBufferWithBytesNoCopy_length_options_deallocator(
+                            NonNull::new(wrap_lo as *mut std::ffi::c_void)?,
+                            wrap_hi - wrap_lo,
+                            buf_opts,
+                            None,
+                        )?
                     }
                 }
                 None => return None,
@@ -1335,12 +1154,7 @@ pub(crate) fn lookup_or_wrap(host: &Host, at: usize, len: usize) -> Option<View>
             replaced_pages.push((old.start, old.end, old.buffer.gpuAddress()));
             was_resident |= old.resident;
             if old.resident {
-                retire_or_hold(
-                    &mut state,
-                    &old.buffer,
-                    "coalesced into a larger slab",
-                    old.pin_count.load(Relaxed),
-                );
+                retire_or_hold(&mut state, &old.buffer, "coalesced into a larger slab", old.pin_count.load(Relaxed));
             }
             replaced_old.push(old.buffer);
         }
@@ -1354,14 +1168,7 @@ pub(crate) fn lookup_or_wrap(host: &Host, at: usize, len: usize) -> Option<View>
     // a direct-bind program whose encoder named the old one reads this one through the
     // page table, and nothing names it there.)
     // (Stage 3: and a slab over a page some record's view begins in.)
-    let resident = if was_resident
-        || (super::direct::on() && !replaced_old.is_empty())
-        || super::direct::pinned_in(wrap_lo, wrap_hi)
-    {
-        add_to_residency(&mut state, host, &buffer)
-    } else {
-        false
-    };
+    let resident = if was_resident || (super::direct::on() && !replaced_old.is_empty()) || super::direct::pinned_in(wrap_lo, wrap_hi) { add_to_residency(&mut state, host, &buffer) } else { false };
     let now_frame = current_frame();
     state.slabs.insert(
         wrap_lo,
@@ -1377,24 +1184,14 @@ pub(crate) fn lookup_or_wrap(host: &Host, at: usize, len: usize) -> Option<View>
     // (`XH_GPU_DIRECT_BIND`: its pages read it from here on; what the replaced slabs
     // reached beyond it reads nothing.)
     if super::direct::on() {
-        super::direct::slab_made(
-            wrap_lo,
-            buffer.gpuAddress(),
-            wrap_lo,
-            wrap_hi,
-            &replaced_pages,
-        );
+        super::direct::slab_made(wrap_lo, buffer.gpuAddress(), wrap_lo, wrap_hi, &replaced_pages);
         let again: u64 = replaced_pages.iter().map(|&(s, e, _)| (e - s) as u64).sum();
         super::direct::wrapped_again(again);
         // (The large ones, said: what asked, what was made, what it took the place of.)
         if again >= 16 << 20 {
             static SAID: AtomicU64 = AtomicU64::new(0);
             if SAID.fetch_add(1, Relaxed) < 60 {
-                let old: Vec<String> = replaced_pages
-                    .iter()
-                    .take(6)
-                    .map(|&(s, e, _)| format!("{s:#x}..{e:#x}"))
-                    .collect();
+                let old: Vec<String> = replaced_pages.iter().take(6).map(|&(s, e, _)| format!("{s:#x}..{e:#x}")).collect();
                 tracing::warn!(frame = current_frame(), view = format_args!("{at:#x}..{end:#x}"), view_pages = format_args!("{view_lo:#x}..{view_hi:#x}"), kept = format_args!("{page_lo:#x}..{page_hi:#x}"), slab = format_args!("{wrap_lo:#x}..{wrap_hi:#x}"), run = format_args!("{run_lo:#x}..{run_hi:#x}"), replaced = replaced_pages.len(), replaced_mb = again >> 20, first = ?old, "direct bind: a slab made in place of 16 MiB or more of slabs");
             }
         }
@@ -1441,12 +1238,7 @@ pub(crate) fn serve(host: &Host, at: usize, len: usize) -> Option<View> {
             {
                 touch_frame(slab);
                 super::direct::slab_made(slab.start, slab.buffer.gpuAddress(), at, end, &[]);
-                return Some(View {
-                    buffer: slab.buffer.clone(),
-                    offset: at - slab.start,
-                    copy: false,
-                    arena_resident: slab.resident,
-                });
+                return Some(View { buffer: slab.buffer.clone(), offset: at - slab.start, copy: false, arena_resident: slab.resident });
             }
         }
         lookup_or_wrap(host, at, len.max(1))?;
@@ -1468,10 +1260,7 @@ pub(crate) fn make_resident(host: &Host, start: usize, buffer: &Buffer) -> bool 
     // read lock prevents concurrent `unpin_resident` demotion or slab eviction.
     {
         let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
-        let live = state
-            .slabs
-            .get(&start)
-            .filter(|slab| std::ptr::eq(&*slab.buffer.0, &*buffer.0));
+        let live = state.slabs.get(&start).filter(|slab| std::ptr::eq(&*slab.buffer.0, &*buffer.0));
         let Some(slab) = live else {
             drop(state);
             return pin_held(buffer);
@@ -1483,10 +1272,7 @@ pub(crate) fn make_resident(host: &Host, start: usize, buffer: &Buffer) -> bool 
         }
     }
     let mut state = ARENA.write().unwrap_or_else(|e| e.into_inner());
-    let matches = state
-        .slabs
-        .get(&start)
-        .is_some_and(|s| std::ptr::eq(&*s.buffer.0, &*buffer.0));
+    let matches = state.slabs.get(&start).is_some_and(|s| std::ptr::eq(&*s.buffer.0, &*buffer.0));
     if !matches {
         return false;
     }
@@ -1519,10 +1305,7 @@ pub(crate) fn unpin_resident(start: usize, buffer: &Buffer) {
     // Fast read path: when `pin_count > 1`, decrement without taking the write lock.
     {
         let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
-        let live = state
-            .slabs
-            .get(&start)
-            .filter(|slab| std::ptr::eq(&*slab.buffer.0, &*buffer.0));
+        let live = state.slabs.get(&start).filter(|slab| std::ptr::eq(&*slab.buffer.0, &*buffer.0));
         let Some(slab) = live else {
             drop(state);
             unpin_held(buffer);
@@ -1533,10 +1316,7 @@ pub(crate) fn unpin_resident(start: usize, buffer: &Buffer) {
             if cur <= 1 {
                 break;
             }
-            match slab
-                .pin_count
-                .compare_exchange_weak(cur, cur - 1, Relaxed, Relaxed)
-            {
+            match slab.pin_count.compare_exchange_weak(cur, cur - 1, Relaxed, Relaxed) {
                 Ok(_) => {
                     touch_frame(slab);
                     return;
@@ -1566,12 +1346,7 @@ pub(crate) fn unpin_resident(start: usize, buffer: &Buffer) {
         }
     };
     if let Some(buf) = demote_buf {
-        retire_from_residency(
-            &mut state.residency,
-            &buf,
-            "unpinned (its last piece let go)",
-            0,
-        );
+        retire_from_residency(&mut state.residency, &buf, "unpinned (its last piece let go)", 0);
     }
 }
 
@@ -1595,13 +1370,7 @@ pub(crate) fn keep_resident(host: &Host, at: usize) -> bool {
         }
     }
     let mut state = ARENA.write().unwrap_or_else(|e| e.into_inner());
-    let Some((start, buffer)) = state
-        .slabs
-        .range(..=at)
-        .next_back()
-        .filter(|(_, slab)| at < slab.end)
-        .map(|(&start, slab)| (start, slab.buffer.clone()))
-    else {
+    let Some((start, buffer)) = state.slabs.range(..=at).next_back().filter(|(_, slab)| at < slab.end).map(|(&start, slab)| (start, slab.buffer.clone())) else {
         return false;
     };
     if state.slabs[&start].resident {
@@ -1657,10 +1426,7 @@ pub(crate) fn still_kept(start: usize, buffer: &Buffer) -> bool {
         return false;
     }
     let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
-    state
-        .slabs
-        .get(&start)
-        .is_some_and(|s| std::ptr::eq(&*s.buffer.0, &*buffer.0))
+    state.slabs.get(&start).is_some_and(|s| std::ptr::eq(&*s.buffer.0, &*buffer.0))
 }
 
 /// Batched [`still_kept`] check under one read lock.
@@ -1670,12 +1436,7 @@ pub(crate) fn still_kept_each<'a>(items: &[(usize, &'a Buffer)], out: &mut [bool
     }
     let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
     for ((start, buffer), slot) in items.iter().zip(out.iter_mut()) {
-        if !*slot
-            && state
-                .slabs
-                .get(start)
-                .is_some_and(|s| std::ptr::eq(&*s.buffer.0, &*buffer.0))
-        {
+        if !*slot && state.slabs.get(start).is_some_and(|s| std::ptr::eq(&*s.buffer.0, &*buffer.0)) {
             *slot = true;
         }
     }
@@ -1696,11 +1457,7 @@ pub(crate) fn slab_ranges() -> Vec<(bool, usize, usize)> {
         return Vec::new();
     }
     let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
-    state
-        .slabs
-        .values()
-        .map(|s| (s.resident, s.start, s.end))
-        .collect()
+    state.slabs.values().map(|s| (s.resident, s.start, s.end)).collect()
 }
 
 /// Live allocation count and MiB held in the arena's residency set.
@@ -1708,18 +1465,10 @@ pub(crate) fn residency_members() -> (usize, u64) {
     if !enabled() {
         return (0, 0);
     }
-    let Ok(state) = ARENA.try_read() else {
-        return (0, 0);
-    };
-    let Some(res) = &state.residency else {
-        return (0, 0);
-    };
+    let Ok(state) = ARENA.try_read() else { return (0, 0) };
+    let Some(res) = &state.residency else { return (0, 0) };
     let n = res.members.len() + res.leaving_latest.len();
-    let bytes: u64 = res
-        .members
-        .values()
-        .map(|a| MTLAllocation::allocatedSize(&**a) as u64)
-        .sum::<u64>()
+    let bytes: u64 = res.members.values().map(|a| MTLAllocation::allocatedSize(&**a) as u64).sum::<u64>()
         + res.leaving_latest.values().map(|&(_, b)| b).sum::<u64>();
     (n, bytes >> 20)
 }
@@ -1736,11 +1485,7 @@ fn under_textures(resident: &[(usize, usize)]) -> (usize, usize, usize) {
     let mut out = [0usize; 2];
     let ranges = super::textures::census_ranges();
     for (which, host_only) in [true, false].into_iter().enumerate() {
-        let mut of: Vec<(usize, usize)> = ranges
-            .iter()
-            .filter(|r| (r.0 != 0) == host_only && r.1 < r.2)
-            .map(|r| (r.1, r.2))
-            .collect();
+        let mut of: Vec<(usize, usize)> = ranges.iter().filter(|r| (r.0 != 0) == host_only && r.1 < r.2).map(|r| (r.1, r.2)).collect();
         of.sort_unstable();
         // (The union: targets of a transient heap share memory.)
         let mut merged: Vec<(usize, usize)> = Vec::with_capacity(of.len());
@@ -1772,24 +1517,13 @@ fn summary_slabs() -> String {
     // so that the arena's lock is not held across theirs.)
     let resident: Vec<(usize, usize)> = {
         let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
-        state
-            .slabs
-            .values()
-            .filter(|s| s.resident)
-            .map(|s| (s.start, s.end))
-            .collect()
+        state.slabs.values().filter(|s| s.resident).map(|s| (s.start, s.end)).collect()
     };
     let (under_host_only, under_filled, largest) = under_textures(&resident);
     let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
     let total: usize = state.slabs.values().map(|s| s.end - s.start).sum();
     let res_slabs = state.slabs.values().filter(|s| s.resident).count();
-    let res_mb: usize = state
-        .slabs
-        .values()
-        .filter(|s| s.resident)
-        .map(|s| s.end - s.start)
-        .sum::<usize>()
-        >> 20;
+    let res_mb: usize = state.slabs.values().filter(|s| s.resident).map(|s| s.end - s.start).sum::<usize>() >> 20;
     format!(
         " [arena: {} slabs {} MB (res {} slabs {} MB, of which over the title memory of host-only textures {} MB, of title-filled ones {} MB; largest resident {} MB) hits={} misses={} root_hits={} made={} coalesced={} evicted={} demoted={} ({} MB) res_commits={} raced={} raced_elsewhere={}]",
         state.slabs.len(),
@@ -1819,14 +1553,7 @@ pub(crate) fn summary() -> String {
     if hold_pinned() && !out.is_empty() {
         let (n, bytes) = {
             let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
-            (
-                state.held.len(),
-                state
-                    .held
-                    .values()
-                    .map(|h| h.buffer.length())
-                    .sum::<usize>(),
-            )
+            (state.held.len(), state.held.values().map(|h| h.buffer.length()).sum::<usize>())
         };
         out.push_str(&format!("; replaced slabs held in the residency set while pinned: {n} now ({} MB), {} ever, {} let go by their pieces, {} let go after {HOLD_FRAMES} frames", bytes >> 20, HELD_EVER.load(Relaxed), HELD_LET_GO.load(Relaxed), HELD_EXPIRED.load(Relaxed)));
     }
@@ -1839,20 +1566,14 @@ pub(crate) fn covering(addresses: &[u64]) -> String {
     if !enabled() {
         return String::new();
     }
-    let Ok(state) = ARENA.try_read() else {
-        return String::new();
-    };
+    let Ok(state) = ARENA.try_read() else { return String::new() };
     let mut out = String::new();
     for &a in addresses {
         let a = a as usize;
         if let Some((_, slab)) = state.slabs.range(..=a).next_back()
             && a < slab.end
         {
-            let _ = writeln!(
-                out,
-                "[xhost]   {a:#x} is in an arena slab {:#x}..{:#x}",
-                slab.start, slab.end
-            );
+            let _ = writeln!(out, "[xhost]   {a:#x} is in an arena slab {:#x}..{:#x}", slab.start, slab.end);
         }
     }
     let _ = writeln!(out, "[xhost]   arena slabs live: {}", state.slabs.len());
@@ -1898,13 +1619,7 @@ mod tests {
 
         const G: usize = vm::GRANULARITY;
         let s = slab_size();
-        let raw_base = vm::reserve(
-            None,
-            s + 8 * G,
-            vm::PAGE_READWRITE,
-            &vm::ReserveOpts::default(),
-        )
-        .expect("reserve");
+        let raw_base = vm::reserve(None, s + 8 * G, vm::PAGE_READWRITE, &vm::ReserveOpts::default()).expect("reserve");
         let base = raw_base.next_multiple_of(s);
         vm::commit(base + G, 2 * G, vm::PAGE_READWRITE).expect("commit");
         // SAFETY: committed RW pages.
@@ -1917,37 +1632,17 @@ mod tests {
         // Slabs start non-resident (ephemeral root views) until promoted by `make_resident`.
         let v1 = lookup_or_wrap(host, base + G + 0x123, 0x400).expect("v1");
         let v2 = lookup_or_wrap(host, base + 2 * G + 0x456, 0x400).expect("v2");
-        assert!(
-            std::ptr::eq(&*v1.buffer.0, &*v2.buffer.0),
-            "both views share one arena slab"
-        );
-        assert!(
-            !v1.arena_resident,
-            "slab starts non-resident until promoted"
-        );
-        assert!(
-            make_resident(host, v1.buffer.contents().as_ptr() as usize, &v1.buffer),
-            "slab promotes to arena residency set"
-        );
+        assert!(std::ptr::eq(&*v1.buffer.0, &*v2.buffer.0), "both views share one arena slab");
+        assert!(!v1.arena_resident, "slab starts non-resident until promoted");
+        assert!(make_resident(host, v1.buffer.contents().as_ptr() as usize, &v1.buffer), "slab promotes to arena residency set");
         let v1_res = lookup_or_wrap(host, base + G + 0x123, 0x400).expect("v1 resident");
-        assert!(
-            v1_res.arena_resident,
-            "promoted slab reports arena_resident=true"
-        );
-        assert!(still_kept(
-            v1.buffer.contents().as_ptr() as usize,
-            &v1.buffer
-        ));
+        assert!(v1_res.arena_resident, "promoted slab reports arena_resident=true");
+        assert!(still_kept(v1.buffer.contents().as_ptr() as usize, &v1.buffer));
 
         // Root view fast path hits the same slab for readable addresses and rejects reserved holes.
-        let rv = root_view(host, base + 2 * G + 0x80)
-            .expect("managed")
-            .expect("readable");
+        let rv = root_view(host, base + 2 * G + 0x80).expect("managed").expect("readable");
         assert!(std::ptr::eq(&*rv.buffer.0, &*v1.buffer.0));
-        assert!(
-            root_view(host, base + 0x10).expect("managed").is_none(),
-            "reserved hole must be unreadable"
-        );
+        assert!(root_view(host, base + 0x10).expect("managed").is_none(), "reserved hole must be unreadable");
 
         // Commit residency and verify real Metal GPU copy through the arena slab.
         commit_residency();
@@ -1955,56 +1650,32 @@ mod tests {
             let cmd = host.queue.commandBuffer().unwrap();
             let blit = cmd.blitCommandEncoder().unwrap();
             unsafe {
-                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
-                    &v1.buffer, v1.offset, &v2.buffer, v2.offset, 0x400,
-                );
+                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(&v1.buffer, v1.offset, &v2.buffer, v2.offset, 0x400);
             }
             blit.endEncoding();
             cmd.commit();
             cmd.waitUntilCompleted();
         });
         let dst = unsafe { std::slice::from_raw_parts((base + 2 * G + 0x456) as *const u8, 0x400) };
-        assert!(
-            dst.iter().all(|&b| b == 0x3c),
-            "GPU blit wrote through arena slab in place"
-        );
+        assert!(dst.iter().all(|&b| b == 0x3c), "GPU blit wrote through arena slab in place");
 
         // Commit adjacent pages [base+3G .. base+5G): non-overlapping access
         // trims against the existing slab (no cascading merge), whereas a view
         // straddling the boundary coalesces cleanly into one slab.
         vm::commit(base + 3 * G, 2 * G, vm::PAGE_READWRITE).expect("commit more");
         let v3 = lookup_or_wrap(host, base + 3 * G + 0x20, 0x200).expect("v3");
-        assert!(
-            !std::ptr::eq(&*v3.buffer.0, &*v1.buffer.0),
-            "non-overlapping adjacent slab does not force merge"
-        );
+        assert!(!std::ptr::eq(&*v3.buffer.0, &*v1.buffer.0), "non-overlapping adjacent slab does not force merge");
         let v_span = lookup_or_wrap(host, base + 2 * G + 0x100, 2 * G).expect("v_span");
         let v1_after = lookup_or_wrap(host, base + G + 0x123, 0x400).expect("v1 after coalesce");
-        assert!(
-            std::ptr::eq(&*v_span.buffer.0, &*v1_after.buffer.0),
-            "spanning view coalesced overlapping slabs"
-        );
-        assert!(
-            v_span.arena_resident,
-            "coalesced slab inherits residency from resident predecessor"
-        );
+        assert!(std::ptr::eq(&*v_span.buffer.0, &*v1_after.buffer.0), "spanning view coalesced overlapping slabs");
+        assert!(v_span.arena_resident, "coalesced slab inherits residency from resident predecessor");
 
         // Decommit middle page -> triggers vm mapping_replaced -> settle() evicts the slab.
         vm::decommit(base + 2 * G, G).expect("decommit");
         let (evicted, resident_evicted) = settle();
-        assert!(
-            evicted >= 1 && resident_evicted >= 1,
-            "decommit must evict overlapping resident arena slab"
-        );
-        assert!(!still_kept(
-            v_span.buffer.contents().as_ptr() as usize,
-            &v_span.buffer
-        ));
-        assert!(
-            root_view(host, base + 2 * G + 0x10)
-                .expect("managed")
-                .is_none()
-        );
+        assert!(evicted >= 1 && resident_evicted >= 1, "decommit must evict overlapping resident arena slab");
+        assert!(!still_kept(v_span.buffer.contents().as_ptr() as usize, &v_span.buffer));
+        assert!(root_view(host, base + 2 * G + 0x10).expect("managed").is_none());
 
         // Physical page remap invalidation test (into reserved page `base + 7 * G`).
         let p = phys::allocate(2).expect("phys pages");
@@ -2012,29 +1683,17 @@ mod tests {
         let p1 = phys::resolve(p[1]).expect("p1");
         vm::map_physical(base + 7 * G, G, Some(p0)).expect("map p0");
         let vp = lookup_or_wrap(host, base + 7 * G + 0x40, 0x100).expect("vp");
-        assert!(still_kept(
-            vp.buffer.contents().as_ptr() as usize,
-            &vp.buffer
-        ));
+        assert!(still_kept(vp.buffer.contents().as_ptr() as usize, &vp.buffer));
         vm::map_physical(base + 7 * G, G, Some(p1)).expect("remap p1");
         assert!(settle().0 >= 1, "physical remap must evict arena slab");
-        assert!(!still_kept(
-            vp.buffer.contents().as_ptr() as usize,
-            &vp.buffer
-        ));
+        assert!(!still_kept(vp.buffer.contents().as_ptr() as usize, &vp.buffer));
 
         // PAGE_NOACCESS protection change invalidation test.
         let v4 = lookup_or_wrap(host, base + 4 * G + 0x10, 0x100).expect("v4");
-        assert!(still_kept(
-            v4.buffer.contents().as_ptr() as usize,
-            &v4.buffer
-        ));
+        assert!(still_kept(v4.buffer.contents().as_ptr() as usize, &v4.buffer));
         vm::protect(base + 4 * G, G, vm::PAGE_NOACCESS).expect("noaccess");
         assert!(settle().0 >= 1, "PAGE_NOACCESS must evict arena slab");
-        assert!(!still_kept(
-            v4.buffer.contents().as_ptr() as usize,
-            &v4.buffer
-        ));
+        assert!(!still_kept(v4.buffer.contents().as_ptr() as usize, &v4.buffer));
 
         // Unmanaged memory returns None so buffers.rs fallback handles it.
         let host_vec = vec![0u8; 8192];
@@ -2054,37 +1713,22 @@ mod tests {
         let _guard = ArenaGuard::new();
 
         const G: usize = vm::GRANULARITY;
-        let base = vm::reserve(None, 6 * G, vm::PAGE_READWRITE, &vm::ReserveOpts::default())
-            .expect("reserve");
+        let base = vm::reserve(None, 6 * G, vm::PAGE_READWRITE, &vm::ReserveOpts::default()).expect("reserve");
         assert_eq!(vm::committed_run(base, base + G), None);
         assert_eq!(vm::readable_run(base, G), vm::VmReadable::Unreadable);
 
         vm::commit(base + G, 2 * G, vm::PAGE_READWRITE).expect("commit rw");
         vm::commit(base + 3 * G, G, vm::PAGE_READONLY).expect("commit ro");
-        assert_eq!(
-            vm::committed_run(base + G + 0x100, base + 2 * G),
-            Some((base + G, base + 4 * G))
-        );
+        assert_eq!(vm::committed_run(base + G + 0x100, base + 2 * G), Some((base + G, base + 4 * G)));
         assert_eq!(
             vm::readable_run(base + G + 0x100, 5 * G),
-            vm::VmReadable::Readable {
-                lo: base + G,
-                hi: base + 4 * G,
-                stops: true
-            }
+            vm::VmReadable::Readable { lo: base + G, hi: base + 4 * G, stops: true }
         );
 
         let mut views = buffers::Views::default();
         let v1 = views.of(host, base + G + 0x40, 0x200, false).expect("v1");
-        assert!(
-            !v1.arena_resident,
-            "ephemeral views do not auto-pin residency"
-        );
-        assert!(make_resident(
-            host,
-            v1.buffer.contents().as_ptr() as usize,
-            &v1.buffer
-        ));
+        assert!(!v1.arena_resident, "ephemeral views do not auto-pin residency");
+        assert!(make_resident(host, v1.buffer.contents().as_ptr() as usize, &v1.buffer));
         views.finish();
 
         // Crossing multiple 64-frame boundaries must NOT evict live arena slabs.
@@ -2092,33 +1736,18 @@ mod tests {
         buffers::settle(1);
         buffers::settle(65);
         buffers::settle(130);
-        assert_eq!(
-            buffers::kept_lost(),
-            lost_before,
-            "64-frame net must not drop managed arena slabs"
-        );
-        assert!(buffers::still_kept(
-            v1.buffer.contents().as_ptr() as usize,
-            &v1.buffer
-        ));
+        assert_eq!(buffers::kept_lost(), lost_before, "64-frame net must not drop managed arena slabs");
+        assert!(buffers::still_kept(v1.buffer.contents().as_ptr() as usize, &v1.buffer));
 
-        let v2 = views
-            .of(host, base + 2 * G + 0x40, 0x200, false)
-            .expect("v2");
-        assert!(
-            std::ptr::eq(&*v1.buffer.0, &*v2.buffer.0),
-            "same persistent slab after 130 frames"
-        );
+        let v2 = views.of(host, base + 2 * G + 0x40, 0x200, false).expect("v2");
+        assert!(std::ptr::eq(&*v1.buffer.0, &*v2.buffer.0), "same persistent slab after 130 frames");
         views.finish();
 
         // Explicit release invalidates the slab and bumps kept_lost on settle().
         vm::release(base).expect("release");
         buffers::settle(131);
         assert!(buffers::kept_lost() > lost_before);
-        assert!(!buffers::still_kept(
-            v1.buffer.contents().as_ptr() as usize,
-            &v1.buffer
-        ));
+        assert!(!buffers::still_kept(v1.buffer.contents().as_ptr() as usize, &v1.buffer));
         commit_residency();
     }
 
@@ -2156,8 +1785,7 @@ mod tests {
         let _guard = ArenaGuard::new();
 
         const G: usize = vm::GRANULARITY;
-        let base = vm::reserve(None, 4 * G, vm::PAGE_READWRITE, &vm::ReserveOpts::default())
-            .expect("reserve");
+        let base = vm::reserve(None, 4 * G, vm::PAGE_READWRITE, &vm::ReserveOpts::default()).expect("reserve");
         vm::commit(base + G, 2 * G, vm::PAGE_READWRITE).expect("commit");
 
         let v = lookup_or_wrap(host, base + G + 0x40, 0x200).expect("view");
@@ -2173,14 +1801,7 @@ mod tests {
             let slab = state.slabs.get(&start).expect("slab");
             assert!(slab.resident);
             assert_eq!(slab.pin_count.load(Relaxed), 2);
-            assert!(
-                state
-                    .residency
-                    .as_ref()
-                    .expect("res")
-                    .members
-                    .contains_key(&key)
-            );
+            assert!(state.residency.as_ref().expect("res").members.contains_key(&key));
         }
 
         // First unpin: refcount drops to 1; slab stays resident and in `members`.
@@ -2190,14 +1811,7 @@ mod tests {
             let slab = state.slabs.get(&start).expect("slab");
             assert!(slab.resident, "slab must stay resident while pin_count > 0");
             assert_eq!(slab.pin_count.load(Relaxed), 1);
-            assert!(
-                state
-                    .residency
-                    .as_ref()
-                    .expect("res")
-                    .members
-                    .contains_key(&key)
-            );
+            assert!(state.residency.as_ref().expect("res").members.contains_key(&key));
         }
 
         // Second unpin while a command buffer is open: slab marks non-resident
@@ -2208,32 +1822,18 @@ mod tests {
         let until = {
             let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
             let slab = state.slabs.get(&start).expect("slab");
-            assert!(
-                !slab.resident,
-                "slab marks non-resident when pin_count reaches 0"
-            );
+            assert!(!slab.resident, "slab marks non-resident when pin_count reaches 0");
             assert_eq!(slab.pin_count.load(Relaxed), 0);
             let res = state.residency.as_ref().expect("res");
             assert!(!res.members.contains_key(&key));
-            res.leaving_latest
-                .get(&key)
-                .expect("queued in leaving_latest")
-                .0
+            res.leaving_latest.get(&key).expect("queued in leaving_latest").0
         };
 
         // Extra unpin when pin_count == 0 saturates safely.
         unpin_resident(start, &v.buffer);
         {
             let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
-            assert_eq!(
-                state
-                    .slabs
-                    .get(&start)
-                    .expect("slab")
-                    .pin_count
-                    .load(Relaxed),
-                0
-            );
+            assert_eq!(state.slabs.get(&start).expect("slab").pin_count.load(Relaxed), 0);
         }
 
         // Commit residency before the open command buffer finishes: must NOT remove
@@ -2244,10 +1844,7 @@ mod tests {
             let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
             let res = state.residency.as_ref().expect("res");
             if done_now < until {
-                assert!(
-                    res.leaving_latest.contains_key(&key),
-                    "must stay in residency set until GPU finishes barrier serial"
-                );
+                assert!(res.leaving_latest.contains_key(&key), "must stay in residency set until GPU finishes barrier serial");
             }
         }
 
@@ -2260,10 +1857,7 @@ mod tests {
             let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
             let res = state.residency.as_ref().expect("res");
             assert!(!res.members.contains_key(&key));
-            assert!(
-                !res.leaving_latest.contains_key(&key),
-                "demoted allocation must drain after GPU completion"
-            );
+            assert!(!res.leaving_latest.contains_key(&key), "demoted allocation must drain after GPU completion");
         }
         assert!(SLABS_DEMOTED.load(Relaxed) > demoted_before);
 
@@ -2282,8 +1876,7 @@ mod tests {
         let _guard = ArenaGuard::new();
 
         const G: usize = vm::GRANULARITY;
-        let base = vm::reserve(None, 4 * G, vm::PAGE_READWRITE, &vm::ReserveOpts::default())
-            .expect("reserve");
+        let base = vm::reserve(None, 4 * G, vm::PAGE_READWRITE, &vm::ReserveOpts::default()).expect("reserve");
         vm::commit(base + G, 2 * G, vm::PAGE_READWRITE).expect("commit");
 
         let v = lookup_or_wrap(host, base + G + 0x40, 0x200).expect("view");
@@ -2322,10 +1915,7 @@ mod tests {
         {
             let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
             let slab = state.slabs.get(&start).expect("slab");
-            assert!(
-                slab.resident,
-                "re-pinned slab must stay resident across commit"
-            );
+            assert!(slab.resident, "re-pinned slab must stay resident across commit");
             assert_eq!(slab.pin_count.load(Relaxed), 1);
             let res = state.residency.as_ref().expect("res");
             assert!(res.members.contains_key(&key));
@@ -2344,14 +1934,7 @@ mod tests {
         unpin_resident(start, &v.buffer);
         let until_b = {
             let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
-            state
-                .residency
-                .as_ref()
-                .expect("res")
-                .leaving_latest
-                .get(&key)
-                .expect("entry B")
-                .0
+            state.residency.as_ref().expect("res").leaving_latest.get(&key).expect("entry B").0
         };
         assert!(until_b > serial_a);
 
@@ -2392,8 +1975,7 @@ mod tests {
 
         const G: usize = vm::GRANULARITY;
         // Commit three non-adjacent pages so each gets its own distinct slab.
-        let base = vm::reserve(None, 7 * G, vm::PAGE_READWRITE, &vm::ReserveOpts::default())
-            .expect("reserve");
+        let base = vm::reserve(None, 7 * G, vm::PAGE_READWRITE, &vm::ReserveOpts::default()).expect("reserve");
         vm::commit(base + G, G, vm::PAGE_READWRITE).expect("commit cold");
         vm::commit(base + 3 * G, G, vm::PAGE_READWRITE).expect("commit recent");
         vm::commit(base + 5 * G, G, vm::PAGE_READWRITE).expect("commit pinned");
@@ -2415,72 +1997,34 @@ mod tests {
         // Stamp deterministic ages: cold & pinned at frame 100, recent at frame 100 + idle.
         {
             let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
-            state
-                .slabs
-                .get(&s_cold)
-                .expect("cold")
-                .last_used_frame
-                .store(100, Relaxed);
-            state
-                .slabs
-                .get(&s_pinned)
-                .expect("pinned")
-                .last_used_frame
-                .store(100, Relaxed);
-            state
-                .slabs
-                .get(&s_recent)
-                .expect("recent")
-                .last_used_frame
-                .store(100 + idle, Relaxed);
+            state.slabs.get(&s_cold).expect("cold").last_used_frame.store(100, Relaxed);
+            state.slabs.get(&s_pinned).expect("pinned").last_used_frame.store(100, Relaxed);
+            state.slabs.get(&s_recent).expect("recent").last_used_frame.store(100 + idle, Relaxed);
         }
 
         // At exact boundary `100 + idle`: `100 + idle < 100 + idle` is false -> all kept.
         trim_cold_slabs(100 + idle);
-        assert!(
-            still_kept(s_cold, &v_cold.buffer),
-            "cold slab kept at exact idle boundary"
-        );
+        assert!(still_kept(s_cold, &v_cold.buffer), "cold slab kept at exact idle boundary");
         assert!(still_kept(s_recent, &v_recent.buffer), "recent slab kept");
         assert!(still_kept(s_pinned, &v_pinned.buffer), "pinned slab kept");
 
         // One frame past boundary: cold unpinned slab is evicted; recent & pinned survive.
         trim_cold_slabs(100 + idle + 1);
-        assert!(
-            !still_kept(s_cold, &v_cold.buffer),
-            "cold unpinned slab must be evicted"
-        );
-        assert!(
-            still_kept(s_recent, &v_recent.buffer),
-            "recent unpinned slab must be protected"
-        );
-        assert!(
-            still_kept(s_pinned, &v_pinned.buffer),
-            "pinned slab must be protected regardless of age"
-        );
+        assert!(!still_kept(s_cold, &v_cold.buffer), "cold unpinned slab must be evicted");
+        assert!(still_kept(s_recent, &v_recent.buffer), "recent unpinned slab must be protected");
+        assert!(still_kept(s_pinned, &v_pinned.buffer), "pinned slab must be protected regardless of age");
 
         // Unpinning `s_pinned` refreshes its `last_used_frame` to `current_frame()`,
         // so it survives until `current_frame() + idle + 1`.
         unpin_resident(s_pinned, &v_pinned.buffer);
         let unpinned_at = {
             let state = ARENA.read().unwrap_or_else(|e| e.into_inner());
-            state
-                .slabs
-                .get(&s_pinned)
-                .expect("unpinned slab")
-                .last_used_frame
-                .load(Relaxed)
+            state.slabs.get(&s_pinned).expect("unpinned slab").last_used_frame.load(Relaxed)
         };
         trim_cold_slabs(unpinned_at + idle);
-        assert!(
-            still_kept(s_pinned, &v_pinned.buffer),
-            "just-unpinned slab protected for idle window"
-        );
+        assert!(still_kept(s_pinned, &v_pinned.buffer), "just-unpinned slab protected for idle window");
         trim_cold_slabs(unpinned_at + idle + 1);
-        assert!(
-            !still_kept(s_pinned, &v_pinned.buffer),
-            "unpinned slab evicted once cold"
-        );
+        assert!(!still_kept(s_pinned, &v_pinned.buffer), "unpinned slab evicted once cold");
 
         vm::release(base).expect("release");
         settle();

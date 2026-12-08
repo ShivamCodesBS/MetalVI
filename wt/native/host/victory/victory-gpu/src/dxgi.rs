@@ -255,11 +255,7 @@ fn display_size() -> (u32, u32) {
             // (The size the title is made to put out, `XH_TITLE_OUTPUT`, else its own 1920x1080.)
             _ => xenora_host::patch::title_output(),
         };
-        tracing::info!(
-            width = size.0,
-            height = size.1,
-            "display mode reported to the title"
-        );
+        tracing::info!(width = size.0, height = size.1, "display mode reported to the title");
         size
     })
 }

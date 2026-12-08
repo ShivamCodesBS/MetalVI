@@ -40,10 +40,7 @@ fn critical_section_recursion_and_layout() {
         EnterCriticalSection(cs);
         assert_eq!(TryEnterCriticalSection(cs), 1);
         assert_eq!((cs.add(12) as *const i32).read(), 3);
-        assert_eq!(
-            (cs.add(16) as *const u64).read(),
-            teb::current_thread_id() as u64
-        );
+        assert_eq!((cs.add(16) as *const u64).read(), teb::current_thread_id() as u64);
         LeaveCriticalSection(cs);
         LeaveCriticalSection(cs);
         LeaveCriticalSection(cs);
@@ -83,9 +80,7 @@ fn critical_section_try_enter_other_thread_and_zero_init() {
     setup();
     let cs = block(40); // never initialised: all-zero must work
     unsafe { EnterCriticalSection(cs as *mut u8) };
-    spawn(move || assert_eq!(unsafe { TryEnterCriticalSection(cs as *mut u8) }, 0))
-        .join()
-        .unwrap();
+    spawn(move || assert_eq!(unsafe { TryEnterCriticalSection(cs as *mut u8) }, 0)).join().unwrap();
     unsafe { LeaveCriticalSection(cs as *mut u8) };
     spawn(move || unsafe {
         assert_eq!(TryEnterCriticalSection(cs as *mut u8), 1);
@@ -133,12 +128,7 @@ fn srw_shared_and_exclusive() {
     let bad = Arc::new(AtomicBool::new(false));
     let mut ts = Vec::new();
     for t in 0..8 {
-        let (ri, mr, wi, bad) = (
-            readers_in.clone(),
-            max_readers.clone(),
-            writer_in.clone(),
-            bad.clone(),
-        );
+        let (ri, mr, wi, bad) = (readers_in.clone(), max_readers.clone(), writer_in.clone(), bad.clone());
         ts.push(spawn(move || {
             for _ in 0..2000 {
                 unsafe {
@@ -200,10 +190,7 @@ fn condvar_cs_producer_consumer() {
             for _ in 0..500 {
                 EnterCriticalSection(cs as *mut u8);
                 while (queue as *const u64).read_volatile() == 0 {
-                    assert_eq!(
-                        SleepConditionVariableCS(cv as *mut u64, cs as *mut u8, INFINITE),
-                        1
-                    );
+                    assert_eq!(SleepConditionVariableCS(cv as *mut u64, cs as *mut u8, INFINITE), 1);
                 }
                 let q = queue as *mut u64;
                 q.write_volatile(q.read_volatile() - 1);
@@ -218,11 +205,7 @@ fn condvar_cs_producer_consumer() {
             let q = queue as *mut u64;
             q.write_volatile(q.read_volatile() + 1);
             LeaveCriticalSection(cs as *mut u8);
-            if i % 3 == 0 {
-                WakeAllConditionVariable(cv as *mut u64)
-            } else {
-                WakeConditionVariable(cv as *mut u64)
-            }
+            if i % 3 == 0 { WakeAllConditionVariable(cv as *mut u64) } else { WakeConditionVariable(cv as *mut u64) }
         }
     }
     unsafe { WakeAllConditionVariable(cv as *mut u64) };
@@ -240,17 +223,10 @@ fn condvar_srw_wake_and_timeout() {
     unsafe {
         AcquireSRWLockExclusive(l as *mut u64);
         let t = Instant::now();
-        assert_eq!(
-            SleepConditionVariableSRW(cv as *mut u64, l as *mut u64, 40, 0),
-            0
-        );
+        assert_eq!(SleepConditionVariableSRW(cv as *mut u64, l as *mut u64, 40, 0), 0);
         assert_eq!(teb::last_error(), ERROR_TIMEOUT);
         assert!(t.elapsed() >= Duration::from_millis(39));
-        assert_eq!(
-            TryAcquireSRWLockShared(l as *mut u64),
-            0,
-            "lock must be held again"
-        );
+        assert_eq!(TryAcquireSRWLockShared(l as *mut u64), 0, "lock must be held again");
         ReleaseSRWLockExclusive(l as *mut u64);
     }
     // Shared-mode sleepers get woken by WakeAll.
@@ -308,11 +284,7 @@ fn events_auto_and_manual() {
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(SetEvent(auto), 1);
         ts.into_iter().for_each(|t| t.join().unwrap());
-        assert_eq!(
-            woke.load(SeqCst),
-            1,
-            "auto-reset releases exactly one waiter"
-        );
+        assert_eq!(woke.load(SeqCst), 1, "auto-reset releases exactly one waiter");
 
         let manual = CreateEventA(0, 1, 0, std::ptr::null());
         let woke = Arc::new(AtomicU32::new(0));
@@ -345,11 +317,7 @@ fn events_auto_and_manual() {
 fn wait_any_and_wait_all() {
     setup();
     unsafe {
-        let hs = [
-            CreateEventW(0, 0, 0, std::ptr::null()),
-            CreateEventW(0, 0, 0, std::ptr::null()),
-            CreateEventW(0, 1, 0, std::ptr::null()),
-        ];
+        let hs = [CreateEventW(0, 0, 0, std::ptr::null()), CreateEventW(0, 0, 0, std::ptr::null()), CreateEventW(0, 1, 0, std::ptr::null())];
         let hp = hs.as_ptr() as usize;
         // Wait-any reports the index of the signaled object.
         let h1 = hs[1];
@@ -357,45 +325,25 @@ fn wait_any_and_wait_all() {
             std::thread::sleep(Duration::from_millis(20));
             SetEvent(h1);
         });
-        assert_eq!(
-            WaitForMultipleObjects(3, hp as *const u64, 0, 2000),
-            WAIT_OBJECT_0 + 1
-        );
+        assert_eq!(WaitForMultipleObjects(3, hp as *const u64, 0, 2000), WAIT_OBJECT_0 + 1);
         t.join().unwrap();
         // Wait-all needs every object; partially signaled times out without consuming.
         SetEvent(hs[0]);
-        assert_eq!(
-            WaitForMultipleObjects(3, hp as *const u64, 1, 30),
-            WAIT_TIMEOUT
-        );
+        assert_eq!(WaitForMultipleObjects(3, hp as *const u64, 1, 30), WAIT_TIMEOUT);
         assert_eq!(WaitForSingleObject(hs[0], 0), WAIT_OBJECT_0); // still signaled, consumed now
         let hs2 = hs;
         let t = spawn(move || {
-            assert_eq!(
-                WaitForMultipleObjectsEx(3, hs2.as_ptr(), 1, 3000, 0),
-                WAIT_OBJECT_0
-            );
+            assert_eq!(WaitForMultipleObjectsEx(3, hs2.as_ptr(), 1, 3000, 0), WAIT_OBJECT_0);
         });
         for h in hs {
             std::thread::sleep(Duration::from_millis(10));
             SetEvent(h);
         }
         t.join().unwrap();
-        assert_eq!(
-            WaitForSingleObject(hs[0], 0),
-            WAIT_TIMEOUT,
-            "auto-reset consumed by wait-all"
-        );
-        assert_eq!(
-            WaitForSingleObject(hs[2], 0),
-            WAIT_OBJECT_0,
-            "manual stays set"
-        );
+        assert_eq!(WaitForSingleObject(hs[0], 0), WAIT_TIMEOUT, "auto-reset consumed by wait-all");
+        assert_eq!(WaitForSingleObject(hs[2], 0), WAIT_OBJECT_0, "manual stays set");
         // Parameter validation.
-        assert_eq!(
-            WaitForMultipleObjects(0, hp as *const u64, 0, 0),
-            WAIT_FAILED
-        );
+        assert_eq!(WaitForMultipleObjects(0, hp as *const u64, 0, 0), WAIT_FAILED);
         let dup = [hs[0], hs[0]];
         assert_eq!(WaitForMultipleObjects(2, dup.as_ptr(), 1, 0), WAIT_FAILED);
         assert_eq!(teb::last_error(), ERROR_INVALID_PARAMETER);
@@ -488,23 +436,14 @@ fn wait_on_address() {
         let cmp: u32 = 0;
         // Mismatch returns immediately.
         (a as *mut u32).write(5);
-        assert_eq!(
-            WaitOnAddress(a as *const u8, &cmp as *const u32 as *const u8, 4, INFINITE),
-            1
-        );
+        assert_eq!(WaitOnAddress(a as *const u8, &cmp as *const u32 as *const u8, 4, INFINITE), 1);
         // Timeout.
         (a as *mut u32).write(0);
         let t = Instant::now();
-        assert_eq!(
-            WaitOnAddress(a as *const u8, &cmp as *const u32 as *const u8, 4, 30),
-            0
-        );
+        assert_eq!(WaitOnAddress(a as *const u8, &cmp as *const u32 as *const u8, 4, 30), 0);
         assert_eq!(teb::last_error(), ERROR_TIMEOUT);
         assert!(t.elapsed() >= Duration::from_millis(29));
-        assert_eq!(
-            WaitOnAddress(a as *const u8, &cmp as *const u32 as *const u8, 3, 0),
-            0
-        );
+        assert_eq!(WaitOnAddress(a as *const u8, &cmp as *const u32 as *const u8, 3, 0), 0);
         assert_eq!(teb::last_error(), ERROR_INVALID_PARAMETER);
         // Wake-ups for every size, including a 1-byte value at an odd address.
         for (off, size) in [(0usize, 4usize), (3, 1), (6, 2), (8, 8)] {
@@ -514,12 +453,7 @@ fn wait_on_address() {
                     spawn(move || {
                         let zero = 0u64;
                         while read(p, size) == 0 {
-                            WaitOnAddress(
-                                p as *const u8,
-                                &zero as *const u64 as *const u8,
-                                size,
-                                INFINITE,
-                            );
+                            WaitOnAddress(p as *const u8, &zero as *const u64 as *const u8, size, INFINITE);
                         }
                     })
                 })
@@ -535,12 +469,7 @@ fn wait_on_address() {
         let t = spawn(move || {
             let zero = 0u32;
             while (p as *const u32).read_volatile() == 0 {
-                WaitOnAddress(
-                    p as *const u8,
-                    &zero as *const u32 as *const u8,
-                    4,
-                    INFINITE,
-                );
+                WaitOnAddress(p as *const u8, &zero as *const u32 as *const u8, 4, INFINITE);
             }
         });
         std::thread::sleep(Duration::from_millis(20));
@@ -597,14 +526,7 @@ fn init_once() {
             let results = results.clone();
             spawn(move || {
                 let mut ctx = 0u64;
-                let ok = unsafe {
-                    InitOnceExecuteOnce(
-                        io as *mut u64,
-                        test_init_cb as *const () as usize,
-                        0x1230,
-                        &mut ctx,
-                    )
-                };
+                let ok = unsafe { InitOnceExecuteOnce(io as *mut u64, test_init_cb as *const () as usize, 0x1230, &mut ctx) };
                 results.lock().unwrap().push((ok, ctx));
             })
         })
@@ -615,15 +537,7 @@ fn init_once() {
     unsafe {
         // Failing callback leaves it uninitialised so a later call retries.
         let io2 = block(8) as *mut u64;
-        assert_eq!(
-            InitOnceExecuteOnce(
-                io2,
-                test_init_fail as *const () as usize,
-                0,
-                std::ptr::null_mut()
-            ),
-            0
-        );
+        assert_eq!(InitOnceExecuteOnce(io2, test_init_fail as *const () as usize, 0, std::ptr::null_mut()), 0);
         assert_eq!(io2.read(), 0);
         // Begin / Complete.
         let mut pending = 0;
@@ -676,10 +590,7 @@ fn slist_concurrent() {
         assert_eq!(InterlockedPopEntrySList(h as *mut u128), 0);
         let e = entries as *mut u64;
         assert_eq!(InterlockedPushEntrySList(h as *mut u128, e), 0);
-        assert_eq!(
-            InterlockedPushEntrySList(h as *mut u128, e.add(2)),
-            e as u64
-        );
+        assert_eq!(InterlockedPushEntrySList(h as *mut u128, e.add(2)), e as u64);
         assert_eq!(InterlockedPopEntrySList(h as *mut u128), e.add(2) as u64);
     }
 }
@@ -697,17 +608,7 @@ fn sleep_and_etw() {
         let mut h = 0u64;
         assert_eq!(EventRegister(guid.as_ptr(), 0, 0, &mut h), 0);
         assert_ne!(h, 0);
-        assert_eq!(
-            EventWriteTransfer(
-                h,
-                guid.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
-                std::ptr::null()
-            ),
-            0
-        );
+        assert_eq!(EventWriteTransfer(h, guid.as_ptr(), std::ptr::null(), std::ptr::null(), 0, std::ptr::null()), 0);
         assert_eq!(EventUnregister(h), 0);
     }
 }

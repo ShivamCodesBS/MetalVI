@@ -6,25 +6,7 @@ exact revision and known limitations.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-08
-
-### New features
-- **LARP MVFG 2x / 3x / 4x frame generation** (`XH_GPU_FRAMEGEN`), alongside Apple MetalFX 2x. MVFG uses native Metal compute and motion vectors; the source implementation includes HUD composition. Focused Metal checks cover shader compilation and the 3x moving-edge placement. Performance claims such as 30–45+ FPS on M4 are not independently verified and depend on workload and settings.
-- **RCAS sharpening and exposure EV** in the existing present pass, with no separate sharpening pass. The supplied source describes these as zero-extra-pass controls; the advertised FPS impact has not been measured in a controlled comparison.
-- **Launcher controls and presets** for frame-generation modes, RCAS, exposure, GPU budget, and a Mission Mode preset, plus the source-provided fullscreen and shader-prewarm settings.
-- **VSync option** (`XH_GPU_VSYNC`) and minimum-duration presents for generated frames. Compilation is verified; actual display cadence is not yet checked in a live game session.
-
-### Performance, shaders, and memory
-- Ported source support for shader prewarming, asynchronous shader work, performance-core boost during prewarming, GPU memory budgeting and reclamation, and background Metal object cleanup.
-- The source excludes unused ray-tracing resolve variants from prewarming to avoid unnecessary compilation. A specific black-character or missing-shader regression has not been independently reproduced in this build.
-- “Zero mid-mission stutters,” “100% cache hit rate,” and fixed FPS figures are not claimed: the available log shows first-draw shader work and frame-time spikes, but does not identify the specific mission scenes.
-
-### Verification and limitations
-- Release launcher build and standalone app packaging completed; code-signature verification and the package privacy-path audit passed.
-- Native host `cargo check` passed using the existing FEXCore build. HLE tests: 69 passed. Focused MVFG Metal tests: 2 passed.
-- The full native host test suite is blocked by unrelated Apple Silicon test-compilation errors involving Windows `win64` callbacks and x86-64 thread-state types.
-- The app/runtime redistribution review remains open; see [`docs/licenses.md`](docs/licenses.md). Do not publish binary assets until that review is resolved. Commercial Xbox game execution remains unsupported; see the project scope in the README.
-
+### Added
 - Keyboard and mouse play on macOS. The game window's view takes key presses, so macOS no longer beeps at each one. Mouse look (`XH_MOUSE_LOOK`, on by default): while the window is in front, the pointer is hidden and held still, and its motion drives the right stick (`XH_MOUSE_SENS`, `XH_MOUSE_FULL`, `XH_MOUSE_FLOOR`, `XH_MOUSE_WINDOW_MS`, `XH_MOUSE_INVERT_Y`). Cmd-Tab gives the pointer back. The keyboard's stand-in pad can be rebound with `XH_KEY_MAP=<control>=<key>|<key>;...`, where mouse buttons are keys `Mouse1` to `Mouse3` (by default the right trigger, the left trigger and the right stick's click). Unit tests cover the stick mapping and the key map. Played locally by the user; the capture fix and the key map were not tried in the game before this commit.
 - Display switches of the `xhost` runtime, all off by default. `XH_TITLE_OUTPUT=<w>x<h>` sets the size of the title's picture (any even size from 640x360 to 7680x4320, of any shape; the title's back-buffer pool is enlarged for sizes above 1920x1080), and `XH_TITLE_OUTPUT=screen` takes the shape of the Mac's full-screen area at 1080 lines, so that full screen is filled without bars. `XH_WINDOW_MODE=fullscreen` opens the window in macOS full screen, `XH_WINDOW_SIZE=<w>x<h>` sets the window's size, the window can be resized and Ctrl-Cmd-F switches full screen. `XH_GPU_UPSCALER=native` leaves the upscaler out: the title renders at its output's size without jitter and its picture is copied across unchanged. Unit tests cover the patch bytes, the drawable's size and the copy; behavior in the title is checked by local runs only.
 - IsDebuggerPresent answers false and OutputDebugString drops its output, the documented behavior of a machine with no debugger attached.

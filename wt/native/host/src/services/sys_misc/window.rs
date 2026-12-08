@@ -11,14 +11,7 @@ use crate::util::cstr;
 
 const ERROR_CANNOT_FIND_WND_CLASS: u32 = 1407;
 const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
-const SYSTEM_CLASSES: &[&str] = &[
-    "button",
-    "static",
-    "edit",
-    "listbox",
-    "combobox",
-    "scrollbar",
-];
+const SYSTEM_CLASSES: &[&str] = &["button", "static", "edit", "listbox", "combobox", "scrollbar"];
 
 #[derive(Clone, Debug)]
 pub struct WindowInfo {
@@ -47,26 +40,15 @@ struct State {
     next_atom: u16,
     next_hwnd: usize,
 }
-static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
-    Mutex::new(State {
-        next_atom: 0xC000,
-        next_hwnd: 0x0001_0010,
-        ..Default::default()
-    })
-});
+static STATE: LazyLock<Mutex<State>> =
+    LazyLock::new(|| Mutex::new(State { next_atom: 0xC000, next_hwnd: 0x0001_0010, ..Default::default() }));
 
 /// All windows created so far.
 pub fn windows() -> Vec<WindowInfo> {
     STATE.lock().unwrap().windows.clone()
 }
 pub fn window_info(hwnd: usize) -> Option<WindowInfo> {
-    STATE
-        .lock()
-        .unwrap()
-        .windows
-        .iter()
-        .find(|w| w.hwnd == hwnd)
-        .cloned()
+    STATE.lock().unwrap().windows.iter().find(|w| w.hwnd == hwnd).cloned()
 }
 /// (width, height) of a created window.
 pub fn window_size(hwnd: usize) -> Option<(i32, i32)> {
@@ -78,17 +60,11 @@ pub fn window_title(hwnd: usize) -> Option<String> {
 /// WNDPROC registered for the class of this window (or for a class name).
 pub fn registered_wndproc(hwnd_or_class: &str) -> Option<usize> {
     let s = STATE.lock().unwrap();
-    s.classes
-        .get(&hwnd_or_class.to_ascii_lowercase())
-        .map(|c| c.wndproc)
+    s.classes.get(&hwnd_or_class.to_ascii_lowercase()).map(|c| c.wndproc)
 }
 
 unsafe fn class_name(p: *const u8) -> String {
-    if (p as usize) < 0x10000 {
-        format!("#{}", p as usize)
-    } else {
-        cstr(p).to_ascii_lowercase()
-    }
+    if (p as usize) < 0x10000 { format!("#{}", p as usize) } else { cstr(p).to_ascii_lowercase() }
 }
 
 guest_fn! {
@@ -169,16 +145,7 @@ guest_fn! { fn TranslateMessage(_msg: *const u8) -> i32 { 0 } }
 guest_fn! { fn DispatchMessageA(_msg: *const u8) -> isize { 0 } }
 
 pub fn register(r: &mut Registry) {
-    reg!(
-        r,
-        RegisterClassExA,
-        CreateWindowExA,
-        ShowWindow,
-        DefWindowProcA,
-        PeekMessageA,
-        TranslateMessage,
-        DispatchMessageA
-    );
+    reg!(r, RegisterClassExA, CreateWindowExA, ShowWindow, DefWindowProcA, PeekMessageA, TranslateMessage, DispatchMessageA);
 }
 
 /// Whether our application is the active (frontmost) one; the window layer keeps it up
@@ -198,8 +165,7 @@ pub fn app_active() -> bool {
 /// kept in place) and hands its motion and buttons here; host input turns them into the
 /// right stick and the triggers of the keyboard's stand-in pad.
 pub fn mouse_look_on() -> bool {
-    static ON: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| !std::env::var("XH_MOUSE_LOOK").is_ok_and(|v| v.trim() == "0"));
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| !std::env::var("XH_MOUSE_LOOK").is_ok_and(|v| v.trim() == "0"));
     *ON
 }
 
@@ -222,10 +188,7 @@ pub fn add_mouse_motion(dx: f64, dy: f64) {
 
 /// The motion since the last call.
 pub fn take_mouse_motion() -> (f64, f64) {
-    MOUSE_MOTION
-        .lock()
-        .map(|mut m| std::mem::take(&mut *m))
-        .unwrap_or_default()
+    MOUSE_MOTION.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default()
 }
 
 pub fn set_mouse_button(button: u8, down: bool) {
@@ -273,43 +236,14 @@ mod tests {
             assert_eq!(crate::teb::last_error(), ERROR_CLASS_ALREADY_EXISTS);
             assert_eq!(registered_wndproc("testwndclass"), Some(0xABCD));
             let p = std::ptr::null::<u8>();
-            let h = CreateWindowExA(
-                0,
-                name.as_ptr() as *const u8,
-                c"Title".as_ptr() as *const u8,
-                0,
-                0,
-                0,
-                1280,
-                720,
-                0,
-                0,
-                0,
-                0,
-            );
+            let h = CreateWindowExA(0, name.as_ptr() as *const u8, c"Title".as_ptr() as *const u8, 0, 0, 0, 1280, 720, 0, 0, 0, 0);
             assert_ne!(h, 0);
             assert_eq!(window_size(h), Some((1280, 720)));
             assert_eq!(window_title(h).as_deref(), Some("Title"));
             assert_eq!(window_info(h).unwrap().wndproc, 0xABCD);
             assert_eq!(ShowWindow(h, 5), 0);
             assert_eq!(ShowWindow(h, 5), 1);
-            assert_eq!(
-                CreateWindowExA(
-                    0,
-                    c"Nope".as_ptr() as *const u8,
-                    p,
-                    0,
-                    0,
-                    0,
-                    1,
-                    1,
-                    0,
-                    0,
-                    0,
-                    0
-                ),
-                0
-            );
+            assert_eq!(CreateWindowExA(0, c"Nope".as_ptr() as *const u8, p, 0, 0, 0, 1, 1, 0, 0, 0, 0), 0);
             assert_eq!(crate::teb::last_error(), ERROR_CANNOT_FIND_WND_CLASS);
             assert_eq!(PeekMessageA(std::ptr::null_mut(), 0, 0, 0, 1), 0);
             assert_eq!(DefWindowProcA(h, 1, 0, 0), 0);

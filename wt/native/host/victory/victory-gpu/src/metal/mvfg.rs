@@ -619,13 +619,7 @@ impl Resources {
         self.outputs = [const { None }; MAX_GENERATED];
     }
 
-    fn ensure(
-        &mut self,
-        host: &Host,
-        rsz: (usize, usize),
-        osz: (usize, usize),
-        count: usize,
-    ) -> bool {
+    fn ensure(&mut self, host: &Host, rsz: (usize, usize), osz: (usize, usize), count: usize) -> bool {
         let make_tex = |w: usize, h: usize, fmt: MTLPixelFormat, label: &str| -> Option<Texture> {
             // SAFETY: valid 2D dimensions and format.
             let desc = unsafe {
@@ -655,7 +649,10 @@ impl Resources {
                 lw = (lw / 2).max(1);
                 lh = (lh / 2).max(1);
             }
-            if self.dil.is_none() || self.keys.is_none() || self.lvl.iter().any(Option::is_none) {
+            if self.dil.is_none()
+                || self.keys.is_none()
+                || self.lvl.iter().any(Option::is_none)
+            {
                 self.clear();
                 return false;
             }
@@ -683,18 +680,18 @@ impl Resources {
     }
 }
 
-fn dispatch_2d(enc: &ProtocolObject<dyn MTLComputeCommandEncoder>, w: usize, h: usize) {
+fn dispatch_2d(
+    enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
+    w: usize,
+    h: usize,
+) {
     enc.dispatchThreadgroups_threadsPerThreadgroup(
         MTLSize {
             width: w.div_ceil(8).max(1),
             height: h.div_ceil(8).max(1),
             depth: 1,
         },
-        MTLSize {
-            width: 8,
-            height: 8,
-            depth: 1,
-        },
+        MTLSize { width: 8, height: 8, depth: 1 },
     );
 }
 
@@ -903,20 +900,13 @@ mod tests {
 
     #[test]
     fn mvfg_shaders_compile_on_metal() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
-        assert!(
-            pipelines(host).is_some(),
-            "all 7 MVFG Metal compute pipelines must compile"
-        );
+        let Some(host) = crate::metal::test_host() else { return };
+        assert!(pipelines(host).is_some(), "all 7 MVFG Metal compute pipelines must compile");
     }
 
     #[test]
     fn mvfg_3x_places_moving_edge_at_thirds() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         let (in_w, in_h) = (320usize, 180usize);
         let (out_w, out_h) = (640usize, 360usize);
         let ratio = out_w / in_w;
@@ -973,11 +963,7 @@ mod tests {
             for y in 0..out_h {
                 for x in 0..out_w {
                     let i = (y * out_w + x) * 4;
-                    let v = if (bar_x..bar_x + bar_w_out).contains(&x) {
-                        230u8
-                    } else {
-                        15u8
-                    };
+                    let v = if (bar_x..bar_x + bar_w_out).contains(&x) { 230u8 } else { 15u8 };
                     data[i..i + 4].copy_from_slice(&[v, v, v, 255]);
                 }
             }
@@ -987,11 +973,7 @@ mod tests {
             let mut v = Vec::with_capacity(in_w * in_h * 4);
             for _y in 0..in_h {
                 for x in 0..in_w {
-                    let d = if (bar_x_in..bar_x_in + bar_w_in).contains(&x) {
-                        0.8f32
-                    } else {
-                        0.02f32
-                    };
+                    let d = if (bar_x_in..bar_x_in + bar_w_in).contains(&x) { 0.8f32 } else { 0.02f32 };
                     v.extend_from_slice(&d.to_le_bytes());
                 }
             }
@@ -1003,11 +985,7 @@ mod tests {
             let mut v = Vec::with_capacity(in_w * in_h * 4);
             for _y in 0..in_h {
                 for x in 0..in_w {
-                    let mx = if (bar_x_in..bar_x_in + bar_w_in).contains(&x) {
-                        bx
-                    } else {
-                        zero
-                    };
+                    let mx = if (bar_x_in..bar_x_in + bar_w_in).contains(&x) { bx } else { zero };
                     v.extend_from_slice(&mx.to_le_bytes());
                     v.extend_from_slice(&zero.to_le_bytes());
                 }
@@ -1022,32 +1000,12 @@ mod tests {
         let mv_a = make_tex(in_w, in_h, MTLPixelFormat::RG16Float);
         let mv_b = make_tex(in_w, in_h, MTLPixelFormat::RG16Float);
 
-        upload(
-            &make_scene(bx_a * ratio),
-            out_w * 4,
-            &frame_a,
-            MTLBlitOption::None,
-        );
-        upload(
-            &make_scene(bx_b * ratio),
-            out_w * 4,
-            &frame_b,
-            MTLBlitOption::None,
-        );
+        upload(&make_scene(bx_a * ratio), out_w * 4, &frame_a, MTLBlitOption::None);
+        upload(&make_scene(bx_b * ratio), out_w * 4, &frame_b, MTLBlitOption::None);
         upload(&make_depth(bx_a), in_w * 4, &depth_a, MTLBlitOption::None);
         upload(&make_depth(bx_b), in_w * 4, &depth_b, MTLBlitOption::None);
-        upload(
-            &make_mv(bx_a, -(shift_in as f32)),
-            in_w * 4,
-            &mv_a,
-            MTLBlitOption::None,
-        );
-        upload(
-            &make_mv(bx_b, -(shift_in as f32)),
-            in_w * 4,
-            &mv_b,
-            MTLBlitOption::None,
-        );
+        upload(&make_mv(bx_a, -(shift_in as f32)), in_w * 4, &mv_a, MTLBlitOption::None);
+        upload(&make_mv(bx_b, -(shift_in as f32)), in_w * 4, &mv_b, MTLBlitOption::None);
 
         let up = Upscale {
             motion_scale: [1.0, 1.0],
@@ -1081,11 +1039,7 @@ mod tests {
             false,
         )
         .expect("mvfg 3x encode must succeed");
-        assert_eq!(
-            outputs.len(),
-            2,
-            "3x mode must generate 2 intermediate frames"
-        );
+        assert_eq!(outputs.len(), 2, "3x mode must generate 2 intermediate frames");
         cmd.commit();
         cmd.waitUntilCompleted();
         assert_eq!(cmd.status(), MTLCommandBufferStatus::Completed);
@@ -1097,10 +1051,7 @@ mod tests {
             let expected = prev_c + t * (curr_c - prev_c);
             let readback = host
                 .device
-                .newBufferWithLength_options(
-                    out_w * out_h * 4,
-                    MTLResourceOptions::StorageModeShared,
-                )
+                .newBufferWithLength_options(out_w * out_h * 4, MTLResourceOptions::StorageModeShared)
                 .unwrap();
             let cmd_r = host.queue.commandBuffer().unwrap();
             let blit = cmd_r.blitCommandEncoder().unwrap();
@@ -1121,10 +1072,7 @@ mod tests {
             cmd_r.commit();
             cmd_r.waitUntilCompleted();
             let bytes = unsafe {
-                std::slice::from_raw_parts(
-                    readback.contents().as_ptr().cast::<u8>(),
-                    out_w * out_h * 4,
-                )
+                std::slice::from_raw_parts(readback.contents().as_ptr().cast::<u8>(), out_w * out_h * 4)
             };
             let y = out_h / 2;
             let (mut wx, mut wsum) = (0.0f32, 0.0f32);

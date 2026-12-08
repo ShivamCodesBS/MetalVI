@@ -270,7 +270,12 @@ extern "win64" fn count_status(_: This, block: *mut AsyncBlock, _out: *mut u32) 
     xasync::XAsyncGetStatus(block, false)
 }
 #[xh_guest::guest]
-extern "win64" fn array_status(_: This, block: *mut AsyncBlock, _: u32, _: *mut c_void) -> HRESULT {
+extern "win64" fn array_status(
+    _: This,
+    block: *mut AsyncBlock,
+    _: u32,
+    _: *mut c_void,
+) -> HRESULT {
     xasync::XAsyncGetStatus(block, false)
 }
 
@@ -366,14 +371,14 @@ static VTABLE: Methods<77> = Methods([
     xh_guest::slot!(close),                      // 0x20
     xh_guest::slot!(associated_products_async),  // 0x28
     xh_guest::slot!(query_result),               // 0x30
-    crate::missing_slot!(7),                     // 0x38 products by id
-    crate::missing_slot!(8),                     // 0x40
+    crate::missing_slot!(7),               // 0x38 products by id
+    crate::missing_slot!(8),               // 0x40
     xh_guest::slot!(entitled_products_async),    // 0x48
     xh_guest::slot!(query_result),               // 0x50
-    crate::missing_slot!(11),                    // 0x58 product for the game
-    crate::missing_slot!(12),                    // 0x60
-    crate::missing_slot!(13),                    // 0x68 product for a package
-    crate::missing_slot!(14),                    // 0x70
+    crate::missing_slot!(11),              // 0x58 product for the game
+    crate::missing_slot!(12),              // 0x60
+    crate::missing_slot!(13),              // 0x68 product for a package
+    crate::missing_slot!(14),              // 0x70
     xh_guest::slot!(enumerate_products),         // 0x78
     xh_guest::slot!(has_more_pages),             // 0x80
     xh_guest::slot!(next_page_async),            // 0x88
@@ -383,15 +388,15 @@ static VTABLE: Methods<77> = Methods([
     xh_guest::slot!(license_result),             // 0xa8
     xh_guest::slot!(is_license_valid),           // 0xb0
     xh_guest::slot!(close),                      // 0xb8 a licence
-    crate::missing_slot!(24),                    // 0xc0 can acquire for store id
-    crate::missing_slot!(25),                    // 0xc8
-    crate::missing_slot!(26),                    // 0xd0 can acquire for package
-    crate::missing_slot!(27),                    // 0xd8
+    crate::missing_slot!(24),              // 0xc0 can acquire for store id
+    crate::missing_slot!(25),              // 0xc8
+    crate::missing_slot!(26),              // 0xd0 can acquire for package
+    crate::missing_slot!(27),              // 0xd8
     xh_guest::slot!(game_license_async),         // 0xe0
     xh_guest::slot!(game_license_result),        // 0xe8
-    crate::missing_slot!(30),                    // 0xf0 add-on licences
-    crate::missing_slot!(31),                    // 0xf8
-    crate::missing_slot!(32),                    // 0x100
+    crate::missing_slot!(30),              // 0xf0 add-on licences
+    crate::missing_slot!(31),              // 0xf8
+    crate::missing_slot!(32),              // 0x100
     xh_guest::slot!(consumable_balance_async),   // 0x108
     xh_guest::slot!(count_status),               // 0x110
     xh_guest::slot!(report_fulfillment_async),   // 0x118
@@ -402,23 +407,23 @@ static VTABLE: Methods<77> = Methods([
     xh_guest::slot!(user_id_async),              // 0x140 purchase id
     xh_guest::slot!(size_status),                // 0x148
     xh_guest::slot!(string_status),              // 0x150
-    crate::missing_slot!(43),                    // 0x158 licence token
-    crate::missing_slot!(44),                    // 0x160
-    crate::missing_slot!(45),                    // 0x168
-    crate::missing_slot!(46),                    // 0x170
-    crate::missing_slot!(47),                    // 0x178
-    crate::missing_slot!(48),                    // 0x180
+    crate::missing_slot!(43),              // 0x158 licence token
+    crate::missing_slot!(44),              // 0x160
+    crate::missing_slot!(45),              // 0x168
+    crate::missing_slot!(46),              // 0x170
+    crate::missing_slot!(47),              // 0x178
+    crate::missing_slot!(48),              // 0x180
     xh_guest::slot!(purchase_ui_async),          // 0x188
     xh_guest::slot!(status),                     // 0x190
-    crate::missing_slot!(51),                    // 0x198 rate and review
-    crate::missing_slot!(52),                    // 0x1a0
+    crate::missing_slot!(51),              // 0x198 rate and review
+    crate::missing_slot!(52),              // 0x1a0
     xh_guest::slot!(redeem_ui_async),            // 0x1a8
     xh_guest::slot!(status),                     // 0x1b0
     xh_guest::slot!(updates_async),              // 0x1b8
     xh_guest::slot!(count_status),               // 0x1c0
     xh_guest::slot!(array_status),               // 0x1c8
-    crate::missing_slot!(58),                    // 0x1d0 download updates
-    crate::missing_slot!(59),                    // 0x1d8
+    crate::missing_slot!(58),              // 0x1d0 download updates
+    crate::missing_slot!(59),              // 0x1d8
     xh_guest::slot!(install_async),              // 0x1e0 updates
     xh_guest::slot!(status),                     // 0x1e8
     xh_guest::slot!(install_async),              // 0x1f0 packages by store id
@@ -429,11 +434,11 @@ static VTABLE: Methods<77> = Methods([
     xh_guest::slot!(unregister),                 // 0x218
     xh_guest::slot!(register),                   // 0x220 package licence lost
     xh_guest::slot!(unregister),                 // 0x228
-    crate::missing_slot!(70),                    // 0x230
+    crate::missing_slot!(70),              // 0x230
     xh_guest::slot!(license_for_durables_async), // 0x238
     xh_guest::slot!(license_result),             // 0x240
-    crate::missing_slot!(73),                    // 0x248 associated products page
-    crate::missing_slot!(74),                    // 0x250
+    crate::missing_slot!(73),              // 0x248 associated products page
+    crate::missing_slot!(74),              // 0x250
     xh_guest::slot!(product_page_ui_async),      // 0x258
     xh_guest::slot!(status),                     // 0x260
 ]);
@@ -457,31 +462,33 @@ mod tests {
         assert!(VTABLE.0.len() > 0x260 / 8);
 
         let this: This = &OBJECT;
-        type StoreIdAsync = test_fn!(fn(This, Handle, *const c_char, *mut AsyncBlock) -> HRESULT);
-        type ReportFulfillmentAsync = test_fn!(
-            fn(This, Handle, *const c_char, u32, *const c_void, *mut AsyncBlock) -> HRESULT
-        );
-        type PurchaseUiAsync = test_fn!(
-            fn(
-                This,
-                Handle,
-                *const c_char,
-                *const c_char,
-                *const c_char,
-                *mut AsyncBlock,
-            ) -> HRESULT
-        );
-        type RedeemUiAsync = test_fn!(
-            fn(
-                This,
-                Handle,
-                *const c_char,
-                *const *const c_char,
-                usize,
-                bool,
-                *mut AsyncBlock,
-            ) -> HRESULT
-        );
+        type StoreIdAsync =
+            test_fn!(fn(This, Handle, *const c_char, *mut AsyncBlock) -> HRESULT);
+        type ReportFulfillmentAsync = test_fn!(fn(
+            This,
+            Handle,
+            *const c_char,
+            u32,
+            *const c_void,
+            *mut AsyncBlock,
+        ) -> HRESULT);
+        type PurchaseUiAsync = test_fn!(fn(
+            This,
+            Handle,
+            *const c_char,
+            *const c_char,
+            *const c_char,
+            *mut AsyncBlock,
+        ) -> HRESULT);
+        type RedeemUiAsync = test_fn!(fn(
+            This,
+            Handle,
+            *const c_char,
+            *const *const c_char,
+            usize,
+            bool,
+            *mut AsyncBlock,
+        ) -> HRESULT);
         type StatusResult = test_fn!(fn(This, *mut AsyncBlock) -> HRESULT);
         type CountResult = test_fn!(fn(This, *mut AsyncBlock, *mut u32) -> HRESULT);
 
@@ -624,7 +631,9 @@ mod tests {
             method::<License>(&OBJECT, 0x240)(this, &mut b, &mut l),
             S_OK
         );
-        assert!(!method::<test_fn!(fn(This, Handle) -> bool)>(&OBJECT, 0xb0)(this, l));
+        assert!(!method::<test_fn!(fn(This, Handle) -> bool)>(
+            &OBJECT, 0xb0
+        )(this, l));
     }
 
     #[test]

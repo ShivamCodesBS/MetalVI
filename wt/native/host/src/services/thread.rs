@@ -8,8 +8,8 @@
 mod fls;
 mod pool;
 pub mod qos;
-mod topology;
 pub mod workgroup;
+mod topology;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -89,11 +89,7 @@ impl ThreadObj {
             qos_audio: AtomicBool::new(false),
             affinity: AtomicU64::new(topology::all_processors()),
             ideal: AtomicU32::new(0),
-            ctl: Mutex::new(Ctl {
-                suspend_count,
-                started,
-                port: 0,
-            }),
+            ctl: Mutex::new(Ctl { suspend_count, started, port: 0 }),
             gate: Condvar::new(),
         }
     }
@@ -104,8 +100,7 @@ impl ThreadObj {
 
     fn set_tid(&self, tid: u32) {
         self.tid.store(tid, Ordering::SeqCst);
-        self.ideal
-            .store((tid / 4) % teb::logical_processors(), Ordering::Relaxed);
+        self.ideal.store((tid / 4) % teb::logical_processors(), Ordering::Relaxed);
     }
 }
 
@@ -126,11 +121,7 @@ static THREADS: Mutex<Option<HashMap<u32, Arc<ThreadObj>>>> = Mutex::new(None);
 
 fn threads_insert(tid: u32, obj: Arc<ThreadObj>) {
     if tid != 0 {
-        THREADS
-            .lock()
-            .unwrap()
-            .get_or_insert_with(HashMap::new)
-            .insert(tid, obj);
+        THREADS.lock().unwrap().get_or_insert_with(HashMap::new).insert(tid, obj);
     }
 }
 
@@ -182,11 +173,7 @@ pub fn current_priority() -> i32 {
 
 /// Resolve a thread handle (including the `CURRENT_THREAD` pseudo-handle).
 pub fn thread_from_handle(h: u64) -> Option<Arc<ThreadObj>> {
-    if h == CURRENT_THREAD {
-        Some(current_thread())
-    } else {
-        handles::get_as::<ThreadObj>(h)
-    }
+    if h == CURRENT_THREAD { Some(current_thread()) } else { handles::get_as::<ThreadObj>(h) }
 }
 
 fn thread_or_err(h: u64) -> Option<Arc<ThreadObj>> {
@@ -198,10 +185,7 @@ fn thread_or_err(h: u64) -> Option<Arc<ThreadObj>> {
 }
 
 fn default_stack() -> usize {
-    module::main_module()
-        .map(|m| m.stack_reserve)
-        .filter(|&s| s > 0)
-        .unwrap_or(1 << 20)
+    module::main_module().map(|m| m.stack_reserve).filter(|&s| s > 0).unwrap_or(1 << 20)
 }
 
 fn stack_size_for(requested: u64, flags: u32) -> usize {
@@ -231,8 +215,7 @@ extern "C" fn thread_main(arg: *mut libc::c_void) -> *mut libc::c_void {
         let obj = info.obj.clone();
         let tid = teb::current_thread_id();
         obj.set_tid(tid);
-        obj.ctl.lock().unwrap().port =
-            unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) };
+        obj.ctl.lock().unwrap().port = unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) };
         threads_insert(tid, obj.clone());
         let _ = CUR.try_with(|c| *c.borrow_mut() = Some(obj.clone()));
         {
@@ -289,12 +272,7 @@ fn create_thread(stack_size: u64, start: u64, param: u64, flags: u32) -> Option<
     let suspended = flags & CREATE_SUSPENDED != 0;
     let obj = Arc::new(ThreadObj::new(!suspended, suspended as u32));
     let ready = Arc::new((Mutex::new(false), Condvar::new()));
-    let info = Box::into_raw(Box::new(StartInfo {
-        obj: obj.clone(),
-        start,
-        param,
-        ready: ready.clone(),
-    }));
+    let info = Box::into_raw(Box::new(StartInfo { obj: obj.clone(), start, param, ready: ready.clone() }));
     unsafe {
         let mut attr: libc::pthread_attr_t = std::mem::zeroed();
         libc::pthread_attr_init(&mut attr);
@@ -443,10 +421,7 @@ guest_fn! {
 }
 
 fn valid_priority(p: i32) -> bool {
-    matches!(
-        p,
-        -15 | -2..=2 | 15 | THREAD_MODE_BACKGROUND_BEGIN | THREAD_MODE_BACKGROUND_END
-    )
+    matches!(p, -15 | -2..=2 | 15 | THREAD_MODE_BACKGROUND_BEGIN | THREAD_MODE_BACKGROUND_END)
 }
 
 guest_fn! {
@@ -461,11 +436,7 @@ guest_fn! {
 const THREAD_PRIORITY_TIME_CRITICAL: i32 = 15;
 
 unsafe extern "C" {
-    fn pthread_override_qos_class_start_np(
-        thread: libc::pthread_t,
-        class: libc::qos_class_t,
-        relative_priority: libc::c_int,
-    ) -> *mut libc::c_void;
+    fn pthread_override_qos_class_start_np(thread: libc::pthread_t, class: libc::qos_class_t, relative_priority: libc::c_int) -> *mut libc::c_void;
     fn pthread_override_qos_class_end_np(held: *mut libc::c_void) -> libc::c_int;
 }
 
@@ -491,11 +462,7 @@ fn apply_priority(t: &ThreadObj, priority: i32) {
             unsafe {
                 let thread = libc::pthread_from_mach_thread_np(port);
                 if thread != 0 {
-                    *held = pthread_override_qos_class_start_np(
-                        thread,
-                        libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE,
-                        0,
-                    ) as usize;
+                    *held = pthread_override_qos_class_start_np(thread, libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) as usize;
                 }
             }
         }
@@ -508,8 +475,7 @@ fn apply_priority(t: &ThreadObj, priority: i32) {
 
 /// `XH_QOS_SPLIT`: whether `t` is the calling thread's object.
 fn is_current(t: &ThreadObj) -> bool {
-    CUR.try_with(|c| c.borrow().as_ref().is_some_and(|o| std::ptr::eq(&**o, t)))
-        .unwrap_or(false)
+    CUR.try_with(|c| c.borrow().as_ref().is_some_and(|o| std::ptr::eq(&**o, t))).unwrap_or(false)
 }
 
 /// `XH_QOS_SPLIT`: ends the override another thread started on `t`, if one is held.
@@ -555,11 +521,7 @@ fn qos_start(t: &ThreadObj) {
 /// the class is higher than its own, and lowers itself at its next wait or sleep
 /// ([`qos_catch_up`]) when it is lower (a class is lowered only by its thread).
 fn qos_apply(t: &ThreadObj, priority: i32) {
-    let want = qos::class_for(
-        priority,
-        t.qos_background.load(Ordering::Relaxed),
-        t.qos_audio.load(Ordering::Relaxed),
-    );
+    let want = qos::class_for(priority, t.qos_background.load(Ordering::Relaxed), t.qos_audio.load(Ordering::Relaxed));
     t.qos_want.store(want, Ordering::Relaxed);
     if t.exited.load(Ordering::SeqCst) {
         qos_end_override(t);
@@ -586,8 +548,7 @@ fn qos_apply(t: &ThreadObj, priority: i32) {
         unsafe {
             let thread = libc::pthread_from_mach_thread_np(port);
             if thread != 0 {
-                let held =
-                    pthread_override_qos_class_start_np(thread, qos::libc_class(want), 0) as usize;
+                let held = pthread_override_qos_class_start_np(thread, qos::libc_class(want), 0) as usize;
                 *t.urgent.lock().unwrap() = held;
                 qos::OVERRIDES.fetch_add(1, Ordering::Relaxed);
             }
@@ -625,10 +586,7 @@ pub fn replay_thread_enter() -> Option<(i32, i32)> {
         return None;
     }
     qos::REPLAY_THREADS.fetch_add(1, Ordering::Relaxed);
-    let me = CUR
-        .try_with(|c| c.try_borrow().ok().and_then(|c| c.clone()))
-        .ok()
-        .flatten();
+    let me = CUR.try_with(|c| c.try_borrow().ok().and_then(|c| c.clone())).ok().flatten();
     if let Some(t) = &me {
         qos_end_override(t);
         t.qos_have.store(qos::USER_INTERACTIVE, Ordering::Relaxed);
@@ -825,16 +783,7 @@ mod tests {
         assert_eq!(unsafe { GetThreadId(h) }, tid);
         assert_eq!(unsafe { handles::CloseHandle(h) }, 1);
 
-        let h = unsafe {
-            _beginthreadex(
-                0,
-                0,
-                exit_via_endthreadex as *const () as u64,
-                7,
-                0,
-                std::ptr::null_mut(),
-            )
-        };
+        let h = unsafe { _beginthreadex(0, 0, exit_via_endthreadex as *const () as u64, 7, 0, std::ptr::null_mut()) };
         assert_ne!(h, 0);
         assert_eq!(wait_handle(h, 5000), WAIT_OBJECT_0);
         unsafe { GetExitCodeThread(h, &mut code) };
@@ -846,16 +795,7 @@ mod tests {
     fn suspended_start() {
         setup();
         let mut tid = 0u32;
-        let h = unsafe {
-            CreateThread(
-                0,
-                64 << 10,
-                ret_param as *const () as u64,
-                5,
-                CREATE_SUSPENDED,
-                &mut tid,
-            )
-        };
+        let h = unsafe { CreateThread(0, 64 << 10, ret_param as *const () as u64, 5, CREATE_SUSPENDED, &mut tid) };
         assert_ne!(h, 0);
         assert_eq!(wait_handle(h, 100), WAIT_TIMEOUT);
         let mut code = 0;
@@ -905,10 +845,7 @@ mod tests {
         assert_eq!(SPIN_COUNT.load(Ordering::Relaxed), b, "resumed too early");
         assert_eq!(unsafe { ResumeThread(h) }, 1);
         std::thread::sleep(Duration::from_millis(50));
-        assert!(
-            SPIN_COUNT.load(Ordering::Relaxed) > b,
-            "thread did not resume"
-        );
+        assert!(SPIN_COUNT.load(Ordering::Relaxed) > b, "thread did not resume");
         assert_eq!(unsafe { ResumeThread(h) }, 0);
         SPIN_STOP.store(true, Ordering::Relaxed);
         assert_eq!(wait_handle(h, 5000), WAIT_OBJECT_0);
@@ -929,10 +866,7 @@ mod tests {
         let mut count = info.len() as u32;
         // The scheduler brings the figure up to date when the thread next comes on.
         std::thread::sleep(Duration::from_millis(5));
-        assert_eq!(
-            unsafe { thread_info(port, THREAD_EXTENDED_INFO, info.as_mut_ptr(), &mut count) },
-            0
-        );
+        assert_eq!(unsafe { thread_info(port, THREAD_EXTENDED_INFO, info.as_mut_ptr(), &mut count) }, 0);
         info[4 + 5]
     }
 
@@ -974,23 +908,13 @@ mod tests {
         // title, `ps -M` shows these threads at 46 or 47 against 31).
         let probe = std::thread::spawn(|| {
             let port = unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) };
-            unsafe {
-                libc::pthread_set_qos_class_self_np(
-                    libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE,
-                    0,
-                )
-            };
+            unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
             scheduled_priority(port)
         });
         if probe.join().unwrap() >= 45 {
-            assert!(
-                urgent >= 45 && after == normal,
-                "normal {normal}, time-critical {urgent}, after {after}"
-            );
+            assert!(urgent >= 45 && after == normal, "normal {normal}, time-critical {urgent}, after {after}");
         } else {
-            eprintln!(
-                "this process is held below the interactive class: the scheduler's side was not checked (normal {normal}, time-critical {urgent})"
-            );
+            eprintln!("this process is held below the interactive class: the scheduler's side was not checked (normal {normal}, time-critical {urgent})");
         }
         stop.store(true, Ordering::SeqCst);
         thread.join().unwrap();
@@ -1001,10 +925,7 @@ mod tests {
     fn pseudo_handles_and_priority() {
         setup();
         assert_eq!(unsafe { GetCurrentThread() }, CURRENT_THREAD);
-        assert_eq!(
-            unsafe { GetThreadId(CURRENT_THREAD) },
-            teb::current_thread_id()
-        );
+        assert_eq!(unsafe { GetThreadId(CURRENT_THREAD) }, teb::current_thread_id());
         let mut code = 0;
         assert_eq!(unsafe { GetExitCodeThread(CURRENT_THREAD, &mut code) }, 1);
         assert_eq!(code, STILL_ACTIVE);
@@ -1014,15 +935,9 @@ mod tests {
         assert_eq!(unsafe { SetThreadPriority(CURRENT_THREAD, 15) }, 1);
         assert_eq!(unsafe { SetThreadPriority(CURRENT_THREAD, 7) }, 0);
         assert_eq!(teb::last_error(), ERROR_INVALID_PARAMETER);
-        assert_eq!(
-            unsafe { GetThreadPriority(0x1234_5670) },
-            THREAD_PRIORITY_ERROR_RETURN
-        );
+        assert_eq!(unsafe { GetThreadPriority(0x1234_5670) }, THREAD_PRIORITY_ERROR_RETURN);
         assert_eq!(unsafe { SetProcessPriorityBoost(CURRENT_PROCESS, 1) }, 1);
-        assert_eq!(
-            unsafe { GetProcessId(GetCurrentProcess()) },
-            teb::PROCESS_ID
-        );
+        assert_eq!(unsafe { GetProcessId(GetCurrentProcess()) }, teb::PROCESS_ID);
         let h = unsafe { OpenThread(0, 0, teb::current_thread_id()) };
         assert_ne!(h, 0);
         assert_eq!(unsafe { GetThreadId(h) }, teb::current_thread_id());
@@ -1044,10 +959,7 @@ mod tests {
         assert!(si[4..].iter().all(|&b| b == 0));
         assert_eq!(stack_size_for(0, 0), 1 << 20);
         assert_eq!(stack_size_for(4096, 0), 1 << 20);
-        assert_eq!(
-            stack_size_for(4096, STACK_SIZE_PARAM_IS_A_RESERVATION),
-            MIN_STACK
-        );
+        assert_eq!(stack_size_for(4096, STACK_SIZE_PARAM_IS_A_RESERVATION), MIN_STACK);
         assert_eq!(stack_size_for(3 << 20, 0), 3 << 20);
     }
 }

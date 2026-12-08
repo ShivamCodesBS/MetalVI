@@ -10,9 +10,9 @@
 pub mod census;
 pub mod filed;
 pub mod freed;
+pub mod pin;
 pub mod owners;
 pub mod phys;
-pub mod pin;
 pub mod sites;
 pub mod spill;
 pub mod track;
@@ -68,23 +68,11 @@ pub fn footprint() -> usize {
     const PHYS_FOOTPRINT_OFFSET: usize = 144;
     let mut buf = [0u32; 256];
     let mut count = buf.len() as u32;
-    let kr = unsafe {
-        libc::task_info(
-            vm::task_self(),
-            TASK_VM_INFO,
-            buf.as_mut_ptr() as *mut i32,
-            &mut count,
-        )
-    };
+    let kr = unsafe { libc::task_info(vm::task_self(), TASK_VM_INFO, buf.as_mut_ptr() as *mut i32, &mut count) };
     if kr != 0 || (count as usize) * 4 < PHYS_FOOTPRINT_OFFSET + 8 {
         return 0;
     }
-    unsafe {
-        (buf.as_ptr() as *const u8)
-            .add(PHYS_FOOTPRINT_OFFSET)
-            .cast::<u64>()
-            .read_unaligned() as usize
-    }
+    unsafe { (buf.as_ptr() as *const u8).add(PHYS_FOOTPRINT_OFFSET).cast::<u64>().read_unaligned() as usize }
 }
 
 // ---------------------------------------------------------------------------
@@ -98,18 +86,11 @@ fn fail<T>(e: u32, v: T) -> T {
 /// VirtualAlloc with Win32 rules.
 pub fn virtual_alloc(addr: usize, size: usize, typ: u32, protect: u32) -> vm::Result<usize> {
     use vm::{
-        ERROR_INVALID_PARAMETER, MEM_COMMIT, MEM_LARGE_PAGES, MEM_PHYSICAL, MEM_RESERVE, MEM_RESET,
-        MEM_RESET_UNDO, MEM_TOP_DOWN, MEM_WRITE_WATCH, ReserveOpts, commit_parsed, parse_protect,
-        release, reserve, reset,
+        ERROR_INVALID_PARAMETER, MEM_COMMIT, MEM_LARGE_PAGES, MEM_PHYSICAL, MEM_RESERVE, MEM_RESET, MEM_RESET_UNDO, MEM_TOP_DOWN,
+        MEM_WRITE_WATCH, ReserveOpts, commit_parsed, parse_protect, release, reserve, reset,
     };
-    const KNOWN: u32 = MEM_COMMIT
-        | MEM_RESERVE
-        | MEM_RESET
-        | MEM_RESET_UNDO
-        | MEM_TOP_DOWN
-        | MEM_WRITE_WATCH
-        | MEM_PHYSICAL
-        | MEM_LARGE_PAGES;
+    const KNOWN: u32 =
+        MEM_COMMIT | MEM_RESERVE | MEM_RESET | MEM_RESET_UNDO | MEM_TOP_DOWN | MEM_WRITE_WATCH | MEM_PHYSICAL | MEM_LARGE_PAGES;
     if typ & !KNOWN != 0 || size == 0 {
         return Err(ERROR_INVALID_PARAMETER);
     }
@@ -122,18 +103,14 @@ pub fn virtual_alloc(addr: usize, size: usize, typ: u32, protect: u32) -> vm::Re
     if typ & MEM_RESET_UNDO != 0 {
         static ONCE: AtomicBool = AtomicBool::new(false);
         if !ONCE.swap(true, Ordering::Relaxed) {
-            eprintln!(
-                "[xhost] STUB VirtualAlloc(MEM_RESET_UNDO): contents of reset pages cannot be guaranteed"
-            );
+            eprintln!("[xhost] STUB VirtualAlloc(MEM_RESET_UNDO): contents of reset pages cannot be guaranteed");
         }
         return Err(ERROR_INVALID_PARAMETER);
     }
     if typ & MEM_WRITE_WATCH != 0 {
         static ONCE: AtomicBool = AtomicBool::new(false);
         if !ONCE.swap(true, Ordering::Relaxed) {
-            eprintln!(
-                "[xhost] STUB VirtualAlloc(MEM_WRITE_WATCH): write watching is not implemented"
-            );
+            eprintln!("[xhost] STUB VirtualAlloc(MEM_WRITE_WATCH): write watching is not implemented");
         }
         return Err(ERROR_INVALID_PARAMETER);
     }
@@ -151,12 +128,7 @@ pub fn virtual_alloc(addr: usize, size: usize, typ: u32, protect: u32) -> vm::Re
         return commit_parsed(addr, size, win, host);
     }
     // MEM_TOP_DOWN and MEM_LARGE_PAGES are accepted and change nothing.
-    let at = reserve(
-        (addr != 0).then_some(addr),
-        size,
-        win,
-        &ReserveOpts::default(),
-    )?;
+    let at = reserve((addr != 0).then_some(addr), size, win, &ReserveOpts::default())?;
     if commit && let Err(e) = commit_parsed(if addr != 0 { addr } else { at }, size, win, host) {
         let _ = release(at);
         return Err(e);
@@ -177,8 +149,8 @@ guest_fn! {
 /// VirtualFree with Win32 rules (including placeholder split/coalesce).
 pub fn virtual_free(addr: usize, size: usize, typ: u32) -> vm::Result<()> {
     use vm::{
-        ERROR_INVALID_PARAMETER, MEM_COALESCE_PLACEHOLDERS, MEM_DECOMMIT, MEM_PRESERVE_PLACEHOLDER,
-        MEM_RELEASE, coalesce_placeholders, decommit, release, split_placeholder,
+        ERROR_INVALID_PARAMETER, MEM_COALESCE_PLACEHOLDERS, MEM_DECOMMIT, MEM_PRESERVE_PLACEHOLDER, MEM_RELEASE, coalesce_placeholders,
+        decommit, release, split_placeholder,
     };
     match typ {
         MEM_RELEASE => {
@@ -281,13 +253,7 @@ pub fn heap_alloc(size: usize, zero: bool) -> usize {
         return 0;
     }
     let total = size + HEADER;
-    let raw = unsafe {
-        if zero {
-            libc::calloc(1, total)
-        } else {
-            libc::malloc(total)
-        }
-    } as usize;
+    let raw = unsafe { if zero { libc::calloc(1, total) } else { libc::malloc(total) } } as usize;
     if raw == 0 {
         return 0;
     }
@@ -328,8 +294,7 @@ pub fn heap_realloc(p: usize, size: usize, flags: u32) -> usize {
         }
     };
     if flags & HEAP_REALLOC_IN_PLACE_ONLY != 0 {
-        let usable =
-            unsafe { libc::malloc_size(raw as *const libc::c_void) }.saturating_sub(HEADER);
+        let usable = unsafe { libc::malloc_size(raw as *const libc::c_void) }.saturating_sub(HEADER);
         if size > usable {
             return 0;
         }

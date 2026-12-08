@@ -33,10 +33,7 @@ use std::sync::{Mutex, OnceLock};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
-use objc2_metal::{
-    MTLBlitCommandEncoder, MTLCommandEncoder, MTLComputeCommandEncoder, MTLComputePipelineState,
-    MTLDevice, MTLLibrary, MTLResourceUsage, MTLSize,
-};
+use objc2_metal::{MTLBlitCommandEncoder, MTLCommandEncoder, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLibrary, MTLResourceUsage, MTLSize};
 
 use super::super::buffers::View;
 use super::super::stats::{C, add};
@@ -125,11 +122,7 @@ pub(crate) struct Params {
 /// Threads of a copy of `len` bytes to byte `dst`: one per 16-byte chunk of the destination
 /// it touches.
 pub(crate) fn threads(dst: u64, len: u64) -> u64 {
-    if len == 0 {
-        0
-    } else {
-        ((dst & 15) + len).div_ceil(16)
-    }
+    if len == 0 { 0 } else { ((dst & 15) + len).div_ceil(16) }
 }
 
 pub(crate) struct Kernel(pub(crate) Retained<ProtocolObject<dyn MTLComputePipelineState>>);
@@ -140,15 +133,9 @@ unsafe impl Sync for Kernel {}
 
 /// `xh_copy_bytes`'s pipeline state, made from its source by `device`.
 pub(crate) fn make_kernel(device: &ProtocolObject<dyn MTLDevice>) -> Result<Kernel, String> {
-    let library = device
-        .newLibraryWithSource_options_error(&NSString::from_str(COPY_KERNEL), None)
-        .map_err(|e| e.localizedDescription().to_string())?;
-    let function = library
-        .newFunctionWithName(&NSString::from_str("xh_copy_bytes"))
-        .ok_or("no function xh_copy_bytes")?;
-    let state = device
-        .newComputePipelineStateWithFunction_error(&function)
-        .map_err(|e| e.localizedDescription().to_string())?;
+    let library = device.newLibraryWithSource_options_error(&NSString::from_str(COPY_KERNEL), None).map_err(|e| e.localizedDescription().to_string())?;
+    let function = library.newFunctionWithName(&NSString::from_str("xh_copy_bytes")).ok_or("no function xh_copy_bytes")?;
+    let state = device.newComputePipelineStateWithFunction_error(&function).map_err(|e| e.localizedDescription().to_string())?;
     Ok(Kernel(state))
 }
 
@@ -165,37 +152,16 @@ fn kernel(device: &ProtocolObject<dyn MTLDevice>) -> Option<&'static Kernel> {
 }
 
 /// Encodes `params`' copy with `kernel` into `encoder`, `src` and `dst` bound at offset 0.
-pub(crate) fn encode(
-    encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
-    kernel: &Kernel,
-    src: &ProtocolObject<dyn objc2_metal::MTLBuffer>,
-    dst: &ProtocolObject<dyn objc2_metal::MTLBuffer>,
-    params: Params,
-) {
+pub(crate) fn encode(encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, kernel: &Kernel, src: &ProtocolObject<dyn objc2_metal::MTLBuffer>, dst: &ProtocolObject<dyn objc2_metal::MTLBuffer>, params: Params) {
     encoder.setComputePipelineState(&kernel.0);
     // SAFETY: live buffers bound at their start; the constants are copied by the call.
     unsafe {
         encoder.setBuffer_offset_atIndex(Some(src), 0, 0);
         encoder.setBuffer_offset_atIndex(Some(dst), 0, 1);
-        encoder.setBytes_length_atIndex(
-            std::ptr::NonNull::from(&params).cast(),
-            size_of::<Params>(),
-            2,
-        );
+        encoder.setBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), size_of::<Params>(), 2);
     }
     let n = threads(params.dst, params.len) as usize;
-    encoder.dispatchThreads_threadsPerThreadgroup(
-        MTLSize {
-            width: n,
-            height: 1,
-            depth: 1,
-        },
-        MTLSize {
-            width: n.clamp(1, 64),
-            height: 1,
-            depth: 1,
-        },
-    );
+    encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: n, height: 1, depth: 1 }, MTLSize { width: n.clamp(1, 64), height: 1, depth: 1 });
 }
 
 impl Run<'_> {
@@ -203,13 +169,7 @@ impl Run<'_> {
     /// in the open compute pass, which stays open. False where it is not made so (nothing
     /// was encoded; the caller makes it in a blit pass): the switch off, no compute pass
     /// open, too long, overlapping, no kernel.
-    pub(super) fn copy_in_compute(
-        &mut self,
-        from: &View,
-        to: &View,
-        len: usize,
-        overlapping: bool,
-    ) -> bool {
+    pub(super) fn copy_in_compute(&mut self, from: &View, to: &View, len: usize, overlapping: bool) -> bool {
         if !on() {
             return false;
         }
@@ -230,14 +190,10 @@ impl Run<'_> {
             NO_KERNEL.fetch_add(1, Relaxed);
             return false;
         };
-        let Some(encoder) = self.compute.clone() else {
-            return false;
-        };
+        let Some(encoder) = self.compute.clone() else { return false };
         // (In a concurrent pass: after the writes before it, which may be the source; of both
         // scopes, as a typed view's writes may lie over the source's memory.)
-        if (self.compute_concurrent || super::super::untracked_buffers())
-            && self.compute_dirty_scope != 0
-        {
+        if (self.compute_concurrent || super::super::untracked_buffers()) && self.compute_dirty_scope != 0 {
             encoder.memoryBarrierWithScope(barrier_scope(self.compute_dirty_scope | SCOPE_BUFFERS));
             add(&C.concurrent_barriers, 1);
             BARRIERS_BEFORE.fetch_add(1, Relaxed);
@@ -246,25 +202,9 @@ impl Run<'_> {
         // (Its pipeline and buffers 0 to 2 replace what the dispatch before left: the next
         // one sets its own again.)
         self.compute_set = Default::default();
-        encode(
-            &encoder,
-            kernel,
-            &from.buffer,
-            &to.buffer,
-            Params {
-                src: from.offset as u64,
-                dst: to.offset as u64,
-                len: len as u64,
-            },
-        );
-        for (buffer, usage) in [
-            (&from.buffer, MTLResourceUsage::Read),
-            (&to.buffer, MTLResourceUsage::Read | MTLResourceUsage::Write),
-        ] {
-            if self
-                .compute_resident
-                .insert(Retained::as_ptr(&buffer.0) as usize)
-            {
+        encode(&encoder, kernel, &from.buffer, &to.buffer, Params { src: from.offset as u64, dst: to.offset as u64, len: len as u64 });
+        for (buffer, usage) in [(&from.buffer, MTLResourceUsage::Read), (&to.buffer, MTLResourceUsage::Read | MTLResourceUsage::Write)] {
+            if self.compute_resident.insert(Retained::as_ptr(&buffer.0) as usize) {
                 encoder.useResource_usage(ProtocolObject::from_ref(&*buffer.0), usage);
             }
         }
@@ -283,9 +223,7 @@ impl Run<'_> {
     /// The blit pass for a copy between buffers: as before (a new one, after whatever pass
     /// was open, which the caller ends after its copy), or with the switch on, the one the
     /// copy before left open.
-    pub(super) fn copy_blit(
-        &mut self,
-    ) -> Option<Retained<ProtocolObject<dyn MTLBlitCommandEncoder>>> {
+    pub(super) fn copy_blit(&mut self) -> Option<Retained<ProtocolObject<dyn MTLBlitCommandEncoder>>> {
         if !on() {
             let blit = self.blit_encoder("copy between buffers")?;
             self.label(&*blit, "blit");
@@ -303,10 +241,7 @@ impl Run<'_> {
     }
 
     /// After a copy into [`Self::copy_blit`]'s pass: ended, unless the switch keeps it open.
-    pub(super) fn copy_blit_done(
-        &mut self,
-        blit: Retained<ProtocolObject<dyn MTLBlitCommandEncoder>>,
-    ) {
+    pub(super) fn copy_blit_done(&mut self, blit: Retained<ProtocolObject<dyn MTLBlitCommandEncoder>>) {
         if !on() {
             self.end_blit(&blit);
         }
@@ -326,17 +261,7 @@ pub(crate) fn stats_line(frames: u64) {
     if !on() {
         return;
     }
-    let all = [
-        &COPIES_IN_COMPUTE,
-        &COPIES_IN_BLIT,
-        &BLIT_KEPT,
-        &NOT_IN_COMPUTE_PASS,
-        &TOO_LONG,
-        &OVERLAPPING,
-        &NO_KERNEL,
-        &BARRIERS_BEFORE,
-        &BARRIERS_AFTER,
-    ];
+    let all = [&COPIES_IN_COMPUTE, &COPIES_IN_BLIT, &BLIT_KEPT, &NOT_IN_COMPUTE_PASS, &TOO_LONG, &OVERLAPPING, &NO_KERNEL, &BARRIERS_BEFORE, &BARRIERS_AFTER];
     static LAST: Mutex<[u64; 9]> = Mutex::new([0; 9]);
     let now: [u64; 9] = std::array::from_fn(|i| all[i].load(Relaxed));
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -391,9 +316,7 @@ mod tests {
     }
 
     fn pattern(n: usize, seed: u8) -> Vec<u8> {
-        (0..n)
-            .map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed))
-            .collect()
+        (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect()
     }
 
     #[test]
@@ -404,17 +327,8 @@ mod tests {
                     let src = pattern(8192, 7);
                     let mut dst = pattern(8192, 200);
                     let mut want = dst.clone();
-                    want[dst_off as usize..(dst_off + len) as usize]
-                        .copy_from_slice(&src[src_off as usize..(src_off + len) as usize]);
-                    emulate(
-                        &src,
-                        &mut dst,
-                        Params {
-                            src: src_off,
-                            dst: dst_off,
-                            len,
-                        },
-                    );
+                    want[dst_off as usize..(dst_off + len) as usize].copy_from_slice(&src[src_off as usize..(src_off + len) as usize]);
+                    emulate(&src, &mut dst, Params { src: src_off, dst: dst_off, len });
                     assert_eq!(dst, want, "src {src_off} dst {dst_off} len {len}");
                 }
             }
@@ -429,27 +343,15 @@ mod tests {
     /// buffers and between two places of one buffer, compared with the CPU's copy.
     #[test]
     fn the_metal_kernel_copies_odd_ranges() {
-        use objc2_metal::{
-            MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLDevice,
-            MTLResourceOptions,
-        };
-        let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
-            return;
-        };
+        use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLDevice, MTLResourceOptions};
+        let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else { return };
         let kernel = super::make_kernel(&device).expect("the copy kernel compiles");
         let queue = device.newCommandQueue().expect("a queue");
         let size = 70_000usize;
         let make = |seed: u8| {
             let bytes = pattern(size, seed);
             // SAFETY: `bytes` holds `size` bytes, copied by the call.
-            unsafe {
-                device.newBufferWithBytes_length_options(
-                    std::ptr::NonNull::new(bytes.as_ptr() as *mut _).unwrap(),
-                    size,
-                    MTLResourceOptions::StorageModeShared,
-                )
-            }
-            .expect("a buffer")
+            unsafe { device.newBufferWithBytes_length_options(std::ptr::NonNull::new(bytes.as_ptr() as *mut _).unwrap(), size, MTLResourceOptions::StorageModeShared) }.expect("a buffer")
         };
         let read = |b: &objc2::runtime::ProtocolObject<dyn MTLBuffer>| -> Vec<u8> {
             // SAFETY: a shared buffer of `size` bytes the GPU is done with.
@@ -472,29 +374,14 @@ mod tests {
             let dst = if one { src.clone() } else { make(99) };
             let mut want = read(&dst);
             let from = read(&src);
-            want[dst_off as usize..(dst_off + len) as usize]
-                .copy_from_slice(&from[src_off as usize..(src_off + len) as usize]);
+            want[dst_off as usize..(dst_off + len) as usize].copy_from_slice(&from[src_off as usize..(src_off + len) as usize]);
             let commands = queue.commandBuffer().expect("a command buffer");
             let encoder = commands.computeCommandEncoder().expect("a compute pass");
-            super::encode(
-                &encoder,
-                &kernel,
-                &src,
-                &dst,
-                Params {
-                    src: src_off,
-                    dst: dst_off,
-                    len,
-                },
-            );
+            super::encode(&encoder, &kernel, &src, &dst, Params { src: src_off, dst: dst_off, len });
             encoder.endEncoding();
             commands.commit();
             commands.waitUntilCompleted();
-            assert_eq!(
-                read(&dst),
-                want,
-                "src {src_off} dst {dst_off} len {len} one buffer {one}"
-            );
+            assert_eq!(read(&dst), want, "src {src_off} dst {dst_off} len {len} one buffer {one}");
         }
     }
 }

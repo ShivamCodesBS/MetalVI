@@ -35,19 +35,13 @@ pub struct PeInfo {
 }
 
 fn u16_at(d: &[u8], o: usize) -> Result<u16, String> {
-    d.get(o..o + 2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .ok_or_else(|| format!("truncated at {o:#x}"))
+    d.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or_else(|| format!("truncated at {o:#x}"))
 }
 fn u32_at(d: &[u8], o: usize) -> Result<u32, String> {
-    d.get(o..o + 4)
-        .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-        .ok_or_else(|| format!("truncated at {o:#x}"))
+    d.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| format!("truncated at {o:#x}"))
 }
 fn u64_at(d: &[u8], o: usize) -> Result<u64, String> {
-    d.get(o..o + 8)
-        .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
-        .ok_or_else(|| format!("truncated at {o:#x}"))
+    d.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| format!("truncated at {o:#x}"))
 }
 
 pub fn parse(d: &[u8]) -> Result<PeInfo, String> {
@@ -79,9 +73,7 @@ pub fn parse(d: &[u8]) -> Result<PeInfo, String> {
     for i in 0..nsec {
         let s = sec0 + i * 40;
         let raw = d.get(s..s + 8).ok_or("truncated section table")?;
-        let name = String::from_utf8_lossy(raw)
-            .trim_end_matches('\0')
-            .to_string();
+        let name = String::from_utf8_lossy(raw).trim_end_matches('\0').to_string();
         sections.push(Section {
             name,
             vsize: u32_at(d, s + 8)?,

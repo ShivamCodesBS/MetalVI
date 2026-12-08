@@ -116,11 +116,7 @@ pub fn resolve(spans: &[(u8, usize, usize)]) -> Vec<Piece> {
         if pos > at && counts.iter().any(|&c| c != 0) {
             let owner = (0..NONE).find(|&c| counts[c as usize] != 0).unwrap_or(NONE);
             let mut flags = 0;
-            for (code, flag) in [
-                (SLAB_RESIDENT, F_SLAB_RESIDENT),
-                (SLAB_OTHER, F_SLAB_OTHER),
-                (KEPT, F_KEPT),
-            ] {
+            for (code, flag) in [(SLAB_RESIDENT, F_SLAB_RESIDENT), (SLAB_OTHER, F_SLAB_OTHER), (KEPT, F_KEPT)] {
                 if counts[code as usize] != 0 {
                     flags |= flag;
                 }
@@ -135,15 +131,8 @@ pub fn resolve(spans: &[(u8, usize, usize)]) -> Vec<Piece> {
                 flags |= F_TWICE;
             }
             match out.last_mut() {
-                Some(last) if last.end == at && last.owner == owner && last.flags == flags => {
-                    last.end = pos
-                }
-                _ => out.push(Piece {
-                    start: at,
-                    end: pos,
-                    owner,
-                    flags,
-                }),
+                Some(last) if last.end == at && last.owner == owner && last.flags == flags => last.end = pos,
+                _ => out.push(Piece { start: at, end: pos, owner, flags }),
             }
         }
         while i < events.len() && events[i].0 == pos {
@@ -163,12 +152,7 @@ pub fn resolve(spans: &[(u8, usize, usize)]) -> Vec<Piece> {
 /// The parts of `[s, e)` that lie in `maps` (start, end, target; disjoint, by
 /// start), as (target address, bytes, map end in target addresses); returns the
 /// bytes that lie in none.
-fn through(
-    maps: &[(usize, usize, usize)],
-    s: usize,
-    e: usize,
-    mut f: impl FnMut(usize, usize),
-) -> usize {
+fn through(maps: &[(usize, usize, usize)], s: usize, e: usize, mut f: impl FnMut(usize, usize)) -> usize {
     let mut outside = e - s;
     let mut i = maps.partition_point(|m| m.1 <= s);
     while let Some(&(ms, me, target)) = maps.get(i) {
@@ -203,13 +187,7 @@ impl States {
     fn new() -> States {
         // SAFETY: no arguments beyond the name.
         let page = (unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).max(4096) as usize;
-        States {
-            page,
-            start: 0,
-            vec: Vec::new(),
-            ok: false,
-            calls: 0,
-        }
+        States { page, start: 0, vec: Vec::new(), ok: false, calls: 0 }
     }
 
     /// The state of the page at `at`; `limit` is where the mapped memory that
@@ -218,21 +196,13 @@ impl States {
         const WINDOW: usize = 64 << 20;
         let p = at & !(self.page - 1);
         if p < self.start || p >= self.start + self.vec.len() * self.page {
-            let end = ((limit + self.page - 1) & !(self.page - 1))
-                .min(p + WINDOW)
-                .max(p + self.page);
+            let end = ((limit + self.page - 1) & !(self.page - 1)).min(p + WINDOW).max(p + self.page);
             self.vec.clear();
             self.vec.resize((end - p) / self.page, 0);
             self.start = p;
             self.calls += 1;
             // SAFETY: `vec` has a byte for each page of the range; `mincore` writes nothing else and fails on memory that is not mapped.
-            self.ok = unsafe {
-                libc::mincore(
-                    p as *const libc::c_void,
-                    end - p,
-                    self.vec.as_mut_ptr().cast(),
-                )
-            } == 0;
+            self.ok = unsafe { libc::mincore(p as *const libc::c_void, end - p, self.vec.as_mut_ptr().cast()) } == 0;
         }
         if !self.ok {
             return NO_ANSWER;
@@ -294,14 +264,7 @@ impl Table {
         for (owner, name) in OWNERS.iter().enumerate() {
             let r = &self.by[owner];
             let total: u64 = r.iter().sum();
-            let _ = write!(
-                out,
-                " [{name}: {} MB = res {} cmp {} untouched {}",
-                mb(total),
-                mb(r[RESIDENT]),
-                mb(r[PAGED]),
-                mb(r[UNTOUCHED])
-            );
+            let _ = write!(out, " [{name}: {} MB = res {} cmp {} untouched {}", mb(total), mb(r[RESIDENT]), mb(r[PAGED]), mb(r[UNTOUCHED]));
             if r[NO_ANSWER] != 0 {
                 let _ = write!(out, " no answer {}", mb(r[NO_ANSWER]));
             }
@@ -359,11 +322,7 @@ fn subtract(a: &[(usize, usize)], b: &[(usize, usize)]) -> Vec<(usize, usize)> {
 
 /// The ranges of `spans` with one of `codes`, merged.
 fn merged(spans: &[(u8, usize, usize)], codes: &[u8]) -> Vec<(usize, usize)> {
-    let of: Vec<(u8, usize, usize)> = spans
-        .iter()
-        .filter(|s| codes.contains(&s.0))
-        .map(|&(_, s, e)| (0, s, e))
-        .collect();
+    let of: Vec<(u8, usize, usize)> = spans.iter().filter(|s| codes.contains(&s.0)).map(|&(_, s, e)| (0, s, e)).collect();
     resolve(&of).iter().map(|p| (p.start, p.end)).collect()
 }
 
@@ -371,11 +330,7 @@ fn merged(spans: &[(u8, usize, usize)], codes: &[u8]) -> Vec<(usize, usize)> {
 /// end, title address of the start), one view lying in one of `pools` and the
 /// other in one of `windows` (address, bytes): (pool address, the view in the
 /// pool, the view in the window). `filed.rs`: pages only the GPU's window shows.
-pub fn shown_in_both(
-    maps: &[(usize, usize, usize)],
-    pools: &[(usize, usize)],
-    windows: &[(usize, usize)],
-) -> Vec<(usize, usize, usize)> {
+pub fn shown_in_both(maps: &[(usize, usize, usize)], pools: &[(usize, usize)], windows: &[(usize, usize)]) -> Vec<(usize, usize, usize)> {
     const PAGE: usize = 0x1_0000;
     let mut views: Vec<(usize, usize)> = Vec::new();
     for &(p, e, s) in maps {
@@ -387,9 +342,7 @@ pub fn shown_in_both(
     }
     views.sort_unstable();
     views.dedup();
-    let inside = |ranges: &[(usize, usize)], a: usize| {
-        ranges.iter().any(|r| a >= r.0 && a + PAGE <= r.0 + r.1)
-    };
+    let inside = |ranges: &[(usize, usize)], a: usize| ranges.iter().any(|r| a >= r.0 && a + PAGE <= r.0 + r.1);
     let mut out = Vec::new();
     let mut i = 0;
     while i < views.len() {
@@ -435,10 +388,7 @@ pub fn shown_once(maps: &[(usize, usize, usize)], pools: &[(usize, usize)]) -> V
             let mut q = at.next_multiple_of(PAGE);
             while q + PAGE <= pos {
                 let view = q.wrapping_add(delta);
-                if pools
-                    .iter()
-                    .any(|&(base, len)| view >= base && view + PAGE <= base + len)
-                {
+                if pools.iter().any(|&(base, len)| view >= base && view + PAGE <= base + len) {
                     out.push((q, view));
                 }
                 q += PAGE;
@@ -490,16 +440,9 @@ pub struct Owners {
 /// Sort `spans` (title addresses) over the mappings and ask the kernel.
 /// `physical`: (title start, end, pool address); `private`: (start, end);
 /// `allocated`: the pool's allocated runs (pool address, bytes); all by start.
-pub fn count(
-    spans: &[(u8, usize, usize)],
-    physical: &[(usize, usize, usize)],
-    private: &[(usize, usize)],
-    allocated: &[(usize, usize)],
-    pool_end: usize,
-) -> Owners {
+pub fn count(spans: &[(u8, usize, usize)], physical: &[(usize, usize, usize)], private: &[(usize, usize)], allocated: &[(usize, usize)], pool_end: usize) -> Owners {
     let mut o = Owners::default();
-    let private_maps: Vec<(usize, usize, usize)> =
-        private.iter().map(|&(s, e)| (s, e, s)).collect();
+    let private_maps: Vec<(usize, usize, usize)> = private.iter().map(|&(s, e)| (s, e, s)).collect();
     let (mut in_pool, mut in_private) = (Vec::with_capacity(spans.len()), Vec::new());
     for &(code, s, e) in spans {
         if s >= e || code >= 16 {
@@ -509,20 +452,12 @@ pub fn count(
         let left = through(physical, s, e, |at, n| in_pool.push((code, at, at + n)));
         // (What is left may lie in private memory; ranges are small, so the walk
         // over the whole of `[s, e)` again is cheap.)
-        let outside = if left == 0 {
-            0
-        } else {
-            through(&private_maps, s, e, |at, n| {
-                in_private.push((code, at, at + n))
-            }) + left
-                - (e - s)
-        };
+        let outside = if left == 0 { 0 } else { through(&private_maps, s, e, |at, n| in_private.push((code, at, at + n))) + left - (e - s) };
         o.outside[code as usize] += outside as u64;
     }
     let mut states = States::new();
     // The pool: its allocated pages, and of those the pieces.
-    let runs: Vec<(usize, usize, usize)> =
-        allocated.iter().map(|&(at, n)| (at, at + n, at)).collect();
+    let runs: Vec<(usize, usize, usize)> = allocated.iter().map(|&(at, n)| (at, at + n, at)).collect();
     for &(s, e, _) in &runs {
         states.add(s, e, pool_end, &mut o.pool.all);
     }
@@ -530,9 +465,7 @@ pub fn count(
     o.pieces = pieces.len();
     for p in &pieces {
         let mut table = std::mem::take(&mut o.pool);
-        through(&runs, p.start, p.end, |at, n| {
-            table.piece(&mut states, p, at, at + n, pool_end)
-        });
+        through(&runs, p.start, p.end, |at, n| table.piece(&mut states, p, at, at + n, pool_end));
         o.pool = table;
     }
     o.pool.settle();
@@ -552,18 +485,11 @@ pub fn count(
     }
     o.private.settle();
     for code in 0..NONE {
-        let of = |list: &[(u8, usize, usize)]| -> Vec<(u8, usize, usize)> {
-            list.iter().filter(|s| s.0 == code).copied().collect()
-        };
-        o.alone_span[code as usize] = resolve(&of(spans))
-            .iter()
-            .map(|p| (p.end - p.start) as u64)
-            .sum();
+        let of = |list: &[(u8, usize, usize)]| -> Vec<(u8, usize, usize)> { list.iter().filter(|s| s.0 == code).copied().collect() };
+        o.alone_span[code as usize] = resolve(&of(spans)).iter().map(|p| (p.end - p.start) as u64).sum();
         for p in resolve(&of(&in_pool)) {
             let mut got = [0u64; 4];
-            through(&runs, p.start, p.end, |at, n| {
-                states.add(at, at + n, pool_end, &mut got)
-            });
+            through(&runs, p.start, p.end, |at, n| states.add(at, at + n, pool_end, &mut got));
             for (a, b) in o.alone_pool[code as usize].iter_mut().zip(got) {
                 *a += b;
             }
@@ -581,34 +507,10 @@ pub fn count(
     }
     // The dry run: pool ranges of each marker, less what anything else names or
     // wraps, less what the title shows at more than one address.
-    let blocked = merged(
-        &in_pool,
-        &[
-            PLACED_FILLED,
-            OBJECT_FILLED,
-            3,
-            4,
-            5,
-            BUFFER,
-            KEPT,
-            SLAB_RESIDENT,
-            SLAB_OTHER,
-        ],
-    );
-    let shown: Vec<(u8, usize, usize)> = physical
-        .iter()
-        .map(|&(s, e, p)| (0, p, p + (e - s)))
-        .collect();
-    let shown_twice: Vec<(usize, usize)> = resolve(&shown)
-        .iter()
-        .filter(|p| p.flags & F_TWICE != 0)
-        .map(|p| (p.start, p.end))
-        .collect();
-    o.longest_map = physical
-        .iter()
-        .map(|&(s, e, _)| (s, e - s))
-        .max_by_key(|m| m.1)
-        .unwrap_or((0, 0));
+    let blocked = merged(&in_pool, &[PLACED_FILLED, OBJECT_FILLED, 3, 4, 5, BUFFER, KEPT, SLAB_RESIDENT, SLAB_OTHER]);
+    let shown: Vec<(u8, usize, usize)> = physical.iter().map(|&(s, e, p)| (0, p, p + (e - s))).collect();
+    let shown_twice: Vec<(usize, usize)> = resolve(&shown).iter().filter(|p| p.flags & F_TWICE != 0).map(|p| (p.start, p.end)).collect();
+    o.longest_map = physical.iter().map(|&(s, e, _)| (s, e - s)).max_by_key(|m| m.1).unwrap_or((0, 0));
     let mut at = 0;
     let shown_pieces = resolve(&shown);
     for &(rs, re, _) in &runs {
@@ -623,12 +525,7 @@ pub fn count(
             if lo > cursor {
                 states.add(cursor, lo, pool_end, &mut o.shown[0]);
             }
-            states.add(
-                lo,
-                hi,
-                pool_end,
-                &mut o.shown[if p.flags & F_TWICE != 0 { 2 } else { 1 }],
-            );
+            states.add(lo, hi, pool_end, &mut o.shown[if p.flags & F_TWICE != 0 { 2 } else { 1 }]);
             cursor = hi;
             k += 1;
         }
@@ -639,26 +536,16 @@ pub fn count(
     let drawn = merged(&in_pool, &[ABOVE_CAP_DRAWN]);
     let ends = merged(&in_pool, &[ABOVE_CAP_ENDS]);
     let not_ends = subtract(&drawn, &ends);
-    let sets = [
-        merged(&in_pool, &[ABOVE_CAP]),
-        drawn.clone(),
-        ends,
-        subtract(&drawn, &not_ends),
-    ];
+    let sets = [merged(&in_pool, &[ABOVE_CAP]), drawn.clone(), ends, subtract(&drawn, &not_ends)];
     for (dry, set) in o.dry.iter_mut().zip(sets) {
         dry.all = set.iter().map(|&(s, e)| (e - s) as u64).sum();
         let free = subtract(&subtract(&set, &blocked), &shown_twice);
         dry.free = free.iter().map(|&(s, e)| (e - s) as u64).sum();
-        for (unit, into) in [
-            (states.page.max(16384), &mut dry.in_16k),
-            (0x1_0000, &mut dry.in_64k),
-        ] {
+        for (unit, into) in [(states.page.max(16384), &mut dry.in_16k), (0x1_0000, &mut dry.in_64k)] {
             for &(s, e) in &free {
                 let (lo, hi) = (s.next_multiple_of(unit), e & !(unit - 1));
                 if lo < hi {
-                    through(&runs, lo, hi, |at, n| {
-                        states.add(at, at + n, pool_end, into)
-                    });
+                    through(&runs, lo, hi, |at, n| states.add(at, at + n, pool_end, into));
                 }
             }
         }
@@ -672,9 +559,7 @@ pub fn line() -> String {
     if !on() {
         return String::new();
     }
-    let Some(ranges) = GPU_OWNERS.get() else {
-        return String::new();
-    };
+    let Some(ranges) = GPU_OWNERS.get() else { return String::new() };
     let began = std::time::Instant::now();
     let spans = ranges();
     let asked_ms = began.elapsed().as_millis();
@@ -682,25 +567,14 @@ pub fn line() -> String {
     let allocated = phys::allocated_runs();
     let pool_end = phys::pool_range().map_or(0, |(b, l)| b + l);
     let o = count(&spans, &physical, &private, &allocated, pool_end);
-    let mut out = String::from(
-        "title memory by owner (each byte once, the first owner that applies); the pool's allocated pages:",
-    );
+    let mut out = String::from("title memory by owner (each byte once, the first owner that applies); the pool's allocated pages:");
     o.pool.write(&mut out);
     out.push_str("; private committed memory:");
     o.private.write(&mut out);
     let _ = write!(
         out,
         "; ranges named: placed filled {}, object filled {}, past the host's levels {}, targets {}, depth {}, unordered {}, buffers {}, resident slabs {}, other slabs {}, kept buffers {}",
-        o.spans[0],
-        o.spans[1],
-        o.spans[2],
-        o.spans[3],
-        o.spans[4],
-        o.spans[5],
-        o.spans[6],
-        o.spans[SLAB_RESIDENT as usize],
-        o.spans[SLAB_OTHER as usize],
-        o.spans[KEPT as usize]
+        o.spans[0], o.spans[1], o.spans[2], o.spans[3], o.spans[4], o.spans[5], o.spans[6], o.spans[SLAB_RESIDENT as usize], o.spans[SLAB_OTHER as usize], o.spans[KEPT as usize]
     );
     out.push_str("; each owner by itself (title addresses spanned -> pool pages each once = res/cmp/untouched + private memory = res/cmp/untouched, MB):");
     let mb = |b: u64| (b + (1 << 19)) >> 20;
@@ -721,15 +595,7 @@ pub fn line() -> String {
         );
     }
     out.push_str("; dry run, the levels above the cap given back (pool, MB: all each byte once -> not named or wrapped by anything else and shown at one address only -> of that in whole 16 KiB pages = res/cmp/untouched | in whole 64 KiB pages = res/cmp/untouched):");
-    for (name, d) in [
-        "every filled texture",
-        "those a draw read in the last two frames",
-        "those whose readable memory ends with the layout",
-        "drawn and ends",
-    ]
-    .iter()
-    .zip(o.dry)
-    {
+    for (name, d) in ["every filled texture", "those a draw read in the last two frames", "those whose readable memory ends with the layout", "drawn and ends"].iter().zip(o.dry) {
         let _ = write!(
             out,
             " [{name}: {} -> {} -> {} = {}/{}/{} | {} = {}/{}/{}]",
@@ -745,26 +611,11 @@ pub fn line() -> String {
             mb(d.in_64k[UNTOUCHED])
         );
     }
-    let _ = write!(
-        out,
-        "; the pool's allocated pages by the title addresses that show them (MB = res/cmp/untouched):"
-    );
+    let _ = write!(out, "; the pool's allocated pages by the title addresses that show them (MB = res/cmp/untouched):");
     for (name, r) in ["none", "one", "two or more"].iter().zip(o.shown) {
-        let _ = write!(
-            out,
-            " [{name}: {} = {}/{}/{}]",
-            mb(r.iter().sum()),
-            mb(r[RESIDENT]),
-            mb(r[PAGED]),
-            mb(r[UNTOUCHED])
-        );
+        let _ = write!(out, " [{name}: {} = {}/{}/{}]", mb(r.iter().sum()), mb(r[RESIDENT]), mb(r[PAGED]), mb(r[UNTOUCHED]));
     }
-    let _ = write!(
-        out,
-        " (longest mapping {:#x} + {} MB)",
-        o.longest_map.0,
-        o.longest_map.1 >> 20
-    );
+    let _ = write!(out, " (longest mapping {:#x} + {} MB)", o.longest_map.0, o.longest_map.1 >> 20);
     let outside: u64 = o.outside.iter().sum();
     let _ = write!(
         out,
@@ -789,51 +640,16 @@ mod tests {
     fn the_lowest_owner_wins_and_pieces_are_disjoint() {
         // A placed texture's levels at 100..200, the range past another's at
         // 150..400, a target at 300..500, a resident slab over 0..250.
-        let pieces = resolve(&[
-            (PLACED_FILLED, 100, 200),
-            (FILLED_PAST, 150, 400),
-            (3, 300, 500),
-            (SLAB_RESIDENT, 0, 250),
-        ]);
+        let pieces = resolve(&[(PLACED_FILLED, 100, 200), (FILLED_PAST, 150, 400), (3, 300, 500), (SLAB_RESIDENT, 0, 250)]);
         assert_eq!(
             pieces,
             vec![
-                Piece {
-                    start: 0,
-                    end: 100,
-                    owner: NONE,
-                    flags: F_SLAB_RESIDENT
-                },
-                Piece {
-                    start: 100,
-                    end: 150,
-                    owner: PLACED_FILLED,
-                    flags: F_SLAB_RESIDENT
-                },
-                Piece {
-                    start: 150,
-                    end: 200,
-                    owner: PLACED_FILLED,
-                    flags: F_SLAB_RESIDENT | F_IN_PAST
-                },
-                Piece {
-                    start: 200,
-                    end: 250,
-                    owner: FILLED_PAST,
-                    flags: F_SLAB_RESIDENT
-                },
-                Piece {
-                    start: 250,
-                    end: 400,
-                    owner: FILLED_PAST,
-                    flags: 0
-                },
-                Piece {
-                    start: 400,
-                    end: 500,
-                    owner: 3,
-                    flags: 0
-                },
+                Piece { start: 0, end: 100, owner: NONE, flags: F_SLAB_RESIDENT },
+                Piece { start: 100, end: 150, owner: PLACED_FILLED, flags: F_SLAB_RESIDENT },
+                Piece { start: 150, end: 200, owner: PLACED_FILLED, flags: F_SLAB_RESIDENT | F_IN_PAST },
+                Piece { start: 200, end: 250, owner: FILLED_PAST, flags: F_SLAB_RESIDENT },
+                Piece { start: 250, end: 400, owner: FILLED_PAST, flags: 0 },
+                Piece { start: 400, end: 500, owner: 3, flags: 0 },
             ]
         );
         // Every byte once.
@@ -842,44 +658,15 @@ mod tests {
 
     #[test]
     fn two_ranges_of_one_owner_over_the_same_bytes_count_once_and_are_flagged() {
-        let pieces = resolve(&[
-            (OBJECT_FILLED, 0, 100),
-            (OBJECT_FILLED, 50, 150),
-            (BUFFER, 120, 130),
-        ]);
+        let pieces = resolve(&[(OBJECT_FILLED, 0, 100), (OBJECT_FILLED, 50, 150), (BUFFER, 120, 130)]);
         assert_eq!(
             pieces,
             vec![
-                Piece {
-                    start: 0,
-                    end: 50,
-                    owner: OBJECT_FILLED,
-                    flags: 0
-                },
-                Piece {
-                    start: 50,
-                    end: 100,
-                    owner: OBJECT_FILLED,
-                    flags: F_TWICE
-                },
-                Piece {
-                    start: 100,
-                    end: 120,
-                    owner: OBJECT_FILLED,
-                    flags: 0
-                },
-                Piece {
-                    start: 120,
-                    end: 130,
-                    owner: OBJECT_FILLED,
-                    flags: F_IN_BUFFER
-                },
-                Piece {
-                    start: 130,
-                    end: 150,
-                    owner: OBJECT_FILLED,
-                    flags: 0
-                },
+                Piece { start: 0, end: 50, owner: OBJECT_FILLED, flags: 0 },
+                Piece { start: 50, end: 100, owner: OBJECT_FILLED, flags: F_TWICE },
+                Piece { start: 100, end: 120, owner: OBJECT_FILLED, flags: 0 },
+                Piece { start: 120, end: 130, owner: OBJECT_FILLED, flags: F_IN_BUFFER },
+                Piece { start: 130, end: 150, owner: OBJECT_FILLED, flags: 0 },
             ]
         );
     }
@@ -892,16 +679,7 @@ mod tests {
         let page = States::new().page;
         let len = 64 * page;
         // SAFETY: a fresh private anonymous mapping, written in its first half only.
-        let pool = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            )
-        } as usize;
+        let pool = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) } as usize;
         assert_ne!(pool, libc::MAP_FAILED as usize);
         unsafe { std::ptr::write_bytes(pool as *mut u8, 1, len / 2) };
         // Two title views of the whole pool (made-up addresses: only the maps say where they lead).
@@ -912,56 +690,30 @@ mod tests {
         // the same memory again through view B, a target over pages 36..48, and a range
         // that reaches 3 pages past the view's end.
         let spans = [
-            (
-                PLACED_FILLED,
-                view_a + 8 * page,
-                view_a + 40 * page - page / 4,
-            ),
-            (
-                PLACED_FILLED,
-                view_b + 8 * page,
-                view_b + 40 * page - page / 4,
-            ),
+            (PLACED_FILLED, view_a + 8 * page, view_a + 40 * page - page / 4),
+            (PLACED_FILLED, view_b + 8 * page, view_b + 40 * page - page / 4),
             (3, view_b + 36 * page, view_b + 48 * page),
             (BUFFER, view_a + 62 * page, view_a + 67 * page),
         ];
         let o = count(&spans, &physical, &[], &allocated, pool + len);
         let p = page as u64;
-        assert_eq!(
-            o.pool.all[RESIDENT] + o.pool.all[PAGED],
-            32 * p,
-            "{:?}",
-            o.pool.all
-        );
+        assert_eq!(o.pool.all[RESIDENT] + o.pool.all[PAGED], 32 * p, "{:?}", o.pool.all);
         assert_eq!(o.pool.all[UNTOUCHED], 32 * p);
         let filled = o.pool.by[PLACED_FILLED as usize];
         assert_eq!(filled[RESIDENT] + filled[PAGED], 24 * p);
         assert_eq!(filled[UNTOUCHED], 8 * p - p / 4);
-        assert_eq!(
-            o.pool.flagged[PLACED_FILLED as usize][5],
-            32 * p - p / 4,
-            "named twice"
-        );
+        assert_eq!(o.pool.flagged[PLACED_FILLED as usize][5], 32 * p - p / 4, "named twice");
         let target = o.pool.by[3];
-        assert_eq!(
-            (target[RESIDENT] + target[PAGED], target[UNTOUCHED]),
-            (0, 8 * p + p / 4)
-        );
+        assert_eq!((target[RESIDENT] + target[PAGED], target[UNTOUCHED]), (0, 8 * p + p / 4));
         assert_eq!(o.pool.by[BUFFER as usize][UNTOUCHED], 2 * p);
         assert_eq!(o.outside[BUFFER as usize], 3 * p);
         let none = o.pool.by[NONE as usize];
         assert_eq!(none[RESIDENT] + none[PAGED], 8 * p);
-        assert_eq!(
-            none[UNTOUCHED],
-            32 * p - (8 * p - p / 4) - (8 * p + p / 4) - 2 * p
-        );
+        assert_eq!(none[UNTOUCHED], 32 * p - (8 * p - p / 4) - (8 * p + p / 4) - 2 * p);
         // By itself the target has all its 12 pages, and the texture's two views are one stretch of pool.
         assert_eq!(o.alone_pool[3].iter().sum::<u64>(), 12 * p);
         assert_eq!(o.alone_span[PLACED_FILLED as usize], 2 * (32 * p - p / 4));
-        assert_eq!(
-            o.alone_pool[PLACED_FILLED as usize].iter().sum::<u64>(),
-            32 * p - p / 4
-        );
+        assert_eq!(o.alone_pool[PLACED_FILLED as usize].iter().sum::<u64>(), 32 * p - p / 4);
         // All rows together are the pool.
         assert_eq!(o.pool.by.iter().flatten().sum::<u64>(), len as u64);
         unsafe { libc::munmap(pool as *mut libc::c_void, len) };
@@ -970,12 +722,7 @@ mod tests {
     #[test]
     fn pages_shown_in_the_page_pool_only_are_the_free_ones() {
         const K: usize = 0x1_0000;
-        let (pool, p, a, b) = (
-            0x1000_0000_0000usize,
-            0x70_0000_0000usize,
-            0x20_0000_0000usize,
-            0x30_0000_0000usize,
-        );
+        let (pool, p, a, b) = (0x1000_0000_0000usize, 0x70_0000_0000usize, 0x20_0000_0000usize, 0x30_0000_0000usize);
         // P shows pool pages 0..16. Page 2 is also in window A, pages 4..6 in window B,
         // page 5 in both, half of page 9 in B (a 32 KiB mapping), and page 12 is shown
         // once but by a mapping outside every page pool.
@@ -1001,19 +748,10 @@ mod tests {
 
     #[test]
     fn subtracting_ranges() {
-        assert_eq!(
-            subtract(
-                &[(0, 100), (200, 300)],
-                &[(10, 20), (90, 210), (250, 260), (400, 500)]
-            ),
-            vec![(0, 10), (20, 90), (210, 250), (260, 300)]
-        );
+        assert_eq!(subtract(&[(0, 100), (200, 300)], &[(10, 20), (90, 210), (250, 260), (400, 500)]), vec![(0, 10), (20, 90), (210, 250), (260, 300)]);
         assert_eq!(subtract(&[(0, 100)], &[]), vec![(0, 100)]);
         assert_eq!(subtract(&[(0, 100), (150, 160)], &[(0, 200)]), vec![]);
-        assert_eq!(
-            merged(&[(8, 0, 10), (9, 5, 20), (8, 10, 12), (8, 30, 40)], &[8]),
-            vec![(0, 12), (30, 40)]
-        );
+        assert_eq!(merged(&[(8, 0, 10), (9, 5, 20), (8, 10, 12), (8, 30, 40)], &[8]), vec![(0, 12), (30, 40)]);
     }
 
     /// The dry run on memory whose state is known: above-cap memory over pool pages
@@ -1024,29 +762,13 @@ mod tests {
         let page = States::new().page;
         let len = 64 * page;
         // SAFETY: a fresh private anonymous mapping, its first 8 pages written.
-        let pool = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            )
-        } as usize;
+        let pool = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) } as usize;
         unsafe { std::ptr::write_bytes(pool as *mut u8, 1, 8 * page) };
         let (view_a, view_b) = (0x10_0000_0000usize, 0x20_0000_0000usize);
-        let physical = [
-            (view_a, view_a + len, pool),
-            (view_b, view_b + 48 * page, pool + 16 * page),
-        ];
+        let physical = [(view_a, view_a + len, pool), (view_b, view_b + 48 * page, pool + 16 * page)];
         let spans = [
             (ABOVE_CAP, view_a + 4 * page, view_a + 20 * page + page / 4),
-            (
-                ABOVE_CAP_DRAWN,
-                view_a + 4 * page,
-                view_a + 20 * page + page / 4,
-            ),
+            (ABOVE_CAP_DRAWN, view_a + 4 * page, view_a + 20 * page + page / 4),
             (PLACED_FILLED, view_a + 6 * page, view_a + 7 * page - 1),
         ];
         let o = count(&spans, &physical, &[], &[(pool, len)], pool + len);
@@ -1074,35 +796,14 @@ mod tests {
         let page = States::new().page;
         let len = 16 * page;
         // SAFETY: fresh private anonymous mappings.
-        let private = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            )
-        } as usize;
-        let pool = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            )
-        } as usize;
+        let private = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) } as usize;
+        let pool = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) } as usize;
         unsafe { std::ptr::write_bytes(private as *mut u8, 1, 4 * page) };
         unsafe { std::ptr::write_bytes(pool as *mut u8, 1, len) };
         let view = 0x30_0000_0000usize;
         // Only the pool's first 8 pages are allocated; the view still shows all 16.
         let o = count(
-            &[
-                (OBJECT_FILLED, private, private + 6 * page),
-                (4, view, view + len),
-            ],
+            &[(OBJECT_FILLED, private, private + 6 * page), (4, view, view + len)],
             &[(view, view + len, pool)],
             &[(private, private + len)],
             &[(pool, 8 * page)],
@@ -1110,10 +811,7 @@ mod tests {
         );
         let p = page as u64;
         let filled = o.private.by[OBJECT_FILLED as usize];
-        assert_eq!(
-            (filled[RESIDENT] + filled[PAGED], filled[UNTOUCHED]),
-            (4 * p, 2 * p)
-        );
+        assert_eq!((filled[RESIDENT] + filled[PAGED], filled[UNTOUCHED]), (4 * p, 2 * p));
         assert_eq!(o.private.by[NONE as usize].iter().sum::<u64>(), 10 * p);
         assert_eq!(o.pool.by[4].iter().sum::<u64>(), 8 * p);
         assert_eq!(o.pool.all.iter().sum::<u64>(), 8 * p);
@@ -1127,14 +825,11 @@ mod tests {
         const P: usize = 0x1_0000;
         let pool = 0x1000_0000_0000;
         // Pool view of four pages; the window shows pages 1 and 2; the CPU shows page 2 too.
-        let maps = [
-            (pool, pool + 4 * P, 0x7000_0000),
-            (pool + P, pool + 3 * P, 0x9000_0000),
-            (pool + 2 * P, pool + 3 * P, 0x5000_0000),
-        ];
+        let maps = [(pool, pool + 4 * P, 0x7000_0000), (pool + P, pool + 3 * P, 0x9000_0000), (pool + 2 * P, pool + 3 * P, 0x5000_0000)];
         let got = shown_in_both(&maps, &[(0x7000_0000, 4 * P)], &[(0x9000_0000, 0x100 * P)]);
         assert_eq!(got, [(pool + P, 0x7000_0000 + P, 0x9000_0000)]);
         // Shown twice but the second view is no window: not found.
         assert!(shown_in_both(&maps, &[(0x7000_0000, 4 * P)], &[(0x5000_0000, P)]).is_empty());
     }
+
 }

@@ -176,10 +176,7 @@ pub(crate) fn tables_done(lists: &[This]) {
         // SAFETY: the title passes our lists.
         let list = unsafe { &*this.cast::<List>() };
         if list.earlier.is_empty() {
-            list.state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .tables_done();
+            list.state.lock().unwrap_or_else(|e| e.into_inner()).tables_done();
         }
     }
 }
@@ -276,21 +273,11 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
     if !pools() {
         return;
     }
-    for (
-        i,
-        Detached {
-            host,
-            _uploads,
-            _state,
-        },
-    ) in lists.into_iter().enumerate()
-    {
+    for (i, Detached { host, _uploads, _state }) in lists.into_iter().enumerate() {
         // The descriptor slots and the upload memory its commands named.
         drop(_state);
         drop(_uploads);
-        if !ran.contains(&i)
-            || IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len() >= IDLE_MOST.0
-        {
+        if !ran.contains(&i) || IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len() >= IDLE_MOST.0 {
             continue;
         }
         // As the title's reset does: what the list kept for its commands
@@ -341,21 +328,14 @@ fn cut(this: This, wait: ValueWait) {
         // shortcut: without a new host list the wait stands before the part
         // it was recorded in.
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            tracing::warn!(
-                "no host list for the part after a wait: the wait moves to the part's start"
-            )
-        });
+        ONCE.call_once(|| tracing::warn!("no host list for the part after a wait: the wait moves to the part's start"));
         list.gate.push(wait);
         return;
     };
     current.close();
     static CUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if CUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4 {
-        tracing::info!(
-            parts = list.earlier.len() + 2,
-            "a list is cut at a wait for a memory value"
-        );
+        tracing::info!(parts = list.earlier.len() + 2, "a list is cut at a wait for a memory value");
     }
     if let Some(done) = list.host.replace(fresh) {
         let waits = std::mem::replace(&mut list.gate, vec![wait]);
@@ -629,15 +609,13 @@ fn boxed(kind: u32, pipeline: This, thin: bool) -> Box<List> {
         #[cfg(target_os = "macos")]
         metal: crate::metal::record::Recorder::new(pipeline),
         #[cfg(windows)]
-        host: crate::host::host()
-            .filter(|_| !thin)
-            .and_then(|h| match h.new_list() {
-                Ok(list) => Some(list),
-                Err(e) => {
-                    tracing::warn!(error = %e, "no host command list");
-                    None
-                }
-            }),
+        host: crate::host::host().filter(|_| !thin).and_then(|h| match h.new_list() {
+            Ok(list) => Some(list),
+            Err(e) => {
+                tracing::warn!(error = %e, "no host command list");
+                None
+            }
+        }),
         #[cfg(windows)]
         state: {
             let mut state = crate::draw::State::default();
@@ -735,10 +713,7 @@ extern "win64" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT 
 /// Records into the Metal backend's side of list `this`, if that backend
 /// runs (xhost).
 #[cfg(target_os = "macos")]
-fn rec(
-    this: This,
-    f: impl FnOnce(&'static crate::metal::Host, &mut crate::metal::record::Recording),
-) {
+fn rec(this: This, f: impl FnOnce(&'static crate::metal::Host, &mut crate::metal::record::Recording)) {
     if this.is_null() {
         return;
     }
@@ -751,25 +726,19 @@ fn rec(
 /// `metal::ffx`: an upscale recorded into list `this` at this point.
 #[cfg(target_os = "macos")]
 pub(crate) fn record_upscale(this: This, upscale: crate::metal::record::Upscale) {
-    rec(this, |_, r| {
-        r.push(crate::metal::record::Op::Upscale(Box::new(upscale)))
-    });
+    rec(this, |_, r| r.push(crate::metal::record::Op::Upscale(Box::new(upscale))));
 }
 
 /// `metal::rt_accel`: record a BLAS/TLAS build into list `this`.
 #[cfg(target_os = "macos")]
 pub(crate) fn record_rt_build(this: This, build: crate::metal::rt_accel::RtBuild) {
-    rec(this, |_, r| {
-        r.push(crate::metal::record::Op::RtBuild(Box::new(build)))
-    });
+    rec(this, |_, r| r.push(crate::metal::record::Op::RtBuild(Box::new(build))));
 }
 
 /// `metal::rt_accel`: record an acceleration structure copy/compaction into list `this`.
 #[cfg(target_os = "macos")]
 pub(crate) fn record_rt_copy(this: This, dst: u64, src: u64, mode: u32) {
-    rec(this, |_, r| {
-        r.push(crate::metal::record::Op::RtCopy { dst, src, mode })
-    });
+    rec(this, |_, r| r.push(crate::metal::record::Op::RtCopy { dst, src, mode }));
 }
 
 /// What list `this` recorded for the Metal backend, taken from it for a
@@ -976,11 +945,7 @@ extern "win64" fn copy_buffer_region(
             (offset.checked_add(len)? <= size).then(|| data as usize + offset as usize)
         };
         match (range(dst, dst_offset), range(src, src_offset)) {
-            (Some(dst), Some(src)) => r.push(Op::CopyMemory {
-                dst,
-                src,
-                len: len as usize,
-            }),
+            (Some(dst), Some(src)) => r.push(Op::CopyMemory { dst, src, len: len as usize }),
             _ => r.push(Op::Unsupported("a buffer copy outside its buffers")),
         }
     });
@@ -997,11 +962,7 @@ fn unlike(dst: This, src: This) -> bool {
     if unlike {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            tracing::warn!(
-                ?dst,
-                ?src,
-                "copy between a stand-in target and title-format texels skipped"
-            )
+            tracing::warn!(?dst, ?src, "copy between a stand-in target and title-format texels skipped")
         });
     }
     unlike
@@ -1036,8 +997,7 @@ extern "win64" fn copy_resource(this: This, dst: This, src: This) {
             // Only the two state changes and the copy are left out: what
             // is noted of the textures stays as it was. After
             // triippywhale 6e502b3b.
-            let same =
-                windows::core::Interface::as_raw(to) == windows::core::Interface::as_raw(from);
+            let same = windows::core::Interface::as_raw(to) == windows::core::Interface::as_raw(from);
             // A source the title fills itself is uploaded first (upstream
             // PR #671): a copy read whatever the host texture held.
             if crate::texture::title_written(from) {
@@ -1078,23 +1038,11 @@ extern "win64" fn copy_resource(this: This, dst: This, src: This) {
     #[cfg(target_os = "macos")]
     rec(this, |host, r| {
         use crate::metal::record::{CopyEnd, Op, TextureCopy};
-        if let (Some((to, to_size)), Some((from, from_size))) = (
-            crate::resource::buffer_bytes(dst),
-            crate::resource::buffer_bytes(src),
-        ) {
-            return r.push(Op::CopyMemory {
-                dst: to as usize,
-                src: from as usize,
-                len: to_size.min(from_size) as usize,
-            });
+        if let (Some((to, to_size)), Some((from, from_size))) = (crate::resource::buffer_bytes(dst), crate::resource::buffer_bytes(src)) {
+            return r.push(Op::CopyMemory { dst: to as usize, src: from as usize, len: to_size.min(from_size) as usize });
         }
-        let (Some(to), Some(from)) = (
-            crate::metal::textures::of(host, dst),
-            crate::metal::textures::of(host, src),
-        ) else {
-            return r.push(Op::Unsupported(
-                "a whole-resource copy that is not buffer to buffer or texture to texture",
-            ));
+        let (Some(to), Some(from)) = (crate::metal::textures::of(host, dst), crate::metal::textures::of(host, src)) else {
+            return r.push(Op::Unsupported("a whole-resource copy that is not buffer to buffer or texture to texture"));
         };
         // Every subresource both have (using title subresource indices so
         // `exec::subresource` maps past any `XH_GPU_TEXTURE_MAX` `skip`).
@@ -1105,15 +1053,9 @@ extern "win64" fn copy_resource(this: This, dst: This, src: This) {
         for slice in 0..to.slices.min(from.slices) {
             for level in start_level..end_level {
                 r.push(Op::CopyTexture(Box::new(TextureCopy {
-                    dst: CopyEnd::Texture {
-                        texture: to.clone(),
-                        subresource: slice * to_title_mips + level,
-                    },
+                    dst: CopyEnd::Texture { texture: to.clone(), subresource: slice * to_title_mips + level },
                     at: [0; 3],
-                    src: CopyEnd::Texture {
-                        texture: from.clone(),
-                        subresource: slice * from_title_mips + level,
-                    },
+                    src: CopyEnd::Texture { texture: from.clone(), subresource: slice * from_title_mips + level },
                     source_box: None,
                 })));
             }
@@ -1177,17 +1119,13 @@ extern "win64" fn copy_texture_region(
             let made = read_back(list, dst, x, y, z, src, source_box);
             if n <= 16 || n.is_multiple_of(4096) || made.is_err() {
                 static REFUSED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                if made.is_err() && REFUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 16
-                {
+                if made.is_err() && REFUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 16 {
                     return;
                 }
                 let source = crate::resource::host_resource(src.resource).map(|r| {
                     // SAFETY: a live resource.
                     let d = unsafe { r.GetDesc() };
-                    format!(
-                        "{}x{} f{} mips {}",
-                        d.Width, d.Height, d.Format.0, d.MipLevels
-                    )
+                    format!("{}x{} f{} mips {}", d.Width, d.Height, d.Format.0, d.MipLevels)
                 });
                 tracing::info!(
                     copies = n,
@@ -1276,23 +1214,14 @@ extern "win64" fn copy_texture_region(
         // with other textures' bytes wherever nothing was baked, runs n01 and
         // textures-1.)
         static OVER: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-        let over =
-            *OVER.get_or_init(
-                || match std::env::var("VICTORY_COPY_OVER_TITLE").as_deref() {
-                    Ok("0") => 0,
-                    Ok("title") => 1,
-                    _ => 2,
-                },
-            );
-        if over != 0
-            && crate::texture::title_written(to)
-            && !crate::texture::host_wrote(dst.resource as usize)
-        {
+        let over = *OVER.get_or_init(|| match std::env::var("VICTORY_COPY_OVER_TITLE").as_deref() {
+            Ok("0") => 0,
+            Ok("title") => 1,
+            _ => 2,
+        });
+        if over != 0 && crate::texture::title_written(to) && !crate::texture::host_wrote(dst.resource as usize) {
             // One a list uploaded, or a draw sampled, holds the title's.
-            if over == 2
-                && !list.used(dst.resource as usize)
-                && !crate::texture::is_staged(dst.resource)
-            {
+            if over == 2 && !list.used(dst.resource as usize) && !crate::texture::is_staged(dst.resource) {
                 if let Some(host) = crate::host::host() {
                     ensure_state(list, dst.resource, COPY_DEST);
                     let _ = list.first_use(dst.resource as usize);
@@ -1369,10 +1298,7 @@ extern "win64" fn copy_texture_region(
             if location.kind != FOOTPRINT {
                 // (The subresource index lies where a footprint's offset does.)
                 let texture = crate::metal::textures::of(host, location.resource)?;
-                return Some(CopyEnd::Texture {
-                    texture,
-                    subresource: location.footprint.offset as u32,
-                });
+                return Some(CopyEnd::Texture { texture, subresource: location.footprint.offset as u32 });
             }
             let f = location.footprint;
             let (data, size) = crate::resource::buffer_bytes(location.resource)?;
@@ -1393,9 +1319,7 @@ extern "win64" fn copy_texture_region(
                 // SAFETY: the title passes a box or null.
                 source_box: unsafe { source_box.as_ref() }.copied(),
             }))),
-            _ => r.push(Op::Unsupported(
-                "a texture copy naming a resource the host has nothing for",
-            )),
+            _ => r.push(Op::Unsupported("a texture copy naming a resource the host has nothing for")),
         }
     });
     #[cfg(not(windows))]
@@ -1429,12 +1353,10 @@ fn read_back(
         return Err("a destination corner other than the footprint's");
     }
     let host = crate::host::host().ok_or("no host")?;
-    let (footprint, [size, row, rows, pitch]) =
-        dst.footprint.host_rows().ok_or("an unknown format")?;
+    let (footprint, [size, row, rows, pitch]) = dst.footprint.host_rows().ok_or("an unknown format")?;
     // The title's buffer holds every row at its own pitch.
     let bytes = pitch * (rows - 1) + row;
-    let data = buffer_range(dst.resource, dst.footprint.offset, bytes)
-        .ok_or("a destination outside its buffer")?;
+    let data = buffer_range(dst.resource, dst.footprint.offset, bytes).ok_or("a destination outside its buffer")?;
     let texture = crate::resource::host_resource(src.resource).ok_or("no host texture")?;
     let buffer = host.read_back_buffer(size).ok_or("no read-back buffer")?;
     // As a texture source of any copy: what shaders wrote to a depth twin
@@ -1461,14 +1383,8 @@ fn read_back(
     // in `copy_texture_region`), naming a live texture and our buffer, which
     // the list keeps until it is reset; the box is the title's.
     unsafe {
-        list.list.CopyTextureRegion(
-            (&raw const to).cast(),
-            0,
-            0,
-            0,
-            (&raw const from).cast(),
-            host_box,
-        )
+        list.list
+            .CopyTextureRegion((&raw const to).cast(), 0, 0, 0, (&raw const from).cast(), host_box)
     };
     list.defer_read_back(buffer, data, [row as usize, rows as usize, pitch as usize]);
     Ok(())
@@ -1529,11 +1445,7 @@ extern "win64" fn resolve(
         // SAFETY: an open list and live textures; the region is inside both.
         unsafe {
             let (a, b) = (to.GetDesc(), from.GetDesc());
-            let format = if crate::resource::stands_in(dst) {
-                a.Format
-            } else {
-                DXGI_FORMAT(format as i32)
-            };
+            let format = if crate::resource::stands_in(dst) { a.Format } else { DXGI_FORMAT(format as i32) };
             if (a.Width, a.Height) == (b.Width, b.Height) {
                 list.list
                     .ResolveSubresource(to, dst_sub, from, src_sub, format);
@@ -1562,17 +1474,10 @@ extern "win64" fn resolve(
     #[cfg(target_os = "macos")]
     rec(this, |host, r| {
         use crate::metal::record::Op;
-        let end = |resource: This, sub: u32| {
-            crate::metal::textures::subresource_target(host, resource, sub, format)
-        };
+        let end = |resource: This, sub: u32| crate::metal::textures::subresource_target(host, resource, sub, format);
         match (end(dst, dst_sub), end(src, src_sub)) {
-            (Some(dst), Some(src)) => r.push(Op::Resolve {
-                dst: Box::new(dst),
-                src: Box::new(src),
-            }),
-            _ => r.push(Op::Unsupported(
-                "a resolve naming a resource the host has nothing for",
-            )),
+            (Some(dst), Some(src)) => r.push(Op::Resolve { dst: Box::new(dst), src: Box::new(src) }),
+            _ => r.push(Op::Unsupported("a resolve naming a resource the host has nothing for")),
         }
     });
     #[cfg(not(windows))]
@@ -1637,16 +1542,10 @@ extern "win64" fn clear_rtv(
         let Some(&color) = (unsafe { color.as_ref() }) else {
             return;
         };
-        match crate::descriptor::rtv_record(handle)
-            .and_then(|record| crate::metal::textures::target(host, &record, false))
-        {
+        match crate::descriptor::rtv_record(handle).and_then(|record| crate::metal::textures::target(host, &record, false)) {
             Some(target) => {
                 let rects = r.rects(state::items(rects.cast(), count));
-                r.push(Op::ClearColor {
-                    target: Box::new(target),
-                    color,
-                    rects,
-                });
+                r.push(Op::ClearColor { target: Box::new(target), color, rects });
             }
             None => crate::metal::stats::add(&crate::metal::stats::C.clears_without_texture, 1),
         }
@@ -1664,22 +1563,13 @@ extern "win64" fn clear_rtv(
 /// shortcut: textures only, their first subresource, and only those Metal
 /// can attach to a render pass (the clear is a pass that loads "clear");
 /// a buffer or a write-only texture is counted and left as it is.
-fn clear_uav(
-    this: This,
-    view: u64,
-    resource: This,
-    values: [f32; 4],
-    shown: [u32; 4],
-    count: u32,
-    rects: *const Rect,
-) {
+fn clear_uav(this: This, view: u64, resource: This, values: [f32; 4], shown: [u32; 4], count: u32, rects: *const Rect) {
     #[cfg(target_os = "macos")]
     rec(this, |host, r| {
         use crate::metal::record::Op;
         use crate::metal::stats::{C, add};
         static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let target = crate::metal::textures::subresource_target(host, resource, 0, 0)
-            .filter(crate::metal::textures::attachable);
+        let target = crate::metal::textures::subresource_target(host, resource, 0, 0).filter(crate::metal::textures::attachable);
         if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 12 {
             tracing::info!(
                 resource = format_args!("{resource:p}"),
@@ -1694,11 +1584,7 @@ fn clear_uav(
         match target {
             Some(target) => {
                 let rects = r.rects(state::items(rects.cast(), count));
-                r.push(Op::ClearColor {
-                    target: Box::new(target),
-                    color: values,
-                    rects,
-                });
+                r.push(Op::ClearColor { target: Box::new(target), color: values, rects });
                 add(&C.clears_unordered, 1);
             }
             None => add(&C.clears_without_texture, 1),
@@ -1709,37 +1595,17 @@ fn clear_uav(
 }
 
 #[xh_guest::guest]
-extern "win64" fn clear_uav_uint(
-    this: This,
-    _gpu: u64,
-    view: u64,
-    resource: This,
-    values: *const [u32; 4],
-    count: u32,
-    rects: *const Rect,
-) {
+extern "win64" fn clear_uav_uint(this: This, _gpu: u64, view: u64, resource: This, values: *const [u32; 4], count: u32, rects: *const Rect) {
     // SAFETY: the title passes four values (null is tolerated).
-    let Some(&v) = (unsafe { values.as_ref() }) else {
-        return;
-    };
+    let Some(&v) = (unsafe { values.as_ref() }) else { return };
     // (As numbers: Metal turns a clear colour into the attachment's integer format.)
     clear_uav(this, view, resource, v.map(|x| x as f32), v, count, rects);
 }
 
 #[xh_guest::guest]
-extern "win64" fn clear_uav_float(
-    this: This,
-    _gpu: u64,
-    view: u64,
-    resource: This,
-    values: *const [f32; 4],
-    count: u32,
-    rects: *const Rect,
-) {
+extern "win64" fn clear_uav_float(this: This, _gpu: u64, view: u64, resource: This, values: *const [f32; 4], count: u32, rects: *const Rect) {
     // SAFETY: the title passes four values (null is tolerated).
-    let Some(&v) = (unsafe { values.as_ref() }) else {
-        return;
-    };
+    let Some(&v) = (unsafe { values.as_ref() }) else { return };
     clear_uav(this, view, resource, v, v.map(f32::to_bits), count, rects);
 }
 
@@ -1783,30 +1649,17 @@ extern "win64" fn clear_dsv(
         let dsv = host.dsv(texture, record.depth_desc().as_ref());
         // SAFETY: an open list, a fresh view of a live texture.
         unsafe {
-            list.list.ClearDepthStencilView(
-                dsv,
-                D3D12_CLEAR_FLAGS(flags as i32 & 3),
-                depth,
-                stencil,
-                rects,
-            )
+            list.list
+                .ClearDepthStencilView(dsv, D3D12_CLEAR_FLAGS(flags as i32 & 3), depth, stencil, rects)
         };
     }
     #[cfg(target_os = "macos")]
     rec(this, |host, r| {
         use crate::metal::record::Op;
-        match crate::descriptor::dsv_record(handle)
-            .and_then(|record| crate::metal::textures::target(host, &record, true))
-        {
+        match crate::descriptor::dsv_record(handle).and_then(|record| crate::metal::textures::target(host, &record, true)) {
             Some(target) => {
                 let rects = r.rects(state::items(rects.cast(), count));
-                r.push(Op::ClearDepth {
-                    target: Box::new(target),
-                    flags: flags & 3,
-                    depth,
-                    stencil,
-                    rects,
-                });
+                r.push(Op::ClearDepth { target: Box::new(target), flags: flags & 3, depth, stencil, rects });
             }
             None => crate::metal::stats::add(&crate::metal::stats::C.clears_without_texture, 1),
         }
@@ -1840,13 +1693,7 @@ extern "win64" fn copy_memory(this: This, dst: u64, src: u64, len: u64, _flags: 
     }
     #[cfg(target_os = "macos")]
     if dst != 0 && src != 0 {
-        rec(this, |_, r| {
-            r.push(crate::metal::record::Op::CopyMemory {
-                dst: dst as usize,
-                src: src as usize,
-                len: len as usize,
-            })
-        });
+        rec(this, |_, r| r.push(crate::metal::record::Op::CopyMemory { dst: dst as usize, src: src as usize, len: len as usize }));
     }
     #[cfg(not(windows))]
     let _ = (this, dst, src, len);
@@ -1867,14 +1714,7 @@ extern "win64" fn dispatch_x(this: This, x: u32, y: u32, z: u32, flags: u32) {
     #[cfg(windows)]
     with_state(this, |list, s| s.dispatch(list, x, y, z, flags));
     #[cfg(target_os = "macos")]
-    rec(this, |_, r| {
-        r.push(crate::metal::record::Op::Call(
-            crate::metal::record::Call::Dispatch {
-                groups: [x, y, z],
-                flags,
-            },
-        ))
-    });
+    rec(this, |_, r| r.push(crate::metal::record::Op::Call(crate::metal::record::Call::Dispatch { groups: [x, y, z], flags })));
     #[cfg(not(windows))]
     let _ = (this, x, y, z, flags);
 }
@@ -1949,9 +1789,7 @@ extern "win64" fn set_pipeline(this: This, pipeline: This) {
     #[cfg(windows)]
     with_state(this, |_, state| state.set_pipeline(pipeline));
     #[cfg(target_os = "macos")]
-    rec(this, |_, r| {
-        r.push(crate::metal::record::Op::Pipeline(pipeline as usize))
-    });
+    rec(this, |_, r| r.push(crate::metal::record::Op::Pipeline(pipeline as usize)));
     #[cfg(not(windows))]
     let _ = this;
 }
@@ -1975,8 +1813,7 @@ extern "win64" fn sync(this: This, flags: u32, control: u32, address: u64, size:
             #[cfg(feature = "diagnostics")]
             {
                 // The shapes of the title's calls, each once.
-                static SEEN: std::sync::Mutex<Vec<(u32, u32, bool)>> =
-                    std::sync::Mutex::new(Vec::new());
+                static SEEN: std::sync::Mutex<Vec<(u32, u32, bool)>> = std::sync::Mutex::new(Vec::new());
                 let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
                 let shape = (flags, control, address == 0);
                 if seen.len() < 64 && !seen.contains(&shape) {
@@ -1992,8 +1829,7 @@ extern "win64" fn sync(this: This, flags: u32, control: u32, address: u64, size:
                 crate::copystat::add(crate::copystat::C::WaitsForGroups, 1);
             }
             // SAFETY: the same layout; no resource named.
-            let barrier =
-                unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
+            let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
             // SAFETY: an open list.
             unsafe { list.list.ResourceBarrier(&[barrier]) };
         }
@@ -2033,10 +1869,7 @@ impl Upload {
 #[xh_guest::guest]
 extern "win64" fn allocate_upload(this: This, size: u64, alignment: u64) -> *mut u8 {
     let align = usize::try_from(alignment).unwrap_or(0).max(16);
-    let Some(len) = usize::try_from(size)
-        .ok()
-        .and_then(|s| s.checked_add(align))
-    else {
+    let Some(len) = usize::try_from(size).ok().and_then(|s| s.checked_add(align)) else {
         return std::ptr::null_mut();
     };
     if this.is_null() || !align.is_power_of_two() {
@@ -2050,10 +1883,7 @@ extern "win64" fn allocate_upload(this: This, size: u64, alignment: u64) -> *mut
     let at = unsafe { start.add(start.align_offset(align)) };
     // SAFETY: the title passes one of our lists.
     let uploads = unsafe { &(*this.cast::<List>()).uploads };
-    uploads
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(block);
+    uploads.lock().unwrap_or_else(|e| e.into_inner()).push(block);
     at
 }
 
@@ -2093,9 +1923,7 @@ mod state {
     ) {
         // (Through the draw state, which keeps them for the host list
         // that continues this one after a cut: `State::replay`.)
-        with_state(this, |list, s| {
-            s.set_viewports(list, items(viewports, count))
-        });
+        with_state(this, |list, s| s.set_viewports(list, items(viewports, count)));
     }
     #[xh_guest::guest]
     pub(super) extern "win64" fn scissors(this: This, count: u32, rects: *const RECT) {
@@ -2133,7 +1961,12 @@ mod state {
         with_state(this, |_, s| s.set_constants(true, slot, &[value], offset));
     }
     #[xh_guest::guest]
-    pub(super) extern "win64" fn graphics_constant(this: This, slot: u32, value: u32, offset: u32) {
+    pub(super) extern "win64" fn graphics_constant(
+        this: This,
+        slot: u32,
+        value: u32,
+        offset: u32,
+    ) {
         with_state(this, |_, s| s.set_constants(false, slot, &[value], offset));
     }
     #[xh_guest::guest]
@@ -2353,16 +2186,14 @@ extern "win64" fn execute_indirect(
         // that changes root arguments) is recorded by its first.
         let kind = args.first().map_or(u32::MAX, |a| a[0]);
         rec(this, |_, r| {
-            r.push(crate::metal::record::Op::Call(
-                crate::metal::record::Call::Indirect {
-                    signature: signature as usize,
-                    stride,
-                    kind,
-                    max,
-                    arguments: address.unwrap_or(0),
-                    count: counter.unwrap_or(0),
-                },
-            ))
+            r.push(crate::metal::record::Op::Call(crate::metal::record::Call::Indirect {
+                signature: signature as usize,
+                stride,
+                kind,
+                max,
+                arguments: address.unwrap_or(0),
+                count: counter.unwrap_or(0),
+            }))
         });
         return;
     }
@@ -2373,11 +2204,7 @@ extern "win64" fn execute_indirect(
     {
         const DISPATCH: u32 = 2;
         const DISPATCH_SINGLE: u32 = 105;
-        let kind = if *kind == DISPATCH_SINGLE {
-            DISPATCH
-        } else {
-            *kind
-        };
+        let kind = if *kind == DISPATCH_SINGLE { DISPATCH } else { *kind };
         with_state(this, |list, s| {
             ran = s.execute_indirect(list, (kind, stride, max), address, counter);
         });
@@ -2444,12 +2271,7 @@ pub(crate) struct ValueWait {
 impl ValueWait {
     #[cfg(test)]
     pub(crate) fn for_test(address: u64, comparison: u32, reference: u64, wide: bool) -> ValueWait {
-        ValueWait {
-            address,
-            comparison,
-            reference,
-            wide,
-        }
+        ValueWait { address, comparison, reference, wide }
     }
 
     /// Whether the memory holds what is waited for now.
@@ -2576,15 +2398,15 @@ pub(crate) fn unmet_waits(lists: &[This]) -> Vec<ValueWait> {
 pub(crate) fn waits_by_list(lists: &[This]) -> Vec<Vec<ValueWait>> {
     let mut waits = VALUE_WAITS.lock().unwrap_or_else(|e| e.into_inner());
     let mut by = vec![Vec::new(); lists.len()];
-    waits.retain(
-        |&(list, wait)| match lists.iter().position(|&l| l as usize == list) {
+    waits.retain(|&(list, wait)| {
+        match lists.iter().position(|&l| l as usize == list) {
             Some(i) => {
                 by[i].push(wait);
                 false
             }
             None => true,
-        },
-    );
+        }
+    });
     by
 }
 
@@ -2667,8 +2489,7 @@ extern "win64" fn barrier_groups(this: This, count: u32, _groups: *const u8) {
         use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
         with_state(this, |_, state| state.synced());
         // SAFETY: the same layout; no resource named.
-        let barrier =
-            unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
+        let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
         // SAFETY: an open list.
         unsafe { list.list.ResourceBarrier(&[barrier]) };
     }
@@ -2767,13 +2588,7 @@ fn defer_write(this: This, address: u64, what: Written, bytes: usize) {
     // xhost: the Metal backend stores it when the list has run.
     #[cfg(target_os = "macos")]
     if !this.is_null() && crate::metal::host().is_some() {
-        rec(this, |_, r| {
-            r.push(crate::metal::record::Op::Write {
-                address,
-                what,
-                bytes,
-            })
-        });
+        rec(this, |_, r| r.push(crate::metal::record::Op::Write { address, what, bytes }));
         return;
     }
     let _ = this;
@@ -2788,58 +2603,58 @@ fn defer_write(this: This, address: u64, what: Written, bytes: usize) {
 const METHODS: [(usize, *const ()); 54] = [
     (0, xh_guest::slot!(list_query)),
     (2, xh_guest::slot!(list_release)),
-    (7, xh_guest::slot!(object::parent_device)),  // 0x38
-    (8, xh_guest::slot!(list_type)),              // 0x40
-    (9, xh_guest::slot!(close)),                  // 0x48
-    (10, xh_guest::slot!(reset)),                 // 0x50
-    (12, xh_guest::slot!(state::draw)),           // 0x60 instanced
-    (13, xh_guest::slot!(state::draw_indexed)),   // 0x68 indexed
-    (14, xh_guest::slot!(state::dispatch)),       // 0x70
-    (15, xh_guest::slot!(copy_buffer_region)),    // 0x78
-    (16, xh_guest::slot!(copy_texture_region)),   // 0x80
-    (17, xh_guest::slot!(copy_resource)),         // 0x88
-    (19, xh_guest::slot!(resolve)),               // 0x98
-    (20, xh_guest::slot!(state::topology)),       // 0xa0
-    (21, xh_guest::slot!(state::viewports)),      // 0xa8
-    (22, xh_guest::slot!(state::scissors)),       // 0xb0
-    (23, xh_guest::slot!(state::blend_factor)),   // 0xb8
-    (24, xh_guest::slot!(state::stencil_ref)),    // 0xc0
-    (25, xh_guest::slot!(set_pipeline)),          // 0xc8
-    (26, xh_guest::slot!(barrier)),               // 0xd0
-    (32, xh_guest::slot!(state::heaps)),          // 0x100
-    (33, xh_guest::slot!(ignored_state)),         // 0x108 compute root signature
-    (34, xh_guest::slot!(ignored_state)),         // 0x110 graphics root signature
-    (35, xh_guest::slot!(state::compute_table)),  // 0x118
-    (36, xh_guest::slot!(state::graphics_table)), // 0x120
-    (37, xh_guest::slot!(state::compute_constant)), // 0x128
-    (38, xh_guest::slot!(state::graphics_constant)), // 0x130
-    (39, xh_guest::slot!(state::compute_constants)), // 0x138
+    (7, xh_guest::slot!(object::parent_device)),      // 0x38
+    (8, xh_guest::slot!(list_type)),                  // 0x40
+    (9, xh_guest::slot!(close)),                      // 0x48
+    (10, xh_guest::slot!(reset)),                     // 0x50
+    (12, xh_guest::slot!(state::draw)),               // 0x60 instanced
+    (13, xh_guest::slot!(state::draw_indexed)),       // 0x68 indexed
+    (14, xh_guest::slot!(state::dispatch)),           // 0x70
+    (15, xh_guest::slot!(copy_buffer_region)),        // 0x78
+    (16, xh_guest::slot!(copy_texture_region)),       // 0x80
+    (17, xh_guest::slot!(copy_resource)),             // 0x88
+    (19, xh_guest::slot!(resolve)),                   // 0x98
+    (20, xh_guest::slot!(state::topology)),           // 0xa0
+    (21, xh_guest::slot!(state::viewports)),          // 0xa8
+    (22, xh_guest::slot!(state::scissors)),           // 0xb0
+    (23, xh_guest::slot!(state::blend_factor)),       // 0xb8
+    (24, xh_guest::slot!(state::stencil_ref)),        // 0xc0
+    (25, xh_guest::slot!(set_pipeline)),              // 0xc8
+    (26, xh_guest::slot!(barrier)),                   // 0xd0
+    (32, xh_guest::slot!(state::heaps)),              // 0x100
+    (33, xh_guest::slot!(ignored_state)),             // 0x108 compute root signature
+    (34, xh_guest::slot!(ignored_state)),             // 0x110 graphics root signature
+    (35, xh_guest::slot!(state::compute_table)),      // 0x118
+    (36, xh_guest::slot!(state::graphics_table)),     // 0x120
+    (37, xh_guest::slot!(state::compute_constant)),   // 0x128
+    (38, xh_guest::slot!(state::graphics_constant)),  // 0x130
+    (39, xh_guest::slot!(state::compute_constants)),  // 0x138
     (40, xh_guest::slot!(state::graphics_constants)), // 0x140
-    (41, xh_guest::slot!(state::compute_view)),   // 0x148 CBV
-    (42, xh_guest::slot!(state::graphics_view)),  // 0x150 CBV
-    (43, xh_guest::slot!(state::compute_view)),   // 0x158 SRV
-    (44, xh_guest::slot!(state::graphics_view)),  // 0x160 SRV
-    (45, xh_guest::slot!(state::compute_view)),   // 0x168 UAV
-    (46, xh_guest::slot!(state::graphics_view)),  // 0x170 UAV
-    (47, xh_guest::slot!(state::index_buffer)),   // 0x178
-    (48, xh_guest::slot!(state::vertex_buffers)), // 0x180
-    (50, xh_guest::slot!(state::targets)),        // 0x190
-    (51, xh_guest::slot!(clear_dsv)),             // 0x198
-    (52, xh_guest::slot!(clear_rtv)),             // 0x1a0
-    (53, xh_guest::slot!(clear_uav_uint)),        // 0x1a8
-    (54, xh_guest::slot!(clear_uav_float)),       // 0x1b0
-    (59, xh_guest::slot!(execute_indirect)),      // 0x1d8 indirect
-    (60, xh_guest::slot!(copy_memory)),           // 0x1e0
-    (68, xh_guest::slot!(state::depth_bounds)),   // 0x220 depth bounds
-    (69, xh_guest::slot!(write32)),               // 0x228
-    (70, xh_guest::slot!(write64)),               // 0x230
-    (71, xh_guest::slot!(wait_value)),            // 0x238, 32 bits
-    (72, xh_guest::slot!(wait_value64)),          // 0x240, 64 bits
-    (73, xh_guest::slot!(ignored_state)),         // 0x248 pixel shader depth order
-    (83, xh_guest::slot!(copy_texture_region_x)), // 0x298
-    (84, xh_guest::slot!(copy_resource_x)),       // 0x2a0
-    (124, xh_guest::slot!(ignored_state)),        // 0x3e0 shading rate
-    (127, xh_guest::slot!(state::dispatch_mesh)), // 0x3f8 mesh dispatch
+    (41, xh_guest::slot!(state::compute_view)),       // 0x148 CBV
+    (42, xh_guest::slot!(state::graphics_view)),      // 0x150 CBV
+    (43, xh_guest::slot!(state::compute_view)),       // 0x158 SRV
+    (44, xh_guest::slot!(state::graphics_view)),      // 0x160 SRV
+    (45, xh_guest::slot!(state::compute_view)),       // 0x168 UAV
+    (46, xh_guest::slot!(state::graphics_view)),      // 0x170 UAV
+    (47, xh_guest::slot!(state::index_buffer)),       // 0x178
+    (48, xh_guest::slot!(state::vertex_buffers)),     // 0x180
+    (50, xh_guest::slot!(state::targets)),            // 0x190
+    (51, xh_guest::slot!(clear_dsv)),                 // 0x198
+    (52, xh_guest::slot!(clear_rtv)),                 // 0x1a0
+    (53, xh_guest::slot!(clear_uav_uint)),            // 0x1a8
+    (54, xh_guest::slot!(clear_uav_float)),           // 0x1b0
+    (59, xh_guest::slot!(execute_indirect)),          // 0x1d8 indirect
+    (60, xh_guest::slot!(copy_memory)),               // 0x1e0
+    (68, xh_guest::slot!(state::depth_bounds)),       // 0x220 depth bounds
+    (69, xh_guest::slot!(write32)),                   // 0x228
+    (70, xh_guest::slot!(write64)),                   // 0x230
+    (71, xh_guest::slot!(wait_value)),                // 0x238, 32 bits
+    (72, xh_guest::slot!(wait_value64)),              // 0x240, 64 bits
+    (73, xh_guest::slot!(ignored_state)),             // 0x248 pixel shader depth order
+    (83, xh_guest::slot!(copy_texture_region_x)),     // 0x298
+    (84, xh_guest::slot!(copy_resource_x)),           // 0x2a0
+    (124, xh_guest::slot!(ignored_state)),            // 0x3e0 shading rate
+    (127, xh_guest::slot!(state::dispatch_mesh)),     // 0x3f8 mesh dispatch
 ];
 /// The rest of [`METHODS`], kept apart only to stay readable.
 const MORE_METHODS: [(usize, *const ()); 9] = [
@@ -2946,18 +2761,10 @@ mod tests {
         assert!(!p.is_null() && (p as usize).is_multiple_of(0x100));
         // SAFETY: 40 bytes were handed out.
         unsafe { p.write_bytes(0xab, 40) };
-        assert!(
-            allocate_upload(list, 8, 0x30).is_null(),
-            "not a power of two"
-        );
+        assert!(allocate_upload(list, 8, 0x30).is_null(), "not a power of two");
         assert_eq!(reset(list, allocator, null), S_OK);
         // SAFETY: the list is ours.
-        assert!(
-            unsafe { &(*list.cast::<List>()).uploads }
-                .lock()
-                .unwrap()
-                .is_empty()
-        );
+        assert!(unsafe { &(*list.cast::<List>()).uploads }.lock().unwrap().is_empty());
         let release = |o: This| slot::<test_fn!(fn(This) -> u32)>(o, 0x10)(o);
         assert_eq!(release(list), 0);
         assert_eq!(release(allocator), 0);
@@ -2972,9 +2779,7 @@ mod tests {
     #[test]
     fn the_metal_backend_records_a_list_and_runs_it_when_submitted() {
         use crate::metal::record::{Call, DrawState, Op, RootArgument};
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         crate::metal::on_in_this_test(true);
         let null = std::ptr::null();
         let desc = crate::resource::ResourceDesc {
@@ -2996,36 +2801,15 @@ mod tests {
         let handle = views.as_mut_ptr() as u64;
         crate::descriptor::create_rtv(null, target, &[29, 4, 0, 0, 0, 0], handle);
         let (mut allocator, mut list) = (null, null);
-        assert_eq!(
-            create_allocator(null, 0, &ALLOCATOR_IIDS[0], &mut allocator),
-            S_OK
-        );
-        assert_eq!(
-            create_list(
-                null,
-                0,
-                0,
-                allocator,
-                0x7000 as This,
-                &LIST_IIDS[1],
-                &mut list
-            ),
-            S_OK
-        );
+        assert_eq!(create_allocator(null, 0, &ALLOCATOR_IIDS[0], &mut allocator), S_OK);
+        assert_eq!(create_list(null, 0, 0, allocator, 0x7000 as This, &LIST_IIDS[1], &mut list), S_OK);
         state::targets(list, 1, &handle, 0, std::ptr::null());
         clear_rtv(list, handle, &[0.0, 1.0, 0.0, 1.0], 0, std::ptr::null());
         state::topology(list, 4);
         state::graphics_table(list, 1, 0x1234_0000);
         state::graphics_constants(list, 0, 2, [5u32, 6].as_ptr(), 1);
         state::compute_view(list, 2, 0x5678_0000);
-        state::index_buffer(
-            list,
-            &crate::metal::record::IndexView {
-                address: 0x9000,
-                bytes: 72,
-                format: 57,
-            },
-        );
+        state::index_buffer(list, &crate::metal::record::IndexView { address: 0x9000, bytes: 72, format: 57 });
         // (No pipeline object in this test: the list's initial one is only
         // a number to it until a call runs with it.)
         set_pipeline(list, null);
@@ -3034,10 +2818,7 @@ mod tests {
         let mut value = 0u64;
         write64(list, (&raw mut value) as u64, 0xfeed, 0, 0);
         assert_eq!(value, 0, "a bottom-of-pipe write waits for the list to run");
-        assert!(
-            crate::metal::textures::existing(target).is_some(),
-            "the view was resolved when it was bound"
-        );
+        assert!(crate::metal::textures::existing(target).is_some(), "the view was resolved when it was bound");
 
         // The recording, replayed: each call with the state set before it.
         // SAFETY: the list is ours.
@@ -3056,63 +2837,24 @@ mod tests {
         });
         assert_eq!(seen.len(), 2);
         let (call, state) = &seen[0];
-        assert_eq!(
-            *call,
-            Call::DrawIndexed {
-                indices: 36,
-                instances: 2,
-                first_index: 0,
-                base_vertex: 0,
-                first_instance: 0
-            }
-        );
+        assert_eq!(*call, Call::DrawIndexed { indices: 36, instances: 2, first_index: 0, base_vertex: 0, first_instance: 0 });
         assert_eq!((state.pipeline, state.topology), (0, 4));
-        assert_eq!(
-            state.graphics.0,
-            [
-                RootArgument::Constants(vec![0, 5, 6]),
-                RootArgument::Table(0x1234_0000)
-            ]
-        );
+        assert_eq!(state.graphics.0, [RootArgument::Constants(vec![0, 5, 6]), RootArgument::Table(0x1234_0000)]);
         assert_eq!(state.index.unwrap().bytes, 72);
         let bound = state.targets.color[0].as_ref().unwrap();
-        assert_eq!(
-            (bound.format, bound.size()),
-            (objc2_metal::MTLPixelFormat::RGBA8Unorm_sRGB, (64, 32))
-        );
+        assert_eq!((bound.format, bound.size()), (objc2_metal::MTLPixelFormat::RGBA8Unorm_sRGB, (64, 32)));
         let (call, state) = &seen[1];
-        assert_eq!(
-            (*call, state.pipeline),
-            (
-                Call::Dispatch {
-                    groups: [4, 4, 1],
-                    flags: 0
-                },
-                0
-            )
-        );
+        assert_eq!((*call, state.pipeline), (Call::Dispatch { groups: [4, 4, 1], flags: 0 }, 0));
         assert_eq!(state.compute.0[2], RootArgument::View(0x5678_0000));
 
         let before = crate::metal::stats::calls_total();
         crate::metal::exec::execute(host, 0, &[list]);
         assert_eq!(value, 0xfeed);
         let texture = crate::metal::textures::existing(target).unwrap();
-        let texel = crate::metal::textures::read_texels(
-            host,
-            &texture.texture(),
-            0,
-            0,
-            (63, 31),
-            (1, 1),
-            4,
-        )
-        .unwrap();
+        let texel = crate::metal::textures::read_texels(host, &texture.texture(), 0, 0, (63, 31), (1, 1), 4).unwrap();
         assert_eq!(texel, [0, 255, 0, 255]);
         let after = crate::metal::stats::calls_total();
-        assert!(
-            after.0 > before.0 && after.1 > before.1,
-            "the draw and the dispatch were counted"
-        );
+        assert!(after.0 > before.0 && after.1 > before.1, "the draw and the dispatch were counted");
 
         // Submitted again without a reset, the list has nothing left; and a
         // reset starts a new recording with the pipeline it names.
@@ -3122,19 +2864,13 @@ mod tests {
         state::draw(list, 3, 1, 0, 0);
         assert_eq!(reset(list, allocator, 0 as This), S_OK);
         // SAFETY: the list is ours.
-        assert!(
-            unsafe { &(*list.cast::<List>()).metal }
-                .with(|r| r.ops.is_empty() && r.initial_pipeline == 0)
-        );
+        assert!(unsafe { &(*list.cast::<List>()).metal }.with(|r| r.ops.is_empty() && r.initial_pipeline == 0));
 
         let release = |o: This| slot::<test_fn!(fn(This) -> u32)>(o, 0x10)(o);
         assert_eq!(release(list), 0);
         assert_eq!(release(allocator), 0);
         assert_eq!(release(target), 0);
-        assert!(
-            crate::metal::textures::existing(target).is_none(),
-            "released with its resource"
-        );
+        assert!(crate::metal::textures::existing(target).is_none(), "released with its resource");
         crate::metal::on_in_this_test(false);
     }
 

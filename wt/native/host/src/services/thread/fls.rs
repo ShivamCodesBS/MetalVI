@@ -49,11 +49,7 @@ fn my_values() -> Option<Arc<Mutex<Vec<u64>>>> {
         if m.is_none() {
             let key = NEXT_KEY.fetch_add(1, Ordering::Relaxed);
             let values = Arc::new(Mutex::new(Vec::new()));
-            REGISTRY
-                .lock()
-                .unwrap()
-                .get_or_insert_with(HashMap::new)
-                .insert(key, values.clone());
+            REGISTRY.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, values.clone());
             *m = Some(ThreadSlots { key, values });
         }
         m.as_ref().unwrap().values.clone()
@@ -157,14 +153,7 @@ pub fn run_thread_exit_callbacks() {
             let _g = REGISTRY.lock().unwrap();
             let mut s = values.lock().unwrap();
             let v = s.get_mut(i).map(std::mem::take).unwrap_or(0);
-            (
-                if valid(i as u32) {
-                    CALLBACK[i].load(Ordering::Relaxed)
-                } else {
-                    0
-                },
-                v,
-            )
+            (if valid(i as u32) { CALLBACK[i].load(Ordering::Relaxed) } else { 0 }, v)
         };
         if v != 0 && cb != 0 {
             unsafe { cpu::call1(cb as usize, v) };
@@ -205,9 +194,7 @@ mod tests {
         assert_eq!(unsafe { FlsSetValue(i, 0x1234) }, 1);
         assert_eq!(unsafe { FlsGetValue(i) }, 0x1234);
         // Values are per thread.
-        let other = std::thread::spawn(move || unsafe { FlsGetValue(i) })
-            .join()
-            .unwrap();
+        let other = std::thread::spawn(move || unsafe { FlsGetValue(i) }).join().unwrap();
         assert_eq!(other, 0);
         assert_eq!(unsafe { FlsFree(i) }, 1);
         teb::set_last_error(0);
@@ -224,36 +211,12 @@ mod tests {
         unsafe { teb::setup_thread() };
         let i = unsafe { FlsAlloc(record as *const () as u64) };
         IDX.store(i, Ordering::SeqCst);
-        let h = unsafe {
-            CreateThread(
-                0,
-                0,
-                set_and_return as *const () as u64,
-                0xABC0,
-                0,
-                std::ptr::null_mut(),
-            )
-        };
-        assert_eq!(
-            handles::wait(&[handles::get(h).unwrap()], false, 5000),
-            handles::WAIT_OBJECT_0
-        );
+        let h = unsafe { CreateThread(0, 0, set_and_return as *const () as u64, 0xABC0, 0, std::ptr::null_mut()) };
+        assert_eq!(handles::wait(&[handles::get(h).unwrap()], false, 5000), handles::WAIT_OBJECT_0);
         assert!(FREED.lock().unwrap().contains(&0xABC0));
         // A NULL value gets no callback.
-        let h2 = unsafe {
-            CreateThread(
-                0,
-                0,
-                set_and_return as *const () as u64,
-                0,
-                0,
-                std::ptr::null_mut(),
-            )
-        };
-        assert_eq!(
-            handles::wait(&[handles::get(h2).unwrap()], false, 5000),
-            handles::WAIT_OBJECT_0
-        );
+        let h2 = unsafe { CreateThread(0, 0, set_and_return as *const () as u64, 0, 0, std::ptr::null_mut()) };
+        assert_eq!(handles::wait(&[handles::get(h2).unwrap()], false, 5000), handles::WAIT_OBJECT_0);
         assert_eq!(FREED.lock().unwrap().len(), 1);
         // FlsFree runs the callback for live values.
         unsafe { FlsSetValue(i, 0xF00D) };

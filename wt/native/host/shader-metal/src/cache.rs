@@ -107,9 +107,7 @@ pub static BROUGHT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 pub(crate) fn count_brought() {
     let n = BROUGHT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     if n.is_power_of_two() {
-        eprintln!(
-            "[xhost] shader-metal: {n} cache entries brought over from XH_SHADER_METAL_CACHE_ALSO (nothing compiled)"
-        );
+        eprintln!("[xhost] shader-metal: {n} cache entries brought over from XH_SHADER_METAL_CACHE_ALSO (nothing compiled)");
     }
 }
 
@@ -139,9 +137,7 @@ pub(crate) fn carry(dir: &Path, from: &blake3::Hash, to: &blake3::Hash) -> bool 
 
 /// [`carry`] for two files.
 pub(crate) fn link_file(from: &Path, to: &Path) -> bool {
-    let Some(parent) = to.parent() else {
-        return false;
-    };
+    let Some(parent) = to.parent() else { return false };
     if std::fs::create_dir_all(parent).is_err() {
         return false;
     }
@@ -150,11 +146,7 @@ pub(crate) fn link_file(from: &Path, to: &Path) -> bool {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
         Err(_) => {
             static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let temp = parent.join(format!(
-                ".{}.c{}.tmp",
-                std::process::id(),
-                SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
+            let temp = parent.join(format!(".{}.c{}.tmp", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
             let made = std::fs::copy(from, &temp).is_ok() && std::fs::rename(&temp, to).is_ok();
             if !made {
                 let _ = std::fs::remove_file(&temp);
@@ -340,11 +332,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Entry> {
                 b"reflection" => "reflection",
                 _ => return None,
             };
-            Entry::Failed(ConvertError {
-                step,
-                code: r.u32()?,
-                payload: r.string()?,
-            })
+            Entry::Failed(ConvertError { step, code: r.u32()?, payload: r.string()? })
         }
         0 => {
             let stage = match r.u8()? {
@@ -364,8 +352,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Entry> {
             let root_resources = r.locations()?;
             let user_data = (0..r.u32()?)
                 .map(|_| {
-                    let (index, slot, kind, n, dword) =
-                        (r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
+                    let (index, slot, kind, n, dword) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
                     let root = match kind {
                         0 => RootType::Constants,
                         1 => RootType::Descriptor,
@@ -376,12 +363,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Entry> {
                         6 => RootType::Other(n),
                         _ => return None,
                     };
-                    Some(UserData {
-                        index,
-                        slot: u8::try_from(slot).ok()?,
-                        root,
-                        dword,
-                    })
+                    Some(UserData { index, slot: u8::try_from(slot).ok()?, root, dword })
                 })
                 .collect::<Option<Vec<_>>>()?;
             let mut samplers = Vec::new();
@@ -422,15 +404,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Entry> {
                 root_signature,
                 resources,
                 root_resources,
-                host: HostBindings {
-                    user_data,
-                    samplers,
-                    static_samplers,
-                    root_cbvs,
-                    root_srvs,
-                    root_uavs,
-                    root_indexed_views,
-                },
+                host: HostBindings { user_data, samplers, static_samplers, root_cbvs, root_srvs, root_uavs, root_indexed_views },
                 dxil_len: r.u32()?,
                 translate_micros: r.u64()?,
                 convert_micros: r.u64()?,
@@ -464,18 +438,8 @@ mod tests {
             root_resources: Vec::new(),
             host: HostBindings {
                 user_data: vec![
-                    UserData {
-                        index: 3,
-                        slot: 7,
-                        root: RootType::Table,
-                        dword: 0,
-                    },
-                    UserData {
-                        index: 0x104,
-                        slot: 2,
-                        root: RootType::Other(9),
-                        dword: 1,
-                    },
+                    UserData { index: 3, slot: 7, root: RootType::Table, dword: 0 },
+                    UserData { index: 0x104, slot: 2, root: RootType::Other(9), dword: 1 },
                 ],
                 samplers: vec![[1, 2, 3, 4]],
                 static_samplers: vec![StaticSampler::from_words([1, 2, 3, 4])],
@@ -500,11 +464,7 @@ mod tests {
     fn entries_read_back() {
         for entry in [
             Entry::Converted(Box::new(stored())),
-            Entry::Failed(ConvertError {
-                step: "compile",
-                code: 7,
-                payload: "an instruction".into(),
-            }),
+            Entry::Failed(ConvertError { step: "compile", code: 7, payload: "an instruction".into() }),
         ] {
             let bytes = encode(&entry);
             assert_eq!(decode(&bytes), Some(entry));
@@ -551,20 +511,11 @@ mod tests {
         assert_eq!(load_with(&dir, &key, None), Some(entry.clone()));
         // The second folder holds what it held: one entry, the same bytes.
         assert_eq!(std::fs::read(path(&also, &key)).unwrap(), before);
-        assert_eq!(
-            std::fs::read_dir(path(&also, &key).parent().unwrap())
-                .unwrap()
-                .count(),
-            1
-        );
+        assert_eq!(std::fs::read_dir(path(&also, &key).parent().unwrap()).unwrap().count(), 1);
         // A key neither folder has is a miss; the cache folder's own entry wins over the
         // second folder's.
         assert_eq!(load_with(&dir, &other, Some(&also)), None);
-        let mine = Entry::Failed(ConvertError {
-            step: "compile",
-            code: 7,
-            payload: "mine".into(),
-        });
+        let mine = Entry::Failed(ConvertError { step: "compile", code: 7, payload: "mine".into() });
         store(&dir, &other, &mine).unwrap();
         store(&also, &other, &entry).unwrap();
         assert_eq!(load_with(&dir, &other, Some(&also)), Some(mine));

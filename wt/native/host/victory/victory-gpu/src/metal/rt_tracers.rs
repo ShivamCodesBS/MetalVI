@@ -3,8 +3,8 @@
 //! game's slow Xbox software BVH-walking compute tracers.
 
 use std::ptr::NonNull;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -14,7 +14,7 @@ use objc2_metal::{
     MTLDevice, MTLLanguageVersion, MTLLibrary, MTLResourceUsage, MTLSize,
 };
 
-use super::draw::{NativeCall, THREAD_DIMENSIONS, table};
+use super::draw::{table, NativeCall, THREAD_DIMENSIONS};
 use super::exec::Run;
 use super::heaps::{self, Use};
 use super::pipeline::HostPipeline;
@@ -201,16 +201,7 @@ kernel void cs_irradiance_shadow_rt(
 /// room by these rays.
 pub(crate) fn rt_test(name: &str) -> bool {
     static LIST: OnceLock<Vec<String>> = OnceLock::new();
-    LIST.get_or_init(|| {
-        std::env::var("XH_GPU_RT_TEST")
-            .unwrap_or_default()
-            .split(',')
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .collect()
-    })
-    .iter()
-    .any(|v| v == name)
+    LIST.get_or_init(|| std::env::var("XH_GPU_RT_TEST").unwrap_or_default().split(',').map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()).collect()).iter().any(|v| v == name)
 }
 
 struct TracerPipelines {
@@ -299,11 +290,7 @@ fn dispatch_thread_count(call: &Call, size: [u32; 3]) -> Option<[u32; 3]> {
     }
 }
 
-fn bind_tlas_resources(
-    enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
-    buf_idx: usize,
-    tlas: &RtTlasEntry,
-) {
+fn bind_tlas_resources(enc: &ProtocolObject<dyn MTLComputeCommandEncoder>, buf_idx: usize, tlas: &RtTlasEntry) {
     unsafe { enc.setAccelerationStructure_atBufferIndex(Some(&tlas.accel), buf_idx) };
     tlas.use_blases(enc);
 }
@@ -348,12 +335,7 @@ fn dispatch_laser_light(
         return Ok(());
     }
 
-    let args = LaserLightArgs {
-        ray_count,
-        _pad0: 0,
-        _pad1: 0,
-        _pad2: 0,
-    };
+    let args = LaserLightArgs { ray_count, _pad0: 0, _pad1: 0, _pad2: 0 };
     // (A pass of its own: the pass the title's programs share remembers what is bound in it.)
     run.end_pass();
     run.compute_concurrent = false;
@@ -368,16 +350,8 @@ fn dispatch_laser_light(
     }
     let tg = pso.threadExecutionWidth().max(1).min(ray_count as usize);
     enc.dispatchThreads_threadsPerThreadgroup(
-        MTLSize {
-            width: ray_count as usize,
-            height: 1,
-            depth: 1,
-        },
-        MTLSize {
-            width: tg,
-            height: 1,
-            depth: 1,
-        },
+        MTLSize { width: ray_count as usize, height: 1, depth: 1 },
+        MTLSize { width: tg, height: 1, depth: 1 },
     );
     run.end_pass();
     run.gpu_writes_pending = true;
@@ -435,21 +409,15 @@ fn dispatch_irradiance_shadow(
         return Err("irrad shadow: neither Near nor Far TLAS registered");
     }
 
-    let (t12_buf, t12_off, _) =
-        resolve_buf_at_table(run, t12_h, 2048, false).ok_or("irrad shadow: missing t12")?;
-    let (count_buf, count_off, _) =
-        resolve_buf_at_table(run, t379_h, 128, false).ok_or("irrad shadow: missing t379")?;
-    let (t10_buf, t10_off, _) =
-        resolve_buf_at_table(run, t10_h, 340, false).ok_or("irrad shadow: missing t10")?;
-    let (cb3_buf, cb3_off, _) =
-        resolve_buf_at_table(run, cb3_h, 128, false).ok_or("irrad shadow: missing cb3")?;
+    let (t12_buf, t12_off, _) = resolve_buf_at_table(run, t12_h, 2048, false).ok_or("irrad shadow: missing t12")?;
+    let (count_buf, count_off, _) = resolve_buf_at_table(run, t379_h, 128, false).ok_or("irrad shadow: missing t379")?;
+    let (t10_buf, t10_off, _) = resolve_buf_at_table(run, t10_h, 340, false).ok_or("irrad shadow: missing t10")?;
+    let (cb3_buf, cb3_off, _) = resolve_buf_at_table(run, cb3_h, 128, false).ok_or("irrad shadow: missing cb3")?;
     let (idx_buf, idx_off, _) = resolve_buf_at_table(run, t339_h, 64, false)
         .or_else(|| resolve_buf_at_table(run, t373_h, 64, false))
         .ok_or("irrad shadow: missing probe index buffer")?;
-    let (m16_buf, m16_off, _) = resolve_buf_at_table(run, t373_h, 64, false)
-        .unwrap_or_else(|| (idx_buf.clone(), idx_off, 64));
-    let (out_tex, out_first) = resolve_typed_uav_at_table(run, record.state.heaps[0], u52_h)
-        .ok_or("irrad shadow: missing u52 typed buffer")?;
+    let (m16_buf, m16_off, _) = resolve_buf_at_table(run, t373_h, 64, false).unwrap_or_else(|| (idx_buf.clone(), idx_off, 64));
+    let (out_tex, out_first) = resolve_typed_uav_at_table(run, record.state.heaps[0], u52_h).ok_or("irrad shadow: missing u52 typed buffer")?;
 
     let (enc, call) = run.native_pass(record)?;
     if matches!(&call, NativeCall::Groups(g, _) if g.is_empty()) {
@@ -476,80 +444,27 @@ fn dispatch_irradiance_shadow(
     match call {
         NativeCall::Groups(list, threads) => {
             for g in list {
-                let max_threads = if threads {
-                    g[0]
-                } else {
-                    g[0].saturating_mul(32)
-                };
+                let max_threads = if threads { g[0] } else { g[0].saturating_mul(32) };
                 if max_threads == 0 {
                     continue;
                 }
-                let (has_near, has_far) = if rt_test("irrad_lit") {
-                    (0, 0)
-                } else {
-                    (has_near, has_far)
-                };
-                let args = IrradShadowArgs {
-                    max_threads,
-                    mode,
-                    has_near,
-                    has_far,
-                    out_first,
-                };
-                unsafe {
-                    enc.setBytes_length_atIndex(
-                        NonNull::from(&args).cast(),
-                        size_of::<IrradShadowArgs>(),
-                        8,
-                    )
-                };
+                let (has_near, has_far) = if rt_test("irrad_lit") { (0, 0) } else { (has_near, has_far) };
+                let args = IrradShadowArgs { max_threads, mode, has_near, has_far, out_first };
+                unsafe { enc.setBytes_length_atIndex(NonNull::from(&args).cast(), size_of::<IrradShadowArgs>(), 8) };
                 let tg = pso.threadExecutionWidth().max(1).min(max_threads as usize);
                 enc.dispatchThreads_threadsPerThreadgroup(
-                    MTLSize {
-                        width: max_threads as usize,
-                        height: 1,
-                        depth: 1,
-                    },
-                    MTLSize {
-                        width: tg,
-                        height: 1,
-                        depth: 1,
-                    },
+                    MTLSize { width: max_threads as usize, height: 1, depth: 1 },
+                    MTLSize { width: tg, height: 1, depth: 1 },
                 );
             }
         }
-        NativeCall::Indirect {
-            buffer,
-            offset,
-            stride,
-            commands,
-        } => {
+        NativeCall::Indirect { buffer, offset, stride, commands } => {
             // The kernel bounds-checks `tid >= count_buf[args.mode]`, so GPU
             // indirect dispatch needs no CPU readback or GPU flush.
-            let (has_near, has_far) = if rt_test("irrad_lit") {
-                (0, 0)
-            } else {
-                (has_near, has_far)
-            };
-            let args = IrradShadowArgs {
-                max_threads: u32::MAX,
-                mode,
-                has_near,
-                has_far,
-                out_first,
-            };
-            unsafe {
-                enc.setBytes_length_atIndex(
-                    NonNull::from(&args).cast(),
-                    size_of::<IrradShadowArgs>(),
-                    8,
-                )
-            };
-            let tpg = MTLSize {
-                width: 32,
-                height: 1,
-                depth: 1,
-            };
+            let (has_near, has_far) = if rt_test("irrad_lit") { (0, 0) } else { (has_near, has_far) };
+            let args = IrradShadowArgs { max_threads: u32::MAX, mode, has_near, has_far, out_first };
+            unsafe { enc.setBytes_length_atIndex(NonNull::from(&args).cast(), size_of::<IrradShadowArgs>(), 8) };
+            let tpg = MTLSize { width: 32, height: 1, depth: 1 };
             for i in 0..commands {
                 unsafe {
                     enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
@@ -581,37 +496,21 @@ pub(super) fn try_dispatch(
         "32ed072b9f845048" => Some(dispatch_laser_light(run, record, pipeline)),
         "f607780aa8e502d0" => Some(dispatch_irradiance_shadow(run, record, pipeline)),
         super::rt_shadow_rays::HASH => Some(super::rt_shadow_rays::dispatch(run, record)),
-        super::rt_reflection_shadows::HASH => {
-            Some(super::rt_reflection_shadows::dispatch(run, record))
-        }
+        super::rt_reflection_shadows::HASH => Some(super::rt_reflection_shadows::dispatch(run, record)),
         super::rt_screen_probes::HASH => Some(super::rt_screen_probes::dispatch(run, record)),
-        super::rt_distant_shadow_32::HASH => {
-            Some(super::rt_distant_shadow_32::dispatch(run, record))
-        }
+        super::rt_distant_shadow_32::HASH => Some(super::rt_distant_shadow_32::dispatch(run, record)),
         super::rt_collision::HASH => Some(super::rt_collision::dispatch(run, record)),
-        super::rt_distant_shadow_leak_plug::HASH => {
-            Some(super::rt_distant_shadow_leak_plug::dispatch(run, record))
-        }
-        super::rt_distant_shadow_upsample::HASH => {
-            Some(super::rt_distant_shadow_upsample::dispatch(run, record))
-        }
-        super::rt_distant_shadow_leak_plug_upsample::HASH => Some(
-            super::rt_distant_shadow_leak_plug_upsample::dispatch(run, record),
-        ),
+        super::rt_distant_shadow_leak_plug::HASH => Some(super::rt_distant_shadow_leak_plug::dispatch(run, record)),
+        super::rt_distant_shadow_upsample::HASH => Some(super::rt_distant_shadow_upsample::dispatch(run, record)),
+        super::rt_distant_shadow_leak_plug_upsample::HASH => Some(super::rt_distant_shadow_leak_plug_upsample::dispatch(run, record)),
         super::rt_vbuffer::HASH => Some(super::rt_vbuffer::dispatch(run, record)),
-        super::rt_gather_vbuffer::HASH_IRRADIANCE => {
-            Some(super::rt_gather_vbuffer::dispatch(run, record, false))
-        }
-        super::rt_gather_vbuffer::HASH_PRIMARY => {
-            Some(super::rt_gather_vbuffer::dispatch(run, record, true))
-        }
+        super::rt_gather_vbuffer::HASH_IRRADIANCE => Some(super::rt_gather_vbuffer::dispatch(run, record, false)),
+        super::rt_gather_vbuffer::HASH_PRIMARY => Some(super::rt_gather_vbuffer::dispatch(run, record, true)),
         // (The title's raster shadow kernels read the sun rays' image: which one, for the log.
         // They run as the title's programs.)
-        "191ecaed66eea3b1" | "1d44a723bdebbf27" | "20b78ee12ecdb57d" | "240cb516c1af0bc3"
-        | "31d703207b51549a" | "466ec41d3f9d24c0" | "56f3bf2d9388e5a7" | "65de113e23fa4fdd"
-        | "804b342cb4b9d1e9" | "922e1d0ee1e19a85" | "ab5455fc6abb804f" | "abd7a22106898c66"
-        | "b4b0427232707598" | "be6ce5d849d51127" | "ce79e9eba7ae0348" | "d7db57731ada919b"
-        | "f133e35efed2a48a" | "fa0bd10a35bfef3c" => {
+        "191ecaed66eea3b1" | "1d44a723bdebbf27" | "20b78ee12ecdb57d" | "240cb516c1af0bc3" | "31d703207b51549a" | "466ec41d3f9d24c0"
+        | "56f3bf2d9388e5a7" | "65de113e23fa4fdd" | "804b342cb4b9d1e9" | "922e1d0ee1e19a85" | "ab5455fc6abb804f" | "abd7a22106898c66"
+        | "b4b0427232707598" | "be6ce5d849d51127" | "ce79e9eba7ae0348" | "d7db57731ada919b" | "f133e35efed2a48a" | "fa0bd10a35bfef3c" => {
             if let Some(table0) = super::draw::table(record.root(), 0) {
                 super::rt_common::note_raster_shadow(run, record.state.heaps[0], hash, table0);
             }
@@ -621,12 +520,7 @@ pub(super) fn try_dispatch(
     };
     if ran.is_some() {
         let name = TRACERS.iter().find(|t| t.0 == hash).map_or(hash, |t| t.1);
-        super::gputime::name_native(
-            &mut run.samples,
-            encoders_before,
-            run.encoder_n,
-            &format!("{name} [{hash}]"),
-        );
+        super::gputime::name_native(&mut run.samples, encoders_before, run.encoder_n, &format!("{name} [{hash}]"));
     }
     if let Some(k) = TRACERS.iter().position(|t| t.0 == hash) {
         // How much the title asks of the tracer: the groups its call names (an indirect call's as
@@ -692,8 +586,7 @@ static TALLY: [[AtomicU64; 3]; 13] = [const { [const { AtomicU64::new(0) }; 3] }
 static LAST_REFUSAL: std::sync::Mutex<[&'static str; 13]> = std::sync::Mutex::new([""; 13]);
 /// Per tracer: calls that named at least one group, the most groups a call named, whether the
 /// call is indirect.
-static WORK: std::sync::Mutex<[(u64, [u32; 3], bool); 13]> =
-    std::sync::Mutex::new([(0, [0; 3], false); 13]);
+static WORK: std::sync::Mutex<[(u64, [u32; 3], bool); 13]> = std::sync::Mutex::new([(0, [0; 3], false); 13]);
 
 /// For the `[xhost] rt-metal` line: every tracer that was dispatched at all.
 pub(super) fn tally_line() -> String {
@@ -760,13 +653,11 @@ mod tests {
         cull_back: bool,
     ) -> Option<f32> {
         let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-        let cross = |a: [f32; 3], b: [f32; 3]| {
-            [
-                a[1] * b[2] - a[2] * b[1],
-                a[2] * b[0] - a[0] * b[2],
-                a[0] * b[1] - a[1] * b[0],
-            ]
-        };
+        let cross = |a: [f32; 3], b: [f32; 3]| [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ];
         let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         let e1 = sub(v1, v0);
         let e2 = sub(v2, v0);
@@ -799,12 +690,8 @@ mod tests {
 
     #[test]
     fn rt_laser_light_shadow_matches_cpu_oracle_over_2560_rays() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
-        let Some(pipes) = tracer_pipelines(host) else {
-            panic!("tracer pipeline failed")
-        };
+        let Some(host) = crate::metal::test_host() else { return };
+        let Some(pipes) = tracer_pipelines(host) else { panic!("tracer pipeline failed") };
 
         // Build two-sided quad covering x in [-1, 3], y in [-1, 3], z = 5.0 (2 triangles)
         let verts: [[f32; 3]; 4] = [
@@ -875,40 +762,16 @@ mod tests {
         let cmd = host.queue.commandBuffer().unwrap();
         let mut views = Views::default();
         let mut scratch = Vec::new();
-        assert!(
-            rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &blas_build, 1)
-                .is_some()
-        );
-        assert!(
-            rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &tlas_build, 1)
-                .is_some()
-        );
+        assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &blas_build, 1).is_some());
+        assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &tlas_build, 1).is_some());
         cmd.commit();
         cmd.waitUntilCompleted();
         let tlas = rt_accel::get_tlas(tlas_va).unwrap();
 
         let n_rays = 2560usize;
-        let rays_buf = host
-            .device
-            .newBufferWithLength_options(
-                n_rays * 512,
-                objc2_metal::MTLResourceOptions::StorageModeShared,
-            )
-            .unwrap();
-        let mask_buf = host
-            .device
-            .newBufferWithLength_options(
-                (n_rays / 32) * 4,
-                objc2_metal::MTLResourceOptions::StorageModeShared,
-            )
-            .unwrap();
-        let out_buf = host
-            .device
-            .newBufferWithLength_options(
-                n_rays * 8,
-                objc2_metal::MTLResourceOptions::StorageModeShared,
-            )
-            .unwrap();
+        let rays_buf = host.device.newBufferWithLength_options(n_rays * 512, objc2_metal::MTLResourceOptions::StorageModeShared).unwrap();
+        let mask_buf = host.device.newBufferWithLength_options((n_rays / 32) * 4, objc2_metal::MTLResourceOptions::StorageModeShared).unwrap();
+        let out_buf = host.device.newBufferWithLength_options(n_rays * 8, objc2_metal::MTLResourceOptions::StorageModeShared).unwrap();
 
         let rays_ptr = rays_buf.contents().as_ptr().cast::<u8>();
         let mask_ptr = mask_buf.contents().as_ptr().cast::<u32>();
@@ -949,10 +812,8 @@ mod tests {
             let dir = [dq[0] / dlen, dq[1] / dlen, dq[2] / dlen];
 
             if active {
-                let t0 =
-                    cpu_moller_trumbore(orig, dir, tmax_q, verts[0], verts[1], verts[2], false);
-                let t1 =
-                    cpu_moller_trumbore(orig, dir, tmax_q, verts[0], verts[2], verts[3], false);
+                let t0 = cpu_moller_trumbore(orig, dir, tmax_q, verts[0], verts[1], verts[2], false);
+                let t1 = cpu_moller_trumbore(orig, dir, tmax_q, verts[0], verts[2], verts[3], false);
                 let best = match (t0, t1) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (Some(a), None) | (None, Some(a)) => Some(a),
@@ -966,85 +827,49 @@ mod tests {
 
         let cmd2 = host.queue.commandBuffer().unwrap();
         let enc = cmd2.computeCommandEncoder().unwrap();
-        let args = LaserLightArgs {
-            ray_count: n_rays as u32,
-            _pad0: 0,
-            _pad1: 0,
-            _pad2: 0,
-        };
+        let args = LaserLightArgs { ray_count: n_rays as u32, _pad0: 0, _pad1: 0, _pad2: 0 };
         enc.setComputePipelineState(&pipes.laser_light_shadow);
         bind_tlas_resources(&enc, 0, &tlas);
         unsafe {
             enc.setBuffer_offset_atIndex(Some(&rays_buf), 0, 1);
             enc.setBuffer_offset_atIndex(Some(&mask_buf), 0, 2);
             enc.setBuffer_offset_atIndex(Some(&out_buf), 0, 3);
-            enc.setBytes_length_atIndex(
-                NonNull::from(&args).cast(),
-                size_of::<LaserLightArgs>(),
-                4,
-            );
+            enc.setBytes_length_atIndex(NonNull::from(&args).cast(), size_of::<LaserLightArgs>(), 4);
         }
         let tg = pipes.laser_light_shadow.threadExecutionWidth().max(1);
         enc.dispatchThreads_threadsPerThreadgroup(
-            MTLSize {
-                width: n_rays,
-                height: 1,
-                depth: 1,
-            },
-            MTLSize {
-                width: tg,
-                height: 1,
-                depth: 1,
-            },
+            MTLSize { width: n_rays, height: 1, depth: 1 },
+            MTLSize { width: tg, height: 1, depth: 1 },
         );
         enc.endEncoding();
         cmd2.commit();
         cmd2.waitUntilCompleted();
-        assert_eq!(
-            cmd2.status(),
-            objc2_metal::MTLCommandBufferStatus::Completed
-        );
+        assert_eq!(cmd2.status(), objc2_metal::MTLCommandBufferStatus::Completed);
 
-        let gpu_out = unsafe {
-            std::slice::from_raw_parts(out_buf.contents().as_ptr().cast::<u32>(), n_rays * 2)
-        };
+        let gpu_out = unsafe { std::slice::from_raw_parts(out_buf.contents().as_ptr().cast::<u32>(), n_rays * 2) };
         let mut hits = 0usize;
         let mut misses = 0usize;
         for i in 0..n_rays {
             let g_bits = gpu_out[i * 2];
             let e = expected[i];
             if e == f32::MAX {
-                assert_eq!(
-                    g_bits, 0x7f7f_ffff,
-                    "ray {i} expected miss FLT_MAX, got {:#x}",
-                    g_bits
-                );
+                assert_eq!(g_bits, 0x7f7f_ffff, "ray {i} expected miss FLT_MAX, got {:#x}", g_bits);
                 misses += 1;
             } else {
                 let g = f32::from_bits(g_bits);
-                assert!(
-                    (g - e).abs() < 1e-2,
-                    "ray {i} dist mismatch: gpu={g} cpu={e}"
-                );
+                assert!((g - e).abs() < 1e-2, "ray {i} dist mismatch: gpu={g} cpu={e}");
                 hits += 1;
             }
         }
-        assert!(
-            hits > 100 && misses > 100,
-            "unexpected hit/miss balance: {hits}/{misses}"
-        );
+        assert!(hits > 100 && misses > 100, "unexpected hit/miss balance: {hits}/{misses}");
         rt_accel::mapping_replaced(tlas_va as usize, 64);
         rt_accel::mapping_replaced(blas_va as usize, 64);
     }
 
     #[test]
     fn rt_irradiance_shadow_traces_near_and_far_tlases() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
-        let Some(pipes) = tracer_pipelines(host) else {
-            panic!("tracer pipeline failed")
-        };
+        let Some(host) = crate::metal::test_host() else { return };
+        let Some(pipes) = tracer_pipelines(host) else { panic!("tracer pipeline failed") };
 
         // Single blocker triangle at x in [-10, 10], y in [-10, 10], z = 5.0
         let verts: [[f32; 3]; 3] = [[-10.0, -10.0, 5.0], [10.0, -10.0, 5.0], [0.0, 10.0, 5.0]];
@@ -1098,54 +923,17 @@ mod tests {
         let cmd = host.queue.commandBuffer().unwrap();
         let mut views = Views::default();
         let mut scratch = Vec::new();
-        assert!(
-            rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &blas_build, 1)
-                .is_some()
-        );
-        assert!(
-            rt_accel::encode_build_on(
-                host,
-                &cmd,
-                &mut views,
-                &mut scratch,
-                &RtBuild {
-                    dest_va: near_va,
-                    source_va: 0,
-                    kind: 0,
-                    flags: 0,
-                    num_descs: 1,
-                    descs_layout: 0,
-                    instance_descs_va: near_inst.as_ptr() as u64,
-                    instance_ptrs: Vec::new(),
-                    geometries: Vec::new(),
-                    postbuild: Vec::new(),
-                },
-                1
-            )
-            .is_some()
-        );
-        assert!(
-            rt_accel::encode_build_on(
-                host,
-                &cmd,
-                &mut views,
-                &mut scratch,
-                &RtBuild {
-                    dest_va: far_va,
-                    source_va: 0,
-                    kind: 0,
-                    flags: 0,
-                    num_descs: 1,
-                    descs_layout: 0,
-                    instance_descs_va: far_inst.as_ptr() as u64,
-                    instance_ptrs: Vec::new(),
-                    geometries: Vec::new(),
-                    postbuild: Vec::new(),
-                },
-                1
-            )
-            .is_some()
-        );
+        assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &blas_build, 1).is_some());
+        assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &RtBuild {
+            dest_va: near_va, source_va: 0, kind: 0, flags: 0, num_descs: 1, descs_layout: 0,
+            instance_descs_va: near_inst.as_ptr() as u64, instance_ptrs: Vec::new(),
+            geometries: Vec::new(), postbuild: Vec::new(),
+        }, 1).is_some());
+        assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &RtBuild {
+            dest_va: far_va, source_va: 0, kind: 0, flags: 0, num_descs: 1, descs_layout: 0,
+            instance_descs_va: far_inst.as_ptr() as u64, instance_ptrs: Vec::new(),
+            geometries: Vec::new(), postbuild: Vec::new(),
+        }, 1).is_some());
         cmd.commit();
         cmd.waitUntilCompleted();
 
@@ -1155,44 +943,25 @@ mod tests {
         // 2 probes in grid (gx=2, gz=1 -> total 4 probes):
         // probe 0 at x=-20 (misses near & far -> 0.5)
         // probe 1 at x=0 (hits near @ z=5 and far @ z=25 -> 0.0)
-        let idx_buf = host
-            .device
-            .newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared)
-            .unwrap();
-        let idx_u32 =
-            unsafe { std::slice::from_raw_parts_mut(idx_buf.contents().as_ptr().cast::<u32>(), 4) };
+        let idx_buf = host.device.newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared).unwrap();
+        let idx_u32 = unsafe { std::slice::from_raw_parts_mut(idx_buf.contents().as_ptr().cast::<u32>(), 4) };
         idx_u32[0] = 0; // cell (0,0,0) -> ox = -20 if brick.x=-10, half=20
         idx_u32[1] = 2; // cell (1,0,0) -> ox = 0 if brick.x=-10, half=20
 
-        let count_buf = host
-            .device
-            .newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared)
-            .unwrap();
+        let count_buf = host.device.newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared).unwrap();
         unsafe { *count_buf.contents().as_ptr().cast::<u32>() = 2 };
 
-        let t10_buf = host
-            .device
-            .newBufferWithLength_options(512, MTLResourceOptions::StorageModeShared)
-            .unwrap();
-        let t10_f = unsafe {
-            std::slice::from_raw_parts_mut(t10_buf.contents().as_ptr().cast::<f32>(), 128)
-        };
+        let t10_buf = host.device.newBufferWithLength_options(512, MTLResourceOptions::StorageModeShared).unwrap();
+        let t10_f = unsafe { std::slice::from_raw_parts_mut(t10_buf.contents().as_ptr().cast::<f32>(), 128) };
         t10_f[0x110 / 4] = 0.0;
         t10_f[0x114 / 4] = 0.0;
         t10_f[0x118 / 4] = -1.0; // -neg_light_dir = (0,0,+1)
 
-        let t12_buf = host
-            .device
-            .newBufferWithLength_options(2048, MTLResourceOptions::StorageModeShared)
-            .unwrap();
-        let t12_u = unsafe {
-            std::slice::from_raw_parts_mut(t12_buf.contents().as_ptr().cast::<u32>(), 512)
-        };
+        let t12_buf = host.device.newBufferWithLength_options(2048, MTLResourceOptions::StorageModeShared).unwrap();
+        let t12_u = unsafe { std::slice::from_raw_parts_mut(t12_buf.contents().as_ptr().cast::<u32>(), 512) };
         t12_u[0x58c / 4] = 2; // gx
         t12_u[0x590 / 4] = 1; // gz
-        let t12_f = unsafe {
-            std::slice::from_raw_parts_mut(t12_buf.contents().as_ptr().cast::<f32>(), 512)
-        };
+        let t12_f = unsafe { std::slice::from_raw_parts_mut(t12_buf.contents().as_ptr().cast::<f32>(), 512) };
         t12_f[0x7c8 / 4] = 10.0;
         // brick[0] @ 1428: (x=-10, y=0, z=0, half=20)
         // nx for cell_x=0 is -0.5 -> ox = -20; nx for cell_x=1 is +0.5 -> ox = 0
@@ -1202,19 +971,13 @@ mod tests {
         t12_f[1428 / 4 + 3] = 20.0;
         t12_f[1520 / 4] = 1.0;
 
-        let cb3_buf = host
-            .device
-            .newBufferWithLength_options(128, MTLResourceOptions::StorageModeShared)
-            .unwrap();
+        let cb3_buf = host.device.newBufferWithLength_options(128, MTLResourceOptions::StorageModeShared).unwrap();
         unsafe {
             *cb3_buf.contents().as_ptr().cast::<u32>().add(0x14 / 4) = 4;
             *cb3_buf.contents().as_ptr().cast::<f32>().add(0x44 / 4) = 50.0;
         }
 
-        let out_raw = host
-            .device
-            .newBufferWithLength_options(256, MTLResourceOptions::StorageModeShared)
-            .unwrap();
+        let out_raw = host.device.newBufferWithLength_options(256, MTLResourceOptions::StorageModeShared).unwrap();
         let tex_desc = unsafe {
             objc2_metal::MTLTextureDescriptor::textureBufferDescriptorWithPixelFormat_width_resourceOptions_usage(
                 objc2_metal::MTLPixelFormat::RGBA32Float,
@@ -1223,19 +986,11 @@ mod tests {
                 objc2_metal::MTLTextureUsage::ShaderWrite,
             )
         };
-        let out_tex = out_raw
-            .newTextureWithDescriptor_offset_bytesPerRow(&tex_desc, 0, 64)
-            .unwrap();
+        let out_tex = out_raw.newTextureWithDescriptor_offset_bytesPerRow(&tex_desc, 0, 64).unwrap();
 
         let cmd2 = host.queue.commandBuffer().unwrap();
         let enc = cmd2.computeCommandEncoder().unwrap();
-        let args = IrradShadowArgs {
-            max_threads: 2,
-            mode: 0,
-            has_near: 1,
-            has_far: 1,
-            out_first: 0,
-        };
+        let args = IrradShadowArgs { max_threads: 2, mode: 0, has_near: 1, has_far: 1, out_first: 0 };
         enc.setComputePipelineState(&pipes.irrad_shadow);
         bind_tlas_resources(&enc, 0, &near_tlas);
         bind_tlas_resources(&enc, 1, &far_tlas);
@@ -1247,52 +1002,21 @@ mod tests {
             enc.setBuffer_offset_atIndex(Some(&t10_buf), 0, 6);
             enc.setBuffer_offset_atIndex(Some(&cb3_buf), 0, 7);
             enc.setTexture_atIndex(Some(&out_tex), 0);
-            enc.setBytes_length_atIndex(
-                NonNull::from(&args).cast(),
-                size_of::<IrradShadowArgs>(),
-                8,
-            );
+            enc.setBytes_length_atIndex(NonNull::from(&args).cast(), size_of::<IrradShadowArgs>(), 8);
         }
-        enc.dispatchThreads_threadsPerThreadgroup(
-            MTLSize {
-                width: 2,
-                height: 1,
-                depth: 1,
-            },
-            MTLSize {
-                width: 2,
-                height: 1,
-                depth: 1,
-            },
-        );
+        enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 2, height: 1, depth: 1 }, MTLSize { width: 2, height: 1, depth: 1 });
         enc.endEncoding();
         cmd2.commit();
         cmd2.waitUntilCompleted();
-        assert_eq!(
-            cmd2.status(),
-            objc2_metal::MTLCommandBufferStatus::Completed
-        );
+        assert_eq!(cmd2.status(), objc2_metal::MTLCommandBufferStatus::Completed);
 
-        let out_f =
-            unsafe { std::slice::from_raw_parts(out_raw.contents().as_ptr().cast::<f32>(), 16) };
-        assert_eq!(
-            out_f[0], 0.5,
-            "probe 0 missed -> expected 0.5, got {}",
-            out_f[0]
-        );
-        assert_eq!(
-            out_f[2 * 4],
-            0.0,
-            "probe 2 occluded -> expected 0.0, got {}",
-            out_f[8]
-        );
+        let out_f = unsafe { std::slice::from_raw_parts(out_raw.contents().as_ptr().cast::<f32>(), 16) };
+        assert_eq!(out_f[0], 0.5, "probe 0 missed -> expected 0.5, got {}", out_f[0]);
+        assert_eq!(out_f[2 * 4], 0.0, "probe 2 occluded -> expected 0.0, got {}", out_f[8]);
 
         // Also verify indirect dispatch path (`max_threads = u32::MAX`, bounded on GPU by `count_buf[mode]`).
         unsafe { std::ptr::write_bytes(out_raw.contents().as_ptr().cast::<u8>(), 0xff, 256) };
-        let ind_buf = host
-            .device
-            .newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared)
-            .unwrap();
+        let ind_buf = host.device.newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared).unwrap();
         unsafe {
             let p = ind_buf.contents().as_ptr().cast::<u32>();
             *p.add(0) = 1; // 1 threadgroup * 32 threads (> ray_count = 2)
@@ -1301,13 +1025,7 @@ mod tests {
         }
         let cmd3 = host.queue.commandBuffer().unwrap();
         let enc3 = cmd3.computeCommandEncoder().unwrap();
-        let args3 = IrradShadowArgs {
-            max_threads: u32::MAX,
-            mode: 0,
-            has_near: 1,
-            has_far: 1,
-            out_first: 0,
-        };
+        let args3 = IrradShadowArgs { max_threads: u32::MAX, mode: 0, has_near: 1, has_far: 1, out_first: 0 };
         enc3.setComputePipelineState(&pipes.irrad_shadow);
         bind_tlas_resources(&enc3, 0, &near_tlas);
         bind_tlas_resources(&enc3, 1, &far_tlas);
@@ -1319,45 +1037,21 @@ mod tests {
             enc3.setBuffer_offset_atIndex(Some(&t10_buf), 0, 6);
             enc3.setBuffer_offset_atIndex(Some(&cb3_buf), 0, 7);
             enc3.setTexture_atIndex(Some(&out_tex), 0);
-            enc3.setBytes_length_atIndex(
-                NonNull::from(&args3).cast(),
-                size_of::<IrradShadowArgs>(),
-                8,
-            );
+            enc3.setBytes_length_atIndex(NonNull::from(&args3).cast(), size_of::<IrradShadowArgs>(), 8);
             enc3.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                 &ind_buf,
                 0,
-                MTLSize {
-                    width: 32,
-                    height: 1,
-                    depth: 1,
-                },
+                MTLSize { width: 32, height: 1, depth: 1 },
             );
         }
         enc3.endEncoding();
         cmd3.commit();
         cmd3.waitUntilCompleted();
-        assert_eq!(
-            cmd3.status(),
-            objc2_metal::MTLCommandBufferStatus::Completed
-        );
-        let out_f3 =
-            unsafe { std::slice::from_raw_parts(out_raw.contents().as_ptr().cast::<f32>(), 16) };
-        assert_eq!(
-            out_f3[0], 0.5,
-            "indirect probe 0 missed -> expected 0.5, got {}",
-            out_f3[0]
-        );
-        assert_eq!(
-            out_f3[2 * 4],
-            0.0,
-            "indirect probe 2 occluded -> expected 0.0, got {}",
-            out_f3[8]
-        );
-        assert!(
-            out_f3[1 * 4].is_nan(),
-            "probe 1 untouched by tid >= ray_count"
-        );
+        assert_eq!(cmd3.status(), objc2_metal::MTLCommandBufferStatus::Completed);
+        let out_f3 = unsafe { std::slice::from_raw_parts(out_raw.contents().as_ptr().cast::<f32>(), 16) };
+        assert_eq!(out_f3[0], 0.5, "indirect probe 0 missed -> expected 0.5, got {}", out_f3[0]);
+        assert_eq!(out_f3[2 * 4], 0.0, "indirect probe 2 occluded -> expected 0.0, got {}", out_f3[8]);
+        assert!(out_f3[1 * 4].is_nan(), "probe 1 untouched by tid >= ray_count");
 
         rt_accel::mapping_replaced(near_va as usize, 64);
         rt_accel::mapping_replaced(far_va as usize, 64);

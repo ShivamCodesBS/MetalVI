@@ -19,9 +19,9 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder,
-    MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLibrary, MTLOrigin,
-    MTLPixelFormat as P, MTLResourceOptions, MTLSize, MTLTexture, MTLTextureType,
+    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLComputeCommandEncoder,
+    MTLComputePipelineState, MTLDevice, MTLLibrary, MTLOrigin, MTLPixelFormat as P, MTLResourceOptions,
+    MTLSize, MTLTexture, MTLTextureType,
 };
 
 use super::{Host, Texture};
@@ -34,13 +34,7 @@ static PASSES: AtomicU64 = AtomicU64::new(0);
 /// `XH_GPU_DUMP=<k>[,<k>...]`: the world frames dumped.
 fn wanted() -> &'static [u64] {
     static K: OnceLock<Vec<u64>> = OnceLock::new();
-    K.get_or_init(|| {
-        std::env::var("XH_GPU_DUMP")
-            .unwrap_or_default()
-            .split(',')
-            .filter_map(|v| v.trim().parse().ok())
-            .collect()
-    })
+    K.get_or_init(|| std::env::var("XH_GPU_DUMP").unwrap_or_default().split(',').filter_map(|v| v.trim().parse().ok()).collect())
 }
 
 /// `stats::frame` saw a frame of the world: the frame number (presents so
@@ -69,17 +63,8 @@ pub(crate) fn active(frame: u32) -> bool {
     // (`XH_GPU_DUMP_EVERY=<n>`: every n-th world frame from the first one
     // named on: the title's shots begin at another frame in every run.)
     static EVERY: OnceLock<u64> = OnceLock::new();
-    let every = *EVERY.get_or_init(|| {
-        std::env::var("XH_GPU_DUMP_EVERY")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(0)
-    });
-    wanted.contains(&at)
-        || (every != 0
-            && wanted
-                .first()
-                .is_some_and(|&start| at >= start && (at - start) % every == 0))
+    let every = *EVERY.get_or_init(|| std::env::var("XH_GPU_DUMP_EVERY").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+    wanted.contains(&at) || (every != 0 && wanted.first().is_some_and(|&start| at >= start && (at - start) % every == 0))
 }
 
 /// Whether a frame has been chosen for a dump by `XH_GPU_DUMP_SECONDS`.
@@ -103,43 +88,24 @@ fn timed(frame: u32) -> bool {
     static SEEN: AtomicU64 = AtomicU64::new(0);
     static NEXT: AtomicU64 = AtomicU64::new(0);
     static CHOSEN: AtomicU64 = AtomicU64::new(u64::MAX);
-    let times = TIMES.get_or_init(|| {
-        std::env::var("XH_GPU_DUMP_SECONDS")
-            .unwrap_or_default()
-            .split(',')
-            .filter_map(|v| v.trim().parse().ok())
-            .collect()
-    });
+    let times = TIMES.get_or_init(|| std::env::var("XH_GPU_DUMP_SECONDS").unwrap_or_default().split(',').filter_map(|v| v.trim().parse().ok()).collect());
     if times.is_empty() {
         return false;
     }
     let frame = u64::from(frame);
     if SEEN.swap(frame, Relaxed) != frame {
         let next = NEXT.load(Relaxed) as usize;
-        if times.get(next).is_some_and(|&at| {
-            TIMED_START
-                .get()
-                .is_some_and(|s| s.elapsed().as_secs_f64() >= at)
-        }) {
+        if times.get(next).is_some_and(|&at| TIMED_START.get().is_some_and(|s| s.elapsed().as_secs_f64() >= at)) {
             NEXT.store(next as u64 + 1, Relaxed);
             CHOSEN.store(frame, Relaxed);
             CHOSEN_ANY.store(true, Relaxed);
-            tracing::warn!(
-                frame,
-                seconds = times[next],
-                "XH_GPU_DUMP_SECONDS: this frame is dumped"
-            );
+            tracing::warn!(frame, seconds = times[next], "XH_GPU_DUMP_SECONDS: this frame is dumped");
         }
     }
     // (`XH_GPU_DUMP_RUN=<n>`: and the n frames after each chosen one: what
     // one frame writes and the next reads, by texture id.)
     static RUN: OnceLock<u64> = OnceLock::new();
-    let run = *RUN.get_or_init(|| {
-        std::env::var("XH_GPU_DUMP_RUN")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(0)
-    });
+    let run = *RUN.get_or_init(|| std::env::var("XH_GPU_DUMP_RUN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
     let chosen = CHOSEN.load(Relaxed);
     chosen != u64::MAX && frame >= chosen && frame <= chosen + run
 }
@@ -162,9 +128,7 @@ fn tally_range() -> Option<(u64, u64)> {
 
 /// Whether the indirect records of frame `frame` are counted.
 pub(crate) fn tally(frame: u32) -> bool {
-    let Some((from, to)) = tally_range() else {
-        return false;
-    };
+    let Some((from, to)) = tally_range() else { return false };
     let first = FIRST_WORLD.load(Relaxed);
     first != 0 && u64::from(frame) >= first + from && u64::from(frame) <= first + to
 }
@@ -182,13 +146,7 @@ pub(crate) fn tally_records(frame: u32, kind: u32, first: impl Iterator<Item = u
     let mut tally = TALLY.lock().unwrap_or_else(|e| e.into_inner());
     if tally.0 != frame {
         if !tally.1.is_empty() {
-            let by_kind: Vec<String> = tally
-                .1
-                .iter()
-                .map(|(kind, [n, zero, sum])| {
-                    format!("kind {kind}: {n} records, {zero} zero, sum {sum}")
-                })
-                .collect();
+            let by_kind: Vec<String> = tally.1.iter().map(|(kind, [n, zero, sum])| format!("kind {kind}: {n} records, {zero} zero, sum {sum}")).collect();
             tracing::warn!(frame = tally.0, by_kind = %by_kind.join(" | "), "XH_GPU_CULL_TALLY");
         }
         *tally = (frame, BTreeMap::new());
@@ -231,16 +189,7 @@ fn texel_bytes(format: P) -> Option<usize> {
     Some(match format {
         P::RGBA32Float => 16,
         P::RGBA16Float | P::RG32Float | P::RG32Uint => 8,
-        P::RGBA8Unorm
-        | P::RGBA8Unorm_sRGB
-        | P::BGRA8Unorm
-        | P::BGRA8Unorm_sRGB
-        | P::RG11B10Float
-        | P::RGB10A2Unorm
-        | P::RG16Float
-        | P::R32Float
-        | P::R32Uint
-        | P::RGB9E5Float => 4,
+        P::RGBA8Unorm | P::RGBA8Unorm_sRGB | P::BGRA8Unorm | P::BGRA8Unorm_sRGB | P::RG11B10Float | P::RGB10A2Unorm | P::RG16Float | P::R32Float | P::R32Uint | P::RGB9E5Float => 4,
         P::R16Float | P::RG8Unorm | P::R16Uint => 2,
         P::R8Unorm => 1,
         _ => return None,
@@ -307,37 +256,18 @@ kernel void dump_bc_2d_array(texture2d_array<float, access::read> tex [[texture(
 
 /// After a pass of a dumped frame ended: copies of its colour targets go
 /// into buffers in `commands`.
-pub(crate) fn after_pass(
-    host: &Host,
-    commands: &ProtocolObject<dyn MTLCommandBuffer>,
-    label: String,
-    targets: Vec<Attached>,
-) {
+pub(crate) fn after_pass(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>, label: String, targets: Vec<Attached>) {
     let pass = PASSES.fetch_add(1, Relaxed);
-    let Some(blit) = commands.blitCommandEncoder() else {
-        return;
-    };
+    let Some(blit) = commands.blitCommandEncoder() else { return };
     let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     let mut bc_targets: Vec<Attached> = Vec::new();
     for target in targets {
         // (Depth: its depth plane, read as one float a texel.)
-        let depth = matches!(
-            target.format,
-            P::Depth32Float | P::Depth32Float_Stencil8 | P::Depth16Unorm
-        );
+        let depth = matches!(target.format, P::Depth32Float | P::Depth32Float_Stencil8 | P::Depth16Unorm);
         let sixteen = target.format == P::Depth16Unorm;
         let mut target = target;
-        let Some(bytes) = (if depth {
-            Some(if sixteen { 2 } else { 4 })
-        } else {
-            texel_bytes(target.format)
-        }) else {
-            if is_bc(target.format)
-                && matches!(
-                    target.view.0.textureType(),
-                    MTLTextureType::Type2D | MTLTextureType::Type2DArray
-                )
-            {
+        let Some(bytes) = (if depth { Some(if sixteen { 2 } else { 4 }) } else { texel_bytes(target.format) }) else {
+            if is_bc(target.format) && matches!(target.view.0.textureType(), MTLTextureType::Type2D | MTLTextureType::Type2DArray) {
                 bc_targets.push(target);
             } else {
                 tracing::info!(pass, index = target.index, format = ?target.format, "XH_GPU_DUMP: a target of a format not decoded");
@@ -347,28 +277,13 @@ pub(crate) fn after_pass(
         let (w, h) = (target.width as usize, target.height as usize);
         // (At most 512 MiB of copies waiting for the submission's end: a
         // frame's dispatches write hundreds of large textures.)
-        if pending
-            .iter()
-            .map(|p| p.target.width as usize * p.target.height as usize * p.bytes)
-            .sum::<usize>()
-            + w * h * bytes
-            > 512 << 20
-        {
+        if pending.iter().map(|p| p.target.width as usize * p.target.height as usize * p.bytes).sum::<usize>() + w * h * bytes > 512 << 20 {
             tracing::warn!(pass, index = target.index, label = %label, "XH_GPU_DUMP: a target not copied (512 MiB of copies wait for this submission's end)");
             continue;
         }
-        let Some(buffer) = host
-            .device
-            .newBufferWithLength_options(w * h * bytes, MTLResourceOptions::StorageModeShared)
-        else {
-            continue;
-        };
+        let Some(buffer) = host.device.newBufferWithLength_options(w * h * bytes, MTLResourceOptions::StorageModeShared) else { continue };
         if depth {
-            let options = if target.format == P::Depth32Float_Stencil8 {
-                objc2_metal::MTLBlitOption::DepthFromDepthStencil
-            } else {
-                objc2_metal::MTLBlitOption::empty()
-            };
+            let options = if target.format == P::Depth32Float_Stencil8 { objc2_metal::MTLBlitOption::DepthFromDepthStencil } else { objc2_metal::MTLBlitOption::empty() };
             // SAFETY: the depth plane of a whole level into a buffer of its size.
             unsafe {
                 blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_options(
@@ -386,24 +301,11 @@ pub(crate) fn after_pass(
             }
             // (A 16-bit plane: its codes.)
             target.format = if sixteen { P::R16Uint } else { P::R32Float };
-            pending.push(Pending {
-                pass,
-                label: label.clone(),
-                target,
-                buffer,
-                bytes,
-            });
+            pending.push(Pending { pass, label: label.clone(), target, buffer, bytes });
             continue;
         }
         let (slice, origin) = match target.origin {
-            Some((x, y, z)) => (
-                0,
-                MTLOrigin {
-                    x: x as usize,
-                    y: y as usize,
-                    z: z as usize,
-                },
-            ),
+            Some((x, y, z)) => (0, MTLOrigin { x: x as usize, y: y as usize, z: z as usize }),
             None => (target.slice as usize, MTLOrigin { x: 0, y: 0, z: 0 }),
         };
         // SAFETY: the whole level of a 2D texture (or slice), or a block of
@@ -421,13 +323,7 @@ pub(crate) fn after_pass(
                 w * h * bytes,
             );
         }
-        pending.push(Pending {
-            pass,
-            label: label.clone(),
-            target,
-            buffer,
-            bytes,
-        });
+        pending.push(Pending { pass, label: label.clone(), target, buffer, bytes });
     }
     blit.endEncoding();
     if !bc_targets.is_empty()
@@ -437,75 +333,33 @@ pub(crate) fn after_pass(
         for mut target in bc_targets {
             let (w, h) = (target.width as usize, target.height as usize);
             let bytes = 4usize;
-            if w == 0
-                || h == 0
-                || pending
-                    .iter()
-                    .map(|p| p.target.width as usize * p.target.height as usize * p.bytes)
-                    .sum::<usize>()
-                    + w * h * bytes
-                    > 512 << 20
-            {
+            if w == 0 || h == 0 || pending.iter().map(|p| p.target.width as usize * p.target.height as usize * p.bytes).sum::<usize>() + w * h * bytes > 512 << 20 {
                 continue;
             }
-            let Some(buffer) = host
-                .device
-                .newBufferWithLength_options(w * h * bytes, MTLResourceOptions::StorageModeShared)
-            else {
-                continue;
-            };
+            let Some(buffer) = host.device.newBufferWithLength_options(w * h * bytes, MTLResourceOptions::StorageModeShared) else { continue };
             let is_arr = target.view.0.textureType() == MTLTextureType::Type2DArray;
-            let pipe = if is_arr {
-                &pipes.tex2d_array
-            } else {
-                &pipes.tex2d
-            };
+            let pipe = if is_arr { &pipes.tex2d_array } else { &pipes.tex2d };
             enc.setComputePipelineState(pipe);
             let params: [u32; 4] = [target.width, target.height, target.level, target.slice];
             // SAFETY: valid texture, buffer, and 16-byte params matching kernel signature.
             unsafe {
                 enc.setTexture_atIndex(Some(&*target.view.0), 0);
                 enc.setBuffer_offset_atIndex(Some(&*buffer), 0, 0);
-                enc.setBytes_length_atIndex(
-                    std::ptr::NonNull::new(params.as_ptr().cast_mut().cast()).unwrap(),
-                    16,
-                    1,
-                );
+                enc.setBytes_length_atIndex(std::ptr::NonNull::new(params.as_ptr().cast_mut().cast()).unwrap(), 16, 1);
             }
             let gw = (w + 7) / 8;
             let gh = (h + 7) / 8;
-            enc.dispatchThreadgroups_threadsPerThreadgroup(
-                MTLSize {
-                    width: gw,
-                    height: gh,
-                    depth: 1,
-                },
-                MTLSize {
-                    width: 8,
-                    height: 8,
-                    depth: 1,
-                },
-            );
+            enc.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: gw, height: gh, depth: 1 }, MTLSize { width: 8, height: 8, depth: 1 });
             let orig_fmt = target.format;
             target.format = P::RGBA8Unorm;
-            pending.push(Pending {
-                pass,
-                label: format!("{label} [decoded {orig_fmt:?}]"),
-                target,
-                buffer,
-                bytes,
-            });
+            pending.push(Pending { pass, label: format!("{label} [decoded {orig_fmt:?}]"), target, buffer, bytes });
         }
         enc.endEncoding();
     }
 }
 
 fn half(h: u16) -> f32 {
-    let (sign, exp, mant) = (
-        (h >> 15) as u32,
-        ((h >> 10) & 0x1f) as u32,
-        (h & 0x3ff) as u32,
-    );
+    let (sign, exp, mant) = ((h >> 15) as u32, ((h >> 10) & 0x1f) as u32, (h & 0x3ff) as u32);
     let bits = match (exp, mant) {
         (0, 0) => sign << 31,
         (0, m) => {
@@ -543,12 +397,7 @@ fn texel(format: P, b: &[u8]) -> [f32; 4] {
     match format {
         P::RGBA32Float => [f32_at(0), f32_at(4), f32_at(8), f32_at(12)],
         P::RG32Float => [f32_at(0), f32_at(4), 0.0, 1.0],
-        P::RGBA16Float => [
-            half(u16_at(0)),
-            half(u16_at(2)),
-            half(u16_at(4)),
-            half(u16_at(6)),
-        ],
+        P::RGBA16Float => [half(u16_at(0)), half(u16_at(2)), half(u16_at(4)), half(u16_at(6))],
         P::RG16Float => [half(u16_at(0)), half(u16_at(2)), 0.0, 1.0],
         P::R16Float => [half(u16_at(0)), 0.0, 0.0, 1.0],
         P::R32Float => [f32_at(0), 0.0, 0.0, 1.0],
@@ -560,44 +409,19 @@ fn texel(format: P, b: &[u8]) -> [f32; 4] {
         P::RGB9E5Float => {
             let v = u32_at(0);
             let scale = 2f32.powi((v >> 27) as i32 - 24);
-            [
-                (v & 511) as f32 * scale,
-                (v >> 9 & 511) as f32 * scale,
-                (v >> 18 & 511) as f32 * scale,
-                1.0,
-            ]
+            [(v & 511) as f32 * scale, (v >> 9 & 511) as f32 * scale, (v >> 18 & 511) as f32 * scale, 1.0]
         }
-        P::RGBA8Unorm | P::RGBA8Unorm_sRGB => [
-            b[0] as f32 / 255.0,
-            b[1] as f32 / 255.0,
-            b[2] as f32 / 255.0,
-            b[3] as f32 / 255.0,
-        ],
-        P::BGRA8Unorm | P::BGRA8Unorm_sRGB => [
-            b[2] as f32 / 255.0,
-            b[1] as f32 / 255.0,
-            b[0] as f32 / 255.0,
-            b[3] as f32 / 255.0,
-        ],
+        P::RGBA8Unorm | P::RGBA8Unorm_sRGB => [b[0] as f32 / 255.0, b[1] as f32 / 255.0, b[2] as f32 / 255.0, b[3] as f32 / 255.0],
+        P::BGRA8Unorm | P::BGRA8Unorm_sRGB => [b[2] as f32 / 255.0, b[1] as f32 / 255.0, b[0] as f32 / 255.0, b[3] as f32 / 255.0],
         P::RG8Unorm => [b[0] as f32 / 255.0, b[1] as f32 / 255.0, 0.0, 1.0],
         P::R8Unorm => [b[0] as f32 / 255.0, 0.0, 0.0, 1.0],
         P::RGB10A2Unorm => {
             let v = u32_at(0);
-            [
-                (v & 0x3ff) as f32 / 1023.0,
-                (v >> 10 & 0x3ff) as f32 / 1023.0,
-                (v >> 20 & 0x3ff) as f32 / 1023.0,
-                (v >> 30) as f32 / 3.0,
-            ]
+            [(v & 0x3ff) as f32 / 1023.0, (v >> 10 & 0x3ff) as f32 / 1023.0, (v >> 20 & 0x3ff) as f32 / 1023.0, (v >> 30) as f32 / 3.0]
         }
         P::RG11B10Float => {
             let v = u32_at(0);
-            [
-                small_float(v & 0x7ff, 6),
-                small_float(v >> 11 & 0x7ff, 6),
-                small_float(v >> 22, 5),
-                1.0,
-            ]
+            [small_float(v & 0x7ff, 6), small_float(v >> 11 & 0x7ff, 6), small_float(v >> 22, 5), 1.0]
         }
         _ => [0.0; 4],
     }
@@ -641,15 +465,9 @@ pub(crate) fn take_records() -> String {
 /// `Run::draw` in the dumped frame: what became of one draw.
 pub(crate) fn draw(targets: String, outcome: &'static str, pixel: &str, geometry: String) {
     // (By geometry stage too: which programs' draws ran and which were lost.)
-    *GEOMETRY
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .entry((targets.len(), outcome, geometry))
-        .or_insert(0) += 1;
+    *GEOMETRY.lock().unwrap_or_else(|e| e.into_inner()).entry((targets.len(), outcome, geometry)).or_insert(0) += 1;
     let mut draws = DRAWS.lock().unwrap_or_else(|e| e.into_inner());
-    let e = draws
-        .entry((targets, outcome))
-        .or_insert_with(|| (0, pixel.to_owned()));
+    let e = draws.entry((targets, outcome)).or_insert_with(|| (0, pixel.to_owned()));
     e.0 += 1;
 }
 
@@ -660,29 +478,21 @@ pub(crate) fn draw(targets: String, outcome: &'static str, pixel: &str, geometry
 /// copies into a constant buffer, so that its neighbours can be read.
 fn find_in_memory() {
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let Ok(raw) = std::env::var("XH_MEM_FIND") else {
-        return;
-    };
+    let Ok(raw) = std::env::var("XH_MEM_FIND") else { return };
     if DONE.swap(true, Relaxed) {
         return;
     }
     // (On a thread of its own, at a low priority and in slices: run xa8's
     // search on the title's submission thread held the title past its 30 s
     // watchdog.)
-    let _ = std::thread::Builder::new()
-        .name("xh-mem-find".into())
-        .spawn(move || {
-            for one in raw.split(';') {
-                let pattern: Vec<u8> = one
-                    .split(',')
-                    .filter_map(|v| v.trim().parse::<f32>().ok())
-                    .flat_map(f32::to_le_bytes)
-                    .collect();
-                if pattern.len() >= 8 {
-                    search(&pattern, one);
-                }
+    let _ = std::thread::Builder::new().name("xh-mem-find".into()).spawn(move || {
+        for one in raw.split(';') {
+            let pattern: Vec<u8> = one.split(',').filter_map(|v| v.trim().parse::<f32>().ok()).flat_map(f32::to_le_bytes).collect();
+            if pattern.len() >= 8 {
+                search(&pattern, one);
             }
-        });
+        }
+    });
 }
 
 fn search(pattern: &[u8], text: &str) {
@@ -695,14 +505,7 @@ fn search(pattern: &[u8], text: &str) {
     'all: for (lo, hi, ..) in ranges {
         if scanned >> 29 != said {
             said = scanned >> 29;
-            tracing::warn!(
-                pattern = text,
-                scanned_mb = scanned >> 20,
-                total_mb = total >> 20,
-                found,
-                seconds = started.elapsed().as_secs(),
-                "XH_MEM_FIND: searching"
-            );
+            tracing::warn!(pattern = text, scanned_mb = scanned >> 20, total_mb = total >> 20, found, seconds = started.elapsed().as_secs(), "XH_MEM_FIND: searching");
         }
         let mut at = lo;
         while at < hi {
@@ -710,25 +513,13 @@ fn search(pattern: &[u8], text: &str) {
             if crate::null::read_into(at as *const u8, &mut chunk[..n]) {
                 scanned += n;
                 let mut i = 0;
-                while let Some(k) = chunk[i..n]
-                    .windows(pattern.len())
-                    .position(|w| w == pattern)
-                {
+                while let Some(k) = chunk[i..n].windows(pattern.len()).position(|w| w == pattern) {
                     let hit = at + i + k;
                     let mut around = [0u8; 384];
                     let from = hit.saturating_sub(64);
                     if crate::null::read_into(from as *const u8, &mut around) {
-                        let floats: Vec<f32> = around
-                            .chunks_exact(4)
-                            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                            .collect();
-                        tracing::warn!(
-                            pattern = text,
-                            address = format_args!("{hit:#x}"),
-                            from = format_args!("{from:#x}"),
-                            ?floats,
-                            "XH_MEM_FIND: the pattern found (floats from 64 bytes before it)"
-                        );
+                        let floats: Vec<f32> = around.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+                        tracing::warn!(pattern = text, address = format_args!("{hit:#x}"), from = format_args!("{from:#x}"), ?floats, "XH_MEM_FIND: the pattern found (floats from 64 bytes before it)");
                     }
                     // (The first hits of a pattern: where they live, and the
                     // 64-bit words around them read as pointers: what each
@@ -749,30 +540,18 @@ fn search(pattern: &[u8], text: &str) {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
-    tracing::warn!(
-        pattern = text,
-        found,
-        scanned_mb = scanned >> 20,
-        ms = started.elapsed().as_millis() as u64,
-        "XH_MEM_FIND: the title's memory searched (done; of all the committed memory)"
-    );
+    tracing::warn!(pattern = text, found, scanned_mb = scanned >> 20, ms = started.elapsed().as_millis() as u64, "XH_MEM_FIND: the title's memory searched (done; of all the committed memory)");
 }
 
 fn describe_place(hit: usize) {
     use xenora_host::services::memory::vm;
     let (lo, hi) = (hit.saturating_sub(0x200) & !0xf, (hit + 0x400) & !0xf);
     for line in vm::describe_range(lo, hi).lines().take(6) {
-        tracing::warn!(
-            address = format_args!("{hit:#x}"),
-            "XH_MEM_FIND: allocation: {line}"
-        );
+        tracing::warn!(address = format_args!("{hit:#x}"), "XH_MEM_FIND: allocation: {line}");
     }
     let (report, _) = vm::page_report(hit);
     for line in report.lines().take(4) {
-        tracing::warn!(
-            address = format_args!("{hit:#x}"),
-            "XH_MEM_FIND: page: {line}"
-        );
+        tracing::warn!(address = format_args!("{hit:#x}"), "XH_MEM_FIND: page: {line}");
     }
     let mut words = [0u8; 0x600];
     if !crate::null::read_into(lo as *const u8, &mut words) {
@@ -790,36 +569,16 @@ fn describe_place(hit: usize) {
             continue;
         }
         let first = u64::from_le_bytes(head[..8].try_into().unwrap_or([0; 8]));
-        let text: String = head
-            .iter()
-            .map(|&b| {
-                if b.is_ascii_graphic() || b == b' ' {
-                    b as char
-                } else {
-                    '.'
-                }
-            })
-            .collect();
-        lines.push(format!(
-            "+{:#x}: {v:#x} -> [{first:#x} = {}] {:?}",
-            lo + i * 8,
-            xenora_host::module::describe(first as usize),
-            text
-        ));
+        let text: String = head.iter().map(|&b| if b.is_ascii_graphic() || b == b' ' { b as char } else { '.' }).collect();
+        lines.push(format!("+{:#x}: {v:#x} -> [{first:#x} = {}] {:?}", lo + i * 8, xenora_host::module::describe(first as usize), text));
         if lines.len() >= 40 {
             break;
         }
     }
-    let raw: Vec<String> = words
-        .chunks_exact(8)
-        .map(|w| format!("{:x}", u64::from_le_bytes(w.try_into().unwrap_or([0; 8]))))
-        .collect();
+    let raw: Vec<String> = words.chunks_exact(8).map(|w| format!("{:x}", u64::from_le_bytes(w.try_into().unwrap_or([0; 8])))).collect();
     tracing::warn!(address = format_args!("{hit:#x}"), from = format_args!("{lo:#x}"), words = %raw.join(" "), "XH_MEM_FIND: 1.5 KiB around the place, as 64-bit words");
     for l in lines {
-        tracing::warn!(
-            address = format_args!("{hit:#x}"),
-            "XH_MEM_FIND: a pointer near it: {l}"
-        );
+        tracing::warn!(address = format_args!("{hit:#x}"), "XH_MEM_FIND: a pointer near it: {l}");
     }
 }
 
@@ -828,29 +587,20 @@ pub(crate) fn settle() {
     if dump_chosen() {
         find_in_memory();
     }
-    for ((targets, outcome), (n, pixel)) in
-        std::mem::take(&mut *DRAWS.lock().unwrap_or_else(|e| e.into_inner()))
-    {
+    for ((targets, outcome), (n, pixel)) in std::mem::take(&mut *DRAWS.lock().unwrap_or_else(|e| e.into_inner())) {
         tracing::warn!(targets = %targets, outcome, n, pixel = %pixel, "XH_GPU_DUMP: draws of the frame by targets and outcome");
     }
-    for ((targets, outcome, geometry), n) in
-        std::mem::take(&mut *GEOMETRY.lock().unwrap_or_else(|e| e.into_inner()))
-    {
+    for ((targets, outcome, geometry), n) in std::mem::take(&mut *GEOMETRY.lock().unwrap_or_else(|e| e.into_inner())) {
         tracing::warn!(targets, outcome, n, geometry = %geometry, "XH_GPU_DUMP: draws of the frame by geometry stage");
     }
-    for (seq, (line, n)) in std::mem::take(&mut *ORDER.lock().unwrap_or_else(|e| e.into_inner()))
-        .into_iter()
-        .enumerate()
-    {
+    for (seq, (line, n)) in std::mem::take(&mut *ORDER.lock().unwrap_or_else(|e| e.into_inner())).into_iter().enumerate() {
         tracing::warn!(seq, n, line = %line, "XH_GPU_DUMP: draws of the frame in order");
     }
     let pending = std::mem::take(&mut *PENDING.lock().unwrap_or_else(|e| e.into_inner()));
     for p in pending {
         let (w, h) = (p.target.width as usize, p.target.height as usize);
         // SAFETY: a shared buffer of w * h texels the GPU has finished writing.
-        let data = unsafe {
-            std::slice::from_raw_parts(p.buffer.contents().as_ptr() as *const u8, w * h * p.bytes)
-        };
+        let data = unsafe { std::slice::from_raw_parts(p.buffer.contents().as_ptr() as *const u8, w * h * p.bytes) };
         let (mut sum, mut finite) = ([0f64; 4], [0u64; 4]);
         let (mut lo, mut hi) = ([f32::INFINITY; 4], [f32::NEG_INFINITY; 4]);
         let (mut nans, mut infs, mut zeros) = (0u64, 0u64, 0u64);
@@ -875,16 +625,13 @@ pub(crate) fn settle() {
             }
         }
         let n = (w * h).max(1) as f64;
-        let mean: Vec<String> = (0..4)
-            .map(|c| format!("{:.4}", sum[c] / finite[c].max(1) as f64))
-            .collect();
+        let mean: Vec<String> = (0..4).map(|c| format!("{:.4}", sum[c] / finite[c].max(1) as f64)).collect();
         // (The sun shadow atlas, four cascades one above the other: each
         // quarter's raw values, as the BMP saturates them.)
         if h == 4 * w && p.bytes == 2 {
             for c in 0..4 {
                 let band = &data[c * w * w * 2..(c + 1) * w * w * 2];
-                let (mut lo, mut hi, mut sum, mut zero, mut full) =
-                    (u16::MAX, 0u16, 0u64, 0u64, 0u64);
+                let (mut lo, mut hi, mut sum, mut zero, mut full) = (u16::MAX, 0u16, 0u64, 0u64, 0u64);
                 for t in band.chunks_exact(2) {
                     let v = u16::from_le_bytes([t[0], t[1]]);
                     lo = lo.min(v);
@@ -897,16 +644,10 @@ pub(crate) fn settle() {
                 tracing::warn!(pass = p.pass, label = %p.label, cascade = c, min = lo, max = hi, mean = format!("{:.1}", sum as f64 / n), zero_pct = format!("{:.2}", zero as f64 * 100.0 / n), max_value_pct = format!("{:.2}", full as f64 * 100.0 / n), "XH_GPU_DUMP: a shadow atlas cascade's raw 16-bit values");
             }
         }
-        let range: Vec<String> = (0..4)
-            .filter(|&c| finite[c] > 0)
-            .map(|c| format!("{:.4}..{:.4}", lo[c], hi[c]))
-            .collect();
+        let range: Vec<String> = (0..4).filter(|&c| finite[c] > 0).map(|c| format!("{:.4}..{:.4}", lo[c], hi[c])).collect();
         // (A packed integer image, a shadow tracer's visibility bits among
         // them: the share of bits set.)
-        if matches!(
-            p.target.format,
-            P::R32Uint | P::RG32Uint | P::RGBA32Uint | P::R16Uint | P::R8Uint
-        ) {
+        if matches!(p.target.format, P::R32Uint | P::RG32Uint | P::RGBA32Uint | P::R16Uint | P::R8Uint) {
             let set: u64 = data.iter().map(|b| u64::from(b.count_ones())).sum();
             tracing::warn!(pass = p.pass, target = p.target.index, label = %p.label, width = w, height = h, bits_set_pct = format!("{:.3}", set as f64 * 100.0 / (data.len().max(1) * 8) as f64), "XH_GPU_DUMP: bits set in an integer image");
         }
@@ -926,12 +667,7 @@ pub(crate) fn settle() {
                         let c = if e5 {
                             let v = u32::from_le_bytes([t[0], t[1], t[2], t[3]]);
                             let scale = 2f32.powi((v >> 27) as i32 - 24);
-                            [
-                                (v & 511) as f32 * scale,
-                                (v >> 9 & 511) as f32 * scale,
-                                (v >> 18 & 511) as f32 * scale,
-                                1.0,
-                            ]
+                            [(v & 511) as f32 * scale, (v >> 9 & 511) as f32 * scale, (v >> 18 & 511) as f32 * scale, 1.0]
                         } else {
                             texel(p.target.format, t)
                         };
@@ -940,93 +676,39 @@ pub(crate) fn settle() {
                     .filter(|l| l.is_finite())
                     .collect();
                 lums.sort_unstable_by(f32::total_cmp);
-                let at = |q: f64| {
-                    lums.get(((lums.len() as f64 - 1.0) * q) as usize)
-                        .copied()
-                        .unwrap_or(0.0)
-                };
-                let over = lums.iter().rev().take_while(|&&l| l > 100.0).count() as f64 * 100.0
-                    / lums.len().max(1) as f64;
-                format!(
-                    "{}min {:.2e} p10 {:.2e} p50 {:.2e} p90 {:.2e} p99 {:.2e} max {:.2e} over100 {over:.2}%",
-                    if e5 { "as rgb9e5: " } else { "" },
-                    at(0.0),
-                    at(0.1),
-                    at(0.5),
-                    at(0.9),
-                    at(0.99),
-                    at(1.0)
-                )
+                let at = |q: f64| lums.get(((lums.len() as f64 - 1.0) * q) as usize).copied().unwrap_or(0.0);
+                let over = lums.iter().rev().take_while(|&&l| l > 100.0).count() as f64 * 100.0 / lums.len().max(1) as f64;
+                format!("{}min {:.2e} p10 {:.2e} p50 {:.2e} p90 {:.2e} p99 {:.2e} max {:.2e} over100 {over:.2}%", if e5 { "as rgb9e5: " } else { "" }, at(0.0), at(0.1), at(0.5), at(0.9), at(0.99), at(1.0))
             }
             // (A display-referred picture, 0..1: how much of it is
             // saturated, any of r, g, b at its top code.)
-            P::RGB10A2Unorm
-            | P::RGBA8Unorm
-            | P::RGBA8Unorm_sRGB
-            | P::BGRA8Unorm
-            | P::BGRA8Unorm_sRGB => {
+            P::RGB10A2Unorm | P::RGBA8Unorm | P::RGBA8Unorm_sRGB | P::BGRA8Unorm | P::BGRA8Unorm_sRGB => {
                 let n = (data.len() / p.bytes).max(1);
-                let sat = data
-                    .chunks_exact(p.bytes)
-                    .filter(|t| texel(p.target.format, t)[..3].iter().any(|&c| c >= 0.999))
-                    .count();
-                let mut lums: Vec<f32> = data
-                    .chunks_exact(p.bytes)
-                    .step_by(3)
-                    .map(|t| {
-                        let c = texel(p.target.format, t);
-                        0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-                    })
-                    .collect();
+                let sat = data.chunks_exact(p.bytes).filter(|t| texel(p.target.format, t)[..3].iter().any(|&c| c >= 0.999)).count();
+                let mut lums: Vec<f32> = data.chunks_exact(p.bytes).step_by(3).map(|t| { let c = texel(p.target.format, t); 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }).collect();
                 lums.sort_unstable_by(f32::total_cmp);
-                let at = |q: f64| {
-                    lums.get(((lums.len() as f64 - 1.0) * q) as usize)
-                        .copied()
-                        .unwrap_or(0.0)
-                };
-                format!(
-                    "display: p50 {:.3} p90 {:.3} p99 {:.3} saturated {:.2}%",
-                    at(0.5),
-                    at(0.9),
-                    at(0.99),
-                    sat as f64 * 100.0 / n as f64
-                )
+                let at = |q: f64| lums.get(((lums.len() as f64 - 1.0) * q) as usize).copied().unwrap_or(0.0);
+                format!("display: p50 {:.3} p90 {:.3} p99 {:.3} saturated {:.2}%", at(0.5), at(0.9), at(0.99), sat as f64 * 100.0 / n as f64)
             }
             _ => String::new(),
         };
         // (A 1D texture, a curve: 8 of its texels, evenly spaced, first channel.)
         if p.target.index >= 300 && h == 1 && w > 1 {
-            let samples: Vec<String> = (0..8)
-                .map(|i| {
-                    let x = i * (w - 1) / 7;
-                    format!(
-                        "[{x}] {:.4}",
-                        texel(p.target.format, &data[x * p.bytes..(x + 1) * p.bytes])[0]
-                    )
-                })
-                .collect();
+            let samples: Vec<String> = (0..8).map(|i| {
+                let x = i * (w - 1) / 7;
+                format!("[{x}] {:.4}", texel(p.target.format, &data[x * p.bytes..(x + 1) * p.bytes])[0])
+            }).collect();
             tracing::warn!(pass = p.pass, label = %p.label, width = w, format = ?p.target.format, samples = %samples.join(" "), "XH_GPU_DUMP: a 1D texture (a curve), 8 texels");
         }
         // (A small 32-bit integer image, the tile masks of the tiled
         // lighting among them: every word.)
         if p.target.format == P::R32Uint && w * h <= 256 {
-            let words: Vec<String> = data
-                .chunks_exact(4)
-                .map(|t| format!("{:x}", u32::from_le_bytes([t[0], t[1], t[2], t[3]])))
-                .collect();
+            let words: Vec<String> = data.chunks_exact(4).map(|t| format!("{:x}", u32::from_le_bytes([t[0], t[1], t[2], t[3]]))).collect();
             let rows: Vec<String> = words.chunks(w.max(1)).map(|r| r.join(" ")).collect();
             tracing::warn!(pass = p.pass, target = p.target.index, label = %p.label, width = w, height = h, words = %rows.join(" | "), "XH_GPU_DUMP: the words of a small integer image (rows from the top)");
         }
         if p.target.format == P::R8Unorm && w * h <= 256 {
-            let rows: Vec<String> = data
-                .chunks(w.max(1))
-                .map(|r| {
-                    r.iter()
-                        .map(|b| format!("{b:x}"))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
-                .collect();
+            let rows: Vec<String> = data.chunks(w.max(1)).map(|r| r.iter().map(|b| format!("{b:x}")).collect::<Vec<_>>().join(" ")).collect();
             tracing::warn!(pass = p.pass, target = p.target.index, label = %p.label, width = w, height = h, bytes = %rows.join(" | "), "XH_GPU_DUMP: the bytes of a small 8-bit image (rows from the top)");
         }
         // (The hair visibility buffer, R32G32Uint: `PS_HairStrandVBuffer`
@@ -1056,11 +738,7 @@ pub(crate) fn settle() {
             }
             let mut most: Vec<(u16, u64)> = codes.iter().map(|(&c, &n)| (c, n)).collect();
             most.sort_unstable_by_key(|&(_, n)| std::cmp::Reverse(n));
-            let text: Vec<String> = most
-                .iter()
-                .take(24)
-                .map(|(c, n)| format!("{c}:{n}"))
-                .collect();
+            let text: Vec<String> = most.iter().take(24).map(|(c, n)| format!("{c}:{n}")).collect();
             tracing::warn!(pass = p.pass, label = %p.label, distinct = codes.len(), most = %text.join(" "), "XH_GPU_DUMP: the codes of a 16-bit plane (code:texels, most common first)");
         }
         // (Which texture: the one a view is of, so that what one program
@@ -1068,10 +746,7 @@ pub(crate) fn settle() {
         let id = {
             use objc2_metal::MTLTexture as _;
             let view = &p.target.view.0;
-            view.parentTexture()
-                .map_or(objc2::rc::Retained::as_ptr(view) as usize, |parent| {
-                    objc2::rc::Retained::as_ptr(&parent) as usize
-                })
+            view.parentTexture().map_or(objc2::rc::Retained::as_ptr(view) as usize, |parent| objc2::rc::Retained::as_ptr(&parent) as usize)
         };
         tracing::warn!(
             pass = p.pass,
@@ -1089,9 +764,7 @@ pub(crate) fn settle() {
             luminance = %bright,
             "XH_GPU_DUMP: a colour target at the end of a pass"
         );
-        let Some(dir) = std::env::var_os("XH_GPU_SCREENSHOT") else {
-            continue;
-        };
+        let Some(dir) = std::env::var_os("XH_GPU_SCREENSHOT") else { continue };
         // (`XH_GPU_DUMP_RAW=<part of a pass's label>`, for instance
         // `6 targets`: the targets of those passes also as they are in
         // memory, every texel and every byte of it, in
@@ -1101,37 +774,18 @@ pub(crate) fn settle() {
         // G-buffer's 12 + 12 bit normal. An underscore in the value stands
         // for a space: the run lists split their settings at spaces.)
         static RAW: OnceLock<Option<String>> = OnceLock::new();
-        let raw_wanted = RAW
-            .get_or_init(|| {
-                std::env::var("XH_GPU_DUMP_RAW")
-                    .ok()
-                    .filter(|v| !v.trim().is_empty())
-                    .map(|v| v.trim().replace('_', " "))
-            })
-            .as_ref()
-            .is_some_and(|parts| {
-                parts
-                    .split(',')
-                    .any(|part| !part.is_empty() && p.label.contains(part))
-            });
+        let raw_wanted = RAW.get_or_init(|| std::env::var("XH_GPU_DUMP_RAW").ok().filter(|v| !v.trim().is_empty()).map(|v| v.trim().replace('_', " "))).as_ref().is_some_and(|parts| parts.split(',').any(|part| !part.is_empty() && p.label.contains(part)));
         // (A `XH_GPU_DUMP_WHO` map and its targets: always.)
         if raw_wanted || p.label.contains("who map") {
             let mut raw = format!("{w} {h} {} {:?}\n", p.bytes, p.target.format).into_bytes();
             raw.extend_from_slice(data);
-            let path = std::path::Path::new(&dir)
-                .join(format!("dump-{:03}-{}.raw", p.pass, p.target.index));
+            let path = std::path::Path::new(&dir).join(format!("dump-{:03}-{}.raw", p.pass, p.target.index));
             let _ = std::fs::write(path, raw);
         }
         // (`XH_GPU_DUMP_WIDTH=<texels>`: another width than 480, for a
         // defect a pixel or a tile wide.)
         static WIDTH: OnceLock<usize> = OnceLock::new();
-        let width = *WIDTH.get_or_init(|| {
-            std::env::var("XH_GPU_DUMP_WIDTH")
-                .ok()
-                .and_then(|v| v.trim().parse().ok())
-                .filter(|&w| w >= 16)
-                .unwrap_or(480)
-        });
+        let width = *WIDTH.get_or_init(|| std::env::var("XH_GPU_DUMP_WIDTH").ok().and_then(|v| v.trim().parse().ok()).filter(|&w| w >= 16).unwrap_or(480));
         let step = w.div_ceil(width).max(1);
         let (ow, oh) = (w / step, h / step);
         if ow == 0 || oh == 0 {
@@ -1151,16 +805,11 @@ pub(crate) fn settle() {
                 };
                 // (NaN shows magenta.)
                 let nan = v.iter().take(3).any(|x| x.is_nan());
-                let (r, g, b) = if nan {
-                    (255, 0, 255)
-                } else {
-                    (shade(v[0]), shade(v[1]), shade(v[2]))
-                };
+                let (r, g, b) = if nan { (255, 0, 255) } else { (shade(v[0]), shade(v[1]), shade(v[2])) };
                 bgra.extend([b, g, r, 255]);
             }
         }
-        let path =
-            std::path::Path::new(&dir).join(format!("dump-{:03}-{}.bmp", p.pass, p.target.index));
+        let path = std::path::Path::new(&dir).join(format!("dump-{:03}-{}.bmp", p.pass, p.target.index));
         let _ = std::fs::write(path, super::present::bmp(&bgra, ow as u32, oh as u32));
     }
 }
@@ -1179,9 +828,7 @@ pub(crate) fn collect_uavs() {
 pub(crate) fn note_uav(texture: &Texture) {
     UAVS.with(|u| {
         if let Some(all) = u.borrow_mut().as_mut()
-            && !all
-                .iter()
-                .any(|t| Retained::as_ptr(&t.0) == Retained::as_ptr(&texture.0))
+            && !all.iter().any(|t| Retained::as_ptr(&t.0) == Retained::as_ptr(&texture.0))
         {
             all.push(texture.clone());
         }
@@ -1199,16 +846,9 @@ thread_local! {
 /// of`).
 pub(crate) fn writes_wanted(hash: &str) -> bool {
     static LIST: OnceLock<Vec<String>> = OnceLock::new();
-    LIST.get_or_init(|| {
-        std::env::var("XH_GPU_DUMP_WRITES")
-            .unwrap_or_default()
-            .split(',')
-            .map(|h| h.trim().to_owned())
-            .filter(|h| !h.is_empty())
-            .collect()
-    })
-    .iter()
-    .any(|h| h == hash)
+    LIST.get_or_init(|| std::env::var("XH_GPU_DUMP_WRITES").unwrap_or_default().split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect())
+        .iter()
+        .any(|h| h == hash)
 }
 
 /// Whether `XH_GPU_DUMP_WRITES` names no program: then a dumped frame
@@ -1218,12 +858,7 @@ pub(crate) fn writes_wanted(hash: &str) -> bool {
 /// submission's end are capped at 512 MiB, so the frame's last ones were lost.
 pub(crate) fn writes_unlisted() -> bool {
     static NONE: OnceLock<bool> = OnceLock::new();
-    *NONE.get_or_init(|| {
-        std::env::var("XH_GPU_DUMP_WRITES")
-            .unwrap_or_default()
-            .split(',')
-            .all(|h| h.trim().is_empty())
-    })
+    *NONE.get_or_init(|| std::env::var("XH_GPU_DUMP_WRITES").unwrap_or_default().split(',').all(|h| h.trim().is_empty()))
 }
 
 /// `XH_GPU_WATCH_WRITES=<hash>,...`: in any frame, at most once a second,
@@ -1232,14 +867,7 @@ pub(crate) fn writes_unlisted() -> bool {
 /// value's history over a whole run, in the dump's own lines.
 pub(crate) fn watch_due(hash: &str) -> bool {
     static LIST: OnceLock<Vec<String>> = OnceLock::new();
-    let list = LIST.get_or_init(|| {
-        std::env::var("XH_GPU_WATCH_WRITES")
-            .unwrap_or_default()
-            .split(',')
-            .map(|h| h.trim().to_owned())
-            .filter(|h| !h.is_empty())
-            .collect()
-    });
+    let list = LIST.get_or_init(|| std::env::var("XH_GPU_WATCH_WRITES").unwrap_or_default().split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect());
     list.iter().any(|h| h == hash) && once_a_second(hash)
 }
 
@@ -1290,16 +918,7 @@ pub(crate) fn watch_buffer_registers(hash: &str) -> Vec<u32> {
 /// `XH_GPU_WATCH_BUFFERS=<hash>,...`: see `Run::dispatch`.
 pub(crate) fn watch_buffers(hash: &str) -> bool {
     static LIST: OnceLock<Vec<String>> = OnceLock::new();
-    LIST.get_or_init(|| {
-        std::env::var("XH_GPU_WATCH_BUFFERS")
-            .unwrap_or_default()
-            .split(',')
-            .map(|h| h.trim().to_owned())
-            .filter(|h| !h.is_empty())
-            .collect()
-    })
-    .iter()
-    .any(|h| h == hash)
+    LIST.get_or_init(|| std::env::var("XH_GPU_WATCH_BUFFERS").unwrap_or_default().split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect()).iter().any(|h| h == hash)
 }
 
 /// `XH_GPU_WATCH_VALUES=1`: see `Run::dispatch`.
@@ -1314,12 +933,7 @@ static VALUES_NAMED: Mutex<Option<std::collections::HashSet<(String, String)>>> 
 pub(crate) fn watch_values_range(at: u64, len: u64, frame: u32) {
     let mut was = VALUES_AT.lock().unwrap_or_else(|e| e.into_inner());
     if *was != Some((at, at + len)) {
-        tracing::warn!(
-            frame,
-            at = format_args!("{at:#x}"),
-            len,
-            "XH_GPU_WATCH_VALUES: the values buffer (as 76c35de1 names it)"
-        );
+        tracing::warn!(frame, at = format_args!("{at:#x}"), len, "XH_GPU_WATCH_VALUES: the values buffer (as 76c35de1 names it)");
         *was = Some((at, at + len));
         // (Another buffer: who names it is asked anew.)
         *VALUES_NAMED.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -1331,12 +945,7 @@ pub(crate) fn watch_values_at() -> Option<(u64, u64)> {
 }
 
 pub(crate) fn watch_values_named(frame: u32, hash: &str, how: String, at: u64, len: u64) {
-    if VALUES_NAMED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(Default::default)
-        .insert((hash.to_owned(), how.clone()))
-    {
+    if VALUES_NAMED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert((hash.to_owned(), how.clone())) {
         tracing::warn!(frame, hash, how = %how, at = format_args!("{at:#x}"), len, "XH_GPU_WATCH_VALUES: a program names it");
     }
 }
@@ -1350,16 +959,9 @@ pub(crate) fn watch_seconds() -> f64 {
 /// compute programs read are copied out too (labelled `reads of`).
 pub(crate) fn reads_wanted(hash: &str) -> bool {
     static LIST: OnceLock<Vec<String>> = OnceLock::new();
-    LIST.get_or_init(|| {
-        std::env::var("XH_GPU_DUMP_READS")
-            .unwrap_or_default()
-            .split(',')
-            .map(|h| h.trim().to_owned())
-            .filter(|h| !h.is_empty())
-            .collect()
-    })
-    .iter()
-    .any(|h| h == hash)
+    LIST.get_or_init(|| std::env::var("XH_GPU_DUMP_READS").unwrap_or_default().split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect())
+        .iter()
+        .any(|h| h == hash)
 }
 
 pub(crate) fn collect_reads() {
@@ -1369,9 +971,7 @@ pub(crate) fn collect_reads() {
 pub(crate) fn note_read(texture: &Texture) {
     READS.with(|u| {
         if let Some(all) = u.borrow_mut().as_mut()
-            && !all
-                .iter()
-                .any(|t| Retained::as_ptr(&t.0) == Retained::as_ptr(&texture.0))
+            && !all.iter().any(|t| Retained::as_ptr(&t.0) == Retained::as_ptr(&texture.0))
         {
             all.push(texture.clone());
         }
@@ -1393,71 +993,22 @@ pub(crate) fn take_written() -> Vec<Texture> {
 pub(crate) fn as_targets(all: Vec<Texture>) -> Vec<Attached> {
     use objc2_metal::{MTLTexture, MTLTextureType};
     let mut out = Vec::new();
-    for (index, t) in all
-        .into_iter()
-        .filter(|t| t.0.sampleCount() == 1)
-        .enumerate()
-    {
-        let (format, width, height, depth) = (
-            t.0.pixelFormat(),
-            t.0.width() as u32,
-            t.0.height() as u32,
-            t.0.depth() as u32,
-        );
+    for (index, t) in all.into_iter().filter(|t| t.0.sampleCount() == 1).enumerate() {
+        let (format, width, height, depth) = (t.0.pixelFormat(), t.0.width() as u32, t.0.height() as u32, t.0.depth() as u32);
         match t.0.textureType() {
-            MTLTextureType::Type2D => out.push(Attached {
-                view: t,
-                format,
-                level: 0,
-                slice: 0,
-                width,
-                height,
-                index,
-                origin: None,
-            }),
+            MTLTextureType::Type2D => out.push(Attached { view: t, format, level: 0, slice: 0, width, height, index, origin: None }),
             // (A 1D texture, a curve: its one row, as a picture one texel high.)
-            MTLTextureType::Type1D | MTLTextureType::Type1DArray => out.push(Attached {
-                view: t,
-                format,
-                level: 0,
-                slice: 0,
-                width,
-                height: 1,
-                index: 300 + index,
-                origin: None,
-            }),
+            MTLTextureType::Type1D | MTLTextureType::Type1DArray => out.push(Attached { view: t, format, level: 0, slice: 0, width, height: 1, index: 300 + index, origin: None }),
             MTLTextureType::Type3D if depth > 0 => {
                 // (A shallow volume, as the prescalarised light masks' 13 slices: every slice.)
-                let slices: Vec<u32> = if depth <= 16 {
-                    (0..depth).collect()
-                } else {
-                    vec![0, depth / 2, depth - 1]
-                };
+                let slices: Vec<u32> = if depth <= 16 { (0..depth).collect() } else { vec![0, depth / 2, depth - 1] };
                 for z in slices {
-                    out.push(Attached {
-                        view: t.clone(),
-                        format,
-                        level: 0,
-                        slice: 0,
-                        width,
-                        height,
-                        index: 100 + z as usize,
-                        origin: Some((0, 0, z)),
-                    });
+                    out.push(Attached { view: t.clone(), format, level: 0, slice: 0, width, height, index: 100 + z as usize, origin: Some((0, 0, z)) });
                 }
                 let n = width.min(height).min(depth);
                 for i in 0..8u32 {
                     let at = (i * (n - 1)) / 7;
-                    out.push(Attached {
-                        view: t.clone(),
-                        format,
-                        level: 0,
-                        slice: 0,
-                        width: 1,
-                        height: 1,
-                        index: 200 + at as usize,
-                        origin: Some((at, at, at)),
-                    });
+                    out.push(Attached { view: t.clone(), format, level: 0, slice: 0, width: 1, height: 1, index: 200 + at as usize, origin: Some((at, at, at)) });
                 }
             }
             _ => {}
@@ -1479,16 +1030,8 @@ pub(crate) fn watch_writable() -> bool {
     *ON.get_or_init(|| std::env::var("XH_GPU_WRITABLE_WATCH").is_ok_and(|v| v == "1"))
 }
 
-pub(crate) fn big_writable(
-    index: u32,
-    handle: u64,
-    address: u64,
-    len: u64,
-    heap: (u64, u64),
-    frame: u32,
-) {
-    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<(u32, u64, u64, u64), u32>>> =
-        std::sync::Mutex::new(None);
+pub(crate) fn big_writable(index: u32, handle: u64, address: u64, len: u64, heap: (u64, u64), frame: u32) {
+    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<(u32, u64, u64, u64), u32>>> = std::sync::Mutex::new(None);
     let program = BINDING.load(std::sync::atomic::Ordering::Relaxed);
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     let seen = seen.get_or_insert_with(Default::default);
@@ -1514,14 +1057,8 @@ pub(crate) fn big_writable(
         "XH_GPU_WRITABLE_WATCH: a large writable buffer view"
     );
     if known == 0 || (over_heap && known < 40) {
-        let (lo, hi) = (
-            heap.0.min(address).saturating_sub(64 << 20),
-            heap.1.max(address + len) + (64 << 20),
-        );
-        for line in xenora_host::services::memory::vm::describe_range(lo as usize, hi as usize)
-            .lines()
-            .take(80)
-        {
+        let (lo, hi) = (heap.0.min(address).saturating_sub(64 << 20), heap.1.max(address + len) + (64 << 20));
+        for line in xenora_host::services::memory::vm::describe_range(lo as usize, hi as usize).lines().take(80) {
             tracing::warn!("XH_GPU_WRITABLE_WATCH:   {line}");
         }
     }
@@ -1537,29 +1074,14 @@ pub(crate) fn big_writable(
 
 /// `XH_GPU_CULL_TALLY` frames: what the meshlet culling dispatches of a frame
 /// were given, by class (see `Run::cull_inputs`), said when the frame is over.
-pub(crate) const CULL_CLASSES: [&str; 8] = [
-    "ok",
-    "no scene buffer",
-    "record past the scene buffer",
-    "mesh slot holds no buffer view",
-    "mesh entry null in the mirror",
-    "mesh entry of another length",
-    "first meshlet past the mesh's count",
-    "record unreadable",
-];
-static CULL_IN: Mutex<(u32, u32, u32, [u32; 8], Vec<String>)> =
-    Mutex::new((0, 0, 0, [0; 8], Vec::new()));
+pub(crate) const CULL_CLASSES: [&str; 8] = ["ok", "no scene buffer", "record past the scene buffer", "mesh slot holds no buffer view", "mesh entry null in the mirror", "mesh entry of another length", "first meshlet past the mesh's count", "record unreadable"];
+static CULL_IN: Mutex<(u32, u32, u32, [u32; 8], Vec<String>)> = Mutex::new((0, 0, 0, [0; 8], Vec::new()));
 
 pub(crate) fn cull_in(frame: u32, groups: u32, class: [u32; 8], notes: Vec<String>) {
     let mut all = CULL_IN.lock().unwrap_or_else(|e| e.into_inner());
     if all.0 != frame {
         if all.1 != 0 {
-            let by_class: Vec<String> = CULL_CLASSES
-                .iter()
-                .zip(all.3)
-                .filter(|(_, n)| *n != 0)
-                .map(|(name, n)| format!("{name}: {n}"))
-                .collect();
+            let by_class: Vec<String> = CULL_CLASSES.iter().zip(all.3).filter(|(_, n)| *n != 0).map(|(name, n)| format!("{name}: {n}")).collect();
             tracing::warn!(frame = all.0, dispatches = all.1, groups = all.2, by_class = %by_class.join(" | "), notes = %all.4.join(" ; "), "XH_GPU_CULL_IN");
         }
         *all = (frame, 0, 0, [0; 8], Vec::new());
@@ -1579,26 +1101,13 @@ pub(crate) fn cull_in(frame: u32, groups: u32, class: [u32; 8], notes: Vec<Strin
 /// `XH_GPU_WRITABLE_WATCH=1`: a dispatch of the culling's argument reset: the
 /// view it writes, once per place, and whenever that place shows physical
 /// pages that some other title address shows too.
-pub(crate) fn init_args(
-    frame: u32,
-    handle: u64,
-    range: Option<(u64, u64)>,
-    entry: Option<(u32, [u64; 3])>,
-    call: String,
-) {
+pub(crate) fn init_args(frame: u32, handle: u64, range: Option<(u64, u64)>, entry: Option<(u32, [u64; 3])>, call: String) {
     static SEEN: Mutex<Option<std::collections::HashMap<(u64, u64), u32>>> = Mutex::new(None);
     let Some((at, len)) = range else {
-        tracing::warn!(
-            frame,
-            handle = format_args!("{handle:#x}"),
-            ?entry,
-            call,
-            "XH_GPU_WRITABLE_WATCH: InitArgs writes a view that names no buffer"
-        );
+        tracing::warn!(frame, handle = format_args!("{handle:#x}"), ?entry, call, "XH_GPU_WRITABLE_WATCH: InitArgs writes a view that names no buffer");
         return;
     };
-    let (pool, others) =
-        xenora_host::services::memory::vm::other_views(at as usize, len as usize, 6);
+    let (pool, others) = xenora_host::services::memory::vm::other_views(at as usize, len as usize, 6);
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     let seen = seen.get_or_insert_with(Default::default);
     let known = seen.len();
@@ -1738,11 +1247,7 @@ kernel void who(texture2d<float, access::read> t0 [[texture(0)]], texture2d<floa
 
 /// Which texture a view is of.
 fn who_key(view: &Texture) -> usize {
-    view.0
-        .parentTexture()
-        .map_or(Retained::as_ptr(&view.0) as usize, |parent| {
-            Retained::as_ptr(&parent) as usize
-        })
+    view.0.parentTexture().map_or(Retained::as_ptr(&view.0) as usize, |parent| Retained::as_ptr(&parent) as usize)
 }
 
 /// Whether a colour target can be read as floats by the kernel.
@@ -1753,21 +1258,7 @@ fn who_reads(t: &Attached) -> bool {
         && t.view.0.sampleCount() == 1
         && matches!(
             t.format,
-            P::RGBA8Unorm
-                | P::RGBA8Unorm_sRGB
-                | P::BGRA8Unorm
-                | P::BGRA8Unorm_sRGB
-                | P::RGB10A2Unorm
-                | P::RG11B10Float
-                | P::RGBA16Float
-                | P::RGBA32Float
-                | P::R8Unorm
-                | P::RG8Unorm
-                | P::R16Float
-                | P::RG16Float
-                | P::R32Float
-                | P::RG32Float
-                | P::RGB9E5Float
+            P::RGBA8Unorm | P::RGBA8Unorm_sRGB | P::BGRA8Unorm | P::BGRA8Unorm_sRGB | P::RGB10A2Unorm | P::RG11B10Float | P::RGBA16Float | P::RGBA32Float | P::R8Unorm | P::RG8Unorm | P::R16Float | P::RG16Float | P::R32Float | P::RG32Float | P::RGB9E5Float
         )
 }
 
@@ -1784,90 +1275,43 @@ pub(crate) fn who_pending() -> bool {
 /// Whether the map being made is of these targets in this frame (else the
 /// targets are to be copied before the draw: [`who_step`] with number 0).
 pub(crate) fn who_tracks(frame: u32, targets: &[Attached]) -> bool {
-    let Some(first) = targets.iter().find(|t| who_reads(t)) else {
-        return true;
-    };
-    WHO.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .is_some_and(|w| {
-            w.frame == frame
-                && w.key == who_key(&first.view)
-                && w.size == (first.width, first.height)
-        })
+    let Some(first) = targets.iter().find(|t| who_reads(t)) else { return true };
+    WHO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| w.frame == frame && w.key == who_key(&first.view) && w.size == (first.width, first.height))
 }
 
 /// With no pass open: draw `n` has run (0: none yet, the targets as they
 /// are become the copies and the map is cleared).
-pub(crate) fn who_step(
-    host: &Host,
-    commands: &ProtocolObject<dyn MTLCommandBuffer>,
-    frame: u32,
-    targets: &[Attached],
-    n: u32,
-) {
+pub(crate) fn who_step(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>, frame: u32, targets: &[Attached], n: u32) {
     use objc2_metal::{MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage};
     let mut reads = targets.iter().filter(|t| who_reads(t));
     let Some(first) = reads.next() else { return };
-    let second = reads
-        .find(|t| (t.width, t.height) == (first.width, first.height))
-        .unwrap_or(first);
-    let Some(kernel) = who_kernel(host) else {
-        return;
-    };
+    let second = reads.find(|t| (t.width, t.height) == (first.width, first.height)).unwrap_or(first);
+    let Some(kernel) = who_kernel(host) else { return };
     let key = who_key(&first.view);
     let size = (first.width, first.height);
     let mut who = WHO.lock().unwrap_or_else(|e| e.into_inner());
     let mut n = n;
-    if !who
-        .as_ref()
-        .is_some_and(|w| w.frame == frame && w.key == key && w.size == size)
-    {
+    if !who.as_ref().is_some_and(|w| w.frame == frame && w.key == key && w.size == size) {
         if let Some(old) = who.as_mut() {
             who_copy_out(host, commands, old);
         }
         let make = |format: P| -> Option<Texture> {
             // SAFETY: a plain 2D texture of the targets' size, one level.
-            let d = unsafe {
-                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                    format,
-                    size.0 as usize,
-                    size.1 as usize,
-                    false,
-                )
-            };
+            let d = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, size.0 as usize, size.1 as usize, false) };
             d.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
             d.setStorageMode(MTLStorageMode::Private);
             Some(super::Shared(host.device.newTextureWithDescriptor(&d)?))
         };
-        let (Some(a), Some(b), Some(ids)) =
-            (make(P::RGBA32Float), make(P::RGBA32Float), make(P::R32Uint))
-        else {
-            return;
-        };
+        let (Some(a), Some(b), Some(ids)) = (make(P::RGBA32Float), make(P::RGBA32Float), make(P::R32Uint)) else { return };
         if n != 0 {
-            tracing::warn!(
-                frame,
-                n,
-                "XH_GPU_DUMP_WHO: a draw into targets not copied before it: not in the map"
-            );
+            tracing::warn!(frame, n, "XH_GPU_DUMP_WHO: a draw into targets not copied before it: not in the map");
         }
         n = 0;
         tracing::warn!(frame, width = size.0, height = size.1, first = ?first.format, second = ?second.format, first_index = first.index, second_index = second.index, "XH_GPU_DUMP_WHO: a map begins (the two targets compared)");
-        *who = Some(Who {
-            key,
-            frame,
-            size,
-            before: [a, b],
-            ids,
-            targets: Vec::new(),
-            flushes: 0,
-        });
+        *who = Some(Who { key, frame, size, before: [a, b], ids, targets: Vec::new(), flushes: 0 });
     }
     let Some(w) = who.as_mut() else { return };
-    let Some(enc) = commands.computeCommandEncoder() else {
-        return;
-    };
+    let Some(enc) = commands.computeCommandEncoder() else { return };
     enc.setComputePipelineState(&kernel.0);
     // SAFETY: five textures of one size as the kernel declares them, and 4 bytes of arguments.
     unsafe {
@@ -1876,29 +1320,11 @@ pub(crate) fn who_step(
         enc.setTexture_atIndex(Some(&*w.before[0].0), 2);
         enc.setTexture_atIndex(Some(&*w.before[1].0), 3);
         enc.setTexture_atIndex(Some(&*w.ids.0), 4);
-        enc.setBytes_length_atIndex(
-            std::ptr::NonNull::new((&raw const n).cast_mut().cast()).unwrap(),
-            4,
-            0,
-        );
+        enc.setBytes_length_atIndex(std::ptr::NonNull::new((&raw const n).cast_mut().cast()).unwrap(), 4, 0);
     }
-    enc.dispatchThreadgroups_threadsPerThreadgroup(
-        MTLSize {
-            width: (size.0 as usize).div_ceil(8),
-            height: (size.1 as usize).div_ceil(8),
-            depth: 1,
-        },
-        MTLSize {
-            width: 8,
-            height: 8,
-            depth: 1,
-        },
-    );
+    enc.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: (size.0 as usize).div_ceil(8), height: (size.1 as usize).div_ceil(8), depth: 1 }, MTLSize { width: 8, height: 8, depth: 1 });
     enc.endEncoding();
-    w.targets = targets
-        .iter()
-        .map(|t| (t.view.clone(), t.format, t.level, t.slice, t.index))
-        .collect();
+    w.targets = targets.iter().map(|t| (t.view.clone(), t.format, t.level, t.slice, t.index)).collect();
     if n != 0 {
         WHO_PENDING.store(true, Relaxed);
     }
@@ -1913,43 +1339,12 @@ fn who_copy_out(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>, w:
         return;
     }
     let (width, height) = w.size;
-    let mut out = vec![Attached {
-        view: w.ids.clone(),
-        format: P::R32Uint,
-        level: 0,
-        slice: 0,
-        width,
-        height,
-        index: 90,
-        origin: None,
-    }];
+    let mut out = vec![Attached { view: w.ids.clone(), format: P::R32Uint, level: 0, slice: 0, width, height, index: 90, origin: None }];
     for (view, format, level, slice, index) in &w.targets {
-        let (tw, th) = (
-            (view.0.width() as u32 >> level).max(1),
-            (view.0.height() as u32 >> level).max(1),
-        );
-        out.push(Attached {
-            view: view.clone(),
-            format: *format,
-            level: *level,
-            slice: *slice,
-            width: tw,
-            height: th,
-            index: *index,
-            origin: None,
-        });
+        let (tw, th) = ((view.0.width() as u32 >> level).max(1), (view.0.height() as u32 >> level).max(1));
+        out.push(Attached { view: view.clone(), format: *format, level: *level, slice: *slice, width: tw, height: th, index: *index, origin: None });
     }
-    after_pass(
-        host,
-        commands,
-        format!(
-            "frame {} who map (draws to {}; copy {})",
-            w.frame,
-            WHO_SEQ.load(Relaxed),
-            w.flushes
-        ),
-        out,
-    );
+    after_pass(host, commands, format!("frame {} who map (draws to {}; copy {})", w.frame, WHO_SEQ.load(Relaxed), w.flushes), out);
 }
 
 /// With no pass open: the map as it is now, and its targets, are copied out
@@ -1963,11 +1358,7 @@ pub(crate) fn who_flush(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuf
 /// Whether heap slot `index` of the heap at `heap` is new to this run's
 /// maps (then it is described and its texture copied).
 pub(crate) fn who_new_slot(heap: usize, index: u32) -> bool {
-    WHO_SLOTS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(Default::default)
-        .insert((heap, index))
+    WHO_SLOTS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert((heap, index))
 }
 
 /// The content id of a constant buffer's bytes, and whether it is new.
@@ -1976,32 +1367,15 @@ pub(crate) fn who_buffer(bytes: &[u8]) -> (u64, bool) {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut h);
     let id = h.finish() & 0xffff_ffff_ffff;
-    (
-        id,
-        WHO_BUFFERS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_or_insert_with(Default::default)
-            .insert(id),
-    )
+    (id, WHO_BUFFERS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(id))
 }
 
 /// With no pass open: textures of heap slots seen for the first time are
 /// copied out, level 0 (`slots`: heap slot and view).
-pub(crate) fn who_textures(
-    host: &Host,
-    commands: &ProtocolObject<dyn MTLCommandBuffer>,
-    frame: u32,
-    n: u32,
-    slots: Vec<(u32, Texture)>,
-) {
+pub(crate) fn who_textures(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>, frame: u32, n: u32, slots: Vec<(u32, Texture)>) {
     let mut out = Vec::new();
     for (slot, view) in slots {
-        let (format, width, height) = (
-            view.0.pixelFormat(),
-            view.0.width() as u32,
-            view.0.height() as u32,
-        );
+        let (format, width, height) = (view.0.pixelFormat(), view.0.width() as u32, view.0.height() as u32);
         let array = match view.0.textureType() {
             MTLTextureType::Type2D => false,
             MTLTextureType::Type2DArray => true,
@@ -2021,44 +1395,16 @@ pub(crate) fn who_textures(
             WHO_TEXTURE_BYTES.store(0, Relaxed);
         }
         if WHO_TEXTURE_BYTES.fetch_add(bytes, Relaxed) + bytes > 256 << 20 {
-            tracing::warn!(
-                frame,
-                n,
-                slot,
-                "XH_GPU_DUMP_WHO: a texture not copied (256 MiB of them are, this frame)"
-            );
+            tracing::warn!(frame, n, slot, "XH_GPU_DUMP_WHO: a texture not copied (256 MiB of them are, this frame)");
             continue;
         }
         if array {
             let middle = (view.0.arrayLength() / 2) as u32;
-            out.push(Attached {
-                view: view.clone(),
-                format,
-                level,
-                slice: middle,
-                width,
-                height,
-                index: 1_000_000 + slot as usize,
-                origin: None,
-            });
+            out.push(Attached { view: view.clone(), format, level, slice: middle, width, height, index: 1_000_000 + slot as usize, origin: None });
         }
-        out.push(Attached {
-            view,
-            format,
-            level,
-            slice: 0,
-            width,
-            height,
-            index: slot as usize,
-            origin: None,
-        });
+        out.push(Attached { view, format, level, slice: 0, width, height, index: slot as usize, origin: None });
     }
     if !out.is_empty() {
-        after_pass(
-            host,
-            commands,
-            format!("frame {frame} who textures (first read by draw {n}; index: heap slot)"),
-            out,
-        );
+        after_pass(host, commands, format!("frame {frame} who textures (first read by draw {n}; index: heap slot)"), out);
     }
 }

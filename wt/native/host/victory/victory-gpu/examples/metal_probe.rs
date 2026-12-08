@@ -62,14 +62,7 @@ mod probe {
     fn map(len: usize, skew: usize, prot: i32) -> *mut u8 {
         // SAFETY: a fresh anonymous mapping.
         let p = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len + 2 * K16,
-                prot,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            )
+            libc::mmap(std::ptr::null_mut(), len + 2 * K16, prot, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0)
         };
         assert_ne!(p, libc::MAP_FAILED);
         let base = (p as usize + K4).next_multiple_of(K16) + skew;
@@ -89,27 +82,12 @@ mod probe {
     }
 
     /// Copies `len` bytes between buffers on the GPU and waits.
-    fn gpu_copy(
-        queue: &Queue,
-        from: &Buffer,
-        from_at: usize,
-        to: &Buffer,
-        to_at: usize,
-        len: usize,
-    ) -> bool {
+    fn gpu_copy(queue: &Queue, from: &Buffer, from_at: usize, to: &Buffer, to_at: usize, len: usize) -> bool {
         autoreleasepool(|_| {
-            let Some(commands) = queue.commandBuffer() else {
-                return false;
-            };
-            let Some(blit) = commands.blitCommandEncoder() else {
-                return false;
-            };
+            let Some(commands) = queue.commandBuffer() else { return false };
+            let Some(blit) = commands.blitCommandEncoder() else { return false };
             // SAFETY: both ranges lie inside their buffers.
-            unsafe {
-                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
-                    from, from_at, to, to_at, len,
-                )
-            };
+            unsafe { blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(from, from_at, to, to_at, len) };
             blit.endEncoding();
             commands.commit();
             commands.waitUntilCompleted();
@@ -120,16 +98,12 @@ mod probe {
     fn fill(at: *mut u8, len: usize, seed: u8) {
         for i in 0..len {
             // SAFETY: inside the mapping.
-            unsafe {
-                at.add(i)
-                    .write((i as u8).wrapping_mul(31).wrapping_add(seed))
-            };
+            unsafe { at.add(i).write((i as u8).wrapping_mul(31).wrapping_add(seed)) };
         }
     }
     fn holds(at: *const u8, len: usize, seed: u8) -> bool {
         // SAFETY: inside the mapping.
-        (0..len)
-            .all(|i| unsafe { at.add(i).read() } == (i as u8).wrapping_mul(31).wrapping_add(seed))
+        (0..len).all(|i| unsafe { at.add(i).read() } == (i as u8).wrapping_mul(31).wrapping_add(seed))
     }
 
     pub fn run() {
@@ -147,43 +121,22 @@ mod probe {
         );
         // SAFETY: a plain query.
         let sysconf = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        println!(
-            "page size: sysconf {sysconf}, vm_page_size {page}, vm_kernel_page_size {kernel_page}"
-        );
+        println!("page size: sysconf {sysconf}, vm_page_size {page}, vm_kernel_page_size {kernel_page}");
 
         println!("\n-- newBufferWithBytesNoCopy: pointer offset from a 16 KiB boundary x length");
         for skew in [0, K4, 2 * K4, 3 * K4, 256, K4 + 2048] {
-            for len in [
-                K4,
-                2 * K4,
-                3 * K4,
-                K16,
-                K16 + K4,
-                4 * K16,
-                15 * K4,
-                1 << 20,
-                100,
-                K16 + 1,
-            ] {
-                let at = map(
-                    len.next_multiple_of(K4),
-                    skew,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                );
+            for len in [K4, 2 * K4, 3 * K4, K16, K16 + K4, 4 * K16, 15 * K4, 1 << 20, 100, K16 + 1] {
+                let at = map(len.next_multiple_of(K4), skew, libc::PROT_READ | libc::PROT_WRITE);
                 let made = no_copy(&device, at, len);
                 let shared = made.as_ref().map(|buffer| {
                     // The buffer's contents pointer, and both directions.
                     let same = buffer.contents().as_ptr().cast::<u8>() == at;
-                    let plain = device
-                        .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
-                        .unwrap();
+                    let plain = device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared).unwrap();
                     fill(at, len, 7);
-                    let read = gpu_copy(&queue, buffer, 0, &plain, 0, len)
-                        && holds(plain.contents().as_ptr().cast(), len, 7);
+                    let read = gpu_copy(&queue, buffer, 0, &plain, 0, len) && holds(plain.contents().as_ptr().cast(), len, 7);
                     // Written after creation, with no call to Metal between.
                     fill(at, len, 99);
-                    let late = gpu_copy(&queue, buffer, 0, &plain, 0, len)
-                        && holds(plain.contents().as_ptr().cast(), len, 99);
+                    let late = gpu_copy(&queue, buffer, 0, &plain, 0, len) && holds(plain.contents().as_ptr().cast(), len, 99);
                     fill(plain.contents().as_ptr().cast(), len, 42);
                     let written = gpu_copy(&queue, &plain, 0, buffer, 0, len) && holds(at, len, 42);
                     (same, read, late, written)
@@ -211,17 +164,9 @@ mod probe {
             // SAFETY: our mapping.
             unsafe { libc::mprotect(at.cast(), len, libc::PROT_READ) };
             let made = no_copy(&device, at, len);
-            let plain = device
-                .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
-                .unwrap();
-            let read = made.as_ref().is_some_and(|b| {
-                gpu_copy(&queue, b, 0, &plain, 0, len)
-                    && holds(plain.contents().as_ptr().cast(), len, 3)
-            });
-            println!(
-                "read-only pages: made {}, GPU reads it {read}",
-                made.is_some()
-            );
+            let plain = device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared).unwrap();
+            let read = made.as_ref().is_some_and(|b| gpu_copy(&queue, b, 0, &plain, 0, len) && holds(plain.contents().as_ptr().cast(), len, 3));
+            println!("read-only pages: made {}, GPU reads it {read}", made.is_some());
         }
         // A 4 KiB page of no access in the middle.
         {
@@ -230,34 +175,18 @@ mod probe {
             // SAFETY: our mapping.
             let hole = unsafe { libc::mprotect(at.add(K16 + K4).cast(), K4, libc::PROT_NONE) };
             let made = no_copy(&device, at, len);
-            let plain = device
-                .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
-                .unwrap();
-            let read = made.as_ref().is_some_and(|b| {
-                gpu_copy(&queue, b, 0, &plain, 0, K16)
-                    && holds(plain.contents().as_ptr().cast(), K16, 5)
-            });
-            println!(
-                "a 4 KiB no-access page inside (mprotect {hole}): made {}, GPU reads the part before it {read}",
-                made.is_some()
-            );
+            let plain = device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared).unwrap();
+            let read = made.as_ref().is_some_and(|b| gpu_copy(&queue, b, 0, &plain, 0, K16) && holds(plain.contents().as_ptr().cast(), K16, 5));
+            println!("a 4 KiB no-access page inside (mprotect {hole}): made {}, GPU reads the part before it {read}", made.is_some());
         }
         // Never touched (no physical pages yet), then written.
         {
             let at = map(len, 0, libc::PROT_READ | libc::PROT_WRITE);
             let made = no_copy(&device, at, len);
             fill(at, len, 9);
-            let plain = device
-                .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
-                .unwrap();
-            let read = made.as_ref().is_some_and(|b| {
-                gpu_copy(&queue, b, 0, &plain, 0, len)
-                    && holds(plain.contents().as_ptr().cast(), len, 9)
-            });
-            println!(
-                "untouched at creation, written after: made {}, GPU reads it {read}",
-                made.is_some()
-            );
+            let plain = device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared).unwrap();
+            let read = made.as_ref().is_some_and(|b| gpu_copy(&queue, b, 0, &plain, 0, len) && holds(plain.contents().as_ptr().cast(), len, 9));
+            println!("untouched at creation, written after: made {}, GPU reads it {read}", made.is_some());
         }
         // Decommitted and committed again under a live buffer (MAP_FIXED
         // replacement, as the runtime's VirtualFree/VirtualAlloc do).
@@ -265,33 +194,16 @@ mod probe {
             let at = map(len, 0, libc::PROT_READ | libc::PROT_WRITE);
             fill(at, len, 1);
             let made = no_copy(&device, at, len);
-            let plain = device
-                .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
-                .unwrap();
-            let before = made.as_ref().is_some_and(|b| {
-                gpu_copy(&queue, b, 0, &plain, 0, len)
-                    && holds(plain.contents().as_ptr().cast(), len, 1)
-            });
+            let plain = device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared).unwrap();
+            let before = made.as_ref().is_some_and(|b| gpu_copy(&queue, b, 0, &plain, 0, len) && holds(plain.contents().as_ptr().cast(), len, 1));
             // SAFETY: replaces our own mapping in place.
             let again = unsafe {
-                libc::mmap(
-                    at.cast(),
-                    len,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                    libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_FIXED,
-                    -1,
-                    0,
-                )
+                libc::mmap(at.cast(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_FIXED, -1, 0)
             };
             assert_eq!(again.cast::<u8>(), at);
             fill(at, len, 77);
-            let after = made.as_ref().is_some_and(|b| {
-                gpu_copy(&queue, b, 0, &plain, 0, len)
-                    && holds(plain.contents().as_ptr().cast(), len, 77)
-            });
-            println!(
-                "mapping replaced under a live buffer: GPU read it before {before}, reads the new pages after {after} (false: the buffer still names the old pages)"
-            );
+            let after = made.as_ref().is_some_and(|b| gpu_copy(&queue, b, 0, &plain, 0, len) && holds(plain.contents().as_ptr().cast(), len, 77));
+            println!("mapping replaced under a live buffer: GPU read it before {before}, reads the new pages after {after} (false: the buffer still names the old pages)");
         }
         // An alias of other pages (the runtime's physical page pool).
         {
@@ -302,38 +214,15 @@ mod probe {
             let (mut cur, mut max) = (0, 0);
             // SAFETY: over our own reservation (flags: fixed, overwrite).
             let kr = unsafe {
-                mach_vm_remap(
-                    mach_task_self_,
-                    &mut to,
-                    len as u64,
-                    0,
-                    0x4000,
-                    mach_task_self_,
-                    source as u64,
-                    0,
-                    &mut cur,
-                    &mut max,
-                    1,
-                )
+                mach_vm_remap(mach_task_self_, &mut to, len as u64, 0, 0x4000, mach_task_self_, source as u64, 0, &mut cur, &mut max, 1)
             };
             let made = (kr == 0).then(|| no_copy(&device, alias, len)).flatten();
-            let plain = device
-                .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
-                .unwrap();
-            let read = made.as_ref().is_some_and(|b| {
-                gpu_copy(&queue, b, 0, &plain, 0, len)
-                    && holds(plain.contents().as_ptr().cast(), len, 11)
-            });
+            let plain = device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared).unwrap();
+            let read = made.as_ref().is_some_and(|b| gpu_copy(&queue, b, 0, &plain, 0, len) && holds(plain.contents().as_ptr().cast(), len, 11));
             // Written through the other address after creation.
             fill(source, len, 12);
-            let late = made.as_ref().is_some_and(|b| {
-                gpu_copy(&queue, b, 0, &plain, 0, len)
-                    && holds(plain.contents().as_ptr().cast(), len, 12)
-            });
-            println!(
-                "mach_vm_remap alias (kr {kr}): made {}, GPU reads it {read}, and writes made at the other address {late}",
-                made.is_some()
-            );
+            let late = made.as_ref().is_some_and(|b| gpu_copy(&queue, b, 0, &plain, 0, len) && holds(plain.contents().as_ptr().cast(), len, 12));
+            println!("mach_vm_remap alias (kr {kr}): made {}, GPU reads it {read}, and writes made at the other address {late}", made.is_some());
         }
         // Heap memory (64 KiB aligned, as the title's allocator hands out).
         {
@@ -342,17 +231,9 @@ mod probe {
             unsafe { libc::posix_memalign(&mut p, 64 << 10, len) };
             fill(p.cast(), len, 13);
             let made = no_copy(&device, p.cast(), len);
-            let plain = device
-                .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
-                .unwrap();
-            let read = made.as_ref().is_some_and(|b| {
-                gpu_copy(&queue, b, 0, &plain, 0, len)
-                    && holds(plain.contents().as_ptr().cast(), len, 13)
-            });
-            println!(
-                "posix_memalign(64 KiB): made {}, GPU reads it {read}",
-                made.is_some()
-            );
+            let plain = device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared).unwrap();
+            let read = made.as_ref().is_some_and(|b| gpu_copy(&queue, b, 0, &plain, 0, len) && holds(plain.contents().as_ptr().cast(), len, 13));
+            println!("posix_memalign(64 KiB): made {}, GPU reads it {read}", made.is_some());
         }
 
         println!("\n-- cost");
@@ -367,24 +248,16 @@ mod probe {
             let t = Instant::now();
             let made = no_copy(&device, at, len);
             let create = t.elapsed();
-            let plain = device
-                .newBufferWithLength_options(K16, MTLResourceOptions::StorageModeShared)
-                .unwrap();
+            let plain = device.newBufferWithLength_options(K16, MTLResourceOptions::StorageModeShared).unwrap();
             let t = Instant::now();
-            let ok = made
-                .as_ref()
-                .is_some_and(|b| gpu_copy(&queue, b, len - K16, &plain, 0, K16));
+            let ok = made.as_ref().is_some_and(|b| gpu_copy(&queue, b, len - K16, &plain, 0, K16));
             let first_use = t.elapsed();
             let t = Instant::now();
-            let ok2 = made
-                .as_ref()
-                .is_some_and(|b| gpu_copy(&queue, b, len / 2, &plain, 0, K16));
+            let ok2 = made.as_ref().is_some_and(|b| gpu_copy(&queue, b, len / 2, &plain, 0, K16));
             let second_use = t.elapsed();
             // Against copying it into a buffer Metal allocates.
             let t = Instant::now();
-            let shadow = device
-                .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
-                .unwrap();
+            let shadow = device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared).unwrap();
             let alloc = t.elapsed();
             let t = Instant::now();
             // SAFETY: both are `len` bytes.
@@ -417,36 +290,22 @@ mod probe {
                 }
             }
             let took = t.elapsed();
-            println!(
-                "{} no-copy buffers of 64 KiB made in {took:?} ({:?} each); device allocated size {} MiB",
-                made.len(),
-                took / made.len().max(1) as u32,
-                device.currentAllocatedSize() >> 20
-            );
-            let plain = device
-                .newBufferWithLength_options(K16, MTLResourceOptions::StorageModeShared)
-                .unwrap();
+            println!("{} no-copy buffers of 64 KiB made in {took:?} ({:?} each); device allocated size {} MiB", made.len(), took / made.len().max(1) as u32, device.currentAllocatedSize() >> 20);
+            let plain = device.newBufferWithLength_options(K16, MTLResourceOptions::StorageModeShared).unwrap();
             let t = Instant::now();
             let ok = autoreleasepool(|_| {
                 let commands = queue.commandBuffer().unwrap();
                 let blit = commands.blitCommandEncoder().unwrap();
                 for b in made.iter().take(2000) {
                     // SAFETY: inside both buffers.
-                    unsafe {
-                        blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
-                            b, 0, &plain, 0, 64,
-                        )
-                    };
+                    unsafe { blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(b, 0, &plain, 0, 64) };
                 }
                 blit.endEncoding();
                 commands.commit();
                 commands.waitUntilCompleted();
                 commands.status() == MTLCommandBufferStatus::Completed
             });
-            println!(
-                "one command buffer reading 2000 of them: {:?} ({ok})",
-                t.elapsed()
-            );
+            println!("one command buffer reading 2000 of them: {:?} ({ok})", t.elapsed());
         }
     }
 }

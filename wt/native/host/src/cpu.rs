@@ -41,8 +41,7 @@ mod direct {
         unsafe { f(a, b, c, d, e) }
     }
     pub unsafe fn call6(f: usize, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> u64 {
-        let f: unsafe extern "win64" fn(u64, u64, u64, u64, u64, u64) -> u64 =
-            unsafe { transmute(f) };
+        let f: unsafe extern "win64" fn(u64, u64, u64, u64, u64, u64) -> u64 = unsafe { transmute(f) };
         unsafe { f(a, b, c, d, e, g) }
     }
 }

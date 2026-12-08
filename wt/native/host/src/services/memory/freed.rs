@@ -38,22 +38,12 @@ static PASSES: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static DROPPED_RESIDENT: AtomicU64 = AtomicU64::new(0);
 static AGAIN: AtomicU64 = AtomicU64::new(0);
-static LAST: Mutex<vm::FreePass> = Mutex::new(vm::FreePass {
-    single: 0,
-    untouched: 0,
-    first_seen: 0,
-    refused: 0,
-    dropped: 0,
-    dropped_resident: 0,
-    again: 0,
-});
+static LAST: Mutex<vm::FreePass> = Mutex::new(vm::FreePass { single: 0, untouched: 0, first_seen: 0, refused: 0, dropped: 0, dropped_resident: 0, again: 0 });
 static LAST_MS: AtomicU64 = AtomicU64::new(0);
 
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        !cfg!(test) && std::env::var("XH_MEM_DROP_FREE_PAGES").is_ok_and(|v| v.trim() == "1")
-    })
+    *ON.get_or_init(|| !cfg!(test) && std::env::var("XH_MEM_DROP_FREE_PAGES").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// The title registered `[address, address + bytes)` as a page pool of the GPU's
@@ -84,13 +74,7 @@ pub fn pass() -> vm::FreePass {
     }
     // What the GPU backend names (textures, buffers, no-copy buffers; the dry
     // run's markers left out): no page under any of it is given back.
-    let named: Vec<(usize, usize)> = owners::GPU_OWNERS.get().map_or(Vec::new(), |ranges| {
-        ranges()
-            .into_iter()
-            .filter(|r| r.0 < 8 || r.0 >= 13)
-            .map(|(_, s, e)| (s, e))
-            .collect()
-    });
+    let named: Vec<(usize, usize)> = owners::GPU_OWNERS.get().map_or(Vec::new(), |ranges| ranges().into_iter().filter(|r| r.0 < 8 || r.0 >= 13).map(|(_, s, e)| (s, e)).collect());
     let began = std::time::Instant::now();
     let r = vm::drop_free_pages(&pools, &named);
     LAST_MS.store(began.elapsed().as_millis() as u64, Relaxed);
@@ -108,19 +92,13 @@ fn start() {
     }
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
-        let secs = std::env::var("XH_MEM_DROP_FREE_SECS")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|&s| s > 0)
-            .unwrap_or(5);
-        let _ = std::thread::Builder::new()
-            .name("xhost-freed".into())
-            .spawn(move || {
-                loop {
-                    std::thread::sleep(std::time::Duration::from_secs(secs));
-                    pass();
-                }
-            });
+        let secs = std::env::var("XH_MEM_DROP_FREE_SECS").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&s| s > 0).unwrap_or(5);
+        let _ = std::thread::Builder::new().name("xhost-freed".into()).spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(secs));
+                pass();
+            }
+        });
     });
 }
 
@@ -129,10 +107,7 @@ pub fn summary() -> String {
     let pools = POOLS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let pool_mb: usize = pools.iter().map(|p| p.1 >> 20).sum();
     if !on() {
-        return format!(
-            "free pool pages: off ({} page pools registered, {pool_mb} MB)",
-            pools.len()
-        );
+        return format!("free pool pages: off ({} page pools registered, {pool_mb} MB)", pools.len());
     }
     let last = *LAST.lock().unwrap_or_else(|e| e.into_inner());
     let mb = |pages: u64| (pages * 64) >> 10;

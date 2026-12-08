@@ -33,10 +33,7 @@ use std::sync::{Mutex, OnceLock};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
-use objc2_metal::{
-    MTLDevice, MTLFunction, MTLLibrary, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor,
-    MTLTextureUsage,
-};
+use objc2_metal::{MTLDevice, MTLFunction, MTLLibrary, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage};
 
 use super::{Host, Shared, Texture, format};
 
@@ -51,11 +48,7 @@ use super::{Host, Shared, Texture, format};
 /// DEBUG VISUALISATION, not title output.
 pub(crate) fn clay() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        !cfg!(test)
-            && std::env::var("XH_GPU_VIEW")
-                .is_ok_and(|v| v.split(',').any(|p| matches!(p.trim(), "clay" | "solid")))
-    })
+    *ON.get_or_init(|| !cfg!(test) && std::env::var("XH_GPU_VIEW").is_ok_and(|v| v.split(',').any(|p| matches!(p.trim(), "clay" | "solid"))))
 }
 
 static WORLD_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -114,10 +107,7 @@ unsafe impl Send for Function {}
 
 /// The flat-colour fragment function for attachments of these kinds: the
 /// backend's own, written here, compiled once per combination.
-pub(crate) fn fragment(
-    host: &Host,
-    kinds: [u8; 8],
-) -> Option<Retained<ProtocolObject<dyn MTLFunction>>> {
+pub(crate) fn fragment(host: &Host, kinds: [u8; 8]) -> Option<Retained<ProtocolObject<dyn MTLFunction>>> {
     static MADE: Mutex<Option<HashMap<[u8; 8], Option<Function>>>> = Mutex::new(None);
     let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
     made.get_or_insert_with(HashMap::new)
@@ -236,11 +226,7 @@ pub(crate) fn shaped_as_the_plane(size: (u32, u32)) -> bool {
     let (pw, ph) = ((plane >> 32) as u32, plane as u32);
     // Within a texel of the same proportions, and not a small mip of a
     // blur chain.
-    size.0 >= 480
-        && pw != 0
-        && ph != 0
-        && (u64::from(size.0) * u64::from(ph)).abs_diff(u64::from(size.1) * u64::from(pw))
-            <= u64::from(pw.max(ph))
+    size.0 >= 480 && pw != 0 && ph != 0 && (u64::from(size.0) * u64::from(ph)).abs_diff(u64::from(size.1) * u64::from(pw)) <= u64::from(pw.max(ph))
 }
 
 /// The overlay for a pass over targets of `size` with the depth texture
@@ -269,31 +255,12 @@ pub(crate) fn attach(host: &Host, size: (u32, u32), depth: usize) -> Option<(Tex
             }
         }
         // SAFETY: a plain 2D texture of a size the title's own targets have.
-        let descriptor = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                OVERLAY_FORMAT,
-                size.0 as usize,
-                size.1 as usize,
-                false,
-            )
-        };
+        let descriptor = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(OVERLAY_FORMAT, size.0 as usize, size.1 as usize, false) };
         descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
         descriptor.setStorageMode(MTLStorageMode::Private);
         let texture = host.device.newTextureWithDescriptor(&descriptor)?;
-        tracing::info!(
-            width = size.0,
-            height = size.1,
-            depth,
-            "XH_GPU_WIREFRAME: an overlay for passes over targets of this size"
-        );
-        overlays.insert(
-            key,
-            Overlay {
-                texture: Shared(texture),
-                draws: 0,
-                fresh: true,
-            },
-        );
+        tracing::info!(width = size.0, height = size.1, depth, "XH_GPU_WIREFRAME: an overlay for passes over targets of this size");
+        overlays.insert(key, Overlay { texture: Shared(texture), draws: 0, fresh: true });
     }
     let overlay = overlays.get_mut(&key)?;
     let clear = std::mem::replace(&mut overlay.fresh, false);
@@ -305,12 +272,7 @@ pub(crate) fn drew(key: Key, count: u64) {
     if count == 0 {
         return;
     }
-    if let Some(o) = OVERLAYS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
-        .and_then(|all| all.get_mut(&key))
-    {
+    if let Some(o) = OVERLAYS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|all| all.get_mut(&key)) {
         o.draws += count;
     }
 }
@@ -321,18 +283,12 @@ pub(crate) fn drew(key: Key, count: u64) {
 pub(crate) fn take_for_present() -> Vec<Texture> {
     DRAWN[1].store(0, Relaxed);
     let mut overlays = OVERLAYS.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(overlays) = overlays.as_mut() else {
-        return Vec::new();
-    };
-    let mut drawn: Vec<(&Key, &mut Overlay)> =
-        overlays.iter_mut().filter(|(_, o)| !o.fresh).collect();
+    let Some(overlays) = overlays.as_mut() else { return Vec::new() };
+    let mut drawn: Vec<(&Key, &mut Overlay)> = overlays.iter_mut().filter(|(_, o)| !o.fresh).collect();
     drawn.sort_by_key(|(key, _)| **key);
     // Pick the primary scene overlay (most draws; if draws were not flushed
     // separately, any drawn overlay).
-    let scene = drawn
-        .iter()
-        .max_by_key(|(_, o)| o.draws)
-        .map(|(key, _)| **key);
+    let scene = drawn.iter().max_by_key(|(_, o)| o.draws).map(|(key, _)| **key);
     let mut shown = Vec::new();
     for (key, overlay) in drawn {
         if scene == Some(*key) {
@@ -438,18 +394,13 @@ fn skip_compute_name(name: &str) -> bool {
 /// work that can be skipped completely in wireframe mode.
 pub(crate) fn skip_compute_container(container: &[u8]) -> bool {
     if let Some(end) = container.windows(8).position(|w| w == b"_Wrapped") {
-        let start = container[..end]
-            .iter()
-            .rposition(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
-            .map_or(0, |i| i + 1);
+        let start = container[..end].iter().rposition(|b| !(b.is_ascii_alphanumeric() || *b == b'_')).map_or(0, |i| i + 1);
         if let Ok(name) = std::str::from_utf8(&container[start..end]) {
             return skip_compute_name(name);
         }
     }
     // Unnamed compute shaders (e.g. FSR4 neural upscaler passes).
-    [&b"fsr4_model"[..], b"ffx_fsr"]
-        .iter()
-        .any(|pat| container.windows(pat.len()).any(|w| w == *pat))
+    [&b"fsr4_model"[..], b"ffx_fsr"].iter().any(|pat| container.windows(pat.len()).any(|w| w == *pat))
 }
 
 #[cfg(test)]
@@ -479,11 +430,7 @@ mod tests {
             b"foo\0fsr4_model_layer0\0",
             b"foo\0ffx_fsr_upscale\0",
         ] {
-            assert!(
-                skip_compute_container(blob),
-                "expected wireframe to skip {:?}",
-                std::str::from_utf8(blob)
-            );
+            assert!(skip_compute_container(blob), "expected wireframe to skip {:?}", std::str::from_utf8(blob));
         }
         // Must keep: meshlet culling, skinning, hair sim, defrag, CPU readback
         for blob in [
@@ -497,11 +444,7 @@ mod tests {
             b"foo\0CS_DepthPyramid1_823508a8_Wrapped\0",
             b"foo\0CS_VecMatMulAlignedOperation_7de0f9db_Wrapped\0",
         ] {
-            assert!(
-                !skip_compute_container(blob),
-                "expected wireframe to keep {:?}",
-                std::str::from_utf8(blob)
-            );
+            assert!(!skip_compute_container(blob), "expected wireframe to keep {:?}", std::str::from_utf8(blob));
         }
     }
 
@@ -509,9 +452,7 @@ mod tests {
     /// attachments, and for none at all (a depth-only pass).
     #[test]
     fn the_flat_fragment_function_compiles() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         assert!(fragment(host, [1, 0, 2, 3, 0, 0, 0, 1]).is_some());
         assert!(fragment(host, [0; 8]).is_some());
     }
@@ -519,19 +460,11 @@ mod tests {
     /// The clay variant compiles too (`clay()` is off in tests).
     #[test]
     fn the_clay_fragment_function_compiles() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         for kinds in [[1, 2, 3, 1, 0, 0, 0, 0], [0; 8]] {
             let source = source(kinds, true);
-            let made = host
-                .device
-                .newLibraryWithSource_options_error(&NSString::from_str(&source), None);
-            assert!(
-                made.is_ok(),
-                "{:?}\n{source}",
-                made.err().map(|e| e.localizedDescription().to_string())
-            );
+            let made = host.device.newLibraryWithSource_options_error(&NSString::from_str(&source), None);
+            assert!(made.is_ok(), "{:?}\n{source}", made.err().map(|e| e.localizedDescription().to_string()));
         }
     }
 }

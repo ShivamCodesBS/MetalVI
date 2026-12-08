@@ -10,8 +10,8 @@
 //!
 //! This file is the policy alone, without Metal: [`choose`].
 
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use objc2_metal::MTLDevice;
@@ -89,17 +89,12 @@ impl Figures {
     /// Build figures from raw device values and an optional cap (`0` = uncapped).
     pub(crate) fn from_raw(system: u64, used: u64, cap: u64) -> Self {
         let budget = if cap == 0 { system } else { system.min(cap) };
-        Self {
-            budget,
-            system,
-            used,
-        }
+        Self { budget, system, used }
     }
 
     /// What the layer aims to stay under: `budget - max(budget / 16, 256 MiB)`.
     pub(crate) fn target(&self) -> u64 {
-        self.budget
-            .saturating_sub((self.budget / 16).max(MARGIN_LEAST))
+        self.budget.saturating_sub((self.budget / 16).max(MARGIN_LEAST))
     }
 
     /// Free-space reserve kept in texture/buffer heaps when near target:
@@ -140,20 +135,14 @@ struct Look {
     figures: Option<Figures>,
 }
 
-static LOOK: Mutex<Look> = Mutex::new(Look {
-    frame: 0,
-    at: None,
-    figures: None,
-});
+static LOOK: Mutex<Look> = Mutex::new(Look { frame: 0, at: None, figures: None });
 static LAST_PRESSURE: AtomicU8 = AtomicU8::new(0);
 
 /// Sample (or return cached) GPU memory figures for `frame`. Queries the Metal
 /// device at most once per frame (or after 50 ms during loading stalls).
 pub(crate) fn sample(host: &super::Host, frame: u64) -> Option<Figures> {
     let mut l = LOOK.lock().unwrap_or_else(|e| e.into_inner());
-    if l.at
-        .is_some_and(|at| l.frame == frame && at.elapsed() < HELD)
-    {
+    if l.at.is_some_and(|at| l.frame == frame && at.elapsed() < HELD) {
         return l.figures;
     }
     let system = host.device.recommendedMaxWorkingSetSize();
@@ -205,23 +194,12 @@ pub(crate) fn spare_empty_heaps_per_bucket(pressure: Pressure) -> usize {
 
 pub(crate) fn percent() -> u64 {
     static P: OnceLock<u64> = OnceLock::new();
-    *P.get_or_init(|| {
-        std::env::var("XH_GPU_WORKING_SET_PERCENT")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(35)
-    })
+    *P.get_or_init(|| std::env::var("XH_GPU_WORKING_SET_PERCENT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(35))
 }
 
 pub(crate) fn idle_frames() -> u32 {
     static N: OnceLock<u32> = OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("XH_GPU_PIECE_IDLE_FRAMES")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .filter(|&n| n >= 8)
-            .unwrap_or(60)
-    })
+    *N.get_or_init(|| std::env::var("XH_GPU_PIECE_IDLE_FRAMES").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n >= 8).unwrap_or(60))
 }
 
 /// A releasable thing as the policy sees it.
@@ -240,10 +218,7 @@ pub(crate) fn choose(entries: &[Entry], excess: u64, now: u32, idle: u32) -> Vec
     if excess == 0 {
         return Vec::new();
     }
-    let mut old: Vec<&Entry> = entries
-        .iter()
-        .filter(|e| now.wrapping_sub(e.frame) >= idle && now.wrapping_sub(e.frame) < u32::MAX / 2)
-        .collect();
+    let mut old: Vec<&Entry> = entries.iter().filter(|e| now.wrapping_sub(e.frame) >= idle && now.wrapping_sub(e.frame) < u32::MAX / 2).collect();
     old.sort_by_key(|e| (e.frame, std::cmp::Reverse(e.bytes)));
     let mut freed = 0;
     let mut out = Vec::new();
@@ -271,11 +246,7 @@ mod tests {
     use super::*;
 
     fn e(id: u64, mb: u64, frame: u32) -> Entry {
-        Entry {
-            id,
-            bytes: mb << 20,
-            frame,
-        }
+        Entry { id, bytes: mb << 20, frame }
     }
 
     #[test]

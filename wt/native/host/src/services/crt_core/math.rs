@@ -127,50 +127,9 @@ guest_fn! {
 
 pub fn register(r: &mut Registry) {
     reg!(
-        r,
-        acos,
-        acosf,
-        asin,
-        asinf,
-        atan,
-        atanf,
-        atan2,
-        atan2f,
-        cos,
-        cosf,
-        sin,
-        sinf,
-        tan,
-        tanf,
-        exp,
-        expf,
-        exp2,
-        exp2f,
-        log,
-        logf,
-        log2,
-        log2f,
-        log10f,
-        cbrtf,
-        ceilf,
-        sinhf,
-        pow,
-        powf,
-        fmod,
-        fmodf,
-        erff,
-        remainderf,
-        nextafterf,
-        nexttowardf,
-        frexp,
-        ldexp,
-        modf,
-        modff,
-        lroundf,
-        _dtest,
-        _fdtest,
-        _fdsign,
-        _isnan,
+        r, acos, acosf, asin, asinf, atan, atanf, atan2, atan2f, cos, cosf, sin, sinf, tan, tanf, exp, expf, exp2,
+        exp2f, log, logf, log2, log2f, log10f, cbrtf, ceilf, sinhf, pow, powf, fmod, fmodf, erff, remainderf,
+        nextafterf, nexttowardf, frexp, ldexp, modf, modff, lroundf, _dtest, _fdtest, _fdsign, _isnan,
         __setusermatherr
     );
 }
@@ -209,21 +168,9 @@ mod tests {
             assert_eq!(cbrtf(27.0), 3.0);
             assert_eq!(log2(8.0), 3.0);
             assert_eq!(exp2f(3.0), 8.0);
-            assert_eq!(
-                (
-                    _dtest(&f64::NAN),
-                    _dtest(&f64::INFINITY),
-                    _dtest(&1.0),
-                    _dtest(&5e-324),
-                    _dtest(&0.0)
-                ),
-                (2, 1, -1, -2, 0)
-            );
+            assert_eq!((_dtest(&f64::NAN), _dtest(&f64::INFINITY), _dtest(&1.0), _dtest(&5e-324), _dtest(&0.0)), (2, 1, -1, -2, 0));
             assert_eq!(_fdtest(&1.0f32), -1);
-            assert_eq!(
-                (_fdsign(-1.0), _fdsign(1.0), _isnan(f64::NAN), _isnan(1.0)),
-                (0x8000, 0, 1, 0)
-            );
+            assert_eq!((_fdsign(-1.0), _fdsign(1.0), _isnan(f64::NAN), _isnan(1.0)), (0x8000, 0, 1, 0));
         }
     }
 }

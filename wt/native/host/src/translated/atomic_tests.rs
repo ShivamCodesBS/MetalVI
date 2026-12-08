@@ -24,28 +24,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const THREADS: usize = 4;
 
 /// `rcx` the word, `rdx` how many times: `lock xadd word [rcx], ax` with ax = 1.
-const XADD16: &[u8] = &[
-    0xB8, 1, 0, 0, 0, 0x66, 0xF0, 0x0F, 0xC1, 0x01, 0x48, 0xFF, 0xCA, 0x75, 0xF1, 0xC3,
-];
+const XADD16: &[u8] = &[0xB8, 1, 0, 0, 0, 0x66, 0xF0, 0x0F, 0xC1, 0x01, 0x48, 0xFF, 0xCA, 0x75, 0xF1, 0xC3];
 /// `lock xadd dword [rcx], eax` with eax = 1.
-const XADD32: &[u8] = &[
-    0xB8, 1, 0, 0, 0, 0xF0, 0x0F, 0xC1, 0x01, 0x48, 0xFF, 0xCA, 0x75, 0xF2, 0xC3,
-];
+const XADD32: &[u8] = &[0xB8, 1, 0, 0, 0, 0xF0, 0x0F, 0xC1, 0x01, 0x48, 0xFF, 0xCA, 0x75, 0xF2, 0xC3];
 /// Read, add 1, `lock cmpxchg word [rcx], r8w`, again until it took.
-const CMPXCHG16: &[u8] = &[
-    0x0F, 0xB7, 0x01, 0x44, 0x8D, 0x40, 0x01, 0x66, 0xF0, 0x44, 0x0F, 0xB1, 0x01, 0x75, 0xF4, 0x48,
-    0xFF, 0xCA, 0x75, 0xEC, 0xC3,
-];
+const CMPXCHG16: &[u8] = &[0x0F, 0xB7, 0x01, 0x44, 0x8D, 0x40, 0x01, 0x66, 0xF0, 0x44, 0x0F, 0xB1, 0x01, 0x75, 0xF4, 0x48, 0xFF, 0xCA, 0x75, 0xEC, 0xC3];
 /// The same with `lock cmpxchg dword [rcx], r8d`.
-const CMPXCHG32: &[u8] = &[
-    0x8B, 0x01, 0x44, 0x8D, 0x40, 0x01, 0xF0, 0x44, 0x0F, 0xB1, 0x01, 0x75, 0xF5, 0x48, 0xFF, 0xCA,
-    0x75, 0xEE, 0xC3,
-];
+const CMPXCHG32: &[u8] = &[0x8B, 0x01, 0x44, 0x8D, 0x40, 0x01, 0xF0, 0x44, 0x0F, 0xB1, 0x01, 0x75, 0xF5, 0x48, 0xFF, 0xCA, 0x75, 0xEE, 0xC3];
 /// The same with `lock cmpxchg qword [rcx], r8`.
-const CMPXCHG64: &[u8] = &[
-    0x48, 0x8B, 0x01, 0x4C, 0x8D, 0x40, 0x01, 0xF0, 0x4C, 0x0F, 0xB1, 0x01, 0x75, 0xF5, 0x48, 0xFF,
-    0xCA, 0x75, 0xED, 0xC3,
-];
+const CMPXCHG64: &[u8] = &[0x48, 0x8B, 0x01, 0x4C, 0x8D, 0x40, 0x01, 0xF0, 0x4C, 0x0F, 0xB1, 0x01, 0x75, 0xF5, 0x48, 0xFF, 0xCA, 0x75, 0xED, 0xC3];
 /// Both halves of the 16 bytes at `rcx` read, 1 added to each, `lock cmpxchg16b`, again
 /// until it took.
 const CMPXCHG16B: &[u8] = &[
@@ -59,18 +46,14 @@ const CMPXCHG16B: &[u8] = &[
 /// thread clears it), `lock and` clears it; returns how often it did not read set.
 const BITS8: &[u8] = &[
     0x31, 0xC0, 0x45, 0x89, 0xC1, 0x41, 0xF6, 0xD1, // xor eax, eax; mov r9d, r8d; not r9b
-    0xF0, 0x44, 0x08, 0x01, 0x44, 0x84, 0x01, 0x75, 0x02, 0xFF,
-    0xC0, // lock or [rcx], r8b; test [rcx], r8b; jnz; inc eax
-    0xF0, 0x44, 0x20, 0x09, 0x48, 0xFF, 0xCA, 0x75, 0xEC,
-    0xC3, // lock and [rcx], r9b; dec rdx; jnz; ret
+    0xF0, 0x44, 0x08, 0x01, 0x44, 0x84, 0x01, 0x75, 0x02, 0xFF, 0xC0, // lock or [rcx], r8b; test [rcx], r8b; jnz; inc eax
+    0xF0, 0x44, 0x20, 0x09, 0x48, 0xFF, 0xCA, 0x75, 0xEC, 0xC3, // lock and [rcx], r9b; dec rdx; jnz; ret
 ];
 /// The same on a dword with `r8d` (the bitmaps' `lock or dword` / `lock and dword`).
 const BITS32: &[u8] = &[
     0x31, 0xC0, 0x45, 0x89, 0xC1, 0x41, 0xF7, 0xD1, // xor eax, eax; mov r9d, r8d; not r9d
-    0xF0, 0x44, 0x09, 0x01, 0x44, 0x85, 0x01, 0x75, 0x02, 0xFF,
-    0xC0, // lock or [rcx], r8d; test [rcx], r8d; jnz; inc eax
-    0xF0, 0x44, 0x21, 0x09, 0x48, 0xFF, 0xCA, 0x75, 0xEC,
-    0xC3, // lock and [rcx], r9d; dec rdx; jnz; ret
+    0xF0, 0x44, 0x09, 0x01, 0x44, 0x85, 0x01, 0x75, 0x02, 0xFF, 0xC0, // lock or [rcx], r8d; test [rcx], r8d; jnz; inc eax
+    0xF0, 0x44, 0x21, 0x09, 0x48, 0xFF, 0xCA, 0x75, 0xEC, 0xC3, // lock and [rcx], r9d; dec rdx; jnz; ret
 ];
 
 struct Guest {
@@ -85,27 +68,12 @@ const DATA: usize = 3 * 0x4000;
 impl Guest {
     fn new() -> Guest {
         // SAFETY: a fresh anonymous mapping: guest code, then data.
-        let base = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                CODE + DATA,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            )
-        };
+        let base = unsafe { libc::mmap(std::ptr::null_mut(), CODE + DATA, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) };
         assert!(base != libc::MAP_FAILED);
-        Guest {
-            base: base as usize,
-            next: AtomicUsize::new(0),
-        }
+        Guest { base: base as usize, next: AtomicUsize::new(0) }
     }
     fn lay(&self, code: &[u8]) -> usize {
-        let at = self.base
-            + self
-                .next
-                .fetch_add(code.len().next_multiple_of(64), Ordering::Relaxed);
+        let at = self.base + self.next.fetch_add(code.len().next_multiple_of(64), Ordering::Relaxed);
         assert!(at + code.len() <= self.base + CODE);
         // SAFETY: inside the mapping, not yet run.
         unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), at as *mut u8, code.len()) };
@@ -132,10 +100,7 @@ fn together(code: usize, word: usize, count: u64, extra: impl Fn(usize) -> u64 +
                 })
             })
             .collect();
-        threads
-            .into_iter()
-            .map(|t| t.join().expect("a guest thread"))
-            .collect()
+        threads.into_iter().map(|t| t.join().expect("a guest thread")).collect()
     })
 }
 
@@ -157,12 +122,7 @@ impl Fence {
     }
     fn stands(&self) -> bool {
         // SAFETY: as above.
-        unsafe {
-            (0..16).all(|i| {
-                ((self.at - 16 + i) as *const u8).read() == 0xA5
-                    && ((self.at + self.len + i) as *const u8).read() == 0x5A
-            })
-        }
+        unsafe { (0..16).all(|i| ((self.at - 16 + i) as *const u8).read() == 0xA5 && ((self.at + self.len + i) as *const u8).read() == 0x5A) }
     }
 }
 
@@ -171,10 +131,7 @@ impl Fence {
 /// bytes, across 16 bytes only, across a cache line only, across the page.
 fn placements(g: &Guest, size: usize) -> Vec<(&'static str, usize)> {
     let b = g.boundary();
-    let mut v = vec![
-        ("aligned", b - 0x400),
-        ("odd address, inside 16 bytes", b - 0x400 + 1),
-    ];
+    let mut v = vec![("aligned", b - 0x400), ("odd address, inside 16 bytes", b - 0x400 + 1)];
     if size > 1 {
         v.push(("across a 16-byte boundary", b - 0x400 + 16 - size / 2));
         v.push(("across a cache line", b - 0x400 + 64 - size / 2));
@@ -190,35 +147,17 @@ fn the_titles_interlocked_forms_are_atomic_under_translation() {
     let mut wrong = Vec::new();
     let mut note = |what: &str, place: &str, got: u64, want: u64, fence: &Fence| {
         let repaired = fexbridge::repairs().len();
-        eprintln!(
-            "{what:<22} {place:<30} {got:#x} (expected {want:#x}) neighbours {} (repairs noted so far: {repaired})",
-            if fence.stands() { "stand" } else { "CHANGED" }
-        );
+        eprintln!("{what:<22} {place:<30} {got:#x} (expected {want:#x}) neighbours {} (repairs noted so far: {repaired})", if fence.stands() { "stand" } else { "CHANGED" });
         if got != want || !fence.stands() {
-            wrong.push(format!(
-                "{what}, {place}: {got:#x}, expected {want:#x}, neighbours {}",
-                if fence.stands() { "stand" } else { "changed" }
-            ));
+            wrong.push(format!("{what}, {place}: {got:#x}, expected {want:#x}, neighbours {}", if fence.stands() { "stand" } else { "changed" }));
         }
     };
     // (Repaired placements take a fault for every access until the instruction is patched,
     // and some forms are emulated in the handler every time: fewer rounds there.)
-    let rounds = |place: &str| {
-        if place == "aligned" {
-            200_000u64
-        } else {
-            20_000
-        }
-    };
+    let rounds = |place: &str| if place == "aligned" { 200_000u64 } else { 20_000 };
     let total = |n: u64| n * THREADS as u64;
 
-    for (name, code, size) in [
-        ("lock xadd word", XADD16, 2),
-        ("lock cmpxchg word", CMPXCHG16, 2),
-        ("lock xadd dword", XADD32, 4),
-        ("lock cmpxchg dword", CMPXCHG32, 4),
-        ("lock cmpxchg qword", CMPXCHG64, 8),
-    ] {
+    for (name, code, size) in [("lock xadd word", XADD16, 2), ("lock cmpxchg word", CMPXCHG16, 2), ("lock xadd dword", XADD32, 4), ("lock cmpxchg dword", CMPXCHG32, 4), ("lock cmpxchg qword", CMPXCHG64, 8)] {
         let code = g.lay(code);
         for (place, at) in placements(&g, size) {
             let fence = Fence::new(at, size);
@@ -226,18 +165,8 @@ fn the_titles_interlocked_forms_are_atomic_under_translation() {
             let mut bytes = [0u8; 8];
             // SAFETY: the operand, inside the data pages.
             unsafe { std::ptr::copy_nonoverlapping(at as *const u8, bytes.as_mut_ptr(), size) };
-            let mask = if size == 8 {
-                u64::MAX
-            } else {
-                (1u64 << (size * 8)) - 1
-            };
-            note(
-                name,
-                place,
-                u64::from_le_bytes(bytes),
-                total(rounds(place)) & mask,
-                &fence,
-            );
+            let mask = if size == 8 { u64::MAX } else { (1u64 << (size * 8)) - 1 };
+            note(name, place, u64::from_le_bytes(bytes), total(rounds(place)) & mask, &fence);
         }
     }
 
@@ -249,50 +178,23 @@ fn the_titles_interlocked_forms_are_atomic_under_translation() {
         together(code, at, 200_000, |_| 0);
         // SAFETY: the operand.
         let (lo, hi) = unsafe { ((at as *const u64).read(), ((at + 8) as *const u64).read()) };
-        note(
-            "lock cmpxchg16b (low)",
-            "aligned",
-            lo,
-            total(200_000),
-            &fence,
-        );
-        note(
-            "lock cmpxchg16b (high)",
-            "aligned",
-            hi,
-            total(200_000),
-            &fence,
-        );
+        note("lock cmpxchg16b (low)", "aligned", lo, total(200_000), &fence);
+        note("lock cmpxchg16b (high)", "aligned", hi, total(200_000), &fence);
     }
 
     // The bitmaps: a bit a thread set stays set until that thread clears it, whatever the
     // others do to the bits beside it.
-    for (name, code, size) in [
-        ("lock or/and byte", BITS8, 1),
-        ("lock or/and dword", BITS32, 4),
-    ] {
+    for (name, code, size) in [("lock or/and byte", BITS8, 1), ("lock or/and dword", BITS32, 4)] {
         let code = g.lay(code);
         for (place, at) in placements(&g, size) {
             let fence = Fence::new(at, size);
-            let lost: u64 = together(code, at, rounds(place), |t| 1 << (t * 2))
-                .iter()
-                .sum();
+            let lost: u64 = together(code, at, rounds(place), |t| 1 << (t * 2)).iter().sum();
             let mut bytes = [0u8; 8];
             // SAFETY: the operand.
             unsafe { std::ptr::copy_nonoverlapping(at as *const u8, bytes.as_mut_ptr(), size) };
-            note(
-                name,
-                place,
-                lost << 32 | u64::from_le_bytes(bytes),
-                0,
-                &fence,
-            );
+            note(name, place, lost << 32 | u64::from_le_bytes(bytes), 0, &fence);
         }
     }
 
-    assert!(
-        wrong.is_empty(),
-        "interlocked forms that are not atomic under translation:\n  {}",
-        wrong.join("\n  ")
-    );
+    assert!(wrong.is_empty(), "interlocked forms that are not atomic under translation:\n  {}", wrong.join("\n  "));
 }

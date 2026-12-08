@@ -82,8 +82,7 @@ pub fn on() -> bool {
 
 /// The deadline in milliseconds (`XH_WORKGROUP_MS`, 4 to 200; default 33).
 pub fn deadline_ms(raw: Option<&str>) -> u64 {
-    raw.and_then(|v| v.trim().parse::<u64>().ok())
-        .map_or(33, |v| v.clamp(4, 200))
+    raw.and_then(|v| v.trim().parse::<u64>().ok()).map_or(33, |v| v.clamp(4, 200))
 }
 
 fn symbol(handle: *mut c_void, name: &CStr) -> Option<*mut c_void> {
@@ -94,12 +93,7 @@ fn symbol(handle: *mut c_void, name: &CStr) -> Option<*mut c_void> {
 
 fn make() -> Option<Group> {
     // SAFETY: a system framework that stays loaded; a null answer is handled.
-    let audio = unsafe {
-        libc::dlopen(
-            c"/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox".as_ptr(),
-            libc::RTLD_LAZY,
-        )
-    };
+    let audio = unsafe { libc::dlopen(c"/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox".as_ptr(), libc::RTLD_LAZY) };
     if audio.is_null() {
         eprintln!("[xhost] XH_WORKGROUP=1: AudioToolbox could not be loaded: off");
         return None;
@@ -129,13 +123,7 @@ fn make() -> Option<Group> {
         )
     };
     // SAFETY: a name the call copies, the clock the timestamps below are in, no attributes.
-    let group = unsafe {
-        create(
-            c"xhost-frame".as_ptr(),
-            CLOCK_MACH_ABSOLUTE_TIME,
-            std::ptr::null_mut(),
-        )
-    };
+    let group = unsafe { create(c"xhost-frame".as_ptr(), CLOCK_MACH_ABSOLUTE_TIME, std::ptr::null_mut()) };
     if group.is_null() {
         eprintln!("[xhost] XH_WORKGROUP=1: the system gave no work interval: off");
         return None;
@@ -148,15 +136,7 @@ fn make() -> Option<Group> {
     eprintln!(
         "[xhost] XH_WORKGROUP=1: replaying and presenting threads join one work interval (the public audio kind); each present ends a frame's interval and starts the next with a deadline of {ms} ms (XH_WORKGROUP_MS)"
     );
-    Some(Group {
-        group: group as usize,
-        join,
-        leave,
-        start,
-        finish,
-        deadline: ms * 1_000_000 * denom / numer,
-        open: Mutex::new(false),
-    })
+    Some(Group { group: group as usize, join, leave, start, finish, deadline: ms * 1_000_000 * denom / numer, open: Mutex::new(false) })
 }
 
 fn group() -> Option<&'static Group> {
@@ -246,15 +226,7 @@ pub fn frame() {
     // SAFETY: plain system call.
     let now = unsafe { mach_absolute_time() };
     // SAFETY: a member thread starts an interval; timestamps in the group's clock.
-    if unsafe {
-        (g.start)(
-            g.group as *mut c_void,
-            now,
-            now + g.deadline,
-            std::ptr::null_mut(),
-        )
-    } == 0
-    {
+    if unsafe { (g.start)(g.group as *mut c_void, now, now + g.deadline, std::ptr::null_mut()) } == 0 {
         *open = true;
         FRAMES.fetch_add(1, Relaxed);
     } else {
@@ -302,20 +274,13 @@ mod tests {
     /// exit; their thread-local destructors must leave first.
     #[test]
     fn threads_join_signal_frames_and_leave_at_exit() {
-        let before = (
-            JOINED.load(Relaxed),
-            LEFT.load(Relaxed),
-            FRAMES.load(Relaxed),
-        );
+        let before = (JOINED.load(Relaxed), LEFT.load(Relaxed), FRAMES.load(Relaxed));
         let threads: Vec<_> = (0..4)
             .map(|i| {
                 std::thread::spawn(move || {
                     TEST_ON.with(|t| t.set(Some(true)));
                     let member = join_current("test");
-                    assert!(
-                        join_current("test") == member,
-                        "a second call answers the same"
-                    );
+                    assert!(join_current("test") == member, "a second call answers the same");
                     for _ in 0..(5 + i) {
                         frame();
                         std::thread::sleep(std::time::Duration::from_millis(2));
@@ -331,11 +296,7 @@ mod tests {
         }
         assert!(members.iter().all(|m| *m));
         assert_eq!(JOINED.load(Relaxed) - before.0, 4);
-        assert_eq!(
-            LEFT.load(Relaxed) - before.1,
-            4,
-            "every thread left before it ended"
-        );
+        assert_eq!(LEFT.load(Relaxed) - before.1, 4, "every thread left before it ended");
         assert_eq!(FRAMES.load(Relaxed) - before.2, 5 + 6 + 7 + 8);
         assert_eq!(START_FAILED.load(Relaxed), 0);
         assert_eq!(FINISH_FAILED.load(Relaxed), 0);

@@ -67,31 +67,29 @@ pub(crate) mod directory;
 pub(crate) mod validate;
 /// For a fatal fault's handler (`xenora_host::dbg::FAULT_NOTE`).
 pub use directory::fault_note as directory_fault_note;
-/// For the title-exception report (`xenora_host::dbg::FLOAT_POINTER_NOTE`).
-pub use directory::float_pointer_note as directory_float_pointer_note;
 /// For the host's hook on the structure builder's exports (`xenora_host::bvh_hook::RECORD`).
 pub use directory::record_build as directory_record_build;
 /// For the report of a trap the title raised itself (`xenora_host::dbg::BUILDER_NOTE`).
 pub use directory::register_note as directory_register_note;
-pub(crate) mod capture_cs;
+/// For the title-exception report (`xenora_host::dbg::FLOAT_POINTER_NOTE`).
+pub use directory::float_pointer_note as directory_float_pointer_note;
 pub(crate) mod draw;
 pub(crate) mod drawn;
 pub(crate) mod dump;
 pub(crate) mod exec;
-pub mod ffx;
 pub(crate) mod flow;
 pub(crate) mod format;
-pub(crate) mod framegen;
 pub(crate) mod g0;
 pub(crate) mod gputime;
 pub(crate) mod hairshadow;
 pub(crate) mod heaplayout;
 pub(crate) mod heaps;
-pub(crate) mod indirect;
 pub(crate) mod lit;
-pub(crate) mod metalfx;
+pub(crate) mod framegen;
 pub(crate) mod mvfg;
-pub(crate) mod native_cs;
+pub(crate) mod metalfx;
+pub mod ffx;
+pub(crate) mod indirect;
 pub(crate) mod passdesc;
 pub(crate) mod pipeline;
 pub(crate) mod plane;
@@ -100,13 +98,15 @@ pub(crate) mod readable;
 pub(crate) mod record;
 pub(crate) mod rootsig;
 pub mod rt_accel;
-pub(crate) mod rt_collision;
+pub(crate) mod native_cs;
+pub(crate) mod capture_cs;
 pub(crate) mod rt_common;
+pub(crate) mod rt_collision;
 pub(crate) mod rt_distant_shadow_32;
 pub(crate) mod rt_distant_shadow_leak_plug;
 pub(crate) mod rt_distant_shadow_leak_plug_upsample;
-pub(crate) mod rt_distant_shadow_upsample;
 pub(crate) mod rt_gather_vbuffer;
+pub(crate) mod rt_distant_shadow_upsample;
 pub(crate) mod rt_reflection_shadows;
 pub(crate) mod rt_screen_probes;
 pub(crate) mod rt_shadow_rays;
@@ -195,10 +195,7 @@ pub(crate) struct Queue {
 
 impl Queue {
     fn new(queue: Retained<ProtocolObject<dyn MTLCommandQueue>>) -> Queue {
-        Queue {
-            now: std::sync::atomic::AtomicPtr::new(Retained::into_raw(queue)),
-            renewed: std::sync::atomic::AtomicU64::new(0),
-        }
+        Queue { now: std::sync::atomic::AtomicPtr::new(Retained::into_raw(queue)), renewed: std::sync::atomic::AtomicU64::new(0) }
     }
 
     /// A new queue on `device` from now on; false if none was made (or too
@@ -207,9 +204,7 @@ impl Queue {
         if self.renewed.load(Ordering::Relaxed) >= 64 {
             return false;
         }
-        let Some(queue) = device.newCommandQueue() else {
-            return false;
-        };
+        let Some(queue) = device.newCommandQueue() else { return false };
         heaps::requeue(&queue);
         arena::requeue(&queue);
         textures::requeue_heaps(&queue);
@@ -253,15 +248,9 @@ impl Host {
             "Metal host backend: clears, copies and presentation are real; draws and dispatches run with the title's shaders as the shader translator and the Metal Shader Converter make them, and are counted and skipped where they do not"
         );
         if !device.supportsBCTextureCompression() {
-            tracing::warn!(
-                "this Metal device has no BC texture compression: the title's block-compressed textures cannot be uploaded"
-            );
+            tracing::warn!("this Metal device has no BC texture compression: the title's block-compressed textures cannot be uploaded");
         }
-        Some(Host {
-            device,
-            queue: Queue::new(queue),
-            debug: overlay,
-        })
+        Some(Host { device, queue: Queue::new(queue), debug: overlay })
     }
 }
 

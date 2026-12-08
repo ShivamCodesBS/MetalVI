@@ -40,10 +40,7 @@ impl Drop for State {
         // SAFETY: the thread is ending: no guest code of it runs any more; the mapping is ours.
         unsafe {
             self.thread.free();
-            libc::munmap(
-                (self.low - GUARD) as *mut libc::c_void,
-                self.high - self.low + 2 * GUARD,
-            );
+            libc::munmap((self.low - GUARD) as *mut libc::c_void, self.high - self.low + 2 * GUARD);
         }
         LIVE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -74,26 +71,14 @@ fn with_state<R>(f: impl FnOnce(&State) -> R) -> R {
             let size = stack_size();
             // SAFETY: a fresh anonymous mapping: a guard below, the stack, a guard above.
             let low = unsafe {
-                let base = libc::mmap(
-                    std::ptr::null_mut(),
-                    size + 2 * GUARD,
-                    libc::PROT_NONE,
-                    libc::MAP_PRIVATE | libc::MAP_ANON,
-                    -1,
-                    0,
-                );
+                let base = libc::mmap(std::ptr::null_mut(), size + 2 * GUARD, libc::PROT_NONE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0);
                 assert!(base != libc::MAP_FAILED, "no memory for a guest stack");
                 libc::mprotect(base.add(GUARD), size, libc::PROT_READ | libc::PROT_WRITE);
                 base as usize + GUARD
             };
-            let thread = fexbridge::Thread::new((low + size - 0x100) as u64)
-                .expect("FEXCore makes a thread state");
+            let thread = fexbridge::Thread::new((low + size - 0x100) as u64).expect("FEXCore makes a thread state");
             LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            State {
-                thread,
-                low,
-                high: low + size,
-            }
+            State { thread, low, high: low + size }
         });
         if fresh {
             let block = BLOCK.with(Cell::get);
@@ -141,10 +126,7 @@ fn thread_block(teb: usize) {
 /// [`guest::Backend::unaligned`].
 unsafe fn unaligned(pc: u64, gprs: *mut u64) -> Option<i32> {
     // (In a signal handler: no state is made here.)
-    let thread = STATE
-        .try_with(|slot| slot.get().map(|s| s.thread))
-        .ok()
-        .flatten()?;
+    let thread = STATE.try_with(|slot| slot.get().map(|s| s.thread)).ok().flatten()?;
     // SAFETY: the caller's: the fault's signal handler on this thread.
     unsafe { thread.unaligned(pc, gprs) }
 }
@@ -288,11 +270,7 @@ fn fault(fault: fexbridge::Fault) -> Option<u64> {
         eprintln!(
             "[xhost] the guest's bytes before {rip:#x}: {}{}",
             hex.join(" "),
-            if before[15] == 0xcc {
-                " -- an int3 right before rip: the guest's own breakpoint (an assertion of the title's that failed)"
-            } else {
-                ""
-            }
+            if before[15] == 0xcc { " -- an int3 right before rip: the guest's own breakpoint (an assertion of the title's that failed)" } else { "" }
         );
     }
     eprintln!("{}", xenora_host::crash::repairs_report(None));
@@ -313,21 +291,13 @@ fn fault(fault: fexbridge::Fault) -> Option<u64> {
     eprintln!(
         "[xhost] FATAL: the guest's code at {rip:#x} ({}) cannot be translated: {what}; bytes there: {}",
         xenora_host::module::describe(rip as usize),
-        if hex.is_empty() {
-            "(unreadable)".to_string()
-        } else {
-            hex.join(" ")
-        }
+        if hex.is_empty() { "(unreadable)".to_string() } else { hex.join(" ") }
     );
     // (For a block that was never made the state is the guest's at the jump to it: its
     // return addresses name who jumped there.)
     if let Some(state) = &state {
         let names = xenora_host::services::seh::REGISTER_NAMES;
-        let regs: Vec<String> = names
-            .iter()
-            .zip(&state.gregs)
-            .map(|(n, v)| format!("{n}={v:x}"))
-            .collect();
+        let regs: Vec<String> = names.iter().zip(&state.gregs).map(|(n, v)| format!("{n}={v:x}")).collect();
         eprintln!("[xhost]   the guest's registers: {}", regs.join(" "));
         eprintln!("[xhost] guest backtrace (stack scan):");
         let rsp = state.gregs[4] as usize;
@@ -342,17 +312,10 @@ fn fault(fault: fexbridge::Fault) -> Option<u64> {
 
 /// The guest executed a `syscall`: a stub of a host function, or nothing the host knows.
 fn service(call: &mut fexbridge::Call<'_>) {
-    let mut frame = guest::Frame {
-        gregs: &raw mut *call.gregs,
-        xmm: &raw mut *call.xmm,
-        stub: 0,
-    };
+    let mut frame = guest::Frame { gregs: &raw mut *call.gregs, xmm: &raw mut *call.xmm, stub: 0 };
     // SAFETY: the frame is the calling guest thread's state for the length of the call.
     if !unsafe { guest::dispatch(call.at as usize, &mut frame) } {
-        eprintln!(
-            "[xhost] the guest executed a syscall instruction at {:#x} that is no host function's stub",
-            call.at
-        );
+        eprintln!("[xhost] the guest executed a syscall instruction at {:#x} that is no host function's stub", call.at);
         std::process::exit(90);
     }
 }
@@ -377,11 +340,7 @@ pub fn install() {
         std::process::exit(1);
     }
     fexbridge::set_hooks(wait, fault);
-    guest::set_backend(guest::Backend {
-        call,
-        thread_block,
-        unaligned,
-    });
+    guest::set_backend(guest::Backend { call, thread_block, unaligned });
     install_exceptions();
     unsafe extern "C" {
         fn _dyld_get_image_vmaddr_slide(index: u32) -> isize;
@@ -390,9 +349,7 @@ pub fn install() {
     // guest that jumps to one was handed a function's own address instead of its stub.)
     // SAFETY: image 0 is this executable.
     let slide = unsafe { _dyld_get_image_vmaddr_slide(0) };
-    eprintln!(
-        "[xhost] the guest runs translated (FEXCore), store order emulated: {tso}; host image slide {slide:#x}"
-    );
+    eprintln!("[xhost] the guest runs translated (FEXCore), store order emulated: {tso}; host image slide {slide:#x}");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -401,34 +358,15 @@ pub fn install() {
 
 /// The calling thread's translator state if it has one (none is made: also from a signal handler).
 fn current_thread() -> Option<fexbridge::Thread> {
-    STATE
-        .try_with(|slot| slot.get().map(|s| s.thread))
-        .ok()
-        .flatten()
+    STATE.try_with(|slot| slot.get().map(|s| s.thread)).ok().flatten()
 }
 
 fn to_guest(s: fexbridge::State) -> guest::State {
-    guest::State {
-        gregs: s.gregs,
-        rip: s.rip,
-        eflags: s.eflags,
-        mxcsr: s.mxcsr,
-        fcw: s.fcw,
-        pad: s.pad,
-        xmm: s.xmm,
-    }
+    guest::State { gregs: s.gregs, rip: s.rip, eflags: s.eflags, mxcsr: s.mxcsr, fcw: s.fcw, pad: s.pad, xmm: s.xmm }
 }
 
 fn to_bridge(s: &guest::State) -> fexbridge::State {
-    fexbridge::State {
-        gregs: s.gregs,
-        rip: s.rip,
-        eflags: s.eflags,
-        mxcsr: s.mxcsr,
-        fcw: s.fcw,
-        pad: s.pad,
-        xmm: s.xmm,
-    }
+    fexbridge::State { gregs: s.gregs, rip: s.rip, eflags: s.eflags, mxcsr: s.mxcsr, fcw: s.fcw, pad: s.pad, xmm: s.xmm }
 }
 
 fn exc_state() -> Option<guest::State> {
@@ -450,21 +388,14 @@ fn exc_call_return_rsp(count: usize) -> u64 {
     with_state(|s| s.thread.call_return_rsp(count))
 }
 
-unsafe fn exc_fault_state(
-    pc: u64,
-    x: &[u64; 31],
-    cpsr: u64,
-    v: *const [u8; 16],
-) -> Option<guest::State> {
+unsafe fn exc_fault_state(pc: u64, x: &[u64; 31], cpsr: u64, v: *const [u8; 16]) -> Option<guest::State> {
     let thread = current_thread()?;
     // SAFETY: the caller's: the fault's signal handler on this thread.
     unsafe { thread.fault_state(pc, x, cpsr, v) }.then(|| to_guest(thread.state()))
 }
 
 unsafe fn exc_fault_redirect(rip: u64, pc: &mut u64, sp: &mut u64, x: &mut [u64; 31]) -> bool {
-    let Some(thread) = current_thread() else {
-        return false;
-    };
+    let Some(thread) = current_thread() else { return false };
     // SAFETY: the caller's.
     unsafe { thread.fault_redirect(rip, pc, sp, x) }
 }

@@ -211,11 +211,7 @@ pub(crate) struct Scope {
 #[inline]
 pub(crate) fn scope(bucket: u8) -> Scope {
     if !on() {
-        return Scope {
-            prev: NONE,
-            prev_acc: 0,
-            live: false,
-        };
+        return Scope { prev: NONE, prev_acc: 0, live: false };
     }
     enter(bucket)
 }
@@ -223,26 +219,14 @@ pub(crate) fn scope(bucket: u8) -> Scope {
 fn enter(bucket: u8) -> Scope {
     let cur = CUR.get();
     if cur == NONE && bucket != LISTS {
-        return Scope {
-            prev: NONE,
-            prev_acc: 0,
-            live: false,
-        };
+        return Scope { prev: NONE, prev_acc: 0, live: false };
     }
     let now = ticks();
-    let prev_acc = if cur == NONE {
-        0
-    } else {
-        ACC.get() + now.wrapping_sub(LAST.get())
-    };
+    let prev_acc = if cur == NONE { 0 } else { ACC.get() + now.wrapping_sub(LAST.get()) };
     ACC.set(0);
     LAST.set(now);
     CUR.set(bucket);
-    Scope {
-        prev: cur,
-        prev_acc,
-        live: true,
-    }
+    Scope { prev: cur, prev_acc, live: true }
 }
 
 impl Scope {
@@ -278,11 +262,7 @@ pub(crate) fn line() {
         return;
     }
     let (numer, denom) = timebase();
-    let mut out = format!(
-        "frame={} scope_cost_ns={:.1}",
-        super::stats::C.frames.load(Relaxed),
-        SCOPE_COST_MILLITICKS.load(Relaxed) as f64 * numer as f64 / denom as f64 / 1000.0
-    );
+    let mut out = format!("frame={} scope_cost_ns={:.1}", super::stats::C.frames.load(Relaxed), SCOPE_COST_MILLITICKS.load(Relaxed) as f64 * numer as f64 / denom as f64 / 1000.0);
     for (i, name) in NAMES.iter().enumerate() {
         if i as u8 == CAL_OUT || i as u8 == CAL_IN {
             continue;
@@ -290,11 +270,7 @@ pub(crate) fn line() {
         let ns = TICKS[i].load(Relaxed) as u128 * u128::from(numer) / u128::from(denom);
         out += &format!(" {name}_us={} {name}_n={}", ns / 1000, N[i].load(Relaxed));
     }
-    out += &format!(
-        " no_work_draws={} no_work_dispatches={}",
-        NO_WORK_DRAWS.load(Relaxed),
-        NO_WORK_DISPATCHES.load(Relaxed)
-    );
+    out += &format!(" no_work_draws={} no_work_dispatches={}", NO_WORK_DRAWS.load(Relaxed), NO_WORK_DISPATCHES.load(Relaxed));
     tracing::info!("Metal G0 split (totals of the run so far) {out}");
 }
 
@@ -351,11 +327,7 @@ pub(crate) fn bind_lap(counter: &AtomicU64, since: Option<std::time::Instant>) {
 /// What the stats lines say about the bind's timers: "on", or that their figures are not
 /// measured (zeros there are not "free").
 pub(crate) fn bind_timers_said() -> &'static str {
-    if bind_timers() {
-        "on"
-    } else {
-        "off: binding_ms and the bind_*_ms figures are NOT measured and read 0 (XH_GPU_BIND_TIMERS set to 1 measures them)"
-    }
+    if bind_timers() { "on" } else { "off: binding_ms and the bind_*_ms figures are NOT measured and read 0 (XH_GPU_BIND_TIMERS set to 1 measures them)" }
 }
 
 #[cfg(test)]
@@ -369,10 +341,7 @@ mod tests {
             let from = ticks();
             while ticks().wrapping_sub(from) < n {}
         };
-        let before: Vec<u64> = [LISTS, DRAW, BIND]
-            .iter()
-            .map(|&b| TICKS[b as usize].load(Relaxed))
-            .collect();
+        let before: Vec<u64> = [LISTS, DRAW, BIND].iter().map(|&b| TICKS[b as usize].load(Relaxed)).collect();
         let started = ticks();
         {
             let _lists = enter(LISTS);
@@ -390,18 +359,11 @@ mod tests {
             spin(2_000);
         }
         let wall = ticks() - started;
-        let got: Vec<u64> = [LISTS, DRAW, BIND]
-            .iter()
-            .zip(&before)
-            .map(|(&b, was)| TICKS[b as usize].load(Relaxed) - was)
-            .collect();
+        let got: Vec<u64> = [LISTS, DRAW, BIND].iter().zip(&before).map(|(&b, was)| TICKS[b as usize].load(Relaxed) - was).collect();
         assert!(got[0] >= 4_000 && got[0] < 6_000, "{got:?}");
         assert!(got[1] >= 5_000 && got[1] < 7_000, "{got:?}");
         assert!(got[2] >= 8_000 && got[2] < 10_000, "{got:?}");
-        assert!(
-            got.iter().sum::<u64>() <= wall && wall - got.iter().sum::<u64>() < 500,
-            "{got:?} {wall}"
-        );
+        assert!(got.iter().sum::<u64>() <= wall && wall - got.iter().sum::<u64>() < 500, "{got:?} {wall}");
         // Outside a replay nothing is entered.
         assert!(!enter(DRAW).live);
     }

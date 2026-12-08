@@ -46,12 +46,11 @@ use std::sync::Mutex;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
-    MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCompareFunction,
-    MTLComputeCommandEncoder, MTLCullMode, MTLDepthClipMode, MTLDepthStencilDescriptor,
-    MTLDepthStencilState, MTLDevice, MTLIndexType, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
-    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderStages, MTLResource,
-    MTLResourceOptions, MTLResourceUsage, MTLScissorRect, MTLSize, MTLStencilDescriptor,
-    MTLStencilOperation, MTLStoreAction, MTLTriangleFillMode, MTLViewport, MTLWinding,
+    MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCompareFunction, MTLComputeCommandEncoder, MTLCullMode,
+    MTLDepthClipMode, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLIndexType, MTLLoadAction, MTLPixelFormat,
+    MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderStages, MTLResource, MTLResourceOptions,
+    MTLResourceUsage, MTLScissorRect, MTLSize, MTLStencilDescriptor, MTLStencilOperation, MTLStoreAction, MTLTriangleFillMode,
+    MTLViewport, MTLWinding,
 };
 use victory_shader::emit::{
     SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES, USER_DISPATCH_THREADS_X, USER_MEMORY_BASE,
@@ -65,13 +64,10 @@ use super::format::Class;
 use super::heaps::{self, Mirror, Use};
 use super::indirect::{self, Mode};
 use super::pipeline::{Description, Graphics, HostPipeline, StencilFace, Variant};
-use super::record::{
-    Call, CopyEnd, DrawCall, DrawState, Op, Recording, RootArgument, RootArguments, Targets,
-    TextureCopy,
-};
+use super::record::{Call, CopyEnd, DrawCall, DrawState, Op, Recording, RootArgument, RootArguments, Targets, TextureCopy};
+use super::textures::Target;
 use super::shader::{MetalShader, Stage};
 use super::stats::{self, C, add};
-use super::textures::Target;
 use super::{Buffer, Host, Shared, wire};
 
 /// How a hand-written kernel is to be dispatched ([`Run::native_pass`]).
@@ -79,26 +75,13 @@ pub(super) enum NativeCall {
     /// Group counts, one per record (a plain dispatch: one); `true`: the counts are threads.
     Groups(Vec<[u32; 3]>, bool),
     /// `commands` records of three group counts, `stride` bytes apart from `offset` of `buffer`.
-    Indirect {
-        buffer: Buffer,
-        offset: usize,
-        stride: usize,
-        commands: usize,
-    },
+    Indirect { buffer: Buffer, offset: usize, stride: usize, commands: usize },
 }
 
 impl NativeCall {
     /// Dispatches the pipeline bound on `encoder` with groups of `size` threads.
-    pub(super) fn dispatch(
-        &self,
-        encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
-        size: [u32; 3],
-    ) {
-        let per_group = MTLSize {
-            width: size[0] as usize,
-            height: size[1] as usize,
-            depth: size[2] as usize,
-        };
+    pub(super) fn dispatch(&self, encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, size: [u32; 3]) {
+        let per_group = MTLSize { width: size[0] as usize, height: size[1] as usize, depth: size[2] as usize };
         if super::g0::no_work() {
             super::g0::NO_WORK_DISPATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return;
@@ -106,35 +89,17 @@ impl NativeCall {
         match self {
             NativeCall::Groups(list, threads) => {
                 for g in list {
-                    let g = if *threads {
-                        std::array::from_fn(|i| g[i].div_ceil(size[i].max(1)))
-                    } else {
-                        *g
-                    };
+                    let g = if *threads { std::array::from_fn(|i| g[i].div_ceil(size[i].max(1))) } else { *g };
                     if g.contains(&0) {
                         continue;
                     }
-                    encoder.dispatchThreadgroups_threadsPerThreadgroup(
-                        MTLSize {
-                            width: g[0] as usize,
-                            height: g[1] as usize,
-                            depth: g[2] as usize,
-                        },
-                        per_group,
-                    );
+                    encoder.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: g[0] as usize, height: g[1] as usize, depth: g[2] as usize }, per_group);
                 }
             }
-            NativeCall::Indirect {
-                buffer,
-                offset,
-                stride,
-                commands,
-            } => {
+            NativeCall::Indirect { buffer, offset, stride, commands } => {
                 for i in 0..*commands {
                     // SAFETY: each bounded record (three group counts) lies in its slot of the buffer.
-                    unsafe {
-                        encoder.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(buffer, offset + i * stride, per_group)
-                    };
+                    unsafe { encoder.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(buffer, offset + i * stride, per_group) };
                 }
             }
         }
@@ -190,8 +155,7 @@ pub(super) struct Pass {
     /// `(shader_ptr, root_slot, table_base_handle)` groups already synced &
     /// marked resident on this encoder for each stage, mapped to extra barrier
     /// scope bits (`SCOPE_TEXTURES` if a typed-buffer UAV was seen).
-    table_groups_seen:
-        [std::collections::HashMap<(usize, u8, u64), u8, super::pipeline::FxBuild>; 3],
+    table_groups_seen: [std::collections::HashMap<(usize, u8, u64), u8, super::pipeline::FxBuild>; 3],
 }
 
 /// What a stage was bound to by a call ([`bind_same`]): a later call of the
@@ -309,26 +273,14 @@ enum Encoder<'a> {
 }
 
 impl Encoder<'_> {
-    fn buffer(
-        &self,
-        table: Table,
-        buffer: &ProtocolObject<dyn MTLBuffer>,
-        offset: usize,
-        index: usize,
-    ) {
+    fn buffer(&self, table: Table, buffer: &ProtocolObject<dyn MTLBuffer>, offset: usize, index: usize) {
         // SAFETY: a live buffer, an offset inside it and an index below
         // Metal's 31.
         unsafe {
             match (self, table) {
-                (Encoder::Render(e), Table::Vertex) => {
-                    e.setVertexBuffer_offset_atIndex(Some(buffer), offset, index)
-                }
-                (Encoder::Render(e), Table::Fragment) => {
-                    e.setFragmentBuffer_offset_atIndex(Some(buffer), offset, index)
-                }
-                (Encoder::Render(e), _) => {
-                    e.setMeshBuffer_offset_atIndex(Some(buffer), offset, index)
-                }
+                (Encoder::Render(e), Table::Vertex) => e.setVertexBuffer_offset_atIndex(Some(buffer), offset, index),
+                (Encoder::Render(e), Table::Fragment) => e.setFragmentBuffer_offset_atIndex(Some(buffer), offset, index),
+                (Encoder::Render(e), _) => e.setMeshBuffer_offset_atIndex(Some(buffer), offset, index),
                 (Encoder::Compute(e), _) => e.setBuffer_offset_atIndex(Some(buffer), offset, index),
             }
         }
@@ -337,23 +289,13 @@ impl Encoder<'_> {
     /// The encoder object's address (what tells one encoder from the next while it lives).
     fn address(&self) -> usize {
         match self {
-            Encoder::Render(e) => {
-                std::ptr::from_ref::<ProtocolObject<dyn MTLRenderCommandEncoder>>(e).cast::<()>()
-                    as usize
-            }
-            Encoder::Compute(e) => {
-                std::ptr::from_ref::<ProtocolObject<dyn MTLComputeCommandEncoder>>(e).cast::<()>()
-                    as usize
-            }
+            Encoder::Render(e) => std::ptr::from_ref::<ProtocolObject<dyn MTLRenderCommandEncoder>>(e).cast::<()>() as usize,
+            Encoder::Compute(e) => std::ptr::from_ref::<ProtocolObject<dyn MTLComputeCommandEncoder>>(e).cast::<()>() as usize,
         }
     }
 
     fn resident(&self, table: Table, resource: &ProtocolObject<dyn MTLResource>, writes: bool) {
-        let usage = if writes {
-            MTLResourceUsage::Read | MTLResourceUsage::Write
-        } else {
-            MTLResourceUsage::Read
-        };
+        let usage = if writes { MTLResourceUsage::Read | MTLResourceUsage::Write } else { MTLResourceUsage::Read };
         match self {
             Encoder::Render(e) => {
                 let stages = match table {
@@ -373,17 +315,7 @@ impl Encoder<'_> {
 /// not made. Not a view that is written (each bind of it widens the barrier it needs) and
 /// not a depth plane's twin (each bind notes it).
 fn named_once(used: Option<&Use>) -> bool {
-    matches!(
-        used,
-        None | Some(
-            Use::Texture(_, false)
-                | Use::ArenaTyped(_, false)
-                | Use::Typed(_, _, false)
-                | Use::Buffer(_, false)
-                | Use::ArenaBuffer
-                | Use::ResidentTexture
-        )
-    )
+    matches!(used, None | Some(Use::Texture(_, false) | Use::ArenaTyped(_, false) | Use::Typed(_, _, false) | Use::Buffer(_, false) | Use::ArenaBuffer | Use::ResidentTexture))
 }
 
 /// What a hand-written kernel that picks views by their index in the title's view heap is
@@ -416,19 +348,12 @@ impl Named {
     fn of(mut uses: Vec<Use>) -> Named {
         let (mut read, mut written) = (Vec::new(), Vec::new());
         uses.sort_by_key(|used| matches!(used, Use::Texture(..) | Use::DepthTwinUav(..)));
-        let read_buffers = uses
-            .iter()
-            .filter(|used| matches!(used, Use::Buffer(_, false)))
-            .count();
+        let read_buffers = uses.iter().filter(|used| matches!(used, Use::Buffer(_, false))).count();
         for used in &uses {
             let (resource, writes): (&ProtocolObject<dyn MTLResource>, bool) = match used {
-                Use::Texture(texture, writes) | Use::ArenaTyped(texture, writes) => {
-                    (ProtocolObject::from_ref(&*texture.0), *writes)
-                }
+                Use::Texture(texture, writes) | Use::ArenaTyped(texture, writes) => (ProtocolObject::from_ref(&*texture.0), *writes),
                 Use::DepthTwinUav(_, view) => (ProtocolObject::from_ref(&*view.0), true),
-                Use::Buffer(buffer, writes) | Use::Typed(buffer, _, writes) => {
-                    (ProtocolObject::from_ref(&*buffer.0), *writes)
-                }
+                Use::Buffer(buffer, writes) | Use::Typed(buffer, _, writes) => (ProtocolObject::from_ref(&*buffer.0), *writes),
                 Use::ArenaBuffer | Use::ResidentTexture => continue,
             };
             if writes { &mut written } else { &mut read }.push(NonNull::from(resource));
@@ -440,12 +365,7 @@ impl Named {
         // (Typed views' textures follow their buffers: counted as buffers
         // only up to the first of them.)
         let read_buffers = read_buffers.min(read.len());
-        Named {
-            _kept: uses,
-            read,
-            read_buffers,
-            written,
-        }
+        Named { _kept: uses, read, read_buffers, written }
     }
 
     /// `buffers_only`: the textures are left out (the wireframe view's
@@ -453,21 +373,9 @@ impl Named {
     /// title's vertex and mesh stages read buffers; one that samples a
     /// texture it picked from the heap would fault, and be counted).
     fn name(&self, encoder: &Encoder<'_>, buffers_only: bool) {
-        let read = if buffers_only {
-            &self.read[..self.read_buffers]
-        } else {
-            &self.read[..]
-        };
-        for (resources, usage) in [
-            (read, MTLResourceUsage::Read),
-            (
-                &self.written[..],
-                MTLResourceUsage::Read | MTLResourceUsage::Write,
-            ),
-        ] {
-            let Some(first) = NonNull::new(resources.as_ptr().cast_mut()) else {
-                continue;
-            };
+        let read = if buffers_only { &self.read[..self.read_buffers] } else { &self.read[..] };
+        for (resources, usage) in [(read, MTLResourceUsage::Read), (&self.written[..], MTLResourceUsage::Read | MTLResourceUsage::Write)] {
+            let Some(first) = NonNull::new(resources.as_ptr().cast_mut()) else { continue };
             if resources.is_empty() {
                 continue;
             }
@@ -475,15 +383,8 @@ impl Named {
             // `_kept` for as long as this is).
             unsafe {
                 match encoder {
-                    Encoder::Render(e) => e.useResources_count_usage_stages(
-                        first,
-                        resources.len(),
-                        usage,
-                        MTLRenderStages::Vertex | MTLRenderStages::Fragment | MTLRenderStages::Mesh,
-                    ),
-                    Encoder::Compute(e) => {
-                        e.useResources_count_usage(first, resources.len(), usage)
-                    }
+                    Encoder::Render(e) => e.useResources_count_usage_stages(first, resources.len(), usage, MTLRenderStages::Vertex | MTLRenderStages::Fragment | MTLRenderStages::Mesh),
+                    Encoder::Compute(e) => e.useResources_count_usage(first, resources.len(), usage),
                 }
             }
         }
@@ -495,13 +396,7 @@ type Skip = &'static str;
 
 /// Depth-stencil states by what they are made from.
 type DepthKey = (bool, bool, u32, bool, u8, u8, [u32; 8]);
-struct DepthStates(
-    HashMap<
-        DepthKey,
-        Option<Retained<ProtocolObject<dyn MTLDepthStencilState>>>,
-        super::pipeline::FxBuild,
-    >,
-);
+struct DepthStates(HashMap<DepthKey, Option<Retained<ProtocolObject<dyn MTLDepthStencilState>>>, super::pipeline::FxBuild>);
 // SAFETY: depth-stencil states are immutable and free-threaded.
 unsafe impl Send for DepthStates {}
 static DEPTH_STATES: Mutex<Option<DepthStates>> = Mutex::new(None);
@@ -546,13 +441,7 @@ fn equal_as() -> Option<u32> {
 /// shortcut: `k * k` points of a pixel, not all of it: a sliver between the points is missed.
 pub(super) fn conservative_grid() -> u32 {
     static K: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *K.get_or_init(|| {
-        std::env::var("XH_GPU_CONSERVATIVE")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(4)
-            .min(16)
-    })
+    *K.get_or_init(|| std::env::var("XH_GPU_CONSERVATIVE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4).min(16))
 }
 
 /// `XH_GPU_CONSERVATIVE_MSAA=1` (off by default; only with `XH_GPU_CONSERVATIVE` at 4): the
@@ -570,11 +459,7 @@ pub(super) fn conservative_msaa(pixel: &str) -> bool {
     static ON: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     let on = ON.get_or_init(|| match std::env::var("XH_GPU_CONSERVATIVE_MSAA") {
         Ok(v) if v.trim() == "1" => vec!["5ad3a82b1c3cc63a".to_owned()],
-        Ok(v) if !v.trim().is_empty() && v.trim() != "0" => v
-            .split(',')
-            .map(|h| h.trim().to_owned())
-            .filter(|h| !h.is_empty())
-            .collect(),
+        Ok(v) if !v.trim().is_empty() && v.trim() != "0" => v.split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect(),
         _ => Vec::new(),
     });
     on.iter().any(|h| h == pixel)
@@ -586,16 +471,10 @@ pub(super) mod msaa_all;
 
 /// The 4 sample positions of `conservative_msaa` (pixel coordinates, top-left origin; each a
 /// multiple of 1/16, so Metal keeps them exactly).
-pub(super) const CONSERVATIVE_MSAA_SAMPLES: [(f32, f32); 4] = [
-    (0.375, 0.375),
-    (0.625, 0.375),
-    (0.375, 0.625),
-    (0.625, 0.625),
-];
+pub(super) const CONSERVATIVE_MSAA_SAMPLES: [(f32, f32); 4] = [(0.375, 0.375), (0.625, 0.375), (0.375, 0.625), (0.625, 0.625)];
 
 /// Draws made so (for the log).
-pub(super) static CONSERVATIVE_DRAWS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+pub(super) static CONSERVATIVE_DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// `XH_GPU_CONCURRENT=<hash>,...` (off by default): compute programs whose
 /// plain dispatches may run at the same time as each other (and as other
@@ -623,15 +502,13 @@ pub(super) enum Concurrency {
 
 pub(super) fn concurrent_mode() -> Concurrency {
     static ON: std::sync::OnceLock<Concurrency> = std::sync::OnceLock::new();
-    *ON.get_or_init(
-        || match std::env::var("XH_GPU_CONCURRENT").as_deref().map(str::trim) {
-            Ok("0" | "off" | "none") => Concurrency::Listed,
-            Ok("barriers") => Concurrency::Barriers,
-            Ok("same") => Concurrency::Same,
-            Ok(v) if !v.is_empty() => Concurrency::Listed,
-            _ => Concurrency::Same,
-        },
-    )
+    *ON.get_or_init(|| match std::env::var("XH_GPU_CONCURRENT").as_deref().map(str::trim) {
+        Ok("0" | "off" | "none") => Concurrency::Listed,
+        Ok("barriers") => Concurrency::Barriers,
+        Ok("same") => Concurrency::Same,
+        Ok(v) if !v.is_empty() => Concurrency::Listed,
+        _ => Concurrency::Same,
+    })
 }
 
 pub(super) fn all_concurrent() -> bool {
@@ -649,11 +526,7 @@ fn concurrent_program(hash: &str) -> bool {
         if matches!(trimmed, "" | "0" | "off" | "none") {
             return Vec::new();
         }
-        trimmed
-            .split(',')
-            .map(|h| h.trim().to_owned())
-            .filter(|h| !h.is_empty())
-            .collect()
+        trimmed.split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect()
     })
     .iter()
     .any(|l| l == hash)
@@ -661,12 +534,7 @@ fn concurrent_program(hash: &str) -> bool {
 
 /// The depth-stencil state of a pipeline in a pass with or without a depth
 /// and a stencil attachment.
-fn depth_state(
-    host: &Host,
-    g: &Graphics,
-    depth: bool,
-    stencil: bool,
-) -> Option<Retained<ProtocolObject<dyn MTLDepthStencilState>>> {
+fn depth_state(host: &Host, g: &Graphics, depth: bool, stencil: bool) -> Option<Retained<ProtocolObject<dyn MTLDepthStencilState>>> {
     depth_state_for(host, g, depth, stencil, false)
 }
 
@@ -713,13 +581,7 @@ fn class_plane_always() -> bool {
 
 /// As [`depth_state`]; `class_plane`: the depth target is a 16-bit
 /// depth-stencil texture of the console's (see [`class_plane_always`]).
-fn depth_state_for(
-    host: &Host,
-    g: &Graphics,
-    depth: bool,
-    stencil: bool,
-    class_plane: bool,
-) -> Option<Retained<ProtocolObject<dyn MTLDepthStencilState>>> {
+fn depth_state_for(host: &Host, g: &Graphics, depth: bool, stencil: bool, class_plane: bool) -> Option<Retained<ProtocolObject<dyn MTLDepthStencilState>>> {
     let test = depth && g.depth_enable;
     let stencil = stencil && g.stencil_enable;
     let face = |f: &StencilFace| [f.fail, f.depth_fail, f.pass, f.func];
@@ -741,23 +603,9 @@ fn depth_state_for(
         (3, None) if class_plane && !g.depth_write && class_plane_always() => 8,
         (f, _) => f,
     };
-    let key: DepthKey = (
-        test,
-        test && g.depth_write,
-        if test { func } else { 8 },
-        stencil,
-        g.stencil_read_mask,
-        g.stencil_write_mask,
-        faces,
-    );
+    let key: DepthKey = (test, test && g.depth_write, if test { func } else { 8 }, stencil, g.stencil_read_mask, g.stencil_write_mask, faces);
     let memo = stats::call_memo();
-    if memo
-        && let Some(state) = LAST_DEPTH.with_borrow(|last| {
-            last.as_ref()
-                .filter(|(k, _)| *k == key)
-                .map(|(_, s)| s.clone())
-        })
-    {
+    if memo && let Some(state) = LAST_DEPTH.with_borrow(|last| last.as_ref().filter(|(k, _)| *k == key).map(|(_, s)| s.clone())) {
         return state;
     }
     let mut states = DEPTH_STATES.lock().unwrap_or_else(|e| e.into_inner());
@@ -767,11 +615,7 @@ fn depth_state_for(
         .entry(key)
         .or_insert_with(|| {
             let d = MTLDepthStencilDescriptor::new();
-            d.setDepthCompareFunction(if test {
-                super::sampler::compare(func)
-            } else {
-                MTLCompareFunction::Always
-            });
+            d.setDepthCompareFunction(if test { super::sampler::compare(func) } else { MTLCompareFunction::Always });
             d.setDepthWriteEnabled(test && g.depth_write);
             if stencil {
                 let side = |f: &StencilFace| {
@@ -811,11 +655,7 @@ fn bind_memo() -> bool {
     *ON.get_or_init(|| std::env::var("XH_GPU_BIND_MEMO").map_or(true, |v| v.trim() != "0"))
 }
 
-pub(super) type BindMemoMap = std::collections::HashMap<
-    (usize, u32),
-    (u64, u64, Option<heaps::Use>),
-    super::pipeline::FxBuild,
->;
+pub(super) type BindMemoMap = std::collections::HashMap<(usize, u32), (u64, u64, Option<heaps::Use>), super::pipeline::FxBuild>;
 
 struct FrameBindMemo {
     frame: u32,
@@ -843,11 +683,7 @@ pub(super) fn return_bind_memo(frame: u32, kept_gen: u64, mut map: BindMemoMap) 
         map.clear();
     }
     let mut guard = FRAME_BIND_MEMO.lock().unwrap_or_else(|e| e.into_inner());
-    *guard = Some(FrameBindMemo {
-        frame,
-        kept_gen: cur_kept,
-        map,
-    });
+    *guard = Some(FrameBindMemo { frame, kept_gen: cur_kept, map });
 }
 
 /// Nested timers of the binding path ("Metal binding split" line): ns and
@@ -856,49 +692,15 @@ pub(super) fn return_bind_memo(frame: u32, kept_gen: u64, mut map: BindMemoMap) 
 pub(super) mod split {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     pub(crate) const NAMES: &[&str] = &[
-        "args_total",
-        "args_setup",
-        "ud_constants",
-        "ud_table",
-        "ud_threads",
-        "ud_membase",
-        "ud_viewbias",
-        "ud_rootaddr",
-        "ud_viewaddr",
-        "ud_unsupported",
-        "rv_strides",
-        "rv_memory",
-        "rv_faults",
-        "rv_root_memory",
-        "rv_root_note",
-        "rv_root_name",
-        "rv_null",
-        "samplers",
-        "args_loop_rest",
-        "heap_total",
-        "heap_reuse_check",
-        "heap_sync_buffers",
-        "heap_after_sync",
-        "heap_residency_current",
-        "heap_name",
-        "bind_draw",
-        "bind_dispatch",
-        "root_cache_hit",
-        "root_slow",
-        "root_slow_buffer_end",
-        "root_slow_in_place",
-        "root_slow_window",
-        "root_slow_copy",
-        "heap_sync_skipped",
-        "root_window_kept",
-        "root_window_query",
-        "root_window_wrap",
-        "root_window_wraps_made",
-        "pick_exact",
-        "pick_unknown",
-        "pick_null",
-        "pick_checked",
-        "pick_check_wrong",
+        "args_total", "args_setup",
+        "ud_constants", "ud_table", "ud_threads", "ud_membase", "ud_viewbias", "ud_rootaddr", "ud_viewaddr", "ud_unsupported",
+        "rv_strides", "rv_memory", "rv_faults", "rv_root_memory", "rv_root_note", "rv_root_name", "rv_null",
+        "samplers", "args_loop_rest",
+        "heap_total", "heap_reuse_check", "heap_sync_buffers", "heap_after_sync", "heap_residency_current", "heap_name",
+        "bind_draw", "bind_dispatch",
+        "root_cache_hit", "root_slow", "root_slow_buffer_end", "root_slow_in_place", "root_slow_window", "root_slow_copy",
+        "heap_sync_skipped", "root_window_kept", "root_window_query", "root_window_wrap", "root_window_wraps_made",
+        "pick_exact", "pick_unknown", "pick_null", "pick_checked", "pick_check_wrong",
     ];
     pub(crate) const ARGS_TOTAL: usize = 0;
     pub(crate) const ARGS_SETUP: usize = 1;
@@ -978,15 +780,7 @@ pub(super) mod split {
 
     /// Per program (by hash), binding ns and calls: the ten largest are
     /// said with the split line.
-    static PROGRAMS: std::sync::Mutex<
-        Option<
-            std::collections::HashMap<
-                usize,
-                (String, bool, u64, u64),
-                super::super::pipeline::FxBuild,
-            >,
-        >,
-    > = std::sync::Mutex::new(None);
+    static PROGRAMS: std::sync::Mutex<Option<std::collections::HashMap<usize, (String, bool, u64, u64), super::super::pipeline::FxBuild>>> = std::sync::Mutex::new(None);
 
     #[inline]
     pub(crate) fn program(key: usize, hash: &str, compute: bool, ns: u64) {
@@ -994,10 +788,7 @@ pub(super) mod split {
             return;
         }
         let mut all = PROGRAMS.lock().unwrap_or_else(|e| e.into_inner());
-        let e = all
-            .get_or_insert_with(Default::default)
-            .entry(key)
-            .or_insert_with(|| (hash.to_owned(), compute, 0, 0));
+        let e = all.get_or_insert_with(Default::default).entry(key).or_insert_with(|| (hash.to_owned(), compute, 0, 0));
         e.2 += ns;
         e.3 += 1;
     }
@@ -1008,50 +799,20 @@ pub(super) mod split {
         let ns = |i: usize| NS[i].load(Relaxed);
         let mut out = String::new();
         for (i, name) in NAMES.iter().enumerate() {
-            out += &format!(
-                "{name}_us={} {name}_n={} ",
-                ns(i) / 1000,
-                N[i].load(Relaxed)
-            );
+            out += &format!("{name}_us={} {name}_n={} ", ns(i) / 1000, N[i].load(Relaxed));
         }
         let named: u64 = (ARGS_SETUP..=ARGS_LOOP_REST).map(ns).sum();
-        out += &format!(
-            "args_other_us={} ",
-            ns(ARGS_TOTAL).saturating_sub(named) / 1000
-        );
+        out += &format!("args_other_us={} ", ns(ARGS_TOTAL).saturating_sub(named) / 1000);
         let named: u64 = (HEAP_REUSE..=HEAP_NAME).map(ns).sum();
-        out += &format!(
-            "heap_other_us={} sync_changed_slots={}",
-            ns(HEAP_TOTAL).saturating_sub(named) / 1000,
-            SYNC_CHANGED.load(Relaxed)
-        );
+        out += &format!("heap_other_us={} sync_changed_slots={}", ns(HEAP_TOTAL).saturating_sub(named) / 1000, SYNC_CHANGED.load(Relaxed));
         {
-            use super::super::heaps::{
-                SYNC_CHECK_WRONG, SYNC_CHECKED, SYNC_PIECES_FAST, SYNC_PIECES_SLOW,
-            };
+            use super::super::heaps::{SYNC_CHECKED, SYNC_CHECK_WRONG, SYNC_PIECES_FAST, SYNC_PIECES_SLOW};
             out += &super::super::readable::counters();
             {
-                use super::super::heaps::{
-                    PIECES_CHECK_WRONG, PIECES_CHECKED, PIECES_JOINED, PIECES_LOOKED,
-                    PIECES_STAMP_SYNCS, PIECES_WALKS,
-                };
-                out += &format!(
-                    " heap_pieces_walks={} heap_pieces_looked={} heap_pieces_stamp_syncs={} heap_pieces_joined={} heap_pieces_checked={} heap_pieces_check_wrong={}",
-                    PIECES_WALKS.load(Relaxed),
-                    PIECES_LOOKED.load(Relaxed),
-                    PIECES_STAMP_SYNCS.load(Relaxed),
-                    PIECES_JOINED.load(Relaxed),
-                    PIECES_CHECKED.load(Relaxed),
-                    PIECES_CHECK_WRONG.load(Relaxed)
-                );
+                use super::super::heaps::{PIECES_CHECK_WRONG, PIECES_CHECKED, PIECES_JOINED, PIECES_LOOKED, PIECES_STAMP_SYNCS, PIECES_WALKS};
+                out += &format!(" heap_pieces_walks={} heap_pieces_looked={} heap_pieces_stamp_syncs={} heap_pieces_joined={} heap_pieces_checked={} heap_pieces_check_wrong={}", PIECES_WALKS.load(Relaxed), PIECES_LOOKED.load(Relaxed), PIECES_STAMP_SYNCS.load(Relaxed), PIECES_JOINED.load(Relaxed), PIECES_CHECKED.load(Relaxed), PIECES_CHECK_WRONG.load(Relaxed));
             }
-            out += &format!(
-                " heap_pieces_fast={} heap_pieces_slow={} heap_sync_checked={} heap_sync_check_wrong={}",
-                SYNC_PIECES_FAST.load(Relaxed),
-                SYNC_PIECES_SLOW.load(Relaxed),
-                SYNC_CHECKED.load(Relaxed),
-                SYNC_CHECK_WRONG.load(Relaxed)
-            );
+            out += &format!(" heap_pieces_fast={} heap_pieces_slow={} heap_sync_checked={} heap_sync_check_wrong={}", SYNC_PIECES_FAST.load(Relaxed), SYNC_PIECES_SLOW.load(Relaxed), SYNC_CHECKED.load(Relaxed), SYNC_CHECK_WRONG.load(Relaxed));
         }
         tracing::info!("Metal binding split (totals of the run so far) {out}");
         let all = PROGRAMS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1059,24 +820,8 @@ pub(super) mod split {
             let mut top: Vec<_> = all.values().collect();
             top.sort_by(|a, b| b.2.cmp(&a.2));
             let total: u64 = all.values().map(|p| p.2).sum();
-            let list: Vec<String> = top
-                .iter()
-                .take(10)
-                .map(|(hash, compute, ns, n)| {
-                    format!(
-                        "{}:{hash}:{}us:{}calls",
-                        if *compute { "cs" } else { "draw" },
-                        ns / 1000,
-                        n
-                    )
-                })
-                .collect();
-            tracing::info!(
-                "Metal binding top programs (totals) programs={} binding_us={} top={}",
-                all.len(),
-                total / 1000,
-                list.join(",")
-            );
+            let list: Vec<String> = top.iter().take(10).map(|(hash, compute, ns, n)| format!("{}:{hash}:{}us:{}calls", if *compute { "cs" } else { "draw" }, ns / 1000, n)).collect();
+            tracing::info!("Metal binding top programs (totals) programs={} binding_us={} top={}", all.len(), total / 1000, list.join(","));
         }
     }
 }
@@ -1172,12 +917,7 @@ fn heap_sync_check() -> bool {
 /// offset plus its index shifted, the index read where the analysis found
 /// it (a root constant; a constant buffer's field in title memory, through
 /// the table entry that views it). `None`: not readable now.
-pub(super) fn pick_slot(
-    pick: &victory_shader::resource::HeapPick,
-    root: &RootArguments,
-    mirror: &Mirror,
-    range: &mut PickRange,
-) -> Option<u32> {
+pub(super) fn pick_slot(pick: &victory_shader::resource::HeapPick, root: &RootArguments, mirror: &Mirror, range: &mut PickRange) -> Option<u32> {
     use victory_shader::resource::PickIndex;
     let value = match &pick.index {
         PickIndex::Fixed => 0,
@@ -1186,11 +926,7 @@ pub(super) fn pick_slot(
             _ => return None,
         },
         PickIndex::Computed(value) => cpu_dword(value, root, range)?,
-        &PickIndex::TableConstantBuffer {
-            table: slot,
-            entry,
-            field,
-        } => {
+        &PickIndex::TableConstantBuffer { table: slot, entry, field } => {
             let handle = table(root, slot)? + u64::from(entry);
             let (at, len) = heaps::buffer_range(handle)?;
             if u64::from(field) + 4 > len || at == 0 {
@@ -1202,9 +938,7 @@ pub(super) fn pick_slot(
         }
         PickIndex::Gpu => return None,
     };
-    let byte = pick
-        .offset
-        .wrapping_add(value.wrapping_shl(u32::from(pick.shift)));
+    let byte = pick.offset.wrapping_add(value.wrapping_shl(u32::from(pick.shift)));
     mirror.index(mirror.start_handle() + u64::from(byte))
 }
 
@@ -1217,11 +951,7 @@ pub(super) type PickRange = Option<((u8, u32), u64, u64, bool)>;
 /// What `value` works out to at this call (`PickIndex::Computed`): root
 /// constants as bound, dwords of title memory through the buffer views the
 /// call's tables name. `None`: something it reads is not there now.
-fn cpu_dword(
-    value: &victory_shader::resource::CpuDword,
-    root: &RootArguments,
-    range: &mut PickRange,
-) -> Option<u32> {
+fn cpu_dword(value: &victory_shader::resource::CpuDword, root: &RootArguments, range: &mut PickRange) -> Option<u32> {
     use victory_shader::resource::CpuDword as D;
     Some(match value {
         D::Const(c) => *c,
@@ -1229,11 +959,7 @@ fn cpu_dword(
             Some(RootArgument::Constants(words)) => *words.get(*dword as usize)?,
             _ => return None,
         },
-        D::TableBuffer {
-            table: slot,
-            entry,
-            at,
-        } => {
+        D::TableBuffer { table: slot, entry, at } => {
             let byte = u64::from(cpu_dword(at, root, range)?);
             let (base, len, whole) = match *range {
                 Some((key, base, len, whole)) if key == (*slot, *entry) => (base, len, whole),
@@ -1292,39 +1018,22 @@ pub(super) fn table(root: &RootArguments, slot: u8) -> Option<u64> {
 fn atomic_misfit(root: &RootArguments, shader: &MetalShader) -> Option<Skip> {
     use crate::descriptor::View;
     for site in &shader.atomic_sites {
-        let Some(offset) = site.offset_dwords else {
-            continue;
-        };
-        for u in shader.used.iter().filter(|u| {
-            u.kind == ResourceType::Uav
-                && u.root == RootType::Table
-                && u.dwords == 8
-                && u.table_offset_dwords == offset
-        }) {
-            let Some(View::Unordered(resource, _, desc)) = table(root, u.slot)
-                .and_then(|t| crate::descriptor::view(t + u64::from(offset) * 4))
-            else {
-                continue;
-            };
-            let Some(texture) = super::textures::existing(resource as crate::object::This) else {
-                continue;
-            };
+        let Some(offset) = site.offset_dwords else { continue };
+        for u in shader.used.iter().filter(|u| u.kind == ResourceType::Uav && u.root == RootType::Table && u.dwords == 8 && u.table_offset_dwords == offset) {
+            let Some(View::Unordered(resource, _, desc)) = table(root, u.slot).and_then(|t| crate::descriptor::view(t + u64::from(offset) * 4)) else { continue };
+            let Some(texture) = super::textures::existing(resource as crate::object::This) else { continue };
             let pixel = match super::plane::unordered(&texture, desc.as_ref()) {
                 Some(twin) => objc2_metal::MTLTexture::pixelFormat(&*twin.0),
                 None => super::format::of_view(desc.map_or(0, |d| d[0]), texture.format, false),
             };
             if super::atomic_textures::too_narrow(pixel, site.bytes) {
-                static SAID: std::sync::Mutex<Vec<(String, usize)>> =
-                    std::sync::Mutex::new(Vec::new());
+                static SAID: std::sync::Mutex<Vec<(String, usize)>> = std::sync::Mutex::new(Vec::new());
                 let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-                if said.len() < 64 && !said.iter().any(|(h, f)| *h == shader.hash && *f == pixel.0)
-                {
+                if said.len() < 64 && !said.iter().any(|(h, f)| *h == shader.hash && *f == pixel.0) {
                     said.push((shader.hash.clone(), pixel.0));
                     tracing::warn!(hash = %shader.hash, register = u.lower_bound, texture = super::format::name(texture.dxgi), view = ?pixel, atomic_bytes = site.bytes, width = texture.width, height = texture.height, "an image atomic into a texture with narrower texels: the call is not run (its stores would pass the texture's memory; first of this program and format)");
                 }
-                return Some(
-                    "an image atomic into a texture with narrower texels than Metal's atomics address",
-                );
+                return Some("an image atomic into a texture with narrower texels than Metal's atomics address");
             }
         }
     }
@@ -1347,15 +1056,9 @@ struct Heaps {
 impl Heaps {
     /// The byte offset of a table in the heap it lies in.
     fn offset(&self, handle: u64) -> u32 {
-        let found = self
-            .views
-            .as_ref()
-            .and_then(|m| m.offset(handle))
-            .or_else(|| self.samplers.as_ref().and_then(|m| m.offset(handle)));
+        let found = self.views.as_ref().and_then(|m| m.offset(handle)).or_else(|| self.samplers.as_ref().and_then(|m| m.offset(handle)));
         found.unwrap_or_else(|| {
-            stats::unsupported(
-                "a descriptor table outside the bound heaps (its shader reads offset 0)",
-            );
+            stats::unsupported("a descriptor table outside the bound heaps (its shader reads offset 0)");
             0
         })
     }
@@ -1377,11 +1080,7 @@ impl Run<'_> {
         let mut bytes = bytes.to_vec();
         // SAFETY: the bytes are copied by Metal at this call.
         let buffer = unsafe {
-            self.host.device.newBufferWithBytes_length_options(
-                NonNull::new(bytes.as_mut_ptr())?.cast(),
-                bytes.len(),
-                super::shared_buffer_options(),
-            )
+            self.host.device.newBufferWithBytes_length_options(NonNull::new(bytes.as_mut_ptr())?.cast(), bytes.len(), super::shared_buffer_options())
         }?;
         let buffer = Shared(buffer);
         self.scratch.push(buffer.clone());
@@ -1397,9 +1096,7 @@ impl Run<'_> {
     /// checked with one read of the kept slot.
     fn null_slot(&mut self, heaps: &Heaps) -> u32 {
         let host = self.host;
-        let Some(mirror) = heaps.views.as_deref() else {
-            return 0;
-        };
+        let Some(mirror) = heaps.views.as_deref() else { return 0 };
         if !bind_args_memo() {
             return super::ambient::empty_bvh_null_slot(host, Some(mirror));
         }
@@ -1411,17 +1108,8 @@ impl Run<'_> {
             // SAFETY: `slot` is below the mirror's count of three-word
             // entries in shared memory (read as the search reads them).
             let entry = unsafe {
-                let p = mirror
-                    .buffer
-                    .contents()
-                    .as_ptr()
-                    .cast::<u64>()
-                    .add(slot as usize * 3);
-                [
-                    p.read_volatile(),
-                    p.add(1).read_volatile(),
-                    p.add(2).read_volatile(),
-                ]
+                let p = mirror.buffer.contents().as_ptr().cast::<u64>().add(slot as usize * 3);
+                [p.read_volatile(), p.add(1).read_volatile(), p.add(2).read_volatile()]
             };
             if entry == nulls.view() {
                 return slot;
@@ -1440,10 +1128,7 @@ impl Run<'_> {
         if !bind_args_memo() {
             return heaps::buffer_range(handle).map_or(0, |(at, _)| at);
         }
-        *self
-            .bind_view_address
-            .entry(handle)
-            .or_insert_with(|| heaps::buffer_range(handle).map_or(0, |(at, _)| at))
+        *self.bind_view_address.entry(handle).or_insert_with(|| heaps::buffer_range(handle).map_or(0, |(at, _)| at))
     }
 
     fn root_memory(&mut self, address: u64, writes: bool) -> Option<super::buffers::View> {
@@ -1460,20 +1145,13 @@ impl Run<'_> {
                 if r.0 != now {
                     *r = (now, HashMap::default());
                 }
-                r.1.get(&end)
-                    .filter(|(start, stop, _, _)| *start <= at && end <= *stop)
-                    .cloned()
+                r.1.get(&end).filter(|(start, stop, _, _)| *start <= at && end <= *stop).cloned()
             });
             match hit {
                 Some((start, stop, buffer, arena_resident)) => {
                     self.views.hold_arena(start, stop, &buffer, arena_resident);
                     split::add_opt(split::ROOT_HIT, t);
-                    Some(Ok(super::buffers::View {
-                        buffer,
-                        offset: at - start,
-                        copy: false,
-                        arena_resident,
-                    }))
+                    Some(Ok(super::buffers::View { buffer, offset: at - start, copy: false, arena_resident }))
                 }
                 None => Some(Err(end)),
             }
@@ -1493,11 +1171,7 @@ impl Run<'_> {
             let start = at - view.offset;
             let stop = start + view.buffer.0.length();
             if end <= stop {
-                ROOTS.with(|r| {
-                    r.borrow_mut()
-                        .1
-                        .insert(end, (start, stop, view.buffer.clone(), view.arena_resident))
-                });
+                ROOTS.with(|r| r.borrow_mut().1.insert(end, (start, stop, view.buffer.clone(), view.arena_resident)));
             }
         }
         self.roots.insert((address, writes), found.clone());
@@ -1529,8 +1203,7 @@ impl Run<'_> {
             if let Some(view) = &found {
                 let start = at - view.offset;
                 let stop = start + view.buffer.0.length();
-                self.views
-                    .hold_arena(start, stop, &view.buffer, view.arena_resident);
+                self.views.hold_arena(start, stop, &view.buffer, view.arena_resident);
             }
             return found;
         }
@@ -1576,9 +1249,7 @@ impl Run<'_> {
         let now = (self.frame, super::buffers::kept_generation());
         // (First the stretches kept across frames and threads, dropped when
         // the memory service reports a mapping in them replaced.)
-        let kept = (from_map.is_none() && root_windows())
-            .then(|| super::buffers::stretch_end(at, 64 << 10))
-            .flatten();
+        let kept = (from_map.is_none() && root_windows()).then(|| super::buffers::stretch_end(at, 64 << 10)).flatten();
         if kept.is_some() {
             split::add_opt(split::WINDOW_KEPT, t);
         }
@@ -1588,9 +1259,7 @@ impl Run<'_> {
                 if w.0 != now {
                     *w = (now, Vec::new());
                 }
-                w.1.iter()
-                    .find(|&&(lo, hi)| lo <= at && at + (64 << 10) <= hi)
-                    .map(|&(_, hi)| hi.min(at + WINDOW))
+                w.1.iter().find(|&&(lo, hi)| lo <= at && at + (64 << 10) <= hi).map(|&(_, hi)| hi.min(at + WINDOW))
             })
         });
         let end = match known {
@@ -1602,11 +1271,7 @@ impl Run<'_> {
             }
             _ => {
                 let q = split::now();
-                let end = if root_windows() {
-                    super::buffers::readable_stretch(at, 16 << 20)
-                } else {
-                    super::buffers::readable_end(at, WINDOW)
-                };
+                let end = if root_windows() { super::buffers::readable_stretch(at, 16 << 20) } else { super::buffers::readable_end(at, WINDOW) };
                 split::add_opt(split::WINDOW_QUERY, q);
                 if let (Some(end), true) = (end, root_windows()) {
                     WINDOWS.with(|w| {
@@ -1630,10 +1295,7 @@ impl Run<'_> {
         let made = super::buffers::WRAPPED.load(std::sync::atomic::Ordering::Relaxed);
         let window = end.and_then(|end| self.views.in_place(host, at, end - at));
         split::add_opt(split::WINDOW_WRAP, w);
-        split::add_ns(
-            split::WINDOW_WRAPS_MADE,
-            (super::buffers::WRAPPED.load(std::sync::atomic::Ordering::Relaxed) - made) * 1000,
-        );
+        split::add_ns(split::WINDOW_WRAPS_MADE, (super::buffers::WRAPPED.load(std::sync::atomic::Ordering::Relaxed) - made) * 1000);
         split::add_opt(split::ROOT_SLOW_WINDOW, t);
         if window.is_some() {
             return window;
@@ -1646,8 +1308,7 @@ impl Run<'_> {
         if writes {
             return None;
         }
-        let copied = super::buffers::readable_end(at, 64 << 10)
-            .and_then(|end| self.views.of(host, at, end - at, false));
+        let copied = super::buffers::readable_end(at, 64 << 10).and_then(|end| self.views.of(host, at, end - at, false));
         if copied.is_some() {
             super::stats::add(&super::stats::C.root_views_copied, 1);
         }
@@ -1659,30 +1320,19 @@ impl Run<'_> {
     /// pixel program picks (each described once, its texture copied out
     /// once) and its constant buffers (each content once).
     fn who_draw(&mut self, record: &DrawCall<'_>, pipeline: &HostPipeline, n: u32, outcome: &str) {
-        let Some(Ok(pixel)) = &pipeline.pixel else {
-            return;
-        };
+        let Some(Ok(pixel)) = &pipeline.pixel else { return };
         let root = record.root();
         let constants: Vec<String> = root
             .0
             .iter()
             .enumerate()
             .filter_map(|(slot, a)| match a {
-                RootArgument::Constants(words) => {
-                    Some(format!("{slot}:{:x?}", &words[..words.len().min(8)]))
-                }
+                RootArgument::Constants(words) => Some(format!("{slot}:{:x?}", &words[..words.len().min(8)])),
                 _ => None,
             })
             .collect();
-        let geometry = pipeline
-            .geometry
-            .as_ref()
-            .map_or(String::new(), |g| format!("{} {}", g.stage.name(), g.hash));
-        let scissor = record
-            .state
-            .scissors
-            .first()
-            .map(|r| (r.left, r.top, r.right, r.bottom));
+        let geometry = pipeline.geometry.as_ref().map_or(String::new(), |g| format!("{} {}", g.stage.name(), g.hash));
+        let scissor = record.state.scissors.first().map(|r| (r.left, r.top, r.right, r.bottom));
         // The heap slots its picks name at this call.
         let mut slots = String::new();
         let mut new_textures = Vec::new();
@@ -1693,21 +1343,9 @@ impl Run<'_> {
                 None => (pixel.known_picks.as_slice(), false),
             };
             let mut range: PickRange = None;
-            slots = format!(
-                "{}{}",
-                if exact { "" } else { "(not all known) " },
-                picks
-                    .iter()
-                    .map(|p| pick_slot(p, root, &mirror, &mut range)
-                        .map_or("?".to_owned(), |i| i.to_string()))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            );
+            slots = format!("{}{}", if exact { "" } else { "(not all known) " }, picks.iter().map(|p| pick_slot(p, root, &mirror, &mut range).map_or("?".to_owned(), |i| i.to_string())).collect::<Vec<_>>().join(","));
             let mut range: PickRange = None;
-            for index in picks
-                .iter()
-                .filter_map(|p| pick_slot(p, root, &mirror, &mut range))
-            {
+            for index in picks.iter().filter_map(|p| pick_slot(p, root, &mirror, &mut range)) {
                 if !super::dump::who_new_slot(heap, index) {
                     continue;
                 }
@@ -1721,17 +1359,13 @@ impl Run<'_> {
         let mut buffers = Vec::new();
         for u in pixel.used.iter().filter(|u| u.kind == ResourceType::Cbv) {
             let at = match u.root {
-                RootType::Table => table(root, u.slot)
-                    .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                    .and_then(|h| match crate::descriptor::view(h) {
-                        Some(crate::descriptor::View::Constant(a, n)) => Some((a, u64::from(n))),
-                        _ => heaps::buffer_at(h),
-                    }),
+                RootType::Table => table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(|h| match crate::descriptor::view(h) {
+                    Some(crate::descriptor::View::Constant(a, n)) => Some((a, u64::from(n))),
+                    _ => heaps::buffer_at(h),
+                }),
                 _ => view(root, u.slot).map(|a| (a, 256)),
             };
-            let Some((address, len)) = at.filter(|(a, _)| *a != 0) else {
-                continue;
-            };
+            let Some((address, len)) = at.filter(|(a, _)| *a != 0) else { continue };
             let mut bytes = vec![0u8; (len as usize).min(1024) & !3];
             if !crate::null::read_into(address as *const u8, &mut bytes) {
                 continue;
@@ -1739,10 +1373,7 @@ impl Run<'_> {
             let (id, new) = super::dump::who_buffer(&bytes);
             buffers.push(format!("b{}:{id:x}", u.lower_bound));
             if new {
-                let words: Vec<String> = bytes
-                    .chunks_exact(4)
-                    .map(|c| format!("{:x}", u32::from_le_bytes([c[0], c[1], c[2], c[3]])))
-                    .collect();
+                let words: Vec<String> = bytes.chunks_exact(4).map(|c| format!("{:x}", u32::from_le_bytes([c[0], c[1], c[2], c[3]]))).collect();
                 tracing::warn!(id = format_args!("{id:x}"), len, words = %words.join(" "), "XH_GPU_DUMP_WHO: a constant buffer's words (to 1 KiB)");
             }
         }
@@ -1754,18 +1385,8 @@ impl Run<'_> {
         // vertex or mesh stage computes from is in no target. DEBUG ONLY.)
         static WATCHED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
         static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let watched = WATCHED.get_or_init(|| {
-            std::env::var("XH_GPU_DUMP_WHO_GEOMETRY")
-                .unwrap_or_default()
-                .split(',')
-                .map(|h| h.trim().to_owned())
-                .filter(|h| !h.is_empty())
-                .collect()
-        });
-        if let Some(g) = pipeline
-            .geometry
-            .as_ref()
-            .filter(|g| watched.iter().any(|h| *h == g.hash))
+        let watched = WATCHED.get_or_init(|| std::env::var("XH_GPU_DUMP_WHO_GEOMETRY").unwrap_or_default().split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect());
+        if let Some(g) = pipeline.geometry.as_ref().filter(|g| watched.iter().any(|h| *h == g.hash))
             && SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 24
         {
             let arguments: Vec<String> = root
@@ -1773,9 +1394,7 @@ impl Run<'_> {
                 .iter()
                 .enumerate()
                 .map(|(slot, a)| match a {
-                    RootArgument::Constants(words) => {
-                        format!("{slot}:c{:x?}", &words[..words.len().min(16)])
-                    }
+                    RootArgument::Constants(words) => format!("{slot}:c{:x?}", &words[..words.len().min(16)]),
                     RootArgument::Table(h) => format!("{slot}:t{h:x}"),
                     RootArgument::View(a) => format!("{slot}:v{a:x}"),
                     _ => format!("{slot}:-"),
@@ -1786,36 +1405,18 @@ impl Run<'_> {
                 for u in &shader.used {
                     let (handle, at) = match u.root {
                         RootType::Table => {
-                            let h = table(root, u.slot)
-                                .map(|t| t + u64::from(u.table_offset_dwords) * 4);
-                            (
-                                h,
-                                h.and_then(|h| match crate::descriptor::view(h) {
-                                    Some(crate::descriptor::View::Constant(a, n)) => {
-                                        Some((a, u64::from(n)))
-                                    }
-                                    _ => heaps::buffer_at(h),
-                                }),
-                            )
+                            let h = table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4);
+                            (h, h.and_then(|h| match crate::descriptor::view(h) {
+                                Some(crate::descriptor::View::Constant(a, n)) => Some((a, u64::from(n))),
+                                _ => heaps::buffer_at(h),
+                            }))
                         }
                         _ => (None, view(root, u.slot).map(|a| (a, 256))),
                     };
-                    let described = handle
-                        .and_then(crate::descriptor::view)
-                        .map_or(String::new(), |v| {
-                            format!("{v:?}").chars().take(160).collect()
-                        });
+                    let described = handle.and_then(crate::descriptor::view).map_or(String::new(), |v| format!("{v:?}").chars().take(160).collect());
                     let words = at.filter(|(a, _)| *a != 0).and_then(|(address, len)| {
                         let mut bytes = vec![0u8; (len as usize).min(512) & !3];
-                        crate::null::read_into(address as *const u8, &mut bytes).then(|| {
-                            bytes
-                                .chunks_exact(4)
-                                .map(|c| {
-                                    format!("{:x}", u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                        })
+                        crate::null::read_into(address as *const u8, &mut bytes).then(|| bytes.chunks_exact(4).map(|c| format!("{:x}", u32::from_le_bytes([c[0], c[1], c[2], c[3]]))).collect::<Vec<_>>().join(" "))
                     });
                     tracing::warn!(frame = self.frame, n, stage, resource = ?u, handle = ?handle.map(|h| format!("{h:x}")), at = ?at.map(|(a, l)| format!("{a:x}+{l}")), view = %described, words = %words.unwrap_or_default(), "XH_GPU_DUMP_WHO_GEOMETRY: a resource a stage declares");
                 }
@@ -1838,10 +1439,7 @@ impl Run<'_> {
             {
                 pass.encoder.updateFence_afterStages(
                     &fence,
-                    MTLRenderStages::Vertex
-                        | MTLRenderStages::Fragment
-                        | MTLRenderStages::Object
-                        | MTLRenderStages::Mesh,
+                    MTLRenderStages::Vertex | MTLRenderStages::Fragment | MTLRenderStages::Object | MTLRenderStages::Mesh,
                 );
             }
             pass.encoder.endEncoding();
@@ -1858,14 +1456,7 @@ impl Run<'_> {
                 super::exec::in_flight::given(&pass.resident);
             }
             if !pass.dump.is_empty() {
-                let label = format!(
-                    "frame {} {}x{} {} targets, depth {}",
-                    self.frame,
-                    pass.size.0,
-                    pass.size.1,
-                    pass.dump.len(),
-                    pass.depth
-                );
+                let label = format!("frame {} {}x{} {} targets, depth {}", self.frame, pass.size.0, pass.size.1, pass.dump.len(), pass.depth);
                 let host = self.host;
                 if let Some(commands) = self.commands_raw() {
                     super::dump::after_pass(host, commands, label, pass.dump);
@@ -1891,10 +1482,7 @@ impl Run<'_> {
             if !self.dirty_depth_twins.is_empty() {
                 let twins = std::mem::take(&mut self.dirty_depth_twins);
                 let host = self.host;
-                let wait_fence = if (self.fence_pending[super::exec::ENG_COMPUTE]
-                    & super::exec::FENCE_RENDER)
-                    != 0
-                {
+                let wait_fence = if (self.fence_pending[super::exec::ENG_COMPUTE] & super::exec::FENCE_RENDER) != 0 {
                     self.fences[super::exec::ENG_COMPUTE].clone()
                 } else {
                     None
@@ -1917,11 +1505,7 @@ impl Run<'_> {
 
     /// Sets a compute pipeline state on the open compute pass, unless the
     /// last dispatch in it left that one there ([`state_filter`]).
-    fn set_compute_pipeline(
-        &mut self,
-        encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
-        state: &ProtocolObject<dyn objc2_metal::MTLComputePipelineState>,
-    ) {
+    fn set_compute_pipeline(&mut self, encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, state: &ProtocolObject<dyn objc2_metal::MTLComputePipelineState>) {
         if !self.dirty_depth_twins.is_empty() {
             let host = self.host;
             let concurrent = self.compute_concurrent;
@@ -1947,9 +1531,7 @@ impl Run<'_> {
     /// The compute pass dispatches are being encoded into: the open one
     /// (consecutive dispatches share it; Metal runs them in order), else a
     /// new one, after whatever render pass was open.
-    pub(super) fn compute_encoder(
-        &mut self,
-    ) -> Result<Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>, Skip> {
+    pub(super) fn compute_encoder(&mut self) -> Result<Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>, Skip> {
         if self.compute.is_none() {
             let _g0 = super::g0::scope(super::g0::COMPUTE_OPEN);
             self.end_pass();
@@ -1963,25 +1545,10 @@ impl Run<'_> {
             // the pass's start and end.)
             self.compute = if super::gputime::pass_times() {
                 let host = self.host;
-                let descriptor = super::gputime::compute_pass(
-                    &mut self.samples,
-                    &host.device,
-                    self.encoder_n + 1,
-                    concurrent,
-                    self.frame,
-                );
-                self.commands_raw()
-                    .and_then(|c| c.computeCommandEncoderWithDescriptor(&descriptor))
+                let descriptor = super::gputime::compute_pass(&mut self.samples, &host.device, self.encoder_n + 1, concurrent, self.frame);
+                self.commands_raw().and_then(|c| c.computeCommandEncoderWithDescriptor(&descriptor))
             } else {
-                self.commands_raw().and_then(|c| {
-                    if concurrent {
-                        c.computeCommandEncoderWithDispatchType(
-                            objc2_metal::MTLDispatchType::Concurrent,
-                        )
-                    } else {
-                        c.computeCommandEncoder()
-                    }
-                })
+                self.commands_raw().and_then(|c| if concurrent { c.computeCommandEncoderWithDispatchType(objc2_metal::MTLDispatchType::Concurrent) } else { c.computeCommandEncoder() })
             };
             if let Some(encoder) = self.compute.clone() {
                 self.label(&*encoder, "compute");
@@ -2000,79 +1567,33 @@ impl Run<'_> {
     ///
     /// An indirect call's records are bounded as the title's own programs' are: on the GPU
     /// where it may have written them since the last wait, else read on the CPU.
-    pub(super) fn native_pass(
-        &mut self,
-        record: &DrawCall<'_>,
-    ) -> Result<
-        (
-            Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>,
-            NativeCall,
-        ),
-        Skip,
-    > {
+    pub(super) fn native_pass(&mut self, record: &DrawCall<'_>) -> Result<(Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>, NativeCall), Skip> {
         self.end_pass();
         // Hand-written RT / wave64 kernels may issue multiple dependent
         // dispatches in one pass: always run them on a serial compute encoder.
         self.compute_concurrent = false;
         let call = match record.call {
-            Call::Dispatch { groups, flags } => {
-                NativeCall::Groups(vec![groups], flags & THREAD_DIMENSIONS != 0)
-            }
-            Call::Indirect {
-                signature,
-                stride,
-                kind,
-                max,
-                arguments,
-                count,
-            } => {
+            Call::Dispatch { groups, flags } => NativeCall::Groups(vec![groups], flags & THREAD_DIMENSIONS != 0),
+            Call::Indirect { signature, stride, kind, max, arguments, count } => {
                 if !matches!(kind, INDIRECT_DISPATCH | INDIRECT_DISPATCH_SINGLE) {
                     return Err("an indirect execution of a kind its pipeline does not run");
                 }
-                let commands =
-                    self.indirect_commands(signature, kind, stride, max, arguments, count)?;
+                let commands = self.indirect_commands(signature, kind, stride, max, arguments, count)?;
                 if commands == 0 {
                     NativeCall::Groups(Vec::new(), false)
-                } else if indirect::mode() == Mode::Clamp
-                    && self.gpu_writes_pending
-                    && !super::dump::on_cpu(self.frame)
-                {
-                    if let Some(slots) = self.clamp_made_ahead(
-                        kind,
-                        stride as usize,
-                        commands,
-                        arguments,
-                        0,
-                        record.state.pipeline,
-                    ) {
-                        NativeCall::Indirect {
-                            buffer: slots.buffer.clone(),
-                            offset: slots.offset,
-                            stride: indirect::SLOT,
-                            commands,
-                        }
+                } else if indirect::mode() == Mode::Clamp && self.gpu_writes_pending && !super::dump::on_cpu(self.frame) {
+                    if let Some(slots) = self.clamp_made_ahead(kind, stride as usize, commands, arguments, 0, record.state.pipeline) {
+                        NativeCall::Indirect { buffer: slots.buffer.clone(), offset: slots.offset, stride: indirect::SLOT, commands }
                     } else {
                         // (The bounding kernel goes into the same pass, before the caller's.)
                         let _ = self.compute_encoder()?;
-                        match self.clamp_now(
-                            kind,
-                            stride as usize,
-                            commands,
-                            arguments,
-                            record.state.pipeline,
-                        ) {
-                            Some(slots) => NativeCall::Indirect {
-                                buffer: slots.buffer.clone(),
-                                offset: slots.offset,
-                                stride: indirect::SLOT,
-                                commands,
-                            },
+                        match self.clamp_now(kind, stride as usize, commands, arguments, record.state.pipeline) {
+                            Some(slots) => NativeCall::Indirect { buffer: slots.buffer.clone(), offset: slots.offset, stride: indirect::SLOT, commands },
                             None => return Err("indirect arguments that could not be bounded"),
                         }
                     }
                 } else {
-                    let records =
-                        self.indirect_records(kind, stride, commands, arguments, record.state)?;
+                    let records = self.indirect_records(kind, stride, commands, arguments, record.state)?;
                     NativeCall::Groups(records.iter().map(|r| [r[0], r[1], r[2]]).collect(), false)
                 }
             }
@@ -2087,18 +1608,8 @@ impl Run<'_> {
     /// Like [`Self::native_pass`], for a single-kernel RT dispatch that can share
     /// an open concurrent compute encoder when per-pass timing and frame dumping
     /// are inactive — avoiding an encoder split and fence stall around every RT pass.
-    pub(super) fn native_pass_shared(
-        &mut self,
-        record: &DrawCall<'_>,
-    ) -> Result<
-        (
-            Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>,
-            NativeCall,
-        ),
-        Skip,
-    > {
-        let can_share =
-            !super::gputime::pass_times() && !super::dump::active(self.frame) && all_concurrent();
+    pub(super) fn native_pass_shared(&mut self, record: &DrawCall<'_>) -> Result<(Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>, NativeCall), Skip> {
+        let can_share = !super::gputime::pass_times() && !super::dump::active(self.frame) && all_concurrent();
         if !can_share {
             return self.native_pass(record);
         }
@@ -2107,73 +1618,33 @@ impl Run<'_> {
             self.compute_concurrent = true;
         }
         let call = match record.call {
-            Call::Dispatch { groups, flags } => {
-                NativeCall::Groups(vec![groups], flags & THREAD_DIMENSIONS != 0)
-            }
-            Call::Indirect {
-                signature,
-                stride,
-                kind,
-                max,
-                arguments,
-                count,
-            } => {
+            Call::Dispatch { groups, flags } => NativeCall::Groups(vec![groups], flags & THREAD_DIMENSIONS != 0),
+            Call::Indirect { signature, stride, kind, max, arguments, count } => {
                 if !matches!(kind, INDIRECT_DISPATCH | INDIRECT_DISPATCH_SINGLE) {
                     return Err("an indirect execution of a kind its pipeline does not run");
                 }
-                let commands =
-                    self.indirect_commands(signature, kind, stride, max, arguments, count)?;
+                let commands = self.indirect_commands(signature, kind, stride, max, arguments, count)?;
                 if commands == 0 {
                     NativeCall::Groups(Vec::new(), false)
-                } else if indirect::mode() == Mode::Clamp
-                    && self.gpu_writes_pending
-                    && !super::dump::on_cpu(self.frame)
-                {
-                    if let Some(slots) = self.clamp_made_ahead(
-                        kind,
-                        stride as usize,
-                        commands,
-                        arguments,
-                        0,
-                        record.state.pipeline,
-                    ) {
-                        NativeCall::Indirect {
-                            buffer: slots.buffer.clone(),
-                            offset: slots.offset,
-                            stride: indirect::SLOT,
-                            commands,
-                        }
+                } else if indirect::mode() == Mode::Clamp && self.gpu_writes_pending && !super::dump::on_cpu(self.frame) {
+                    if let Some(slots) = self.clamp_made_ahead(kind, stride as usize, commands, arguments, 0, record.state.pipeline) {
+                        NativeCall::Indirect { buffer: slots.buffer.clone(), offset: slots.offset, stride: indirect::SLOT, commands }
                     } else {
                         let _ = self.compute_encoder()?;
-                        match self.clamp_now(
-                            kind,
-                            stride as usize,
-                            commands,
-                            arguments,
-                            record.state.pipeline,
-                        ) {
-                            Some(slots) => NativeCall::Indirect {
-                                buffer: slots.buffer.clone(),
-                                offset: slots.offset,
-                                stride: indirect::SLOT,
-                                commands,
-                            },
+                        match self.clamp_now(kind, stride as usize, commands, arguments, record.state.pipeline) {
+                            Some(slots) => NativeCall::Indirect { buffer: slots.buffer.clone(), offset: slots.offset, stride: indirect::SLOT, commands },
                             None => return Err("indirect arguments that could not be bounded"),
                         }
                     }
                 } else {
-                    let records =
-                        self.indirect_records(kind, stride, commands, arguments, record.state)?;
+                    let records = self.indirect_records(kind, stride, commands, arguments, record.state)?;
                     NativeCall::Groups(records.iter().map(|r| [r[0], r[1], r[2]]).collect(), false)
                 }
             }
             _ => return Err("a draw with a compute pipeline"),
         };
         let encoder = self.compute_encoder()?;
-        if !call.is_empty()
-            && (self.compute_concurrent || super::untracked_buffers())
-            && self.compute_dirty_scope != 0
-        {
+        if !call.is_empty() && (self.compute_concurrent || super::untracked_buffers()) && self.compute_dirty_scope != 0 {
             use objc2_metal::MTLComputeCommandEncoder as _;
             encoder.memoryBarrierWithScope(super::exec::barrier_scope(self.compute_dirty_scope));
             add(&C.concurrent_barriers, 1);
@@ -2187,8 +1658,7 @@ impl Run<'_> {
     /// When sharing an open concurrent compute encoder, records `dirty_scope` and
     /// leaves the encoder open for subsequent dispatches; otherwise closes the pass.
     pub(super) fn end_native_pass(&mut self, dirty_scope: u8) {
-        let can_share =
-            !super::gputime::pass_times() && !super::dump::active(self.frame) && all_concurrent();
+        let can_share = !super::gputime::pass_times() && !super::dump::active(self.frame) && all_concurrent();
         if can_share && self.compute.is_some() && self.compute_concurrent {
             self.compute_set = ComputeSet::default();
             if dirty_scope != 0 {
@@ -2209,12 +1679,7 @@ impl Run<'_> {
     /// pass of this frame is taken up again if `can_reuse` and one was made, else the heap
     /// is passed over; its residency set goes with the command buffer. What the pass says
     /// must be named for an encoder is kept in `heaps_synced` under the mirror's address.
-    fn heap_pass(
-        &mut self,
-        mirror: &std::sync::Arc<Mirror>,
-        can_reuse: bool,
-        t: Option<std::time::Instant>,
-    ) {
+    fn heap_pass(&mut self, mirror: &std::sync::Arc<Mirror>, can_reuse: bool, t: Option<std::time::Instant>) {
         let host = self.host;
         let key = std::sync::Arc::as_ptr(mirror) as usize;
         // (`XH_GPU_HEAP_SYNC_PER=frame`: this frame's sync of the heap,
@@ -2225,16 +1690,13 @@ impl Run<'_> {
             && let Some((_, _, named, set)) = {
                 let mut s = SYNCS.lock().unwrap_or_else(|e| e.into_inner());
                 let s = s.0.get_or_insert_with(Default::default);
-                let usable = s
-                    .get(&key)
-                    .is_some_and(|k| k.0 == frame && k.1 == super::buffers::kept_generation());
+                let usable = s.get(&key).is_some_and(|k| k.0 == frame && k.1 == super::buffers::kept_generation());
                 if usable && (heap_sync_per_frame() || !mirror.changed_since_sync()) {
                     // With queue-level residency sets, `Named` is empty: clone the
                     // cached residency set instead of removing it so all async
                     // submissions in this frame reuse it without waiting for settle.
                     if s.get(&key).is_some_and(|k| k.2._kept.is_empty()) {
-                        s.get(&key)
-                            .map(|k| (k.0, k.1, Named::of(Vec::new()), k.3.clone()))
+                        s.get(&key).map(|k| (k.0, k.1, Named::of(Vec::new()), k.3.clone()))
                     } else {
                         s.remove(&key)
                     }
@@ -2257,9 +1719,7 @@ impl Run<'_> {
         split::add_opt(split::HEAP_REUSE, t);
         if !self.heaps_synced.contains_key(&key) {
             let started = std::time::Instant::now();
-            let changed = C
-                .heap_scan_changed
-                .load(std::sync::atomic::Ordering::Relaxed);
+            let changed = C.heap_scan_changed.load(std::sync::atomic::Ordering::Relaxed);
             let g0_sync = super::g0::scope(super::g0::HEAP_SYNC);
             let synced = mirror.sync_buffers(host, &mut self.views, (self.epoch, self.frame));
             drop(g0_sync);
@@ -2272,12 +1732,7 @@ impl Run<'_> {
                     }
                 }
             }
-            split::SYNC_CHANGED.fetch_add(
-                C.heap_scan_changed
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                    .wrapping_sub(changed),
-                std::sync::atomic::Ordering::Relaxed,
-            );
+            split::SYNC_CHANGED.fetch_add(C.heap_scan_changed.load(std::sync::atomic::Ordering::Relaxed).wrapping_sub(changed), std::sync::atomic::Ordering::Relaxed);
             split::add(split::HEAP_SYNC, started);
             let t = split::now();
             if let (Some(set), Some(commands)) = (&synced.set, self.commands_raw()) {
@@ -2292,10 +1747,7 @@ impl Run<'_> {
                 let mut s = SYNCS.lock().unwrap_or_else(|e| e.into_inner());
                 let s = s.0.get_or_insert_with(Default::default);
                 s.retain(|_, k| k.0 == frame);
-                s.insert(
-                    key,
-                    (frame, generation, Named::of(Vec::new()), synced.set.clone()),
-                );
+                s.insert(key, (frame, generation, Named::of(Vec::new()), synced.set.clone()));
             }
             add(&C.heap_syncs, 1);
             add(&C.heap_sync_micros, started.elapsed().as_micros() as u64);
@@ -2329,11 +1781,7 @@ impl Run<'_> {
     /// not passed over at all: its buffer views are resident from their records
     /// (`direct::ensure_pending`), and its texture views are made current, resident and
     /// published by the pass over the ids' heap, as for a direct-bind program of the title.
-    pub(super) fn native_heap(
-        &mut self,
-        encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
-        record: &DrawCall<'_>,
-    ) -> Option<NativeHeap> {
+    pub(super) fn native_heap(&mut self, encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, record: &DrawCall<'_>) -> Option<NativeHeap> {
         let host = self.host;
         let mirror = heaps::of(host, record.state.heaps[0])?;
         if super::direct::kernels() {
@@ -2348,23 +1796,13 @@ impl Run<'_> {
             self.heap_pass(&ids, !went_live, None);
             // (Named for this pass whether or not a residency set holds them: the pass is
             // the kernel's own.)
-            self.heaps_synced
-                .get(&key)?
-                .name(&Encoder::Compute(encoder), false);
-            let (root, read) =
-                super::direct::root_block(host, mirror.start_handle(), mirror.title_bytes())?;
+            self.heaps_synced.get(&key)?.name(&Encoder::Compute(encoder), false);
+            let (root, read) = super::direct::root_block(host, mirror.start_handle(), mirror.title_bytes())?;
             for buffer in &read {
-                encoder.useResource_usage(
-                    ProtocolObject::from_ref(&*buffer.0),
-                    MTLResourceUsage::Read,
-                );
+                encoder.useResource_usage(ProtocolObject::from_ref(&*buffer.0), MTLResourceUsage::Read);
             }
             super::direct::kernel_bound();
-            return Some(NativeHeap {
-                buffer: root,
-                strides: mirror.strides.clone(),
-                count: mirror.count(),
-            });
+            return Some(NativeHeap { buffer: root, strides: mirror.strides.clone(), count: mirror.count() });
         }
         let key = std::sync::Arc::as_ptr(&mirror) as usize;
         if !self.heaps_synced.contains_key(&key) {
@@ -2384,11 +1822,7 @@ impl Run<'_> {
         // (Named for this pass whether or not a residency set holds them: the pass is the
         // kernel's own.)
         self.heaps_synced[&key].name(&Encoder::Compute(encoder), false);
-        Some(NativeHeap {
-            buffer: mirror.buffer.clone(),
-            strides: mirror.strides.clone(),
-            count: mirror.count(),
-        })
+        Some(NativeHeap { buffer: mirror.buffer.clone(), strides: mirror.strides.clone(), count: mirror.count() })
     }
 }
 
@@ -2411,9 +1845,7 @@ pub(crate) fn dont_care_store_on() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var("XH_GPU_DONT_CARE_STORE").is_ok_and(|v| v.trim() == "1");
         if on {
-            tracing::info!(
-                "XH_GPU_DONT_CARE_STORE=1: bindless-safe StoreAction::DontCare lookahead enabled"
-            );
+            tracing::info!("XH_GPU_DONT_CARE_STORE=1: bindless-safe StoreAction::DontCare lookahead enabled");
         }
         on
     })
@@ -2432,12 +1864,7 @@ fn targets_key_matches(targets: &Targets, pass_key: &[(usize, u32, u32, u32)]) -
     }
     for (slot, &expected) in targets.color.iter().zip(pass_key.iter()) {
         let got = match slot {
-            Some(t) => (
-                std::sync::Arc::as_ptr(&t.texture) as usize,
-                t.level,
-                t.slice,
-                t.plane,
-            ),
+            Some(t) => (std::sync::Arc::as_ptr(&t.texture) as usize, t.level, t.slice, t.plane),
             None => (0, 0, 0, 0),
         };
         if got != expected {
@@ -2445,12 +1872,7 @@ fn targets_key_matches(targets: &Targets, pass_key: &[(usize, u32, u32, u32)]) -
         }
     }
     let depth_got = match &targets.depth {
-        Some(t) => (
-            std::sync::Arc::as_ptr(&t.texture) as usize,
-            t.level,
-            t.slice,
-            0,
-        ),
+        Some(t) => (std::sync::Arc::as_ptr(&t.texture) as usize, t.level, t.slice, 0),
         None => (0, 0, 0, 0),
     };
     depth_got == pass_key[targets.color.len()]
@@ -2496,11 +1918,7 @@ impl Run<'_> {
             return false;
         }
         let tex_ptr = std::sync::Arc::as_ptr(&target.texture) as usize;
-        let plane = if aspect == StoreAspect::Color {
-            target.plane
-        } else {
-            0
-        };
+        let plane = if aspect == StoreAspect::Color { target.plane } else { 0 };
         let shader_readable = target.texture.can_be_shader_read();
 
         const MAX_SCAN_OPS: usize = 512;
@@ -2516,15 +1934,13 @@ impl Run<'_> {
         let start_idx = (self.at_op + 1).min(head.ops.len());
         let head_slice = &head.ops[start_idx..];
 
-        let iter_lists = std::iter::once((head_slice, true)).chain(self.lookahead_tail.iter().map(
-            |&(rec_ptr, off)| {
-                let rec = unsafe { &*rec_ptr };
-                let s = &rec.ops[off.min(rec.ops.len())..];
-                (s, off == 0)
-            },
-        ));
+        let iter_lists = std::iter::once((head_slice, true)).chain(self.lookahead_tail.iter().map(|&(rec_ptr, off)| {
+            let rec = unsafe { &*rec_ptr };
+            let s = &rec.ops[off.min(rec.ops.len())..];
+            (s, off == 0)
+        }));
 
-        for (list_idx, (ops, known_empty_at_start)) in iter_lists.enumerate() {
+        for ( list_idx, (ops, known_empty_at_start) ) in iter_lists.enumerate() {
             if list_idx > 0 {
                 in_same_pass = false;
                 cur_targets = None;
@@ -2575,9 +1991,7 @@ impl Run<'_> {
                             return false;
                         }
                     }
-                    Op::ClearColor {
-                        target: ct, rects, ..
-                    } => {
+                    Op::ClearColor { target: ct, rects, .. } => {
                         in_same_pass = false;
                         if std::sync::Arc::as_ptr(&ct.texture) as usize == tex_ptr {
                             if rects.1 == 0
@@ -2593,16 +2007,10 @@ impl Run<'_> {
                             }
                         }
                     }
-                    Op::ClearDepth {
-                        target: dt,
-                        flags,
-                        rects,
-                        ..
-                    } => {
+                    Op::ClearDepth { target: dt, flags, rects, .. } => {
                         in_same_pass = false;
                         if std::sync::Arc::as_ptr(&dt.texture) as usize == tex_ptr {
-                            if rects.1 == 0 && dt.level == target.level && dt.slice == target.slice
-                            {
+                            if rects.1 == 0 && dt.level == target.level && dt.slice == target.slice {
                                 if aspect == StoreAspect::Depth && (*flags & 1) != 0 {
                                     return true;
                                 }
@@ -2649,13 +2057,7 @@ impl Run<'_> {
         if self.wireframe {
             return self.pass_wireframe(targets);
         }
-        let targetless = targets
-            .color
-            .iter()
-            .flatten()
-            .chain(&targets.depth)
-            .next()
-            .is_none();
+        let targetless = targets.color.iter().flatten().chain(&targets.depth).next().is_none();
         let targetless_size = if targetless {
             let Some((w, h)) = size_hint.filter(|&(w, h)| w > 0 && h > 0) else {
                 return Err("a draw without render targets");
@@ -2667,42 +2069,19 @@ impl Run<'_> {
         let mut key: Vec<(usize, u32, u32, u32)> = Vec::with_capacity(10);
         for target in &targets.color {
             key.push(match target {
-                Some(t) => (
-                    std::sync::Arc::as_ptr(&t.texture) as usize,
-                    t.level,
-                    t.slice,
-                    t.plane,
-                ),
+                Some(t) => (std::sync::Arc::as_ptr(&t.texture) as usize, t.level, t.slice, t.plane),
                 None => (0, 0, 0, 0),
             });
         }
         key.push(match &targets.depth {
-            Some(t) => (
-                std::sync::Arc::as_ptr(&t.texture) as usize,
-                t.level,
-                t.slice,
-                0,
-            ),
+            Some(t) => (std::sync::Arc::as_ptr(&t.texture) as usize, t.level, t.slice, 0),
             None => (0, 0, 0, 0),
         });
         // (`XH_GPU_CONSERVATIVE_MSAA`: a targetless pass of 4 samples is another pass; the
         // key's last word is 0 for the pass of one sample, as before.)
-        let targetless_samples = if targetless && self.conservative_msaa {
-            4u32
-        } else {
-            1
-        };
+        let targetless_samples = if targetless && self.conservative_msaa { 4u32 } else { 1 };
         if let Some((w, h)) = targetless_size {
-            key.push((
-                usize::MAX,
-                w,
-                h,
-                if targetless_samples > 1 {
-                    targetless_samples
-                } else {
-                    0
-                },
-            ));
+            key.push((usize::MAX, w, h, if targetless_samples > 1 { targetless_samples } else { 0 }));
         }
         // (A clear held since the pass opened: the pass is begun again,
         // to clear in its load action.)
@@ -2714,69 +2093,24 @@ impl Run<'_> {
         // (`XH_GPU_FOLD_CLEARS`: the held clears of this pass's views
         // become its load actions; the others are encoded first, so they
         // come before the pass as they did in the list.)
-        let views: Vec<usize> = targets
-            .color
-            .iter()
-            .map(|t| {
-                t.as_ref()
-                    .map_or(0, |t| (Retained::as_ptr(&t.view.0) as usize))
-            })
-            .chain([targets
-                .depth
-                .as_ref()
-                .map_or(0, |t| (Retained::as_ptr(&t.view.0) as usize))])
-            .collect();
+        let views: Vec<usize> = targets.color.iter().map(|t| t.as_ref().map_or(0, |t| (Retained::as_ptr(&t.view.0) as usize))).chain([targets.depth.as_ref().map_or(0, |t| (Retained::as_ptr(&t.view.0) as usize))]).collect();
         let mut folded: Vec<super::exec::PendingClear> = Vec::new();
         // (Only into a pass that will be made: the checks below, first.)
         let valid = targets.color.len() <= 8
             && (targetless
-                || targets
-                    .color
-                    .iter()
-                    .flatten()
-                    .chain(&targets.depth)
-                    .next()
-                    .is_some_and(|f| {
-                        targets
-                            .color
-                            .iter()
-                            .flatten()
-                            .chain(&targets.depth)
-                            .all(|t| t.texture.samples == f.texture.samples)
-                    }))
-            && targets
-                .color
-                .iter()
-                .flatten()
-                .all(|t| matches!(t.texture.format.class, Class::Color))
-            && targets
-                .depth
-                .iter()
-                .all(|t| matches!(t.texture.format.class, Class::Depth | Class::DepthStencil));
+                || targets.color.iter().flatten().chain(&targets.depth).next().is_some_and(|f| targets.color.iter().flatten().chain(&targets.depth).all(|t| t.texture.samples == f.texture.samples)))
+            && targets.color.iter().flatten().all(|t| matches!(t.texture.format.class, Class::Color))
+            && targets.depth.iter().all(|t| matches!(t.texture.format.class, Class::Depth | Class::DepthStencil));
         if !valid {
             self.flush_clears();
         }
         if !self.pending_clears.is_empty() {
-            let twin = targets
-                .depth
-                .as_ref()
-                .is_some_and(|t| t.texture.twin.is_some());
-            let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_clears)
-                .into_iter()
-                .partition(|p| {
-                    let (k, view) = p.key();
-                    let color = targets.color.len();
-                    key.iter().zip(&views).enumerate().any(|(i, (pk, v))| {
-                        *pk == k
-                            && *v == view
-                            && k.0 != 0
-                            && (if p.depth.is_some() {
-                                i == color && !twin
-                            } else {
-                                i < color
-                            })
-                    })
-                });
+            let twin = targets.depth.as_ref().is_some_and(|t| t.texture.twin.is_some());
+            let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_clears).into_iter().partition(|p| {
+                let (k, view) = p.key();
+                let color = targets.color.len();
+                key.iter().zip(&views).enumerate().any(|(i, (pk, v))| *pk == k && *v == view && k.0 != 0 && (if p.depth.is_some() { i == color && !twin } else { i < color }))
+            });
             self.pending_clears = others;
             self.flush_clears();
             // (Of two held clears of one view, the later one.)
@@ -2811,21 +2145,12 @@ impl Run<'_> {
             descriptor.setRenderTargetHeight(h as usize);
             descriptor.setDefaultRasterSampleCount(samples as usize);
             if samples == 4 {
-                let positions =
-                    CONSERVATIVE_MSAA_SAMPLES.map(|(x, y)| objc2_metal::MTLSamplePosition { x, y });
+                let positions = CONSERVATIVE_MSAA_SAMPLES.map(|(x, y)| objc2_metal::MTLSamplePosition { x, y });
                 // SAFETY: four positions for a pass of four samples; Metal copies them.
                 unsafe { descriptor.setSamplePositions_count(positions.as_ptr(), positions.len()) };
             }
         }
-        let mut variant = Variant {
-            color: [0; 8],
-            title_targets: targets.color.len() as u8,
-            depth: 0,
-            stencil: 0,
-            samples,
-            wireframe: self.wireframe,
-            continuation: false,
-        };
+        let mut variant = Variant { color: [0; 8], title_targets: targets.color.len() as u8, depth: 0, stencil: 0, samples, wireframe: self.wireframe, continuation: false };
         for (i, target) in targets.color.iter().enumerate() {
             let Some(t) = target else { continue };
             if !matches!(t.texture.format.class, Class::Color) {
@@ -2838,26 +2163,16 @@ impl Run<'_> {
             a.setSlice(t.slice as usize);
             a.setDepthPlane(t.plane as usize);
             a.setLoadAction(MTLLoadAction::Load);
-            if let Some(c) = folded
-                .iter()
-                .find(|p| p.depth.is_none() && p.key().1 == views[i])
-            {
+            if let Some(c) = folded.iter().find(|p| p.depth.is_none() && p.key().1 == views[i]) {
                 a.setLoadAction(MTLLoadAction::Clear);
-                a.setClearColor(MTLClearColor {
-                    red: f64::from(c.color[0]),
-                    green: f64::from(c.color[1]),
-                    blue: f64::from(c.color[2]),
-                    alpha: f64::from(c.color[3]),
-                });
+                a.setClearColor(MTLClearColor { red: f64::from(c.color[0]), green: f64::from(c.color[1]), blue: f64::from(c.color[2]), alpha: f64::from(c.color[3]) });
             }
-            a.setStoreAction(
-                if self.store_action_dont_care(&key, targets, t, StoreAspect::Color) {
-                    add(&C.dont_care_color, 1);
-                    MTLStoreAction::DontCare
-                } else {
-                    MTLStoreAction::Store
-                },
-            );
+            a.setStoreAction(if self.store_action_dont_care(&key, targets, t, StoreAspect::Color) {
+                add(&C.dont_care_color, 1);
+                MTLStoreAction::DontCare
+            } else {
+                MTLStoreAction::Store
+            });
             variant.color[i] = t.format.0;
         }
         let (mut depth, mut stencil) = (false, false);
@@ -2877,14 +2192,12 @@ impl Run<'_> {
                 a.setLoadAction(MTLLoadAction::Clear);
                 a.setClearDepth(f64::from(value));
             }
-            a.setStoreAction(
-                if self.store_action_dont_care(&key, targets, t, StoreAspect::Depth) {
-                    add(&C.dont_care_depth, 1);
-                    MTLStoreAction::DontCare
-                } else {
-                    MTLStoreAction::Store
-                },
-            );
+            a.setStoreAction(if self.store_action_dont_care(&key, targets, t, StoreAspect::Depth) {
+                add(&C.dont_care_depth, 1);
+                MTLStoreAction::DontCare
+            } else {
+                MTLStoreAction::Store
+            });
             variant.depth = t.format.0;
             depth = true;
             if t.texture.format.class == Class::DepthStencil {
@@ -2899,14 +2212,12 @@ impl Run<'_> {
                     a.setLoadAction(MTLLoadAction::Clear);
                     a.setClearStencil(u32::from(value));
                 }
-                a.setStoreAction(
-                    if self.store_action_dont_care(&key, targets, t, StoreAspect::Stencil) {
-                        add(&C.dont_care_stencil, 1);
-                        MTLStoreAction::DontCare
-                    } else {
-                        MTLStoreAction::Store
-                    },
-                );
+                a.setStoreAction(if self.store_action_dont_care(&key, targets, t, StoreAspect::Stencil) {
+                    add(&C.dont_care_stencil, 1);
+                    MTLStoreAction::DontCare
+                } else {
+                    MTLStoreAction::Store
+                });
                 variant.stencil = t.format.0;
                 stencil = true;
             }
@@ -2926,27 +2237,9 @@ impl Run<'_> {
             // SAFETY: one of eight attachments.
             let a = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(i) };
             a.setTexture(Some(&texture));
-            a.setLoadAction(if clear {
-                MTLLoadAction::Clear
-            } else {
-                MTLLoadAction::Load
-            });
+            a.setLoadAction(if clear { MTLLoadAction::Clear } else { MTLLoadAction::Load });
             // (Clay: the sky where nothing was drawn.)
-            a.setClearColor(if wire::clay() {
-                MTLClearColor {
-                    red: 0.62,
-                    green: 0.70,
-                    blue: 0.78,
-                    alpha: 1.0,
-                }
-            } else {
-                MTLClearColor {
-                    red: 0.0,
-                    green: 0.0,
-                    blue: 0.0,
-                    alpha: 0.0,
-                }
-            });
+            a.setClearColor(if wire::clay() { MTLClearColor { red: 0.62, green: 0.70, blue: 0.78, alpha: 1.0 } } else { MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 } });
             a.setStoreAction(MTLStoreAction::Store);
             variant.color[i] = wire::OVERLAY_FORMAT.0;
             overlay = true;
@@ -2969,16 +2262,7 @@ impl Run<'_> {
                     continue;
                 }
                 let (width, height) = t.size();
-                dump.push(super::dump::Attached {
-                    view: t.view.clone(),
-                    format: t.format,
-                    level: t.level,
-                    slice: t.slice,
-                    width,
-                    height,
-                    index,
-                    origin: None,
-                });
+                dump.push(super::dump::Attached { view: t.view.clone(), format: t.format, level: t.level, slice: t.slice, width, height, index, origin: None });
             }
         }
         // (`XH_GPU_DEPTH_TWIN`: a twinned depth target gets its plane from
@@ -2992,60 +2276,23 @@ impl Run<'_> {
             let dumped = super::dump::active(self.frame).then(|| {
                 let (width, height) = t.size();
                 let frame = self.frame;
-                let twin = super::dump::Attached {
-                    view: twin.uint.clone(),
-                    format: MTLPixelFormat::R16Uint,
-                    level: 0,
-                    slice: 0,
-                    width,
-                    height,
-                    index: 0,
-                    origin: None,
-                };
-                let plane = super::dump::Attached {
-                    view: t.view.clone(),
-                    format: t.format,
-                    level: t.level,
-                    slice: t.slice,
-                    width,
-                    height,
-                    index: 1,
-                    origin: None,
-                };
+                let twin = super::dump::Attached { view: twin.uint.clone(), format: MTLPixelFormat::R16Uint, level: 0, slice: 0, width, height, index: 0, origin: None };
+                let plane = super::dump::Attached { view: t.view.clone(), format: t.format, level: t.level, slice: t.slice, width, height, index: 1, origin: None };
                 (frame, twin, plane)
             });
             if let Some(commands) = self.commands_raw() {
                 let drawn = super::plane::draw(host, commands, t);
                 if let Some((frame, twin, plane)) = dumped {
-                    super::dump::after_pass(
-                        host,
-                        commands,
-                        format!("frame {frame} class plane: twin 0, depth plane 1 (drawn {drawn})"),
-                        vec![twin, plane],
-                    );
+                    super::dump::after_pass(host, commands, format!("frame {frame} class plane: twin 0, depth plane 1 (drawn {drawn})"), vec![twin, plane]);
                 }
             }
         }
         {
             let host = self.host;
-            super::gputime::render_pass(
-                &mut self.samples,
-                &host.device,
-                self.encoder_n + 1,
-                super::gputime::Kind::Render,
-                super::gputime::targets_text(targets),
-                folded.len() as u32,
-                &descriptor,
-            );
+            super::gputime::render_pass(&mut self.samples, &host.device, self.encoder_n + 1, super::gputime::Kind::Render, super::gputime::targets_text(targets), folded.len() as u32, &descriptor);
         }
-        self.passes.push((
-            self.encoder_n + 1,
-            super::passdesc::describe(&descriptor, self.frame),
-        ));
-        let Some(encoder) = self
-            .commands_raw()
-            .and_then(|c| c.renderCommandEncoderWithDescriptor(&descriptor))
-        else {
+        self.passes.push((self.encoder_n + 1, super::passdesc::describe(&descriptor, self.frame)));
+        let Some(encoder) = self.commands_raw().and_then(|c| c.renderCommandEncoderWithDescriptor(&descriptor)) else {
             self.pending_clears = folded;
             self.flush_clears();
             return Err("Metal made no render pass");
@@ -3059,24 +2306,7 @@ impl Run<'_> {
         }
         add(&C.passes, 1);
         add(&C.draw_passes, 1);
-        self.pass = Some(Pass {
-            encoder,
-            key,
-            variant,
-            size,
-            depth,
-            stencil,
-            overlay,
-            overlay_key,
-            overlay_draws: 0,
-            dump,
-            resident: heaps::IdSet::default(),
-            heaps_set: [[0; 2]; 3],
-            last: None,
-            bound: [None, None, None],
-            table_heaps: [[0; 2]; 3],
-            table_groups_seen: Default::default(),
-        });
+        self.pass = Some(Pass { encoder, key, variant, size, depth, stencil, overlay, overlay_key, overlay_draws: 0, dump, resident: heaps::IdSet::default(), heaps_set: [[0; 2]; 3], last: None, bound: [None, None, None], table_heaps: [[0; 2]; 3], table_groups_seen: Default::default() });
         Ok(())
     }
 
@@ -3099,9 +2329,7 @@ impl Run<'_> {
             size = (size.0.min(w), size.1.min(h));
         }
         if samples != 1 || !wire::shaped_as_the_plane(size) {
-            return Err(
-                "a pass outside the wireframe view (shadow map, probe or offscreen target)",
-            );
+            return Err("a pass outside the wireframe view (shadow map, probe or offscreen target)");
         }
         if wire::world_started() && targets.depth.is_none() {
             return Err("a pass without a depth target (left out of the wireframe view)");
@@ -3112,12 +2340,7 @@ impl Run<'_> {
             return Err("a depth target that is not a depth texture on the host");
         }
         let depth_key = match &targets.depth {
-            Some(t) => (
-                std::sync::Arc::as_ptr(&t.texture) as usize,
-                t.level,
-                t.slice,
-                0,
-            ),
+            Some(t) => (std::sync::Arc::as_ptr(&t.texture) as usize, t.level, t.slice, 0),
             None => (0, 0, 0, 0),
         };
         let key = vec![(0, size.0, size.1, 1), depth_key];
@@ -3126,26 +2349,14 @@ impl Run<'_> {
         }
         self.end_pass();
         self.split_if_full();
-        let depth_view = targets
-            .depth
-            .as_ref()
-            .map_or(0, |t| Retained::as_ptr(&t.view.0) as usize);
+        let depth_view = targets.depth.as_ref().map_or(0, |t| Retained::as_ptr(&t.view.0) as usize);
         let mut folded: Vec<super::exec::PendingClear> = Vec::new();
         if !self.pending_clears.is_empty() {
-            let twin = targets
-                .depth
-                .as_ref()
-                .is_some_and(|t| t.texture.twin.is_some());
-            let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_clears)
-                .into_iter()
-                .partition(|p| {
-                    let (k, view) = p.key();
-                    p.depth.is_some()
-                        && !twin
-                        && depth_key.0 != 0
-                        && k == depth_key
-                        && view == depth_view
-                });
+            let twin = targets.depth.as_ref().is_some_and(|t| t.texture.twin.is_some());
+            let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_clears).into_iter().partition(|p| {
+                let (k, view) = p.key();
+                p.depth.is_some() && !twin && depth_key.0 != 0 && k == depth_key && view == depth_view
+            });
             self.pending_clears = others;
             self.flush_clears();
             for p in mine {
@@ -3158,38 +2369,12 @@ impl Run<'_> {
             return Err("a pass outside the wireframe view (no overlay)");
         };
         let descriptor = MTLRenderPassDescriptor::new();
-        let mut variant = Variant {
-            color: [0; 8],
-            title_targets: 0,
-            depth: 0,
-            stencil: 0,
-            samples: 1,
-            wireframe: true,
-            continuation: false,
-        };
+        let mut variant = Variant { color: [0; 8], title_targets: 0, depth: 0, stencil: 0, samples: 1, wireframe: true, continuation: false };
         // SAFETY: attachment 0 exists.
         let a = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
         a.setTexture(Some(&texture));
-        a.setLoadAction(if clear {
-            MTLLoadAction::Clear
-        } else {
-            MTLLoadAction::Load
-        });
-        a.setClearColor(if wire::clay() {
-            MTLClearColor {
-                red: 0.62,
-                green: 0.70,
-                blue: 0.78,
-                alpha: 1.0,
-            }
-        } else {
-            MTLClearColor {
-                red: 0.0,
-                green: 0.0,
-                blue: 0.0,
-                alpha: 0.0,
-            }
-        });
+        a.setLoadAction(if clear { MTLLoadAction::Clear } else { MTLLoadAction::Load });
+        a.setClearColor(if wire::clay() { MTLClearColor { red: 0.62, green: 0.70, blue: 0.78, alpha: 1.0 } } else { MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 } });
         a.setStoreAction(MTLStoreAction::Store);
         variant.color[0] = wire::OVERLAY_FORMAT.0;
         let (mut depth, mut stencil) = (false, false);
@@ -3234,24 +2419,10 @@ impl Run<'_> {
         }
         {
             let host = self.host;
-            super::gputime::render_pass(
-                &mut self.samples,
-                &host.device,
-                self.encoder_n + 1,
-                super::gputime::Kind::Render,
-                super::gputime::targets_text(targets),
-                folded.len() as u32,
-                &descriptor,
-            );
+            super::gputime::render_pass(&mut self.samples, &host.device, self.encoder_n + 1, super::gputime::Kind::Render, super::gputime::targets_text(targets), folded.len() as u32, &descriptor);
         }
-        self.passes.push((
-            self.encoder_n + 1,
-            super::passdesc::describe(&descriptor, self.frame),
-        ));
-        let Some(encoder) = self
-            .commands_raw()
-            .and_then(|c| c.renderCommandEncoderWithDescriptor(&descriptor))
-        else {
+        self.passes.push((self.encoder_n + 1, super::passdesc::describe(&descriptor, self.frame)));
+        let Some(encoder) = self.commands_raw().and_then(|c| c.renderCommandEncoderWithDescriptor(&descriptor)) else {
             self.pending_clears = folded;
             self.flush_clears();
             return Err("Metal made no render pass");
@@ -3263,39 +2434,13 @@ impl Run<'_> {
         }
         add(&C.passes, 1);
         add(&C.draw_passes, 1);
-        self.pass = Some(Pass {
-            encoder,
-            key,
-            variant,
-            size,
-            depth,
-            stencil,
-            overlay: true,
-            overlay_key: Some(overlay_key),
-            overlay_draws: 0,
-            dump: Vec::new(),
-            resident: heaps::IdSet::default(),
-            heaps_set: [[0; 2]; 3],
-            last: None,
-            bound: [None, None, None],
-            table_heaps: [[0; 2]; 3],
-            table_groups_seen: Default::default(),
-        });
+        self.pass = Some(Pass { encoder, key, variant, size, depth, stencil, overlay: true, overlay_key: Some(overlay_key), overlay_draws: 0, dump: Vec::new(), resident: heaps::IdSet::default(), heaps_set: [[0; 2]; 3], last: None, bound: [None, None, None], table_heaps: [[0; 2]; 3], table_groups_seen: Default::default() });
         Ok(())
     }
 
     /// Binds what one stage reads: the heaps, its argument buffer, and
     /// names what its tables' entries point at to the encoder.
-    fn bind(
-        &mut self,
-        encoder: &Encoder<'_>,
-        on: Table,
-        shader: &MetalShader,
-        record: &DrawCall<'_>,
-        heaps: &Heaps,
-        resident: &mut heaps::IdSet,
-        threads_x: u32,
-    ) -> Result<(), Skip> {
+    fn bind(&mut self, encoder: &Encoder<'_>, on: Table, shader: &MetalShader, record: &DrawCall<'_>, heaps: &Heaps, resident: &mut heaps::IdSet, threads_x: u32) -> Result<(), Skip> {
         let _g0 = super::g0::scope(super::g0::BIND);
         if !super::g0::bind_timers() {
             return self.bind_now(encoder, on, shader, record, heaps, resident, threads_x);
@@ -3304,29 +2449,13 @@ impl Run<'_> {
         let bound = self.bind_now(encoder, on, shader, record, heaps, resident, threads_x);
         let ns = started.elapsed().as_nanos() as u64;
         add(&C.bind_micros, ns / 1000);
-        split::add_ns(
-            if on == Table::Compute {
-                split::BIND_DISPATCH
-            } else {
-                split::BIND_DRAW
-            },
-            ns,
-        );
+        split::add_ns(if on == Table::Compute { split::BIND_DISPATCH } else { split::BIND_DRAW }, ns);
         split::program(addr(shader), &shader.hash, on == Table::Compute, ns);
         bound
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn bind_now(
-        &mut self,
-        encoder: &Encoder<'_>,
-        on: Table,
-        shader: &MetalShader,
-        record: &DrawCall<'_>,
-        heaps: &Heaps,
-        resident: &mut heaps::IdSet,
-        threads_x: u32,
-    ) -> Result<(), Skip> {
+    fn bind_now(&mut self, encoder: &Encoder<'_>, on: Table, shader: &MetalShader, record: &DrawCall<'_>, heaps: &Heaps, resident: &mut heaps::IdSet, threads_x: u32) -> Result<(), Skip> {
         let host = self.host;
         let root = record.root();
         // (Sub-steps timed in nanoseconds for the "Metal binding" line.)
@@ -3342,37 +2471,19 @@ impl Run<'_> {
         // (`XH_GPU_FLOW`: what the stage is bound to read and write.)
         let flow = super::flow::on().then(|| format!("{} {}", shader.stage.name(), shader.hash));
         if super::dump::watch_writable() {
-            super::dump::BINDING.store(
-                u64::from_str_radix(&shader.hash, 16).unwrap_or(0),
-                std::sync::atomic::Ordering::Relaxed,
-            );
+            super::dump::BINDING.store(u64::from_str_radix(&shader.hash, 16).unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(program) = &flow {
             super::flow::call(program, shader.picks_from_heap);
         }
-        let views_key = heaps
-            .views
-            .as_ref()
-            .map_or(0, |m| std::sync::Arc::as_ptr(m) as usize);
-        let samplers_key = heaps
-            .samplers
-            .as_ref()
-            .map_or(0, |m| std::sync::Arc::as_ptr(m) as usize);
-        let same =
-            bind_same() && state_filter() && flow.is_none() && !super::dump::active(self.frame);
-        let wanted = same.then(|| Bound {
-            shader: addr(shader),
-            heaps: [views_key, samplers_key],
-            threads_x,
-            root: root.clone(),
-        });
+        let views_key = heaps.views.as_ref().map_or(0, |m| std::sync::Arc::as_ptr(m) as usize);
+        let samplers_key = heaps.samplers.as_ref().map_or(0, |m| std::sync::Arc::as_ptr(m) as usize);
+        let same = bind_same() && state_filter() && flow.is_none() && !super::dump::active(self.frame);
+        let wanted = same.then(|| Bound { shader: addr(shader), heaps: [views_key, samplers_key], threads_x, root: root.clone() });
         if let Some(wanted) = &wanted {
             let last = match on {
                 Table::Compute => self.compute_set.bound.as_ref(),
-                table => self
-                    .pass
-                    .as_ref()
-                    .and_then(|p| p.bound[table as usize].as_ref()),
+                table => self.pass.as_ref().and_then(|p| p.bound[table as usize].as_ref()),
             };
             if last == Some(wanted) {
                 add(&C.bind_same_hits, 1);
@@ -3380,18 +2491,7 @@ impl Run<'_> {
                 return Ok(());
             }
         }
-        let bound = self.bind_fresh(
-            encoder,
-            on,
-            shader,
-            record,
-            heaps,
-            resident,
-            threads_x,
-            flow,
-            &mut lap,
-            &resident_calls,
-        );
+        let bound = self.bind_fresh(encoder, on, shader, record, heaps, resident, threads_x, flow, &mut lap, &resident_calls);
         // (What the encoder now holds for the stage: the call's bindings, or
         // nothing known after a call that failed part way.)
         let now = if bound.is_ok() { wanted } else { None };
@@ -3407,19 +2507,7 @@ impl Run<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn bind_fresh(
-        &mut self,
-        encoder: &Encoder<'_>,
-        on: Table,
-        shader: &MetalShader,
-        record: &DrawCall<'_>,
-        heaps: &Heaps,
-        resident: &mut heaps::IdSet,
-        threads_x: u32,
-        flow: Option<String>,
-        lap: &mut impl FnMut(&std::sync::atomic::AtomicU64),
-        resident_calls: &std::cell::Cell<u64>,
-    ) -> Result<(), Skip> {
+    fn bind_fresh(&mut self, encoder: &Encoder<'_>, on: Table, shader: &MetalShader, record: &DrawCall<'_>, heaps: &Heaps, resident: &mut heaps::IdSet, threads_x: u32, flow: Option<String>, lap: &mut impl FnMut(&std::sync::atomic::AtomicU64), resident_calls: &std::cell::Cell<u64>) -> Result<(), Skip> {
         let host = self.host;
         let root = record.root();
         let mut dirty_depth_twins = std::mem::take(&mut self.dirty_depth_twins);
@@ -3448,10 +2536,7 @@ impl Run<'_> {
                         encoder.resident(on, ProtocolObject::from_ref(&*view.0), true);
                     }
                 }
-                if !dirty_depth_twins
-                    .iter()
-                    .any(|t| std::sync::Arc::ptr_eq(t, host_tex))
-                {
+                if !dirty_depth_twins.iter().any(|t| std::sync::Arc::ptr_eq(t, host_tex)) {
                     dirty_depth_twins.push(host_tex.clone());
                 }
             }
@@ -3499,11 +2584,7 @@ impl Run<'_> {
                 let _g0 = super::g0::scope(super::g0::NAME_RESIDENT);
                 encoder.resident(on, ProtocolObject::from_ref(&*nulls.buffer.0), true);
             }
-            encoder.resident(
-                on,
-                ProtocolObject::from_ref(&*nulls.texture.0),
-                on == Table::Compute,
-            );
+            encoder.resident(on, ProtocolObject::from_ref(&*nulls.texture.0), on == Table::Compute);
         }
         let views = heaps.views.as_ref().map_or(&nothing, |m| &m.buffer);
         if let Some(mirror) = &heaps.samplers {
@@ -3512,10 +2593,7 @@ impl Run<'_> {
         }
         let samplers = heaps.samplers.as_ref().map_or(&nothing, |m| &m.buffer);
         // (Left out where the encoder has them there from the call before.)
-        let pair = [
-            addr::<ProtocolObject<dyn MTLBuffer>>(views),
-            addr::<ProtocolObject<dyn MTLBuffer>>(samplers),
-        ];
+        let pair = [addr::<ProtocolObject<dyn MTLBuffer>>(views), addr::<ProtocolObject<dyn MTLBuffer>>(samplers)];
         let set = match on {
             _ if !state_filter() => None,
             Table::Compute => Some(&mut self.compute_set.heaps),
@@ -3529,25 +2607,13 @@ impl Run<'_> {
         // of the mirror: where the title's own heap of view records is for the GPU, the
         // page table, the texture table, the first page and the zeros.
         if shader.direct() {
-            let (pages, textures, null) =
-                super::direct::bind_tables().ok_or("direct bind: its tables are not made")?;
+            let (pages, textures, null) = super::direct::bind_tables().ok_or("direct bind: its tables are not made")?;
             // (No view heap set: the program's records read as the host's zeros, which hold no record.)
             let heap = match &heaps.views {
-                Some(mirror) => Some(
-                    super::direct::heap_buffer(host, mirror.start_handle(), mirror.title_bytes())
-                        .ok_or(
-                        "direct bind: the title's view heap lies in memory Metal does not wrap",
-                    )?,
-                ),
+                Some(mirror) => Some(super::direct::heap_buffer(host, mirror.start_handle(), mirror.title_bytes()).ok_or("direct bind: the title's view heap lies in memory Metal does not wrap")?),
                 None => None,
             };
-            let root: [u64; 5] = [
-                heap.as_ref().map_or(null, |h| h.1),
-                pages.gpuAddress(),
-                textures.gpuAddress(),
-                super::direct::page0(),
-                null,
-            ];
+            let root: [u64; 5] = [heap.as_ref().map_or(null, |h| h.1), pages.gpuAddress(), textures.gpuAddress(), super::direct::page0(), null];
             for b in heap.iter().map(|h| &h.0).chain([pages, textures]) {
                 if resident.insert(Retained::as_ptr(&b.0) as usize | (on as usize) << 57) {
                     encoder.resident(on, ProtocolObject::from_ref(&*b.0), false);
@@ -3557,12 +2623,8 @@ impl Run<'_> {
             // SAFETY: Metal copies the 40 bytes at this call.
             unsafe {
                 match (encoder, on) {
-                    (Encoder::Render(e), Table::Vertex) => {
-                        e.setVertexBytes_length_atIndex(pointer, 40, 0)
-                    }
-                    (Encoder::Render(e), Table::Fragment) => {
-                        e.setFragmentBytes_length_atIndex(pointer, 40, 0)
-                    }
+                    (Encoder::Render(e), Table::Vertex) => e.setVertexBytes_length_atIndex(pointer, 40, 0),
+                    (Encoder::Render(e), Table::Fragment) => e.setFragmentBytes_length_atIndex(pointer, 40, 0),
                     (Encoder::Render(e), _) => e.setMeshBytes_length_atIndex(pointer, 40, 0),
                     (Encoder::Compute(e), _) => e.setBytes_length_atIndex(pointer, 40, 0),
                 }
@@ -3595,14 +2657,8 @@ impl Run<'_> {
         let allow_resident_tex = flow.is_none() && !dump_active;
         let shader_ptr = addr(shader);
         let heaps_pair = [
-            heaps
-                .views
-                .as_ref()
-                .map_or(0, |m| std::sync::Arc::as_ptr(m) as usize),
-            heaps
-                .samplers
-                .as_ref()
-                .map_or(0, |m| std::sync::Arc::as_ptr(m) as usize),
+            heaps.views.as_ref().map_or(0, |m| std::sync::Arc::as_ptr(m) as usize),
+            heaps.samplers.as_ref().map_or(0, |m| std::sync::Arc::as_ptr(m) as usize),
         ];
         let mut seen = if group_cache {
             match on {
@@ -3646,9 +2702,7 @@ impl Run<'_> {
         // about the textures and typed buffers its slots name. Before that — front end and
         // intro video — Stage 3 stays on Stage 2's `by_page` bind.)
         let s3_mode = shader.direct() && super::direct::stage3();
-        let went_live = s3_mode
-            && (shader.picks_from_heap || heap_sync_test())
-            && super::direct::picking(self.frame);
+        let went_live = s3_mode && (shader.picks_from_heap || heap_sync_test()) && super::direct::picking(self.frame);
         let s3 = s3_mode && super::direct::ever_picked();
         let ids = if s3 { heaps::of_ids(host) } else { None };
         if went_live && let Some(ids) = ids {
@@ -3677,9 +2731,7 @@ impl Run<'_> {
         let table_strides = s3 && shader.picks_from_heap && super::direct::table_strides();
         let g0_walk = super::g0::scope(super::g0::BIND_WALK);
         for group in &shader.table_groups {
-            let Some(base) = table(root, group.slot) else {
-                continue;
-            };
+            let Some(base) = table(root, group.slot) else { continue };
             let gkey = (shader_ptr, group.slot, base);
             if group_cache && let Some(&gscope) = seen.get(&gkey) {
                 group_hits += 1;
@@ -3689,9 +2741,7 @@ impl Run<'_> {
                 if table_strides {
                     for u in &group.entries {
                         if u.kind != ResourceType::Sampler {
-                            super::direct::stride_at_bind(
-                                base + u64::from(u.table_offset_dwords) * 4,
-                            );
+                            super::direct::stride_at_bind(base + u64::from(u.table_offset_dwords) * 4);
                         }
                     }
                 }
@@ -3716,66 +2766,27 @@ impl Run<'_> {
                 if by_page && !is_sampler {
                     match super::direct::slot(handle) {
                         super::direct::Slot::Nothing => continue,
-                        super::direct::Slot::Buffer {
-                            at,
-                            len,
-                            writes,
-                            page,
-                        } => {
+                        super::direct::Slot::Buffer { at, len, writes, page } => {
                             super::direct::page_clear::bind_reads(page);
                             // (`XH_GPU_PAGE_SERVE_AT_BIND=1`: nothing in the page table for the page:
                             // the arena serves the view and its slab is named here.)
-                            if super::direct::page_serve::unserved(page)
-                                && super::direct::page_serve::on()
-                            {
-                                if let Some(view) = super::direct::page_serve::serve(
-                                    host,
-                                    &shader.hash,
-                                    at,
-                                    len.max(1),
-                                    page,
-                                ) {
+                            if super::direct::page_serve::unserved(page) && super::direct::page_serve::on() {
+                                if let Some(view) = super::direct::page_serve::serve(host, &shader.hash, at, len.max(1), page) {
                                     resident.insert(super::direct::page_key(page, writes));
                                     resident_calls.set(resident_calls.get() + 1);
-                                    encoder.resident(
-                                        on,
-                                        ProtocolObject::from_ref(&*view.buffer.0),
-                                        writes,
-                                    );
+                                    encoder.resident(on, ProtocolObject::from_ref(&*view.buffer.0), writes);
                                 }
                             }
-                            super::direct::front_reads::note(
-                                &shader.hash,
-                                on as u8,
-                                handle,
-                                at,
-                                len,
-                                page,
-                            );
+                            super::direct::front_reads::note(&shader.hash, on as u8, handle, at, len, page);
                             // (Held resident by the submission, or named to this encoder: once.)
-                            if !self.views.page_pinned(page)
-                                && resident.insert(super::direct::page_key(page, writes))
-                            {
-                                match self
-                                    .views
-                                    .of(host, at as usize, len.max(1) as usize, writes)
-                                {
+                            if !self.views.page_pinned(page) && resident.insert(super::direct::page_key(page, writes)) {
+                                match self.views.of(host, at as usize, len.max(1) as usize, writes) {
                                     Some(view) if !view.copy => {
                                         if !self.views.pin(host, &view, page) {
                                             resident_calls.set(resident_calls.get() + 1);
-                                            encoder.resident(
-                                                on,
-                                                ProtocolObject::from_ref(&*view.buffer.0),
-                                                writes,
-                                            );
+                                            encoder.resident(on, ProtocolObject::from_ref(&*view.buffer.0), writes);
                                         }
-                                        super::direct::page_named(
-                                            &shader.hash,
-                                            handle,
-                                            at,
-                                            page,
-                                            view.buffer.gpuAddress() + view.offset as u64,
-                                        );
+                                        super::direct::page_named(&shader.hash, handle, at, page, view.buffer.gpuAddress() + view.offset as u64);
                                     }
                                     _ => super::direct::not_wrapped(&shader.hash, handle, at, len),
                                 }
@@ -3800,40 +2811,21 @@ impl Run<'_> {
                         && was & victory_shader::emit::VIEW_INTEGER != 0
                         && now & victory_shader::emit::VIEW_INTEGER == 0
                     {
-                        super::direct::stride_left_over(
-                            &shader.hash,
-                            format_args!(
-                                "root {} +{} {:?}",
-                                group.slot,
-                                u.table_offset_dwords * 4,
-                                u.kind
-                            ),
-                            handle,
-                            was,
-                            now,
-                        );
+                        super::direct::stride_left_over(&shader.hash, format_args!("root {} +{} {:?}", group.slot, u.table_offset_dwords * 4, u.kind), handle, was, now);
                     }
                     if u.kind == ResourceType::Cbv {
                         continue;
                     }
-                    let (Some(ids), Some(id)) = (ids, super::direct::texture_slot(handle)) else {
-                        continue;
-                    };
+                    let (Some(ids), Some(id)) = (ids, super::direct::texture_slot(handle)) else { continue };
                     ids.used(id, self.frame);
                     if !super::direct::attention(id, self.frame, serial) {
                         continue;
                     }
                     (ids, id)
                 } else {
-                    let mirror = if is_sampler {
-                        &heaps.samplers
-                    } else {
-                        &heaps.views
-                    };
+                    let mirror = if is_sampler { &heaps.samplers } else { &heaps.views };
                     let Some(mirror) = mirror else { continue };
-                    let Some(index) = mirror.index(handle) else {
-                        continue;
-                    };
+                    let Some(index) = mirror.index(handle) else { continue };
                     if !is_sampler {
                         mirror.used(index, self.frame);
                     }
@@ -3907,15 +2899,7 @@ impl Run<'_> {
             batch_out.clear();
             {
                 let _g0 = super::g0::scope(super::g0::BIND_VIEW_BATCH);
-                mirror.sync_batch(
-                    host,
-                    &mut self.views,
-                    (self.epoch, self.frame),
-                    &view_misses,
-                    true,
-                    allow_resident_tex,
-                    &mut batch_out,
-                );
+                mirror.sync_batch(host, &mut self.views, (self.epoch, self.frame), &view_misses, true, allow_resident_tex, &mut batch_out);
             }
             let _g0 = super::g0::scope(super::g0::BIND_AFTER_BATCH);
             for (index, desc_key, used) in batch_out.drain(..) {
@@ -3937,17 +2921,11 @@ impl Run<'_> {
                 }
                 if memo && !is_depth_twin {
                     let valid_stale = match &used {
-                        Some(
-                            Use::ArenaBuffer
-                            | Use::Buffer(..)
-                            | Use::Typed(..)
-                            | Use::ArenaTyped(..),
-                        ) => u64::MAX,
+                        Some(Use::ArenaBuffer | Use::Buffer(..) | Use::Typed(..) | Use::ArenaTyped(..)) => u64::MAX,
                         None if desc_key == 0 => u64::MAX,
                         _ => cur_staled,
                     };
-                    self.bind_memo
-                        .insert((mirror_ptr, index), (desc_key, valid_stale, used));
+                    self.bind_memo.insert((mirror_ptr, index), (desc_key, valid_stale, used));
                 }
             }
         }
@@ -3957,22 +2935,13 @@ impl Run<'_> {
             let mirror_ptr = std::sync::Arc::as_ptr(mirror) as usize;
             batch_out.clear();
             let _g0 = super::g0::scope(super::g0::BIND_SAMPLERS);
-            mirror.sync_batch(
-                host,
-                &mut self.views,
-                (self.epoch, self.frame),
-                &sampler_misses,
-                true,
-                false,
-                &mut batch_out,
-            );
+            mirror.sync_batch(host, &mut self.views, (self.epoch, self.frame), &sampler_misses, true, false, &mut batch_out);
             for (index, desc_key, used) in batch_out.drain(..) {
                 if let Some(used) = &used {
                     name(resident, used);
                 }
                 if memo {
-                    self.bind_memo
-                        .insert((mirror_ptr, index), (desc_key, u64::MAX, used));
+                    self.bind_memo.insert((mirror_ptr, index), (desc_key, u64::MAX, used));
                 }
             }
         }
@@ -3986,86 +2955,30 @@ impl Run<'_> {
         {
             let mut watched = Vec::new();
             for group in &shader.table_groups {
-                let Some(base) = table(root, group.slot) else {
-                    continue;
-                };
-                for u in group
-                    .entries
-                    .iter()
-                    .filter(|u| u.kind != ResourceType::Sampler)
-                {
+                let Some(base) = table(root, group.slot) else { continue };
+                for u in group.entries.iter().filter(|u| u.kind != ResourceType::Sampler) {
                     if let Some(index) = mirror.index(base + u64::from(u.table_offset_dwords) * 4) {
-                        watched.push((
-                            mirror.clone(),
-                            index,
-                            format!(
-                                "root {} +{} {:?}",
-                                group.slot,
-                                u.table_offset_dwords * 4,
-                                u.kind
-                            ),
-                        ));
+                        watched.push((mirror.clone(), index, format!("root {} +{} {:?}", group.slot, u.table_offset_dwords * 4, u.kind)));
                     }
-                    if group.slot == 0
-                        && u.table_offset_dwords * 4 == 768
-                        && matches!(
-                            shader.hash.as_str(),
-                            "c4183d3cbee28e8e" | "e4a9f58e3acfcf7b"
-                        )
-                    {
-                        heaps::watch_decal_sets(
-                            super::exec::in_flight::last() + 1,
-                            self.frame,
-                            self.encoder_n,
-                            &shader.hash,
-                            mirror,
-                            base + u64::from(u.table_offset_dwords) * 4,
-                        );
+                    if group.slot == 0 && u.table_offset_dwords * 4 == 768 && matches!(shader.hash.as_str(), "c4183d3cbee28e8e" | "e4a9f58e3acfcf7b") {
+                        heaps::watch_decal_sets(super::exec::in_flight::last() + 1, self.frame, self.encoder_n, &shader.hash, mirror, base + u64::from(u.table_offset_dwords) * 4);
                     }
                 }
             }
-            heaps::watch_bind_note(
-                super::exec::in_flight::last() + 1,
-                self.frame,
-                self.encoder_n,
-                &shader.hash,
-                watched,
-            );
+            heaps::watch_bind_note(super::exec::in_flight::last() + 1, self.frame, self.encoder_n, &shader.hash, watched);
         }
         // (`XH_GPU_DIRECT_AUDIT`: the listed programs' table slots as they will read them, after the bind has done its part.)
         if shader.direct() && super::direct::audited(&shader.hash) {
             for group in &shader.table_groups {
-                let Some(base) = table(root, group.slot) else {
-                    continue;
-                };
-                for u in group
-                    .entries
-                    .iter()
-                    .filter(|u| u.kind != ResourceType::Sampler)
-                {
+                let Some(base) = table(root, group.slot) else { continue };
+                for u in group.entries.iter().filter(|u| u.kind != ResourceType::Sampler) {
                     let handle = base + u64::from(u.table_offset_dwords) * 4;
-                    let ids_entry = ids.and_then(|m| {
-                        super::direct::texture_slot(handle).and_then(|id| m.entry(id))
-                    });
-                    super::direct::audit_slot(
-                        &shader.hash,
-                        format_args!(
-                            "root {} +{} {:?}",
-                            group.slot,
-                            u.table_offset_dwords * 4,
-                            u.kind
-                        ),
-                        handle,
-                        ids_entry,
-                    );
+                    let ids_entry = ids.and_then(|m| super::direct::texture_slot(handle).and_then(|id| m.entry(id)));
+                    super::direct::audit_slot(&shader.hash, format_args!("root {} +{} {:?}", group.slot, u.table_offset_dwords * 4, u.kind), handle, ids_entry);
                 }
             }
         }
-        let typed_flag = if saw_typed_uav {
-            super::exec::SCOPE_TEXTURES
-        } else {
-            0
-        };
+        let typed_flag = if saw_typed_uav { super::exec::SCOPE_TEXTURES } else { 0 };
         if group_cache {
             if !saw_depth_twin {
                 for &gkey in &pending_groups[..pending_len] {
@@ -4104,20 +3017,15 @@ impl Run<'_> {
             pick_misses.clear();
             let mut pick_range: PickRange = None;
             for pick in shader.cpu_picks.iter().flatten().chain(&shader.known_picks) {
-                let Some(index) = pick_slot(pick, root, title, &mut pick_range) else {
-                    continue;
-                };
-                let Some(id) = super::direct::texture_slot(title.handle_of(index)) else {
-                    continue;
-                };
+                let Some(index) = pick_slot(pick, root, title, &mut pick_range) else { continue };
+                let Some(id) = super::direct::texture_slot(title.handle_of(index)) else { continue };
                 ids.used(id, self.frame);
                 if !super::direct::attention(id, self.frame, serial) {
                     continue;
                 }
                 let desc_key = ids.key(id);
                 if memo
-                    && let Some(&(cached_key, valid_stale, ref known)) =
-                        self.bind_memo.get(&(ids_ptr, id))
+                    && let Some(&(cached_key, valid_stale, ref known)) = self.bind_memo.get(&(ids_ptr, id))
                     && cached_key == desc_key
                     && (valid_stale == u64::MAX || valid_stale == cur_staled)
                 {
@@ -4133,15 +3041,7 @@ impl Run<'_> {
             }
             if !pick_misses.is_empty() {
                 pick_out.clear();
-                ids.sync_batch(
-                    host,
-                    &mut self.views,
-                    (self.epoch, self.frame),
-                    &pick_misses,
-                    true,
-                    allow_resident_tex,
-                    &mut pick_out,
-                );
+                ids.sync_batch(host, &mut self.views, (self.epoch, self.frame), &pick_misses, true, allow_resident_tex, &mut pick_out);
                 for (index, desc_key, used) in pick_out.drain(..) {
                     let is_depth_twin = matches!(&used, Some(Use::DepthTwinUav(..)));
                     if let Some(used) = &used {
@@ -4152,29 +3052,21 @@ impl Run<'_> {
                     }
                     if memo && !is_depth_twin {
                         let valid_stale = match &used {
-                            Some(
-                                Use::ArenaBuffer
-                                | Use::Buffer(..)
-                                | Use::Typed(..)
-                                | Use::ArenaTyped(..),
-                            ) => u64::MAX,
+                            Some(Use::ArenaBuffer | Use::Buffer(..) | Use::Typed(..) | Use::ArenaTyped(..)) => u64::MAX,
                             None if desc_key == 0 => u64::MAX,
                             _ => cur_staled,
                         };
-                        self.bind_memo
-                            .insert((ids_ptr, index), (desc_key, valid_stale, used));
+                        self.bind_memo.insert((ids_ptr, index), (desc_key, valid_stale, used));
                     }
                 }
             }
             self.bind_view_misses = pick_misses;
             self.bind_batch_out = pick_out;
         }
-        let exact = !s3
-            && heap_picks_exact()
-            && !heap_sync_test()
-            && shader.cpu_picks.is_some()
-            && heaps.views.is_some();
-        if exact && let (Some(picks), Some(mirror)) = (&shader.cpu_picks, &heaps.views) {
+        let exact = !s3 && heap_picks_exact() && !heap_sync_test() && shader.cpu_picks.is_some() && heaps.views.is_some();
+        if exact
+            && let (Some(picks), Some(mirror)) = (&shader.cpu_picks, &heaps.views)
+        {
             let _g0 = super::g0::scope(super::g0::BIND_PICKS);
             let t = split::now();
             let mirror_ptr = std::sync::Arc::as_ptr(mirror) as usize;
@@ -4182,11 +3074,7 @@ impl Run<'_> {
             let mut pick_out = std::mem::take(&mut self.bind_batch_out);
             pick_misses.clear();
             let check = heap_sync_check();
-            let mut all_indices = if check {
-                Vec::with_capacity(picks.len())
-            } else {
-                Vec::new()
-            };
+            let mut all_indices = if check { Vec::with_capacity(picks.len()) } else { Vec::new() };
             let mut pick_range: PickRange = None;
             for pick in picks {
                 match pick_slot(pick, root, mirror, &mut pick_range) {
@@ -4201,75 +3089,29 @@ impl Run<'_> {
                             let handle = mirror.handle_of(index);
                             match super::direct::slot(handle) {
                                 super::direct::Slot::Nothing => continue,
-                                super::direct::Slot::Buffer {
-                                    at,
-                                    len,
-                                    writes,
-                                    page,
-                                } => {
+                                super::direct::Slot::Buffer { at, len, writes, page } => {
                                     super::direct::page_clear::bind_reads(page);
                                     // (`XH_GPU_PAGE_SERVE_AT_BIND=1`: nothing in the page table for the page:
                                     // the arena serves the view and its slab is named here.)
-                                    if super::direct::page_serve::unserved(page)
-                                        && super::direct::page_serve::on()
-                                    {
-                                        if let Some(view) = super::direct::page_serve::serve(
-                                            host,
-                                            &shader.hash,
-                                            at,
-                                            len.max(1),
-                                            page,
-                                        ) {
+                                    if super::direct::page_serve::unserved(page) && super::direct::page_serve::on() {
+                                        if let Some(view) = super::direct::page_serve::serve(host, &shader.hash, at, len.max(1), page) {
                                             resident.insert(super::direct::page_key(page, writes));
                                             resident_calls.set(resident_calls.get() + 1);
-                                            encoder.resident(
-                                                on,
-                                                ProtocolObject::from_ref(&*view.buffer.0),
-                                                writes,
-                                            );
+                                            encoder.resident(on, ProtocolObject::from_ref(&*view.buffer.0), writes);
                                         }
                                     }
-                                    super::direct::front_reads::note(
-                                        &shader.hash,
-                                        on as u8,
-                                        handle,
-                                        at,
-                                        len,
-                                        page,
-                                    );
+                                    super::direct::front_reads::note(&shader.hash, on as u8, handle, at, len, page);
                                     // (Held resident by the submission, or named to this encoder: once.)
-                                    if !self.views.page_pinned(page)
-                                        && resident.insert(super::direct::page_key(page, writes))
-                                    {
-                                        match self.views.of(
-                                            host,
-                                            at as usize,
-                                            len.max(1) as usize,
-                                            writes,
-                                        ) {
+                                    if !self.views.page_pinned(page) && resident.insert(super::direct::page_key(page, writes)) {
+                                        match self.views.of(host, at as usize, len.max(1) as usize, writes) {
                                             Some(view) if !view.copy => {
                                                 if !self.views.pin(host, &view, page) {
                                                     resident_calls.set(resident_calls.get() + 1);
-                                                    encoder.resident(
-                                                        on,
-                                                        ProtocolObject::from_ref(&*view.buffer.0),
-                                                        writes,
-                                                    );
+                                                    encoder.resident(on, ProtocolObject::from_ref(&*view.buffer.0), writes);
                                                 }
-                                                super::direct::page_named(
-                                                    &shader.hash,
-                                                    handle,
-                                                    at,
-                                                    page,
-                                                    view.buffer.gpuAddress() + view.offset as u64,
-                                                );
+                                                super::direct::page_named(&shader.hash, handle, at, page, view.buffer.gpuAddress() + view.offset as u64);
                                             }
-                                            _ => super::direct::not_wrapped(
-                                                &shader.hash,
-                                                handle,
-                                                at,
-                                                len,
-                                            ),
+                                            _ => super::direct::not_wrapped(&shader.hash, handle, at, len),
                                         }
                                     }
                                     continue;
@@ -4279,8 +3121,7 @@ impl Run<'_> {
                         }
                         let desc_key = mirror.key(index);
                         if memo {
-                            if let Some(&(cached_key, valid_stale, ref known)) =
-                                self.bind_memo.get(&(mirror_ptr, index))
+                            if let Some(&(cached_key, valid_stale, ref known)) = self.bind_memo.get(&(mirror_ptr, index))
                                 && cached_key == desc_key
                                 && (valid_stale == u64::MAX || valid_stale == cur_staled)
                             {
@@ -4299,15 +3140,7 @@ impl Run<'_> {
             }
             if !pick_misses.is_empty() {
                 pick_out.clear();
-                mirror.sync_batch(
-                    host,
-                    &mut self.views,
-                    (self.epoch, self.frame),
-                    &pick_misses,
-                    true,
-                    allow_resident_tex,
-                    &mut pick_out,
-                );
+                mirror.sync_batch(host, &mut self.views, (self.epoch, self.frame), &pick_misses, true, allow_resident_tex, &mut pick_out);
                 for (index, desc_key, used) in pick_out.drain(..) {
                     let is_depth_twin = matches!(&used, Some(Use::DepthTwinUav(..)));
                     if let Some(used) = &used {
@@ -4317,17 +3150,11 @@ impl Run<'_> {
                     }
                     if memo && !is_depth_twin {
                         let valid_stale = match &used {
-                            Some(
-                                Use::ArenaBuffer
-                                | Use::Buffer(..)
-                                | Use::Typed(..)
-                                | Use::ArenaTyped(..),
-                            ) => u64::MAX,
+                            Some(Use::ArenaBuffer | Use::Buffer(..) | Use::Typed(..) | Use::ArenaTyped(..)) => u64::MAX,
                             None if desc_key == 0 => u64::MAX,
                             _ => cur_staled,
                         };
-                        self.bind_memo
-                            .insert((mirror_ptr, index), (desc_key, valid_stale, used));
+                        self.bind_memo.insert((mirror_ptr, index), (desc_key, valid_stale, used));
                     }
                 }
             }
@@ -4374,22 +3201,8 @@ impl Run<'_> {
                     watched.push((mirror.clone(), index, format!("pick +{:#x}", pick.offset)));
                 }
             }
-            let what = format!(
-                "{} picks ({})",
-                shader.hash,
-                if exact {
-                    "all known to the CPU: those slots synced"
-                } else {
-                    "not all known: the whole heap"
-                }
-            );
-            heaps::watch_bind_note(
-                super::exec::in_flight::last() + 1,
-                self.frame,
-                self.encoder_n,
-                &what,
-                watched,
-            );
+            let what = format!("{} picks ({})", shader.hash, if exact { "all known to the CPU: those slots synced" } else { "not all known: the whole heap" });
+            heaps::watch_bind_note(super::exec::in_flight::last() + 1, self.frame, self.encoder_n, &what, watched);
         }
         // (Stage 3: the heap that is passed over is the ids' own, for every direct-bind
         // program, once for each encoder: what it holds is then resident and published
@@ -4410,19 +3223,14 @@ impl Run<'_> {
             let key = std::sync::Arc::as_ptr(mirror) as usize;
             // (Stage 3: the ids' mirror's pass of the frame serves every later encoder and
             // submission of the frame; what is written meanwhile is noted and taken up.)
-            let can_reuse = (s3 && !went_live)
-                || heap_sync_per_frame()
-                || (heap_sync_skip() && super::heaps::heap_watch_enabled());
+            let can_reuse = (s3 && !went_live) || heap_sync_per_frame() || (heap_sync_skip() && super::heaps::heap_watch_enabled());
             self.heap_pass(mirror, can_reuse, t);
             // (Without a residency set: everything named once per pass,
             // for all of its stages, in one call per kind of use.)
             if resident.insert(key | 1 << 63) {
                 let started = std::time::Instant::now();
                 self.heaps_synced[&key].name(encoder, self.wireframe && on != Table::Compute);
-                add(
-                    &C.heap_resident_micros,
-                    started.elapsed().as_micros() as u64,
-                );
+                add(&C.heap_resident_micros, started.elapsed().as_micros() as u64);
                 split::add(split::HEAP_NAME, started);
             }
             split::add_opt(split::HEAP_TOTAL, heap_started);
@@ -4445,41 +3253,22 @@ impl Run<'_> {
             super::direct::checked_bind();
             super::direct::look_at_allocated(host);
             for group in &shader.table_groups {
-                let Some(base) = table(root, group.slot) else {
-                    continue;
-                };
-                for u in group
-                    .entries
-                    .iter()
-                    .filter(|u| u.kind != ResourceType::Sampler)
-                {
+                let Some(base) = table(root, group.slot) else { continue };
+                for u in group.entries.iter().filter(|u| u.kind != ResourceType::Sampler) {
                     let handle = base + u64::from(u.table_offset_dwords) * 4;
                     // (What the bind did by page has no current entry in the mirror: checked there.)
-                    if by_page
-                        && !matches!(
-                            super::direct::slot_quiet(handle),
-                            super::direct::Slot::Other
-                        )
-                    {
+                    if by_page && !matches!(super::direct::slot_quiet(handle), super::direct::Slot::Other) {
                         continue;
                     }
-                    if let Some(entry) = mirror.index(handle).and_then(|index| mirror.entry(index))
-                    {
+                    if let Some(entry) = mirror.index(handle).and_then(|index| mirror.entry(index)) {
                         super::direct::check_slot(&shader.hash, handle, entry, repair);
                     }
                 }
             }
             let mut pick_range: PickRange = None;
             for pick in shader.cpu_picks.iter().flatten() {
-                if let Some(entry) = pick_slot(pick, root, mirror, &mut pick_range)
-                    .and_then(|index| mirror.entry(index).map(|e| (mirror.handle_of(index), e)))
-                {
-                    if by_page
-                        && !matches!(
-                            super::direct::slot_quiet(entry.0),
-                            super::direct::Slot::Other
-                        )
-                    {
+                if let Some(entry) = pick_slot(pick, root, mirror, &mut pick_range).and_then(|index| mirror.entry(index).map(|e| (mirror.handle_of(index), e))) {
+                    if by_page && !matches!(super::direct::slot_quiet(entry.0), super::direct::Slot::Other) {
                         continue;
                     }
                     super::direct::check_slot(&shader.hash, entry.0, entry.1, repair);
@@ -4532,13 +3321,7 @@ impl Run<'_> {
             match entry.kind {
                 ArgumentKind::UserData { dwords } => {
                     add(&C.bind_args_user_entries, 1);
-                    for u in shader
-                        .info
-                        .host
-                        .user_data
-                        .iter()
-                        .filter(|u| u.index < dwords)
-                    {
+                    for u in shader.info.host.user_data.iter().filter(|u| u.index < dwords) {
                         let t = split::now();
                         let group = match u.root {
                             RootType::Constants => 0,
@@ -4546,113 +3329,63 @@ impl Run<'_> {
                             RootType::Other(kind) if kind == USER_DISPATCH_THREADS_X => 2,
                             RootType::Other(kind) if kind == USER_MEMORY_BASE => 3,
                             RootType::Other(kind) if kind == USER_VIEW_BIAS => 4,
-                            RootType::Other(kind)
-                                if kind == USER_ROOT_ADDRESS || kind == USER_ROOT_ADDRESS + 1 =>
-                            {
-                                5
-                            }
-                            RootType::Other(kind)
-                                if kind == USER_VIEW_ADDRESS || kind == USER_VIEW_ADDRESS + 1 =>
-                            {
-                                6
-                            }
+                            RootType::Other(kind) if kind == USER_ROOT_ADDRESS || kind == USER_ROOT_ADDRESS + 1 => 5,
+                            RootType::Other(kind) if kind == USER_VIEW_ADDRESS || kind == USER_VIEW_ADDRESS + 1 => 6,
                             _ => 7,
                         };
                         let value = match u.root {
                             RootType::Constants => match root.0.get(usize::from(u.slot)) {
-                                Some(RootArgument::Constants(words)) => {
-                                    words.get(u.dword as usize).copied().unwrap_or(0)
-                                }
+                                Some(RootArgument::Constants(words)) => words.get(u.dword as usize).copied().unwrap_or(0),
                                 _ => 0,
                             },
-                            RootType::Table => {
-                                table(root, u.slot).map_or(0, |handle| heaps.offset(handle))
-                            }
+                            RootType::Table => table(root, u.slot).map_or(0, |handle| heaps.offset(handle)),
                             RootType::Other(kind) if kind == USER_DISPATCH_THREADS_X => threads_x,
                             // (`XH_GPU_EMPTY_BVH=real`: the first slot of the view heap's
                             // tail of title memory views, `super::directory`.)
-                            RootType::Other(kind)
-                                if kind == USER_MEMORY_BASE && super::directory::enabled() =>
-                            {
-                                heaps
-                                    .views
-                                    .as_deref()
-                                    .filter(|m| m.tail > 0)
-                                    .map_or(0, |m| m.count())
+                            RootType::Other(kind) if kind == USER_MEMORY_BASE && super::directory::enabled() => {
+                                heaps.views.as_deref().filter(|m| m.tail > 0).map_or(0, |m| m.count())
                             }
                             RootType::Other(kind) if kind == USER_MEMORY_BASE => {
                                 let started = super::g0::bind_clock();
                                 // (Stage 3: the mirror's entries of the title's heap are not kept
                                 // up; a slot whose record is none is what a program reads nothing from.)
                                 let slot = if s3 {
-                                    heaps.views.as_deref().map_or(0, |m| {
-                                        super::direct::null_record_slot(
-                                            m.start_handle(),
-                                            (m.title_bytes() / 32) as u32,
-                                        )
-                                    })
+                                    heaps.views.as_deref().map_or(0, |m| super::direct::null_record_slot(m.start_handle(), (m.title_bytes() / 32) as u32))
                                 } else {
                                     self.null_slot(heaps)
                                 };
                                 super::g0::bind_lap(&C.bind_args_null_slot_nanos, started);
                                 slot
                             }
-                            RootType::Other(kind)
-                                if kind == victory_shader::emit::USER_MEMORY_PAGE0 =>
-                            {
+                            RootType::Other(kind) if kind == victory_shader::emit::USER_MEMORY_PAGE0 => {
                                 if super::directory::enabled() {
-                                    super::directory::get(host).map_or(0, |d| {
-                                        d.lock().unwrap_or_else(|e| e.into_inner()).page0
-                                    })
+                                    super::directory::get(host).map_or(0, |d| d.lock().unwrap_or_else(|e| e.into_inner()).page0)
                                 } else {
                                     0
                                 }
                             }
                             // A view on the host begins where the title's does.
                             RootType::Other(kind) if kind == USER_VIEW_BIAS => 0,
-                            RootType::Other(kind)
-                                if kind == USER_ROOT_ADDRESS || kind == USER_ROOT_ADDRESS + 1 =>
-                            {
+                            RootType::Other(kind) if kind == USER_ROOT_ADDRESS || kind == USER_ROOT_ADDRESS + 1 => {
                                 let address = view(root, u.slot).unwrap_or(0);
-                                if kind == USER_ROOT_ADDRESS {
-                                    address as u32
-                                } else {
-                                    (address >> 32) as u32
-                                }
+                                if kind == USER_ROOT_ADDRESS { address as u32 } else { (address >> 32) as u32 }
                             }
-                            RootType::Other(kind)
-                                if kind == USER_VIEW_ADDRESS || kind == USER_VIEW_ADDRESS + 1 =>
-                            {
+                            RootType::Other(kind) if kind == USER_VIEW_ADDRESS || kind == USER_VIEW_ADDRESS + 1 => {
                                 let started = super::g0::bind_clock();
-                                let address = table(root, u.slot)
-                                    .map_or(0, |t| self.view_address(t + u64::from(u.dword) * 4));
+                                let address = table(root, u.slot).map_or(0, |t| self.view_address(t + u64::from(u.dword) * 4));
                                 super::g0::bind_lap(&C.bind_args_view_address_nanos, started);
                                 // (`XH_GPU_BVH_VALIDATE`: the top level walked on the CPU.)
-                                if kind == USER_VIEW_ADDRESS
-                                    && !shader.bvh_builder
-                                    && super::directory::validate_on()
+                                if kind == USER_VIEW_ADDRESS && !shader.bvh_builder && super::directory::validate_on()
                                     && let Some(d) = super::directory::get(host)
                                 {
-                                    d.lock()
-                                        .unwrap_or_else(|e| e.into_inner())
-                                        .validate_given(address);
+                                    d.lock().unwrap_or_else(|e| e.into_inner()).validate_given(address);
                                 }
                                 // (A dumped frame: each tracer's structure, said with its header.)
-                                if kind == USER_VIEW_ADDRESS
-                                    && !shader.bvh_builder
-                                    && super::directory::enabled()
-                                    && super::dump::active(self.frame)
-                                {
-                                    super::directory::note_tracer(
-                                        &shader.hash,
-                                        address,
-                                        self.frame,
-                                    );
+                                if kind == USER_VIEW_ADDRESS && !shader.bvh_builder && super::directory::enabled() && super::dump::active(self.frame) {
+                                    super::directory::note_tracer(&shader.hash, address, self.frame);
                                 }
                                 // (`XH_GPU_BVH_LOG`: the structure a tracer walks.)
-                                if kind == USER_VIEW_ADDRESS
-                                    && !shader.bvh_builder
-                                    && super::directory::log_on()
+                                if kind == USER_VIEW_ADDRESS && !shader.bvh_builder && super::directory::log_on()
                                     && let Some(d) = super::directory::get(host)
                                 {
                                     let mut d = d.lock().unwrap_or_else(|e| e.into_inner());
@@ -4662,16 +3395,10 @@ impl Run<'_> {
                                         d.tracers_without_structure += 1;
                                     }
                                 }
-                                if kind == USER_VIEW_ADDRESS {
-                                    address as u32
-                                } else {
-                                    (address >> 32) as u32
-                                }
+                                if kind == USER_VIEW_ADDRESS { address as u32 } else { (address >> 32) as u32 }
                             }
                             _ => {
-                                stats::unsupported(
-                                    "a user-data dword of a kind the backend does not fill (reads 0)",
-                                );
+                                stats::unsupported("a user-data dword of a kind the backend does not fill (reads 0)");
                                 0
                             }
                         };
@@ -4679,11 +3406,7 @@ impl Run<'_> {
                         part(split::UD + group, t);
                     }
                 }
-                ArgumentKind::RootView {
-                    slot,
-                    table: false,
-                    kind,
-                } => {
+                ArgumentKind::RootView { slot, table: false, kind } => {
                     add(&C.bind_args_root_views, 1);
                     let writes = kind == xenora_shader_metal::ViewKind::Uav;
                     let t = split::now();
@@ -4697,17 +3420,10 @@ impl Run<'_> {
                                 name(resident, &Use::Buffer(strides.clone(), false));
                                 strides.gpuAddress()
                             }
-                            None => {
-                                return Err(
-                                    "a shader that picks buffers from the heap without a view heap bound",
-                                );
-                            }
+                            None => return Err("a shader that picks buffers from the heap without a view heap bound"),
                         }
-                    } else if (slot == SLOT_MEMORY || slot == SLOT_FAULTS)
-                        && super::directory::enabled()
-                    {
-                        let directory = super::directory::get(host)
-                            .ok_or("Metal made no title memory directory")?;
+                    } else if (slot == SLOT_MEMORY || slot == SLOT_FAULTS) && super::directory::enabled() {
+                        let directory = super::directory::get(host).ok_or("Metal made no title memory directory")?;
                         let mut directory = directory.lock().unwrap_or_else(|e| e.into_inner());
                         if slot == SLOT_MEMORY {
                             let started = std::time::Instant::now();
@@ -4722,41 +3438,23 @@ impl Run<'_> {
                                 // each opens the build range the title recorded for it (the hook on
                                 // `XboxBvhBuilder.dll`'s exports) and nothing else.
                                 let mut given = Vec::new();
-                                for u in shader.used.iter().filter(|u| {
-                                    u.root == RootType::Descriptor
-                                        && matches!(u.kind, ResourceType::Uav | ResourceType::Srv)
-                                }) {
+                                for u in shader.used.iter().filter(|u| u.root == RootType::Descriptor && matches!(u.kind, ResourceType::Uav | ResourceType::Srv)) {
                                     if let Some(at) = view(root, u.slot).filter(|a| *a != 0) {
-                                        given.push((
-                                            at as usize,
-                                            if u.kind == ResourceType::Uav {
-                                                super::directory::Given::Uav(u32::from(u.slot))
-                                            } else {
-                                                super::directory::Given::Srv(u32::from(u.slot))
-                                            },
-                                        ));
+                                        given.push((at as usize, if u.kind == ResourceType::Uav { super::directory::Given::Uav(u32::from(u.slot)) } else { super::directory::Given::Srv(u32::from(u.slot)) }));
                                     }
                                 }
                                 for (p, argument) in root.0.iter().enumerate() {
                                     if let RootArgument::Constants(words) = argument {
                                         for (i, pair) in words.windows(2).enumerate() {
                                             if pair[1] != 0 && pair[1] < 0x100 {
-                                                given.push((
-                                                    (u64::from(pair[0]) | u64::from(pair[1]) << 32)
-                                                        as usize,
-                                                    super::directory::Given::Constants(
-                                                        p as u32, i as u32,
-                                                    ),
-                                                ));
+                                                given.push(((u64::from(pair[0]) | u64::from(pair[1]) << 32) as usize, super::directory::Given::Constants(p as u32, i as u32)));
                                             }
                                         }
                                     }
                                 }
                                 let mut ranges = Vec::new();
                                 for (at, how) in given {
-                                    if let Some(range) =
-                                        directory.given(host, at, &shader.hash, how)
-                                    {
+                                    if let Some(range) = directory.given(host, at, &shader.hash, how) {
                                         ranges.push(range);
                                     }
                                 }
@@ -4780,17 +3478,12 @@ impl Run<'_> {
                             directory.fill_tail(mirror, null);
                             // The pieces are on the queue's residency set; without one,
                             // named once per encoder and set of pieces.
-                            if !directory.resident()
-                                && resident.insert(0x5d << 56 | directory.generation() as usize)
-                            {
+                            if !directory.resident() && resident.insert(0x5d << 56 | directory.generation() as usize) {
                                 for piece in directory.buffers() {
                                     name(resident, &Use::Buffer(piece.clone(), false));
                                 }
                             }
-                            super::directory::WORK_MICROS.fetch_add(
-                                started.elapsed().as_micros() as u64,
-                                std::sync::atomic::Ordering::Relaxed,
-                            );
+                            super::directory::WORK_MICROS.fetch_add(started.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
                             name(resident, &Use::Buffer(directory.entries.clone(), false));
                             directory.entries.gpuAddress()
                         } else {
@@ -4799,20 +3492,15 @@ impl Run<'_> {
                         }
                     } else if slot == SLOT_MEMORY {
                         group = Some(1);
-                        let bvh = super::ambient::empty_bvh(host)
-                            .ok_or("Metal made no empty BVH directory")?;
+                        let bvh = super::ambient::empty_bvh(host).ok_or("Metal made no empty BVH directory")?;
                         name(resident, &Use::Buffer(bvh.directory.clone(), false));
                         bvh.directory.gpuAddress()
                     } else if slot == SLOT_FAULTS {
                         group = Some(2);
-                        let bvh = super::ambient::empty_bvh(host)
-                            .ok_or("Metal made no empty BVH fault buffer")?;
+                        let bvh = super::ambient::empty_bvh(host).ok_or("Metal made no empty BVH fault buffer")?;
                         name(resident, &Use::Buffer(bvh.faults.clone(), true));
                         bvh.faults.gpuAddress()
-                    } else if shader.bvh_builder
-                        && super::directory::enabled()
-                        && !super::directory::bind_builder_root_views()
-                    {
+                    } else if shader.bvh_builder && super::directory::enabled() && !super::directory::bind_builder_root_views() {
                         // A builder stage reaches its root views through the memory
                         // directory by their addresses (`USER_ROOT_ADDRESS`); the bound
                         // view is not read. Wrapping each one (to the end of its
@@ -4826,33 +3514,18 @@ impl Run<'_> {
                                 Some(memory) => {
                                     part(split::RV + 3, t);
                                     if let Some(program) = &flow {
-                                        super::flow::uses(
-                                            program,
-                                            &super::flow::memory(address),
-                                            writes,
-                                        );
+                                        super::flow::uses(program, &super::flow::memory(address), writes);
                                     }
                                     let t = split::now();
                                     if writes && (!args_memo || self.bind_noted.insert(address)) {
                                         let started = super::g0::bind_clock();
-                                        let end = super::textures::buffer_end(address as usize)
-                                            .unwrap_or(address as usize + 1);
-                                        super::buffers::note_writable(
-                                            address as usize,
-                                            end - address as usize,
-                                            "root view (to the end of its buffer)",
-                                            self.frame,
-                                        );
+                                        let end = super::textures::buffer_end(address as usize).unwrap_or(address as usize + 1);
+                                        super::buffers::note_writable(address as usize, end - address as usize, "root view (to the end of its buffer)", self.frame);
                                         super::g0::bind_lap(&C.bind_args_note_nanos, started);
                                     }
                                     part(split::RV + 4, t);
                                     let t = split::now();
-                                    if s3
-                                        && !writes
-                                        && !memory.arena_resident
-                                        && !memory.copy
-                                        && self.views.pin_view(host, &memory)
-                                    {
+                                    if s3 && !writes && !memory.arena_resident && !memory.copy && self.views.pin_view(host, &memory) {
                                         // (Stage 3: a root view's slab is held resident by the
                                         // submission, not named to every encoder that reads it.)
                                         super::direct::root_slab_held();
@@ -4889,9 +3562,7 @@ impl Run<'_> {
                     }
                     None => return Err("immediate samplers without their table"),
                 },
-                ArgumentKind::RootView { table: true, .. } | ArgumentKind::Other { .. } => {
-                    return Err("an argument buffer entry of a kind the backend does not fill");
-                }
+                ArgumentKind::RootView { table: true, .. } | ArgumentKind::Other { .. } => return Err("an argument buffer entry of a kind the backend does not fill"),
             }
         }
         drop(part);
@@ -4901,10 +3572,7 @@ impl Run<'_> {
             self.compute_set.last_extra_scope = extra_scope | typed_flag;
         }
         if let Some(loop_started) = loop_started {
-            split::add_ns(
-                split::ARGS_LOOP_REST,
-                (loop_started.elapsed().as_nanos() as u64).saturating_sub(named_ns),
-            );
+            split::add_ns(split::ARGS_LOOP_REST, (loop_started.elapsed().as_nanos() as u64).saturating_sub(named_ns));
         }
         split::add_opt(split::ARGS_TOTAL, args_started);
         drop(g0_args);
@@ -4915,24 +3583,14 @@ impl Run<'_> {
         }
         let index = xenora_shader_metal::runtime::ARGUMENT_BUFFER_BIND_POINT as usize;
         if bytes.len() <= 4096 {
-            let Some(pointer) = NonNull::new(bytes.as_mut_ptr()) else {
-                return Ok(());
-            };
+            let Some(pointer) = NonNull::new(bytes.as_mut_ptr()) else { return Ok(()) };
             // SAFETY: Metal copies the bytes at this call.
             unsafe {
                 match (encoder, on) {
-                    (Encoder::Render(e), Table::Vertex) => {
-                        e.setVertexBytes_length_atIndex(pointer.cast(), bytes.len(), index)
-                    }
-                    (Encoder::Render(e), Table::Fragment) => {
-                        e.setFragmentBytes_length_atIndex(pointer.cast(), bytes.len(), index)
-                    }
-                    (Encoder::Render(e), _) => {
-                        e.setMeshBytes_length_atIndex(pointer.cast(), bytes.len(), index)
-                    }
-                    (Encoder::Compute(e), _) => {
-                        e.setBytes_length_atIndex(pointer.cast(), bytes.len(), index)
-                    }
+                    (Encoder::Render(e), Table::Vertex) => e.setVertexBytes_length_atIndex(pointer.cast(), bytes.len(), index),
+                    (Encoder::Render(e), Table::Fragment) => e.setFragmentBytes_length_atIndex(pointer.cast(), bytes.len(), index),
+                    (Encoder::Render(e), _) => e.setMeshBytes_length_atIndex(pointer.cast(), bytes.len(), index),
+                    (Encoder::Compute(e), _) => e.setBytes_length_atIndex(pointer.cast(), bytes.len(), index),
                 }
             }
         } else {
@@ -4944,68 +3602,36 @@ impl Run<'_> {
     }
 
     /// Encodes a draw with a graphics pipeline.
-    pub(super) fn draw(
-        &mut self,
-        record: &DrawCall<'_>,
-        description: &Description,
-        pipeline: &HostPipeline,
-    ) -> Result<(), Skip> {
+    pub(super) fn draw(&mut self, record: &DrawCall<'_>, description: &Description, pipeline: &HostPipeline) -> Result<(), Skip> {
         self.shadow_stale(record, pipeline);
         // (`XH_GPU_DUMP_READS` names a pixel program too: in a dumped frame
         // the textures its draw reads, and the depth target as the draw
         // found it, are copied out.)
         if super::dump::active(self.frame) {
-            for stage in pipeline.geometry.iter().chain(match &pipeline.pixel {
-                Some(Ok(p)) => Some(p),
-                _ => None,
-            }) {
+            for stage in pipeline.geometry.iter().chain(match &pipeline.pixel { Some(Ok(p)) => Some(p), _ => None }) {
                 self.find_constants(record, &stage.used, &stage.hash);
             }
         }
-        let reads = super::dump::active(self.frame)
-            && matches!(&pipeline.pixel, Some(Ok(p)) if super::dump::reads_wanted(&p.hash));
+        let reads = super::dump::active(self.frame) && matches!(&pipeline.pixel, Some(Ok(p)) if super::dump::reads_wanted(&p.hash));
         if reads {
             super::dump::collect_reads();
         }
         // (`XH_GPU_DUMP_WHO`: a draw into the G-buffer of a dumped frame is
         // numbered, its pass ended after it, and the texels it changed
         // marked with its number; see `dump.rs`.)
-        let who_targets: Option<Vec<super::dump::Attached>> = (super::dump::who_on()
-            && super::dump::active(self.frame))
-        .then(|| {
-            let colour: Vec<_> = record
-                .state
-                .targets
-                .color
-                .iter()
-                .enumerate()
-                .filter_map(|(index, t)| t.as_ref().map(|t| (index, t)))
-                .collect();
-            let big = colour.iter().any(|(_, t)| {
-                let (w, h) = t.size();
-                w >= 1280 && h >= 720
-            });
-            (colour.len() >= 2 && big).then(|| {
-                colour
-                    .iter()
-                    .filter(|(_, t)| t.texture.depth <= 1)
-                    .map(|&(index, t)| {
-                        let (width, height) = t.size();
-                        super::dump::Attached {
-                            view: t.view.clone(),
-                            format: t.format,
-                            level: t.level,
-                            slice: t.slice,
-                            width,
-                            height,
-                            index,
-                            origin: None,
-                        }
-                    })
-                    .collect()
+        let who_targets: Option<Vec<super::dump::Attached>> = (super::dump::who_on() && super::dump::active(self.frame))
+            .then(|| {
+                let colour: Vec<_> = record.state.targets.color.iter().enumerate().filter_map(|(index, t)| t.as_ref().map(|t| (index, t))).collect();
+                let big = colour.iter().any(|(_, t)| { let (w, h) = t.size(); w >= 1280 && h >= 720 });
+                (colour.len() >= 2 && big).then(|| {
+                    colour
+                        .iter()
+                        .filter(|(_, t)| t.texture.depth <= 1)
+                        .map(|&(index, t)| { let (width, height) = t.size(); super::dump::Attached { view: t.view.clone(), format: t.format, level: t.level, slice: t.slice, width, height, index, origin: None } })
+                        .collect()
+                })
             })
-        })
-        .flatten();
+            .flatten();
         if super::dump::who_on() && who_targets.is_none() && super::dump::who_pending() {
             self.end_pass();
             let host = self.host;
@@ -5033,60 +3659,34 @@ impl Run<'_> {
         // (`XH_GPU_CONSERVATIVE_ODD=1`, a test: frames of odd number draw once, as before, so
         // that two frames dumped in a row show the same shot both ways.)
         static ODD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let grid = if *ODD
-            .get_or_init(|| std::env::var("XH_GPU_CONSERVATIVE_ODD").is_ok_and(|v| v.trim() == "1"))
-            && self.frame % 2 == 1
-        {
-            1
-        } else {
-            grid
-        };
+        let grid = if *ODD.get_or_init(|| std::env::var("XH_GPU_CONSERVATIVE_ODD").is_ok_and(|v| v.trim() == "1")) && self.frame % 2 == 1 { 1 } else { grid };
         // (Only where nothing is drawn into a target: the title's volume proxies, which mark tiles
         // through unordered views and whose marks are the same however often they are made. Its
         // cables and many world meshes ask for conservative rasterisation too, into the G-buffer:
         // those stay drawn once, the centre rule: run in5 had hundreds of them a frame.)
-        let targetless = record.state.targets.color.iter().flatten().next().is_none()
-            && record.state.targets.depth.is_none();
-        let ran = if grid > 1
-            && targetless
-            && description
-                .graphics
-                .as_ref()
-                .is_some_and(|g| g.conservative != 0)
-        {
+        let targetless = record.state.targets.color.iter().flatten().next().is_none() && record.state.targets.depth.is_none();
+        let ran = if grid > 1 && targetless && description.graphics.as_ref().is_some_and(|g| g.conservative != 0) {
             let mut ran = Ok(());
             // (`XH_GPU_CONSERVATIVE_MSAA`: 4 draws, 2 x 2 shifts of a quarter pixel, into a pass
             // of 4 samples at +-1/8 of the centre: the same 16 points. `conservative_msaa`.)
             // (`XH_GPU_CONSERVATIVE_MSAA=all`: any pixel program that does not shade per
             // sample, `msaa_all`.)
-            let msaa = grid == 4
-                && msaa_all::wanted(pipeline)
-                && {
-                    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                    let device = &self.host.device;
-                    *SUPPORTED.get_or_init(|| {
+            let msaa = grid == 4 && msaa_all::wanted(pipeline) && {
+                static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                let device = &self.host.device;
+                *SUPPORTED.get_or_init(|| {
                     let yes = device.areProgrammableSamplePositionsSupported() && device.supportsTextureSampleCount(4);
                     if !yes {
                         tracing::warn!("XH_GPU_CONSERVATIVE_MSAA: the device has no programmable sample positions at 4 samples; the 16 shifted draws as before");
                     }
                     yes
                 })
-                };
-            let (side, count) = if msaa {
-                (2u32, 4u32)
-            } else {
-                (grid, grid * grid)
             };
+            let (side, count) = if msaa { (2u32, 4u32) } else { (grid, grid * grid) };
             msaa_all::counted(grid, msaa);
             self.conservative_msaa = msaa;
             for j in 0..count {
-                let at = |i: u32| {
-                    if msaa {
-                        (i as f32 + 0.5) / 2.0 - 0.5
-                    } else {
-                        (i as f32 + 0.5) / grid as f32 - 0.5
-                    }
-                };
+                let at = |i: u32| if msaa { (i as f32 + 0.5) / 2.0 - 0.5 } else { (i as f32 + 0.5) / grid as f32 - 0.5 };
                 self.jitter = Some((at(j % side), at(j / side)));
                 let r = self.draw_now(record, description, pipeline);
                 if j == 0 || r.is_err() {
@@ -5102,38 +3702,21 @@ impl Run<'_> {
             // title's memory: how many instances, which is how many lights or volumes.)
             if super::dump::active(self.frame) {
                 let call = match record.call {
-                    Call::Indirect {
-                        kind,
-                        max,
-                        arguments,
-                        ..
-                    } => {
+                    Call::Indirect { kind, max, arguments, .. } => {
                         let mut bytes = [0u8; 20];
                         let read = crate::null::read_into(arguments as *const u8, &mut bytes);
-                        let w: Vec<u32> = bytes
-                            .chunks_exact(4)
-                            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                            .collect();
+                        let w: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
                         format!("indirect kind {kind} max {max} record {w:?} (read {read})")
                     }
                     other => format!("{other:?}").chars().take(160).collect(),
                 };
-                let programs = format!(
-                    "{} / {}",
-                    pipeline.geometry.as_ref().map_or("", |g| g.hash.as_str()),
-                    match &pipeline.pixel {
-                        Some(Ok(p)) => p.hash.as_str(),
-                        _ => "",
-                    }
-                );
+                let programs = format!("{} / {}", pipeline.geometry.as_ref().map_or("", |g| g.hash.as_str()), match &pipeline.pixel { Some(Ok(p)) => p.hash.as_str(), _ => "" });
                 tracing::warn!(frame = self.frame, programs = %programs, call = %call, outcome = ran.err().unwrap_or("ran"), "XH_GPU_DUMP: a draw that asks for conservative rasterisation");
                 if let Some(Ok(pixel)) = &pipeline.pixel
                     && pixel.hash == "5ad3a82b1c3cc63a"
                 {
                     let instances = match record.call {
-                        Call::Draw { instances, .. } | Call::DrawIndexed { instances, .. } => {
-                            instances
-                        }
+                        Call::Draw { instances, .. } | Call::DrawIndexed { instances, .. } => instances,
                         _ => 0,
                     };
                     self.proxy_lights(record, &pixel.used, instances);
@@ -5141,13 +3724,7 @@ impl Run<'_> {
             }
             let n = CONSERVATIVE_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             if n.is_power_of_two() {
-                tracing::info!(
-                    n,
-                    each = count,
-                    samples = if msaa { 4 } else { 1 },
-                    frame = self.frame,
-                    "draws of pipelines that ask for conservative rasterisation, made shifted (XH_GPU_CONSERVATIVE)"
-                );
+                tracing::info!(n, each = count, samples = if msaa { 4 } else { 1 }, frame = self.frame, "draws of pipelines that ask for conservative rasterisation, made shifted (XH_GPU_CONSERVATIVE)");
             }
             ran
         } else {
@@ -5170,10 +3747,7 @@ impl Run<'_> {
             if let Some(t) = &record.state.targets.depth {
                 read.push(t.view.clone());
             }
-            let hash = match &pipeline.pixel {
-                Some(Ok(p)) => p.hash.clone(),
-                _ => String::new(),
-            };
+            let hash = match &pipeline.pixel { Some(Ok(p)) => p.hash.clone(), _ => String::new() };
             // (And the words of each constant buffer the pixel program reads,
             // and its root constants, as the title's memory holds them now.)
             if let Some(Ok(pixel)) = &pipeline.pixel {
@@ -5185,26 +3759,17 @@ impl Run<'_> {
                 }
                 for u in pixel.used.iter().filter(|u| u.kind == ResourceType::Cbv) {
                     let at = match u.root {
-                        RootType::Table => table(root, u.slot)
-                            .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                            .and_then(|h| match crate::descriptor::view(h) {
-                                Some(crate::descriptor::View::Constant(a, n)) => {
-                                    Some((a, u64::from(n)))
-                                }
-                                _ => heaps::buffer_at(h),
-                            }),
+                        RootType::Table => table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(|h| match crate::descriptor::view(h) {
+                            Some(crate::descriptor::View::Constant(a, n)) => Some((a, u64::from(n))),
+                            _ => heaps::buffer_at(h),
+                        }),
                         _ => view(root, u.slot).map(|a| (a, 256)),
                     };
-                    let Some((address, len)) = at.filter(|(a, _)| *a != 0) else {
-                        continue;
-                    };
+                    let Some((address, len)) = at.filter(|(a, _)| *a != 0) else { continue };
                     let n = (len as usize).min(2048) / 4;
                     let mut bytes = vec![0u8; n * 4];
                     if crate::null::read_into(address as *const u8, &mut bytes) {
-                        let words: Vec<f32> = bytes
-                            .chunks_exact(4)
-                            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                            .collect();
+                        let words: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
                         tracing::warn!(frame = self.frame, hash = %hash, register = u.lower_bound, address = format_args!("{address:#x}"), len, as_floats = ?words, "XH_GPU_DUMP: a pixel program's constant buffer (its words to 2 KiB, as floats; word i at byte 4i)");
                     }
                 }
@@ -5217,42 +3782,20 @@ impl Run<'_> {
                     RootArgument::Constants(words) => words.get(1).copied(),
                     _ => None,
                 });
-                let scissor = record
-                    .state
-                    .scissors
-                    .first()
-                    .map(|r| (r.left, r.top, r.right, r.bottom));
-                for u in pixel
-                    .used
-                    .iter()
-                    .filter(|u| u.kind == ResourceType::Srv && u.root == RootType::Table)
-                {
+                let scissor = record.state.scissors.first().map(|r| (r.left, r.top, r.right, r.bottom));
+                for u in pixel.used.iter().filter(|u| u.kind == ResourceType::Srv && u.root == RootType::Table) {
                     let Some(offset) = offset else { break };
-                    let Some((address, len)) = table(root, u.slot)
-                        .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                        .and_then(heaps::buffer_at)
-                        .filter(|(a, _)| *a != 0)
-                    else {
-                        continue;
-                    };
+                    let Some((address, len)) = table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(heaps::buffer_at).filter(|(a, _)| *a != 0) else { continue };
                     if u64::from(offset) + 64 > len {
                         continue;
                     }
                     let mut bytes = [0u8; 64];
-                    if crate::null::read_into(
-                        (address + u64::from(offset)) as *const u8,
-                        &mut bytes,
-                    ) {
-                        let words: Vec<u32> = bytes
-                            .chunks_exact(4)
-                            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                            .collect();
+                    if crate::null::read_into((address + u64::from(offset)) as *const u8, &mut bytes) {
+                        let words: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
                         tracing::warn!(frame = self.frame, hash = %hash, register = u.lower_bound, offset, scissor = ?scissor, words = format_args!("{words:x?}"), "XH_GPU_DUMP: a pixel program's table buffer at its second root constant");
                         // (What the heap holds at each of the first twelve,
                         // read as slots of the heap the table lies in.)
-                        if let Some((_, mirror)) =
-                            table(root, u.slot).and_then(|t| heaps::containing(t).0)
-                        {
+                        if let Some((_, mirror)) = table(root, u.slot).and_then(|t| heaps::containing(t).0) {
                             for (k, &index) in words.iter().take(12).enumerate() {
                                 tracing::warn!(frame = self.frame, hash = %hash, row_byte = k * 4, index, slot = %mirror.describe(index), "XH_GPU_DUMP: a heap slot of a pixel program's index row");
                                 if let Some(tex) = mirror.texture_at(index) {
@@ -5265,116 +3808,44 @@ impl Run<'_> {
             }
             self.end_pass();
             let host = self.host;
-            let label = format!(
-                "frame {} reads of draw {hash} (last: its depth target after it)",
-                self.frame
-            );
+            let label = format!("frame {} reads of draw {hash} (last: its depth target after it)", self.frame);
             if let Some(commands) = self.commands_raw() {
                 super::dump::after_pass(host, commands, label, super::dump::as_targets(read));
             }
         }
         if super::dump::active(self.frame) {
-            let targets: Vec<String> = record
-                .state
-                .targets
-                .color
-                .iter()
-                .map(|t| {
-                    t.as_ref().map_or("-".to_owned(), |t| {
-                        let (w, h) = t.size();
-                        format!("{}:{w}x{h}", t.format.0)
-                    })
-                })
-                .collect();
-            let pixel = match &pipeline.pixel {
-                Some(Ok(p)) => p.hash.as_str(),
-                _ => "",
-            };
-            let geometry = pipeline.geometry.as_ref().map_or(String::new(), |g| {
-                match g.info.reflection.stage {
-                    // (A mesh program: the vertices and primitives it is declared with, after a cap.)
-                    xenora_shader_metal::StageInfo::Mesh(ref m) => format!(
-                        "{} {} v{} p{}",
-                        g.stage.name(),
-                        g.hash,
-                        m.max_vertex_output_count,
-                        m.max_primitive_output_count
-                    ),
-                    _ => format!("{} {}", g.stage.name(), g.hash),
-                }
+            let targets: Vec<String> = record.state.targets.color.iter().map(|t| t.as_ref().map_or("-".to_owned(), |t| { let (w, h) = t.size(); format!("{}:{w}x{h}", t.format.0) })).collect();
+            let pixel = match &pipeline.pixel { Some(Ok(p)) => p.hash.as_str(), _ => "" };
+            let geometry = pipeline.geometry.as_ref().map_or(String::new(), |g| match g.info.reflection.stage {
+                // (A mesh program: the vertices and primitives it is declared with, after a cap.)
+                xenora_shader_metal::StageInfo::Mesh(ref m) => format!("{} {} v{} p{}", g.stage.name(), g.hash, m.max_vertex_output_count, m.max_primitive_output_count),
+                _ => format!("{} {}", g.stage.name(), g.hash),
             });
             // (And the state that decides which pixels a draw may write.)
             let st = &record.state;
             let geometry = format!(
                 "{geometry} scissor {:?} viewport {:?} depth {:?} bounds {:?}",
-                st.scissors
-                    .first()
-                    .map(|r| (r.left, r.top, r.right, r.bottom)),
-                st.viewports.first().map(|v| (
-                    v.x,
-                    v.y,
-                    v.width,
-                    v.height,
-                    v.min_depth,
-                    v.max_depth
-                )),
-                description.graphics.as_ref().map(|g| (
-                    g.depth_enable,
-                    g.depth_write,
-                    g.depth_func,
-                    g.stencil_enable,
-                    g.cull,
-                    g.depth_clip
-                )),
+                st.scissors.first().map(|r| (r.left, r.top, r.right, r.bottom)),
+                st.viewports.first().map(|v| (v.x, v.y, v.width, v.height, v.min_depth, v.max_depth)),
+                description.graphics.as_ref().map(|g| (g.depth_enable, g.depth_write, g.depth_func, g.stencil_enable, g.cull, g.depth_clip)),
                 st.depth_bounds,
             );
             // (In order, for passes at the picture's size: with the stencil
             // state, the depth target and the call.)
-            let depth_target = st.targets.depth.as_ref().map(|t| {
-                let (w, h) = t.size();
-                format!("{}:{w}x{h} dxgi {}", t.format.0, t.texture.dxgi)
-            });
-            let big = st
-                .targets
-                .color
-                .iter()
-                .flatten()
-                .map(|t| t.size())
-                .chain(st.targets.depth.as_ref().map(|t| t.size()))
-                .any(|(w, h)| w >= 1280 && h >= 720 && w == h * 16 / 9);
+            let depth_target = st.targets.depth.as_ref().map(|t| { let (w, h) = t.size(); format!("{}:{w}x{h} dxgi {}", t.format.0, t.texture.dxgi) });
+            let big = st.targets.color.iter().flatten().map(|t| t.size()).chain(st.targets.depth.as_ref().map(|t| t.size())).any(|(w, h)| w >= 1280 && h >= 720 && w == h * 16 / 9);
             if big {
-                let stencil = description
-                    .graphics
-                    .as_ref()
-                    .filter(|g| g.stencil_enable)
-                    .map(|g| {
-                        let f = |f: &StencilFace| (f.fail, f.depth_fail, f.pass, f.func);
-                        (
-                            st.stencil_ref,
-                            g.stencil_read_mask,
-                            g.stencil_write_mask,
-                            f(&g.front),
-                            f(&g.back),
-                        )
-                    });
+                let stencil = description.graphics.as_ref().filter(|g| g.stencil_enable).map(|g| {
+                    let f = |f: &StencilFace| (f.fail, f.depth_fail, f.pass, f.func);
+                    (st.stencil_ref, g.stencil_read_mask, g.stencil_write_mask, f(&g.front), f(&g.back))
+                });
                 let call = match record.call {
-                    Call::Indirect {
-                        kind,
-                        max,
-                        arguments,
-                        ..
-                    } => format!("indirect kind {kind} max {max} at {arguments:#x}"),
-                    Call::MeshX {
-                        groups, arguments, ..
-                    } => format!("meshx {groups} args {}", arguments != 0),
+                    Call::Indirect { kind, max, arguments, .. } => format!("indirect kind {kind} max {max} at {arguments:#x}"),
+                    Call::MeshX { groups, arguments, .. } => format!("meshx {groups} args {}", arguments != 0),
                     other => format!("{other:?}"),
                 };
                 let call = format!("{call} {}", super::dump::take_records());
-                super::dump::ordered(format!(
-                    "[{}] depth {depth_target:?} | {} | ps {pixel} | {geometry} | stencil(ref,rmask,wmask,front,back) {stencil:?} | {call}",
-                    targets.join(","),
-                    ran.err().unwrap_or("ran")
-                ));
+                super::dump::ordered(format!("[{}] depth {depth_target:?} | {} | ps {pixel} | {geometry} | stencil(ref,rmask,wmask,front,back) {stencil:?} | {call}", targets.join(","), ran.err().unwrap_or("ran")));
             }
             // (The sun shadow atlas, a depth target four times as tall as it is
             // wide: one 1280x1280 cascade a quarter, from the top. Every draw
@@ -5386,44 +3857,22 @@ impl Run<'_> {
             {
                 let cascade = st.viewports.first().map(|v| (v.y / w as f32) as i32);
                 let call = match record.call {
-                    Call::Indirect {
-                        kind,
-                        max,
-                        arguments,
-                        ..
-                    } => format!("indirect kind {kind} max {max} at {arguments:#x}"),
-                    Call::MeshX {
-                        groups, arguments, ..
-                    } => format!("meshx {groups} args {}", arguments != 0),
+                    Call::Indirect { kind, max, arguments, .. } => format!("indirect kind {kind} max {max} at {arguments:#x}"),
+                    Call::MeshX { groups, arguments, .. } => format!("meshx {groups} args {}", arguments != 0),
                     other => format!("{other:?}"),
                 };
-                super::dump::ordered(format!(
-                    "atlas {w}x{h} cascade {cascade:?} | {} | ps {pixel} | {geometry} | {call} {}",
-                    ran.err().unwrap_or("ran"),
-                    super::dump::take_records()
-                ));
+                super::dump::ordered(format!("atlas {w}x{h} cascade {cascade:?} | {} | ps {pixel} | {geometry} | {call} {}", ran.err().unwrap_or("ran"), super::dump::take_records()));
             }
-            super::dump::draw(
-                targets.join(","),
-                ran.err().unwrap_or("ran"),
-                pixel,
-                geometry,
-            );
+            super::dump::draw(targets.join(","), ran.err().unwrap_or("ran"), pixel, geometry);
         }
         ran
     }
 
-    fn draw_now(
-        &mut self,
-        record: &DrawCall<'_>,
-        description: &Description,
-        pipeline: &HostPipeline,
-    ) -> Result<(), Skip> {
+    fn draw_now(&mut self, record: &DrawCall<'_>, description: &Description, pipeline: &HostPipeline) -> Result<(), Skip> {
         let _g0 = super::g0::scope(super::g0::DRAW);
         let host = self.host;
         let state = record.state;
-        let (Some(g), Some(geometry)) = (description.graphics.as_ref(), pipeline.geometry.as_ref())
-        else {
+        let (Some(g), Some(geometry)) = (description.graphics.as_ref(), pipeline.geometry.as_ref()) else {
             return Err("a draw with a compute pipeline");
         };
         let mesh = geometry.stage == Stage::Mesh;
@@ -5431,21 +3880,10 @@ impl Run<'_> {
             return Err("a program whose command buffer the GPU did not finish (skipped since)");
         }
         // (`XH_GPU_SKIP_SHADERS` names pixel stages too.)
-        if !self.wireframe
-            && let Some(Ok(pixel)) = &pipeline.pixel
-            && super::blame::skipped(&pixel.hash)
-        {
+        if !self.wireframe && let Some(Ok(pixel)) = &pipeline.pixel && super::blame::skipped(&pixel.hash) {
             return Err("a pixel stage on the skip list");
         }
-        for stage in pipeline
-            .geometry
-            .iter()
-            .chain(match &pipeline.pixel {
-                Some(Ok(p)) if !self.wireframe => Some(p),
-                _ => None,
-            })
-            .filter(|s| !s.atomic_sites.is_empty())
-        {
+        for stage in pipeline.geometry.iter().chain(match &pipeline.pixel { Some(Ok(p)) if !self.wireframe => Some(p), _ => None }).filter(|s| !s.atomic_sites.is_empty()) {
             if let Some(why) = atomic_misfit(record.root(), stage) {
                 return Err(why);
             }
@@ -5470,84 +3908,40 @@ impl Run<'_> {
             && let Some(lean) = super::flow::lean()
             && lean.layout(state)
         {
-            return Err(
-                "a draw into targets that feed only pixel shading (left out of the lean wireframe view)",
-            );
+            return Err("a draw into targets that feed only pixel shading (left out of the lean wireframe view)");
         }
-        let flow =
-            super::flow::on().then(|| format!("{} {}", geometry.stage.name(), geometry.hash));
+        let flow = super::flow::on().then(|| format!("{} {}", geometry.stage.name(), geometry.hash));
         if let (Some(program), Call::Indirect { arguments, .. }) = (&flow, record.call) {
             super::flow::arguments(program, arguments);
         }
         let rectangles = state.topology == RECTANGLES;
         // What is drawn, before anything is bound.
         enum What {
-            Vertices {
-                first: usize,
-                count: usize,
-                instances: usize,
-                first_instance: usize,
-            },
-            Indexed {
-                count: usize,
-                instances: usize,
-                first_index: u32,
-                base_vertex: i32,
-                first_instance: usize,
-            },
-            Mesh {
-                groups: usize,
-            },
+            Vertices { first: usize, count: usize, instances: usize, first_instance: usize },
+            Indexed { count: usize, instances: usize, first_index: u32, base_vertex: i32, first_instance: usize },
+            Mesh { groups: usize },
             /// `commands` records `stride` bytes apart from `offset` of
             /// `buffer`, each a draw (0), an indexed draw (1) or a mesh
             /// dispatch (10): the title's own in its memory (unbounded),
             /// or as a kernel of the backend's bounded them (`indirect`).
-            Indirect {
-                kind: u32,
-                commands: usize,
-                stride: usize,
-                buffer: Buffer,
-                offset: usize,
-            },
+            Indirect { kind: u32, commands: usize, stride: usize, buffer: Buffer, offset: usize },
             /// The records of an indirect execution, read on this side
             /// when the GPU had written them: those that draw something.
-            Records {
-                kind: u32,
-                records: Vec<[u32; 5]>,
-            },
+            Records { kind: u32, records: Vec<[u32; 5]> },
         }
         let mut what = match record.call {
-            Call::Indirect {
-                signature,
-                stride,
-                kind,
-                max,
-                arguments,
-                count,
-            } => {
-                if (kind == INDIRECT_MESH) != mesh
-                    || !matches!(kind, INDIRECT_DRAW | INDIRECT_INDEXED | INDIRECT_MESH)
-                {
+            Call::Indirect { signature, stride, kind, max, arguments, count } => {
+                if (kind == INDIRECT_MESH) != mesh || !matches!(kind, INDIRECT_DRAW | INDIRECT_INDEXED | INDIRECT_MESH) {
                     return Err("an indirect execution of a kind its pipeline does not run");
                 }
-                let commands =
-                    self.indirect_commands(signature, kind, stride, max, arguments, count)?;
-                let indices = if kind == INDIRECT_INDEXED {
-                    indirect::indices_of(state.index)
-                } else {
-                    0
-                };
+                let commands = self.indirect_commands(signature, kind, stride, max, arguments, count)?;
+                let indices = if kind == INDIRECT_INDEXED { indirect::indices_of(state.index) } else { 0 };
                 // For indirect indexed rectangles with per-vertex inputs,
                 // GPU-side expansion allocates scratch vertices sized to the
                 // bound index buffer (`indices / 3 * commands`). If a huge
                 // shared index buffer is bound, read the exact `indexCount`
                 // from the indirect record(s) instead so scratch stays small.
-                let gpu_rect_fits = if rectangles
-                    && !mesh
-                    && !self.wireframe
-                    && kind == INDIRECT_INDEXED
-                    && g.inputs.iter().any(|e| !e.per_instance)
-                {
+                let gpu_rect_fits = if rectangles && !mesh && !self.wireframe && kind == INDIRECT_INDEXED && g.inputs.iter().any(|e| !e.per_instance) {
                     let max_stride = g
                         .inputs
                         .iter()
@@ -5556,129 +3950,54 @@ impl Run<'_> {
                         .map(|v| u64::from(v.stride))
                         .max()
                         .unwrap_or(0);
-                    (indices / 3)
-                        .saturating_mul(commands as u64)
-                        .saturating_mul(6)
-                        .saturating_mul(max_stride)
-                        <= indirect::MAX_RECT_SCRATCH_BYTES
+                    (indices / 3).saturating_mul(commands as u64).saturating_mul(6).saturating_mul(max_stride) <= indirect::MAX_RECT_SCRATCH_BYTES
                 } else {
                     true
                 };
                 // Bounded on the GPU where the GPU may have written them
                 // since the last wait (and the kernel can read them).
                 let bounded = match indirect::mode() {
-                    Mode::Clamp
-                        if gpu_rect_fits
-                            && self.gpu_writes_pending
-                            && commands != 0
-                            && !super::dump::on_cpu(self.frame) =>
-                    {
-                        self.clamp_made_ahead(
-                            kind,
-                            stride as usize,
-                            commands,
-                            arguments,
-                            indices,
-                            state.pipeline,
-                        )
+                    Mode::Clamp if gpu_rect_fits && self.gpu_writes_pending && commands != 0 && !super::dump::on_cpu(self.frame) => self
+                        .clamp_made_ahead(kind, stride as usize, commands, arguments, indices, state.pipeline)
                         .or_else(|| {
                             if count == 0 {
                                 self.end_pass();
-                                self.clamp_now_with_indices(
-                                    kind,
-                                    stride as usize,
-                                    commands,
-                                    arguments,
-                                    indices,
-                                    state.pipeline,
-                                )
+                                self.clamp_now_with_indices(kind, stride as usize, commands, arguments, indices, state.pipeline)
                             } else {
                                 None
                             }
-                        })
-                    }
+                        }),
                     _ => None,
                 };
                 if let Some(slots) = bounded {
-                    What::Indirect {
-                        kind,
-                        commands,
-                        stride: indirect::SLOT,
-                        buffer: slots.buffer,
-                        offset: slots.offset,
-                    }
+                    What::Indirect { kind, commands, stride: indirect::SLOT, buffer: slots.buffer, offset: slots.offset }
                 } else if gpu_rect_fits && indirect::mode() == Mode::Unbounded {
-                    let Some(records) =
-                        self.views
-                            .of(host, arguments as usize, stride as usize * commands, false)
-                    else {
+                    let Some(records) = self.views.of(host, arguments as usize, stride as usize * commands, false) else {
                         return Err("indirect arguments in memory that is not there");
                     };
-                    What::Indirect {
-                        kind,
-                        commands,
-                        stride: stride as usize,
-                        buffer: records.buffer,
-                        offset: records.offset,
-                    }
+                    What::Indirect { kind, commands, stride: stride as usize, buffer: records.buffer, offset: records.offset }
                 } else {
-                    let records =
-                        self.indirect_records(kind, stride, commands, arguments, state)?;
-                    self.encoded.push(super::exec::Encoded {
-                        encoder: self.encoder_n,
+                    let records = self.indirect_records(kind, stride, commands, arguments, state)?;
+                    self.encoded.push(super::exec::Encoded { encoder: self.encoder_n,
                         shader: geometry.clone(),
-                        what: if mesh {
-                            "indirect mesh dispatch"
-                        } else {
-                            "indirect draw"
-                        },
+                        what: if mesh { "indirect mesh dispatch" } else { "indirect draw" },
                         numbers: records.first().map_or([0; 3], |r| [r[0], r[1], r[2]]),
                         arguments,
                         records: records.len() as u32,
-                        pass: super::gputime::layout(state),
-                        bound: None,
+                        pass: super::gputime::layout(state), bound: None
                     });
                     What::Records { kind, records }
                 }
             }
-            Call::Draw {
-                vertices,
-                instances,
-                first_vertex,
-                first_instance,
-            } if !mesh => What::Vertices {
-                first: first_vertex as usize,
-                count: vertices as usize,
-                instances: instances as usize,
-                first_instance: first_instance as usize,
-            },
-            Call::DrawIndexed {
-                indices,
-                instances,
-                first_index,
-                base_vertex,
-                first_instance,
-            } if !mesh => What::Indexed {
-                count: indices as usize,
-                instances: instances as usize,
-                first_index,
-                base_vertex,
-                first_instance: first_instance as usize,
-            },
-            Call::Mesh { groups: [x, _, _] }
-            | Call::MeshX {
-                groups: x,
-                arguments: 0,
-                ..
-            } if mesh => What::Mesh { groups: x as usize },
-            Call::MeshX { .. } => {
-                return Err(
-                    "an indirect mesh dispatch through DispatchMeshX (the layout of its arguments is not known)",
-                );
+            Call::Draw { vertices, instances, first_vertex, first_instance } if !mesh => {
+                What::Vertices { first: first_vertex as usize, count: vertices as usize, instances: instances as usize, first_instance: first_instance as usize }
             }
-            Call::Draw { .. } | Call::DrawIndexed { .. } => {
-                return Err("a vertex draw with a mesh pipeline");
+            Call::DrawIndexed { indices, instances, first_index, base_vertex, first_instance } if !mesh => {
+                What::Indexed { count: indices as usize, instances: instances as usize, first_index, base_vertex, first_instance: first_instance as usize }
             }
+            Call::Mesh { groups: [x, _, _] } | Call::MeshX { groups: x, arguments: 0, .. } if mesh => What::Mesh { groups: x as usize },
+            Call::MeshX { .. } => return Err("an indirect mesh dispatch through DispatchMeshX (the layout of its arguments is not known)"),
+            Call::Draw { .. } | Call::DrawIndexed { .. } => return Err("a vertex draw with a mesh pipeline"),
             Call::Mesh { .. } => return Err("a mesh dispatch with a vertex pipeline"),
             Call::Dispatch { .. } => return Err("a dispatch with a graphics pipeline"),
         };
@@ -5686,18 +4005,14 @@ impl Run<'_> {
         // post-processing, the lighting's tiles): the wireframe view shows
         // the scene's geometry, and their edges over it are only noise.
         if rectangles && self.wireframe {
-            return Err(
-                "a rectangle list (screen-space passes are left out of the wireframe view)",
-            );
+            return Err("a rectangle list (screen-space passes are left out of the wireframe view)");
         }
         if self.wireframe && (wire::clay() || wire::world_started()) {
             // (Draws that test depth and do not write it, such as roads,
             // decals and glass, are drawn too: as the wireframe view
             // shows them.)
             if !g.depth_enable {
-                return Err(
-                    "a draw without a depth test (screen-space passes are left out of the wireframe view)",
-                );
+                return Err("a draw without a depth test (screen-space passes are left out of the wireframe view)");
             }
             // (Mesh-shader draws that do not write depth hung the GPU when
             // filled, run q3: left out of the solid view.)
@@ -5706,14 +4021,10 @@ impl Run<'_> {
             }
             // (Always/Never: full-screen passes, not geometry.)
             if g.depth_func == 8 || g.depth_func <= 1 {
-                return Err(
-                    "a draw whose depth test always or never passes (left out of the wireframe view)",
-                );
+                return Err("a draw whose depth test always or never passes (left out of the wireframe view)");
             }
             if matches!(what, What::Vertices { count: 0..=4, .. }) {
-                return Err(
-                    "a draw of four vertices or fewer (full-screen triangles are left out of the wireframe view)",
-                );
+                return Err("a draw of four vertices or fewer (full-screen triangles are left out of the wireframe view)");
             }
         }
         let primitive = match state.topology {
@@ -5726,14 +4037,9 @@ impl Run<'_> {
             _ => return Err("a topology Metal lacks (fans, quads, adjacency, patches)"),
         };
         match &what {
-            What::Vertices { count: 0, .. }
-            | What::Indexed { count: 0, .. }
-            | What::Mesh { groups: 0 }
-            | What::Indirect { commands: 0, .. } => return Ok(()),
+            What::Vertices { count: 0, .. } | What::Indexed { count: 0, .. } | What::Mesh { groups: 0 } | What::Indirect { commands: 0, .. } => return Ok(()),
             What::Records { records, .. } if records.is_empty() => return Ok(()),
-            What::Vertices { instances: 0, .. } | What::Indexed { instances: 0, .. } => {
-                return Ok(());
-            }
+            What::Vertices { instances: 0, .. } | What::Indexed { instances: 0, .. } => return Ok(()),
             _ => {}
         }
         // Indexed rectangle lists with per-vertex inputs (e.g. reflection
@@ -5744,31 +4050,14 @@ impl Run<'_> {
         if rectangles
             && !mesh
             && !self.wireframe
-            && matches!(
-                &what,
-                What::Indexed { .. }
-                    | What::Indirect {
-                        kind: INDIRECT_INDEXED,
-                        ..
-                    }
-                    | What::Records {
-                        kind: INDIRECT_INDEXED,
-                        ..
-                    }
-            )
+            && matches!(&what, What::Indexed { .. } | What::Indirect { kind: INDIRECT_INDEXED, .. } | What::Records { kind: INDIRECT_INDEXED, .. })
             && let Some((slot_inputs, pos_input)) = self.prepare_indexed_rect_inputs(g, state)?
         {
             let (idx_view, idx_kind, each) = self.index_buffer(state)?;
             let total_indices = indirect::indices_of(state.index).min(u64::from(u32::MAX)) as u32;
             let index_is_u16 = idx_kind == MTLIndexType::UInt16;
             match what {
-                What::Indexed {
-                    count,
-                    instances,
-                    first_index,
-                    base_vertex,
-                    first_instance,
-                } => {
+                What::Indexed { count, instances, first_index, base_vertex, first_instance } => {
                     let index = state.index.unwrap_or_default();
                     let offset = (first_index as usize).saturating_mul(each);
                     if offset.saturating_add(count.saturating_mul(each)) > index.bytes as usize {
@@ -5778,51 +4067,20 @@ impl Run<'_> {
                     if rects == 0 {
                         return Ok(());
                     }
-                    let rec: [u32; 5] = [
-                        count as u32,
-                        instances as u32,
-                        first_index,
-                        base_vertex as u32,
-                        first_instance as u32,
-                    ];
+                    let rec: [u32; 5] = [count as u32, instances as u32, first_index, base_vertex as u32, first_instance as u32];
                     let mut bytes = [0u8; 20];
                     for (k, w) in rec.iter().enumerate() {
                         bytes[k * 4..(k + 1) * 4].copy_from_slice(&w.to_le_bytes());
                     }
                     let in_args = self.scratch(&bytes).ok_or("Metal made no buffer")?;
                     let expanded = self
-                        .expand_indexed_rects(
-                            &in_args,
-                            0,
-                            20,
-                            1,
-                            rects,
-                            &idx_view.buffer,
-                            idx_view.offset,
-                            total_indices,
-                            index_is_u16,
-                            &slot_inputs,
-                            pos_input.as_ref(),
-                            false,
-                        )
+                        .expand_indexed_rects(&in_args, 0, 20, 1, rects, &idx_view.buffer, idx_view.offset, total_indices, index_is_u16, &slot_inputs, pos_input.as_ref(), false)
                         .ok_or("indexed rectangles could not be expanded on the GPU")?;
                     indexed_expanded = Some(expanded.slots);
-                    what = What::Vertices {
-                        first: 0,
-                        count: rects * 6,
-                        instances,
-                        first_instance,
-                    };
+                    what = What::Vertices { first: 0, count: rects * 6, instances, first_instance };
                 }
-                What::Records {
-                    kind: INDIRECT_INDEXED,
-                    records,
-                } => {
-                    let max_rects = records
-                        .iter()
-                        .map(|r| (r[0] / 3) as usize)
-                        .max()
-                        .unwrap_or(0);
+                What::Records { kind: INDIRECT_INDEXED, records } => {
+                    let max_rects = records.iter().map(|r| (r[0] / 3) as usize).max().unwrap_or(0);
                     if max_rects == 0 {
                         return Ok(());
                     }
@@ -5834,79 +4092,32 @@ impl Run<'_> {
                     }
                     let in_args = self.scratch(&bytes).ok_or("Metal made no buffer")?;
                     let expanded = self
-                        .expand_indexed_rects(
-                            &in_args,
-                            0,
-                            20,
-                            records.len(),
-                            max_rects,
-                            &idx_view.buffer,
-                            idx_view.offset,
-                            total_indices,
-                            index_is_u16,
-                            &slot_inputs,
-                            pos_input.as_ref(),
-                            false,
-                        )
+                        .expand_indexed_rects(&in_args, 0, 20, records.len(), max_rects, &idx_view.buffer, idx_view.offset, total_indices, index_is_u16, &slot_inputs, pos_input.as_ref(), false)
                         .ok_or("indexed rectangles could not be expanded on the GPU")?;
                     let mut out_records = Vec::with_capacity(records.len());
                     for (i, r) in records.iter().enumerate() {
                         let rects = r[0] / 3;
                         if rects > 0 && r[1] > 0 {
-                            out_records.push([
-                                rects * 6,
-                                r[1],
-                                (i * max_rects * 6) as u32,
-                                r[4],
-                                0,
-                            ]);
+                            out_records.push([rects * 6, r[1], (i * max_rects * 6) as u32, r[4], 0]);
                         }
                     }
                     if out_records.is_empty() {
                         return Ok(());
                     }
                     indexed_expanded = Some(expanded.slots);
-                    what = What::Records {
-                        kind: INDIRECT_DRAW,
-                        records: out_records,
-                    };
+                    what = What::Records { kind: INDIRECT_DRAW, records: out_records };
                 }
-                What::Indirect {
-                    kind: INDIRECT_INDEXED,
-                    commands,
-                    stride,
-                    buffer,
-                    offset,
-                } => {
+                What::Indirect { kind: INDIRECT_INDEXED, commands, stride, buffer, offset } => {
                     let max_rects = (total_indices / 3) as usize;
                     if max_rects == 0 {
                         return Ok(());
                     }
                     let expanded = self
-                        .expand_indexed_rects(
-                            &buffer,
-                            offset,
-                            stride,
-                            commands,
-                            max_rects,
-                            &idx_view.buffer,
-                            idx_view.offset,
-                            total_indices,
-                            index_is_u16,
-                            &slot_inputs,
-                            pos_input.as_ref(),
-                            true,
-                        )
+                        .expand_indexed_rects(&buffer, offset, stride, commands, max_rects, &idx_view.buffer, idx_view.offset, total_indices, index_is_u16, &slot_inputs, pos_input.as_ref(), true)
                         .ok_or("indexed rectangles could not be expanded on the GPU")?;
                     let out_args = expanded.out_args.ok_or("Metal made no buffer")?;
                     indexed_expanded = Some(expanded.slots);
-                    what = What::Indirect {
-                        kind: INDIRECT_DRAW,
-                        commands,
-                        stride: 16,
-                        buffer: out_args,
-                        offset: 0,
-                    };
+                    what = What::Indirect { kind: INDIRECT_DRAW, commands, stride: 16, buffer: out_args, offset: 0 };
                 }
                 other => {
                     what = other;
@@ -5916,23 +4127,13 @@ impl Run<'_> {
         let targetless_size = state
             .viewports
             .first()
-            .map(|v| {
-                (
-                    v.width.ceil().max(0.0) as u32,
-                    v.height.ceil().max(0.0) as u32,
-                )
-            })
+            .map(|v| (v.width.ceil().max(0.0) as u32, v.height.ceil().max(0.0) as u32))
             .filter(|&(w, h)| w > 0 && h > 0)
             .or_else(|| {
                 state
                     .scissors
                     .first()
-                    .map(|r| {
-                        (
-                            (r.right - r.left).max(0) as u32,
-                            (r.bottom - r.top).max(0) as u32,
-                        )
-                    })
+                    .map(|r| ((r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32))
                     .filter(|&(w, h)| w > 0 && h > 0)
             });
         self.pass(&state.targets, targetless_size)?;
@@ -5964,81 +4165,33 @@ impl Run<'_> {
             }
         };
         // The scissor: inside the targets, and not empty.
-        let scissor = state
-            .scissors
-            .first()
-            .copied()
-            .unwrap_or(super::record::Rect {
-                left: 0,
-                top: 0,
-                right: size.0 as i32,
-                bottom: size.1 as i32,
-            });
-        let (left, top) = (
-            scissor.left.clamp(0, size.0 as i32),
-            scissor.top.clamp(0, size.1 as i32),
-        );
-        let (right, bottom) = (
-            scissor.right.clamp(left, size.0 as i32),
-            scissor.bottom.clamp(top, size.1 as i32),
-        );
+        let scissor = state.scissors.first().copied().unwrap_or(super::record::Rect { left: 0, top: 0, right: size.0 as i32, bottom: size.1 as i32 });
+        let (left, top) = (scissor.left.clamp(0, size.0 as i32), scissor.top.clamp(0, size.1 as i32));
+        let (right, bottom) = (scissor.right.clamp(left, size.0 as i32), scissor.bottom.clamp(top, size.1 as i32));
         if right == left || bottom == top {
             return Ok(());
         }
         // (`XH_GPU_ABLATE`, a scissor class's frame: drawn through one pixel at
         // the origin. The pass's last state holds this rectangle, so the next
         // draw sets its own again.)
-        let (left, top, right, bottom) = if super::ablate::on() && super::ablate::scissor() {
-            (0, 0, 1, 1)
-        } else {
-            (left, top, right, bottom)
-        };
-        let class_plane = state
-            .targets
-            .depth
-            .as_ref()
-            .is_some_and(|t| (118..=120).contains(&t.texture.dxgi));
-        let Some(depth_state) = depth_state_for(host, g, has_depth, has_stencil, class_plane)
-        else {
+        let (left, top, right, bottom) = if super::ablate::on() && super::ablate::scissor() { (0, 0, 1, 1) } else { (left, top, right, bottom) };
+        let class_plane = state.targets.depth.as_ref().is_some_and(|t| (118..=120).contains(&t.texture.dxgi));
+        let Some(depth_state) = depth_state_for(host, g, has_depth, has_stencil, class_plane) else {
             return Err("Metal made no depth-stencil state");
         };
-        let heaps = Heaps {
-            views: heaps::of(host, state.heaps[0]),
-            samplers: heaps::of(host, state.heaps[1]),
-        };
-        let Some(pass) = self.pass.as_mut() else {
-            return Err("Metal made no render pass");
-        };
+        let heaps = Heaps { views: heaps::of(host, state.heaps[0]), samplers: heaps::of(host, state.heaps[1]) };
+        let Some(pass) = self.pass.as_mut() else { return Err("Metal made no render pass") };
         let encoder = pass.encoder.clone();
         let mut resident = std::mem::take(&mut pass.resident);
         let bound = (|| {
             let e = Encoder::Render(&encoder);
-            self.bind(
-                &e,
-                if mesh { Table::Mesh } else { Table::Vertex },
-                geometry,
-                record,
-                &heaps,
-                &mut resident,
-                0,
-            )?;
+            self.bind(&e, if mesh { Table::Mesh } else { Table::Vertex }, geometry, record, &heaps, &mut resident, 0)?;
             if variant.wireframe {
                 // (Clay: where the eye looks through the pass, and a
                 // focal length for a field of view of some fifty degrees.)
-                let colour = if wire::clay() {
-                    [
-                        size.0 as f32 / 2.0,
-                        size.1 as f32 / 2.0,
-                        size.1 as f32 * 1.07,
-                        0.0,
-                    ]
-                } else {
-                    wire::colour(state.pipeline)
-                };
+                let colour = if wire::clay() { [size.0 as f32 / 2.0, size.1 as f32 / 2.0, size.1 as f32 * 1.07, 0.0] } else { wire::colour(state.pipeline) };
                 // SAFETY: Metal copies the bytes at this call.
-                unsafe {
-                    encoder.setFragmentBytes_length_atIndex(NonNull::from(&colour).cast(), 16, 0)
-                };
+                unsafe { encoder.setFragmentBytes_length_atIndex(NonNull::from(&colour).cast(), 16, 0) };
             } else if let Some(Ok(pixel)) = &pipeline.pixel {
                 self.bind(&e, Table::Fragment, pixel, record, &heaps, &mut resident, 0)?;
             }
@@ -6070,33 +4223,18 @@ impl Run<'_> {
                             Some(&buffer.0),
                             0,
                             *stride,
-                            xenora_shader_metal::runtime::VERTEX_BUFFER_BIND_POINT as usize
-                                + *slot as usize,
+                            xenora_shader_metal::runtime::VERTEX_BUFFER_BIND_POINT as usize + *slot as usize,
                         );
                     }
                 }
-                for slot in g
-                    .inputs
-                    .iter()
-                    .map(|e| e.slot)
-                    .collect::<std::collections::BTreeSet<u32>>()
-                {
+                for slot in g.inputs.iter().map(|e| e.slot).collect::<std::collections::BTreeSet<u32>>() {
                     if indexed_slots.iter().any(|(s, _, _)| *s == slot) {
                         continue;
                     }
-                    let Some(v) = state
-                        .vertex
-                        .get(slot as usize)
-                        .copied()
-                        .flatten()
-                        .filter(|v| v.address != 0 && v.bytes != 0)
-                    else {
+                    let Some(v) = state.vertex.get(slot as usize).copied().flatten().filter(|v| v.address != 0 && v.bytes != 0) else {
                         return Err("an input layout slot without a vertex buffer");
                     };
-                    let Some(memory) =
-                        self.views
-                            .of(host, v.address as usize, v.bytes as usize, false)
-                    else {
+                    let Some(memory) = self.views.of(host, v.address as usize, v.bytes as usize, false) else {
                         return Err("a vertex buffer in memory that is not there");
                     };
                     // SAFETY: a live buffer and an offset inside it.
@@ -6105,8 +4243,7 @@ impl Run<'_> {
                             Some(&memory.buffer),
                             memory.offset,
                             v.stride as usize,
-                            xenora_shader_metal::runtime::VERTEX_BUFFER_BIND_POINT as usize
-                                + slot as usize,
+                            xenora_shader_metal::runtime::VERTEX_BUFFER_BIND_POINT as usize + slot as usize,
                         );
                     }
                 }
@@ -6120,9 +4257,7 @@ impl Run<'_> {
                     What::Vertices { count, .. } => count,
                     _ => 0,
                 };
-                let expanded = rectangles
-                    && matches!(what, What::Vertices { .. })
-                    && self.rectangles(&encoder, g, state, first, count)?;
+                let expanded = rectangles && matches!(what, What::Vertices { .. }) && self.rectangles(&encoder, g, state, first, count)?;
                 if expanded && let What::Vertices { first, count, .. } = &mut what {
                     (*first, *count) = (0, *count / 3 * 6);
                 } else if rectangles {
@@ -6131,31 +4266,14 @@ impl Run<'_> {
                     // fourth: each rectangle is drawn as its first triangle.
                     add(&C.rectangles_as_triangles, 1);
                     static STRIP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                    rect_strip = matches!(what, What::Vertices { count: 3, .. })
-                        && *STRIP.get_or_init(|| {
-                            std::env::var("XH_GPU_RECT_STRIP").map_or(true, |v| v != "0")
-                        });
+                    rect_strip = matches!(what, What::Vertices { count: 3, .. }) && *STRIP.get_or_init(|| std::env::var("XH_GPU_RECT_STRIP").map_or(true, |v| v != "0"));
                 }
                 if !expanded {
-                    for slot in g
-                        .inputs
-                        .iter()
-                        .map(|e| e.slot)
-                        .collect::<std::collections::BTreeSet<u32>>()
-                    {
-                        let Some(v) = state
-                            .vertex
-                            .get(slot as usize)
-                            .copied()
-                            .flatten()
-                            .filter(|v| v.address != 0 && v.bytes != 0)
-                        else {
+                    for slot in g.inputs.iter().map(|e| e.slot).collect::<std::collections::BTreeSet<u32>>() {
+                        let Some(v) = state.vertex.get(slot as usize).copied().flatten().filter(|v| v.address != 0 && v.bytes != 0) else {
                             return Err("an input layout slot without a vertex buffer");
                         };
-                        let Some(memory) =
-                            self.views
-                                .of(host, v.address as usize, v.bytes as usize, false)
-                        else {
+                        let Some(memory) = self.views.of(host, v.address as usize, v.bytes as usize, false) else {
                             return Err("a vertex buffer in memory that is not there");
                         };
                         // SAFETY: a live buffer and an offset inside it.
@@ -6164,8 +4282,7 @@ impl Run<'_> {
                                 Some(&memory.buffer),
                                 memory.offset,
                                 v.stride as usize,
-                                xenora_shader_metal::runtime::VERTEX_BUFFER_BIND_POINT as usize
-                                    + slot as usize,
+                                xenora_shader_metal::runtime::VERTEX_BUFFER_BIND_POINT as usize + slot as usize,
                             );
                         }
                     }
@@ -6174,33 +4291,17 @@ impl Run<'_> {
         }
         // Encoder state (`state_filter`: what the pass has from the draw
         // before is not set again).
-        let viewport = state
-            .viewports
-            .first()
-            .copied()
-            .unwrap_or(super::record::Viewport {
-                x: 0.0,
-                y: 0.0,
-                width: size.0 as f32,
-                height: size.1 as f32,
-                min_depth: 0.0,
-                max_depth: 1.0,
-            });
+        let viewport = state.viewports.first().copied().unwrap_or(super::record::Viewport { x: 0.0, y: 0.0, width: size.0 as f32, height: size.1 as f32, min_depth: 0.0, max_depth: 1.0 });
         // (A conservative draw's shift: see `Run::draw`.)
         let viewport = match self.jitter {
-            Some((dx, dy)) => super::record::Viewport {
-                x: viewport.x + dx,
-                y: viewport.y + dy,
-                ..viewport
-            },
+            Some((dx, dy)) => super::record::Viewport { x: viewport.x + dx, y: viewport.y + dy, ..viewport },
             None => viewport,
         };
         // (`XH_GPU_CULL=none`: nothing is culled by its facing, an
         // experiment: the ground seen through the first room's window came
         // out as every other triangle, run r3.)
         static NO_CULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let no_cull =
-            *NO_CULL.get_or_init(|| std::env::var("XH_GPU_CULL").as_deref() == Ok("none"));
+        let no_cull = *NO_CULL.get_or_init(|| std::env::var("XH_GPU_CULL").as_deref() == Ok("none"));
         // (`XH_GPU_NO_WORK`: the draw is encoded into one texel, with next to no vertices.)
         let no_work = super::g0::no_work();
         let (left, top, right, bottom) = if no_work {
@@ -6211,15 +4312,7 @@ impl Run<'_> {
         };
         let g0_state = super::g0::scope(super::g0::DRAW_STATE);
         let now = Fixed {
-            viewport: [
-                viewport.x,
-                viewport.y,
-                viewport.width,
-                viewport.height,
-                viewport.min_depth,
-                viewport.max_depth,
-            ]
-            .map(f32::to_bits),
+            viewport: [viewport.x, viewport.y, viewport.width, viewport.height, viewport.min_depth, viewport.max_depth].map(f32::to_bits),
             scissor: [left, top, right, bottom],
             stencil_ref: state.stencil_ref,
             cull: match g.cull {
@@ -6228,39 +4321,14 @@ impl Run<'_> {
                 3 => MTLCullMode::Back,
                 _ => MTLCullMode::None,
             },
-            winding: if g.front_counter_clockwise {
-                MTLWinding::CounterClockwise
-            } else {
-                MTLWinding::Clockwise
-            },
-            fill: if (variant.wireframe && !wire::clay()) || g.fill == 2 {
-                MTLTriangleFillMode::Lines
-            } else {
-                MTLTriangleFillMode::Fill
-            },
-            bias: [
-                g.depth_bias as f32,
-                g.slope_scaled_depth_bias,
-                g.depth_bias_clamp,
-            ]
-            .map(f32::to_bits),
-            clip: if g.depth_clip {
-                MTLDepthClipMode::Clip
-            } else {
-                MTLDepthClipMode::Clamp
-            },
+            winding: if g.front_counter_clockwise { MTLWinding::CounterClockwise } else { MTLWinding::Clockwise },
+            fill: if (variant.wireframe && !wire::clay()) || g.fill == 2 { MTLTriangleFillMode::Lines } else { MTLTriangleFillMode::Fill },
+            bias: [g.depth_bias as f32, g.slope_scaled_depth_bias, g.depth_bias_clamp].map(f32::to_bits),
+            clip: if g.depth_clip { MTLDepthClipMode::Clip } else { MTLDepthClipMode::Clamp },
             blend: state.blend_factor.map(f32::to_bits),
         };
-        let this = Last {
-            pipeline: addr::<ProtocolObject<dyn objc2_metal::MTLRenderPipelineState>>(&metal),
-            depth: addr::<ProtocolObject<dyn MTLDepthStencilState>>(&depth_state),
-            fixed: now,
-        };
-        let was = if state_filter() {
-            self.pass.as_mut().and_then(|p| p.last.replace(this))
-        } else {
-            None
-        };
+        let this = Last { pipeline: addr::<ProtocolObject<dyn objc2_metal::MTLRenderPipelineState>>(&metal), depth: addr::<ProtocolObject<dyn MTLDepthStencilState>>(&depth_state), fixed: now };
+        let was = if state_filter() { self.pass.as_mut().and_then(|p| p.last.replace(this)) } else { None };
         let was_fixed = was.map(|w| w.fixed);
         if was.is_none_or(|w| w.pipeline != this.pipeline) {
             encoder.setRenderPipelineState(&metal);
@@ -6276,12 +4344,7 @@ impl Run<'_> {
             });
         }
         if was_fixed.is_none_or(|w| w.scissor != now.scissor) {
-            encoder.setScissorRect(MTLScissorRect {
-                x: left as usize,
-                y: top as usize,
-                width: (right - left) as usize,
-                height: (bottom - top) as usize,
-            });
+            encoder.setScissorRect(MTLScissorRect { x: left as usize, y: top as usize, width: (right - left) as usize, height: (bottom - top) as usize });
         }
         if was.is_none_or(|w| w.depth != this.depth) {
             encoder.setDepthStencilState(Some(&depth_state));
@@ -6299,11 +4362,7 @@ impl Run<'_> {
             encoder.setTriangleFillMode(now.fill);
         }
         if was_fixed.is_none_or(|w| w.bias != now.bias) {
-            encoder.setDepthBias_slopeScale_clamp(
-                g.depth_bias as f32,
-                g.slope_scaled_depth_bias,
-                g.depth_bias_clamp,
-            );
+            encoder.setDepthBias_slopeScale_clamp(g.depth_bias as f32, g.slope_scaled_depth_bias, g.depth_bias_clamp);
         }
         if was_fixed.is_none_or(|w| w.clip != now.clip) {
             encoder.setDepthClipMode(now.clip);
@@ -6316,18 +4375,8 @@ impl Run<'_> {
         // The draw.
         let g0_call = super::g0::scope(super::g0::DRAW_CALL);
         let direct = match &what {
-            What::Vertices {
-                count,
-                instances,
-                first,
-                ..
-            } => Some([*count as u32, *instances as u32, *first as u32]),
-            What::Indexed {
-                count,
-                instances,
-                first_index,
-                ..
-            } => Some([*count as u32, *instances as u32, *first_index]),
+            What::Vertices { count, instances, first, .. } => Some([*count as u32, *instances as u32, *first as u32]),
+            What::Indexed { count, instances, first_index, .. } => Some([*count as u32, *instances as u32, *first_index]),
             What::Mesh { groups } => Some([*groups as u32, 1, 1]),
             What::Indirect { .. } => None,
             What::Records { .. } => None,
@@ -6339,16 +4388,8 @@ impl Run<'_> {
         let params = |words: [u32; 5], index_type: u16| {
             // SAFETY: Metal copies the bytes at these calls.
             unsafe {
-                encoder.setVertexBytes_length_atIndex(
-                    NonNull::from(&words).cast(),
-                    20,
-                    xenora_shader_metal::runtime::DRAW_ARGUMENTS_BIND_POINT as usize,
-                );
-                encoder.setVertexBytes_length_atIndex(
-                    NonNull::from(&index_type).cast(),
-                    2,
-                    xenora_shader_metal::runtime::UNIFORMS_BIND_POINT as usize,
-                );
+                encoder.setVertexBytes_length_atIndex(NonNull::from(&words).cast(), 20, xenora_shader_metal::runtime::DRAW_ARGUMENTS_BIND_POINT as usize);
+                encoder.setVertexBytes_length_atIndex(NonNull::from(&index_type).cast(), 2, xenora_shader_metal::runtime::UNIFORMS_BIND_POINT as usize);
             }
         };
         // Rectangles the vertex stage makes from the vertex number, several
@@ -6364,123 +4405,31 @@ impl Run<'_> {
             Records(Vec<[u32; 5]>),
             RecordsIndexed(Vec<[u32; 5]>),
         }
-        let again = if rectangles
-            && !mesh
-            && !rect_strip
-            && !self.wireframe
-            && g.inputs.is_empty()
-            && pipeline.continuation.is_some()
-            && super::pipeline::rect_continuation()
-        {
+        let again = if rectangles && !mesh && !rect_strip && !self.wireframe && g.inputs.is_empty() && pipeline.continuation.is_some() && super::pipeline::rect_continuation() {
             match &what {
-                What::Vertices {
-                    first,
-                    count,
-                    instances,
-                    first_instance,
-                } => Some(Again::Vertices(*first, *count, *instances, *first_instance)),
-                What::Indexed {
-                    count,
-                    instances,
-                    first_index,
-                    base_vertex,
-                    first_instance,
-                } => Some(Again::Indexed(
-                    *count,
-                    *instances,
-                    *first_index,
-                    *base_vertex,
-                    *first_instance,
-                )),
-                What::Indirect {
-                    kind: INDIRECT_DRAW,
-                    commands,
-                    stride,
-                    buffer,
-                    offset,
-                } => Some(Again::Indirect(buffer.clone(), *offset, *commands, *stride)),
-                What::Indirect {
-                    kind: INDIRECT_INDEXED,
-                    commands,
-                    stride,
-                    buffer,
-                    offset,
-                } => Some(Again::IndirectIndexed(
-                    buffer.clone(),
-                    *offset,
-                    *commands,
-                    *stride,
-                )),
-                What::Records {
-                    kind: INDIRECT_DRAW,
-                    records,
-                } => Some(Again::Records(records.clone())),
-                What::Records {
-                    kind: INDIRECT_INDEXED,
-                    records,
-                } => Some(Again::RecordsIndexed(records.clone())),
+                What::Vertices { first, count, instances, first_instance } => Some(Again::Vertices(*first, *count, *instances, *first_instance)),
+                What::Indexed { count, instances, first_index, base_vertex, first_instance } => Some(Again::Indexed(*count, *instances, *first_index, *base_vertex, *first_instance)),
+                What::Indirect { kind: INDIRECT_DRAW, commands, stride, buffer, offset } => Some(Again::Indirect(buffer.clone(), *offset, *commands, *stride)),
+                What::Indirect { kind: INDIRECT_INDEXED, commands, stride, buffer, offset } => Some(Again::IndirectIndexed(buffer.clone(), *offset, *commands, *stride)),
+                What::Records { kind: INDIRECT_DRAW, records } => Some(Again::Records(records.clone())),
+                What::Records { kind: INDIRECT_INDEXED, records } => Some(Again::RecordsIndexed(records.clone())),
                 _ => None,
             }
         } else {
             None
         };
         match what {
-            What::Vertices {
-                first,
-                count,
-                instances,
-                first_instance,
-            } => {
-                let (primitive, count) = if rect_strip {
-                    (MTLPrimitiveType::TriangleStrip, 4)
-                } else {
-                    (primitive, count)
-                };
-                let (count, instances) = if no_work {
-                    (count.min(3), instances.min(1))
-                } else {
-                    (count, instances)
-                };
-                params(
-                    [
-                        count as u32,
-                        instances as u32,
-                        first as u32,
-                        first_instance as u32,
-                        0,
-                    ],
-                    0,
-                );
+            What::Vertices { first, count, instances, first_instance } => {
+                let (primitive, count) = if rect_strip { (MTLPrimitiveType::TriangleStrip, 4) } else { (primitive, count) };
+                let (count, instances) = if no_work { (count.min(3), instances.min(1)) } else { (count, instances) };
+                params([count as u32, instances as u32, first as u32, first_instance as u32, 0], 0);
                 // SAFETY: counts of the title's draw; the buffers bound
                 // above are what the stage reads.
-                unsafe {
-                    encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                        primitive,
-                        first,
-                        count,
-                        instances,
-                        first_instance,
-                    )
-                };
+                unsafe { encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(primitive, first, count, instances, first_instance) };
             }
-            What::Indirect {
-                kind,
-                commands,
-                stride,
-                buffer,
-                offset,
-            } => {
-                let records = super::buffers::View {
-                    buffer,
-                    offset,
-                    copy: false,
-                    arena_resident: false,
-                };
-                let index = if kind == INDIRECT_INDEXED {
-                    Some(self.index_buffer(state)?)
-                } else {
-                    None
-                };
+            What::Indirect { kind, commands, stride, buffer, offset } => {
+                let records = super::buffers::View { buffer, offset, copy: false, arena_resident: false };
+                let index = if kind == INDIRECT_INDEXED { Some(self.index_buffer(state)?) } else { None };
                 let threads = match &geometry.info.reflection.stage {
                     StageInfo::Mesh(info) => info.num_threads,
                     _ => [1, 1, 1],
@@ -6494,16 +4443,8 @@ impl Run<'_> {
                     // whose layout is Metal's indirect arguments'.
                     unsafe {
                         if kind != INDIRECT_MESH {
-                            encoder.setVertexBuffer_offset_atIndex(
-                                Some(&records.buffer),
-                                at,
-                                xenora_shader_metal::runtime::DRAW_ARGUMENTS_BIND_POINT as usize,
-                            );
-                            encoder.setVertexBytes_length_atIndex(
-                                NonNull::from(&index_type).cast(),
-                                2,
-                                xenora_shader_metal::runtime::UNIFORMS_BIND_POINT as usize,
-                            );
+                            encoder.setVertexBuffer_offset_atIndex(Some(&records.buffer), at, xenora_shader_metal::runtime::DRAW_ARGUMENTS_BIND_POINT as usize);
+                            encoder.setVertexBytes_length_atIndex(NonNull::from(&index_type).cast(), 2, xenora_shader_metal::runtime::UNIFORMS_BIND_POINT as usize);
                         }
                         if no_work {
                             // (A direct draw in the indirect one's place: the GPU's count is not read.)
@@ -6534,22 +4475,14 @@ impl Run<'_> {
                 add(&C.indirect_commands, commands as u64);
             }
             What::Records { kind, records } => {
-                let index = if kind == INDIRECT_INDEXED {
-                    Some(self.index_buffer(state)?)
-                } else {
-                    None
-                };
+                let index = if kind == INDIRECT_INDEXED { Some(self.index_buffer(state)?) } else { None };
                 let threads = match &geometry.info.reflection.stage {
                     StageInfo::Mesh(info) => info.num_threads,
                     _ => [1, 1, 1],
                 };
                 for r in &records {
                     // (`XH_GPU_NO_WORK`: three indices or vertices, one instance, one mesh group.)
-                    let clamped = if kind == INDIRECT_MESH {
-                        [r[0].min(1), r[1].min(1), r[2].min(1), r[3], r[4]]
-                    } else {
-                        [r[0].min(3), r[1].min(1), r[2], r[3], r[4]]
-                    };
+                    let clamped = if kind == INDIRECT_MESH { [r[0].min(1), r[1].min(1), r[2].min(1), r[3], r[4]] } else { [r[0].min(3), r[1].min(1), r[2], r[3], r[4]] };
                     let r = if no_work { &clamped } else { r };
                     match (&index, kind) {
                         (Some((memory, index_kind, each)), _) => {
@@ -6584,34 +4517,15 @@ impl Run<'_> {
                 }
                 add(&C.indirect_commands, records.len() as u64);
             }
-            What::Indexed {
-                count,
-                instances,
-                first_index,
-                base_vertex,
-                first_instance,
-            } => {
+            What::Indexed { count, instances, first_index, base_vertex, first_instance } => {
                 let (memory, kind, each) = self.index_buffer(state)?;
                 let index = state.index.unwrap_or_default();
                 let offset = first_index as usize * each;
                 if offset + count * each > index.bytes as usize {
                     return Err("an indexed draw past the end of its index buffer");
                 }
-                let (count, instances) = if no_work {
-                    (count.min(3), instances.min(1))
-                } else {
-                    (count, instances)
-                };
-                params(
-                    [
-                        count as u32,
-                        instances as u32,
-                        first_index,
-                        base_vertex as u32,
-                        first_instance as u32,
-                    ],
-                    kind.0 as u16 + 1,
-                );
+                let (count, instances) = if no_work { (count.min(3), instances.min(1)) } else { (count, instances) };
+                params([count as u32, instances as u32, first_index, base_vertex as u32, first_instance as u32], kind.0 as u16 + 1);
                 // SAFETY: the indices lie inside the buffer (checked).
                 unsafe {
                     encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(
@@ -6631,37 +4545,18 @@ impl Run<'_> {
                     StageInfo::Mesh(info) => info.num_threads,
                     _ => [1, 1, 1],
                 };
-                let one = MTLSize {
-                    width: 1,
-                    height: 1,
-                    depth: 1,
-                };
+                let one = MTLSize { width: 1, height: 1, depth: 1 };
                 let groups = if no_work { groups.min(1) } else { groups };
                 // The console numbers mesh groups along x only.
                 encoder.drawMeshThreadgroups_threadsPerObjectThreadgroup_threadsPerMeshThreadgroup(
-                    MTLSize {
-                        width: groups,
-                        height: 1,
-                        depth: 1,
-                    },
+                    MTLSize { width: groups, height: 1, depth: 1 },
                     one,
-                    MTLSize {
-                        width: threads[0].max(1) as usize,
-                        height: threads[1].max(1) as usize,
-                        depth: threads[2].max(1) as usize,
-                    },
+                    MTLSize { width: threads[0].max(1) as usize, height: threads[1].max(1) as usize, depth: threads[2].max(1) as usize },
                 );
             }
         }
         if let Some(again) = again
-            && let Ok(second) = pipeline.render(
-                host,
-                description,
-                &Variant {
-                    continuation: true,
-                    ..variant
-                },
-            )
+            && let Ok(second) = pipeline.render(host, description, &Variant { continuation: true, ..variant })
         {
             encoder.setRenderPipelineState(&second.0);
             // (The next draw sets its own state again.)
@@ -6670,40 +4565,14 @@ impl Run<'_> {
             }
             match again {
                 Again::Vertices(first, count, instances, first_instance) => {
-                    params(
-                        [
-                            count as u32,
-                            instances as u32,
-                            first as u32,
-                            first_instance as u32,
-                            0,
-                        ],
-                        0,
-                    );
+                    params([count as u32, instances as u32, first as u32, first_instance as u32, 0], 0);
                     // SAFETY: the title's draw again, with the same buffers bound.
-                    unsafe {
-                        encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                            primitive,
-                            first,
-                            count,
-                            instances,
-                            first_instance,
-                        )
-                    };
+                    unsafe { encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(primitive, first, count, instances, first_instance) };
                 }
                 Again::Indexed(count, instances, first_index, base_vertex, first_instance) => {
                     let (memory, index_kind, each) = self.index_buffer(state)?;
                     let offset = first_index as usize * each;
-                    params(
-                        [
-                            count as u32,
-                            instances as u32,
-                            first_index,
-                            base_vertex as u32,
-                            first_instance as u32,
-                        ],
-                        index_kind.0 as u16 + 1,
-                    );
+                    params([count as u32, instances as u32, first_index, base_vertex as u32, first_instance as u32], index_kind.0 as u16 + 1);
                     // SAFETY: the indices were checked in the first pass.
                     unsafe {
                         encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(
@@ -6724,19 +4593,9 @@ impl Run<'_> {
                         let at = offset + i * stride;
                         // SAFETY: the records the first pass drew from.
                         unsafe {
-                            encoder.setVertexBuffer_offset_atIndex(
-                                Some(&buffer.0),
-                                at,
-                                xenora_shader_metal::runtime::DRAW_ARGUMENTS_BIND_POINT as usize,
-                            );
-                            encoder.setVertexBytes_length_atIndex(
-                                NonNull::from(&index_type).cast(),
-                                2,
-                                xenora_shader_metal::runtime::UNIFORMS_BIND_POINT as usize,
-                            );
-                            encoder.drawPrimitives_indirectBuffer_indirectBufferOffset(
-                                primitive, &buffer.0, at,
-                            );
+                            encoder.setVertexBuffer_offset_atIndex(Some(&buffer.0), at, xenora_shader_metal::runtime::DRAW_ARGUMENTS_BIND_POINT as usize);
+                            encoder.setVertexBytes_length_atIndex(NonNull::from(&index_type).cast(), 2, xenora_shader_metal::runtime::UNIFORMS_BIND_POINT as usize);
+                            encoder.drawPrimitives_indirectBuffer_indirectBufferOffset(primitive, &buffer.0, at);
                         }
                     }
                 }
@@ -6747,16 +4606,8 @@ impl Run<'_> {
                         let at = offset + i * stride;
                         // SAFETY: the records and index buffer the first pass drew from.
                         unsafe {
-                            encoder.setVertexBuffer_offset_atIndex(
-                                Some(&buffer.0),
-                                at,
-                                xenora_shader_metal::runtime::DRAW_ARGUMENTS_BIND_POINT as usize,
-                            );
-                            encoder.setVertexBytes_length_atIndex(
-                                NonNull::from(&index_type).cast(),
-                                2,
-                                xenora_shader_metal::runtime::UNIFORMS_BIND_POINT as usize,
-                            );
+                            encoder.setVertexBuffer_offset_atIndex(Some(&buffer.0), at, xenora_shader_metal::runtime::DRAW_ARGUMENTS_BIND_POINT as usize);
+                            encoder.setVertexBytes_length_atIndex(NonNull::from(&index_type).cast(), 2, xenora_shader_metal::runtime::UNIFORMS_BIND_POINT as usize);
                             encoder.drawIndexedPrimitives_indexType_indexBuffer_indexBufferOffset_indirectBuffer_indirectBufferOffset(primitive, index_kind, &memory.buffer, memory.offset, &buffer.0, at);
                         }
                     }
@@ -6765,16 +4616,7 @@ impl Run<'_> {
                     for r in &records {
                         params([r[0], r[1], r[2], r[3], 0], 0);
                         // SAFETY: counts of the title's record, bounded when it was read.
-                        unsafe {
-                            encoder
-                                .drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
-                                    primitive,
-                                    r[2] as usize,
-                                    r[0] as usize,
-                                    r[1] as usize,
-                                    r[3] as usize,
-                                )
-                        };
+                        unsafe { encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(primitive, r[2] as usize, r[0] as usize, r[1] as usize, r[3] as usize) };
                     }
                 }
                 Again::RecordsIndexed(records) => {
@@ -6801,35 +4643,15 @@ impl Run<'_> {
         }
         drop(g0_call);
         if let Some(numbers) = direct {
-            self.encoded.push(super::exec::Encoded {
-                encoder: self.encoder_n,
-                shader: geometry.clone(),
-                what: if mesh { "mesh dispatch" } else { "draw" },
-                numbers,
-                arguments: 0,
-                records: 0,
-                pass: super::gputime::layout(state),
-                bound: None,
-            });
+            self.encoded.push(super::exec::Encoded { encoder: self.encoder_n, shader: geometry.clone(), what: if mesh { "mesh dispatch" } else { "draw" }, numbers, arguments: 0, records: 0, pass: super::gputime::layout(state), bound: None });
         }
         if let Some(records) = indirect {
-            let what = if mesh {
-                "indirect mesh dispatch (records in a buffer)"
-            } else {
-                "indirect draw (records in a buffer)"
-            };
-            self.encoded.push(super::exec::Encoded {
-                encoder: self.encoder_n,
-                shader: geometry.clone(),
-                what,
-                numbers: [0; 3],
-                arguments: 0,
-                records,
-                pass: super::gputime::layout(state),
-                bound: None,
-            });
+            let what = if mesh { "indirect mesh dispatch (records in a buffer)" } else { "indirect draw (records in a buffer)" };
+            self.encoded.push(super::exec::Encoded { encoder: self.encoder_n, shader: geometry.clone(), what, numbers: [0; 3], arguments: 0, records, pass: super::gputime::layout(state), bound: None });
         }
-        if overlay && let Some(pass) = self.pass.as_mut() {
+        if overlay
+            && let Some(pass) = self.pass.as_mut()
+        {
             pass.overlay_draws += 1;
         }
         Ok(())
@@ -6837,10 +4659,7 @@ impl Run<'_> {
 
     /// The bound index buffer over the title's memory, its index type and
     /// the bytes of an index.
-    fn index_buffer(
-        &mut self,
-        state: &DrawState,
-    ) -> Result<(super::buffers::View, MTLIndexType, usize), Skip> {
+    fn index_buffer(&mut self, state: &DrawState) -> Result<(super::buffers::View, MTLIndexType, usize), Skip> {
         let Some(index) = state.index.filter(|i| i.address != 0 && i.bytes != 0) else {
             return Err("an indexed draw without an index buffer");
         };
@@ -6849,12 +4668,7 @@ impl Run<'_> {
             42 => (MTLIndexType::UInt32, 4),
             _ => return Err("an index buffer of an unknown format"),
         };
-        match self.views.of(
-            self.host,
-            index.address as usize,
-            index.bytes as usize,
-            false,
-        ) {
+        match self.views.of(self.host, index.address as usize, index.bytes as usize, false) {
             Some(memory) => Ok((memory, kind, each)),
             None => Err("an index buffer in memory that is not there"),
         }
@@ -6864,15 +4678,7 @@ impl Run<'_> {
     /// argument each, `max` of them, or fewer if the title names a count in
     /// GPU memory. That count may be what an earlier dispatch of this list
     /// wrote: what was encoded so far runs first, then it is read.
-    pub(super) fn indirect_commands(
-        &mut self,
-        signature: usize,
-        kind: u32,
-        stride: u32,
-        max: u32,
-        arguments: u64,
-        count: u64,
-    ) -> Result<usize, Skip> {
+    pub(super) fn indirect_commands(&mut self, signature: usize, kind: u32, stride: u32, max: u32, arguments: u64, count: u64) -> Result<usize, Skip> {
         const MOST: u32 = 1 << 16;
         let least = match kind {
             INDIRECT_DRAW => 16,
@@ -6881,11 +4687,7 @@ impl Run<'_> {
         };
         match crate::signature::layout(signature as crate::object::This) {
             Some((_, [_])) => {}
-            _ => {
-                return Err(
-                    "an indirect execution whose signature has more than one argument (it changes root arguments)",
-                );
-            }
+            _ => return Err("an indirect execution whose signature has more than one argument (it changes root arguments)"),
         }
         if arguments == 0 || stride < least {
             return Err("an indirect execution without arguments in a buffer");
@@ -6913,14 +4715,7 @@ impl Run<'_> {
     /// dispatch (65535 groups a dimension, 2^22 mesh groups in all) or
     /// past their index buffer, which no title submits knowingly: they are
     /// counted and said, with the program and where they were read.
-    pub(super) fn indirect_records(
-        &mut self,
-        kind: u32,
-        stride: u32,
-        commands: usize,
-        arguments: u64,
-        state: &DrawState,
-    ) -> Result<Vec<[u32; 5]>, Skip> {
+    pub(super) fn indirect_records(&mut self, kind: u32, stride: u32, commands: usize, arguments: u64, state: &DrawState) -> Result<Vec<[u32; 5]>, Skip> {
         if commands == 0 {
             return Ok(Vec::new());
         }
@@ -6934,87 +4729,43 @@ impl Run<'_> {
         if !crate::null::read_into(arguments as *const u8, &mut bytes) {
             return Err("indirect arguments in memory that is not there");
         }
-        let indices = if kind == INDIRECT_INDEXED {
-            indirect::indices_of(state.index)
-        } else {
-            0
-        };
+        let indices = if kind == INDIRECT_INDEXED { indirect::indices_of(state.index) } else { 0 };
         let mut records = Vec::new();
         if super::dump::tally(self.frame) {
             // (A draw record is empty when its instance count is, which is what the
             // LOD culls leave in the records of the levels nothing is at: for those
             // kinds the second number decides what is counted as zero.)
-            let word = |i: usize, w: usize| {
-                let at = i * stride + w * 4;
-                u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
-            };
+            let word = |i: usize, w: usize| { let at = i * stride + w * 4; u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) };
             let by_instances = matches!(kind, INDIRECT_DRAW | INDIRECT_INDEXED);
-            super::dump::tally_records(
-                self.frame,
-                kind,
-                (0..commands).map(|i| {
-                    if by_instances && word(i, 1) == 0 {
-                        0
-                    } else {
-                        word(i, 0)
-                    }
-                }),
-            );
+            super::dump::tally_records(self.frame, kind, (0..commands).map(|i| if by_instances && word(i, 1) == 0 { 0 } else { word(i, 0) }));
         }
         // (`XH_GPU_DUMP`: the first records as the title's programs left them.)
         if super::dump::active(self.frame) {
-            let raw: Vec<String> = (0..commands.min(3))
-                .map(|i| {
-                    let w: Vec<String> = (0..words)
-                        .map(|w| {
-                            let at = i * stride + w * 4;
-                            format!(
-                                "{:x}",
-                                u32::from_le_bytes([
-                                    bytes[at],
-                                    bytes[at + 1],
-                                    bytes[at + 2],
-                                    bytes[at + 3]
-                                ])
-                            )
-                        })
-                        .collect();
-                    w.join(" ")
-                })
-                .collect();
+            let raw: Vec<String> = (0..commands.min(3)).map(|i| {
+                let w: Vec<String> = (0..words).map(|w| { let at = i * stride + w * 4; format!("{:x}", u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])) }).collect();
+                w.join(" ")
+            }).collect();
             super::dump::records(format!("records {commands} [{}]", raw.join("; ")));
         }
         for i in 0..commands {
             let mut r = [0u32; 5];
             for (w, word) in r.iter_mut().enumerate().take(words) {
                 let at = i * stride + w * 4;
-                *word =
-                    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+                *word = u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
             }
             // (The bounds: `indirect::bound`, which the kernel that bounds
             // records on the GPU applies too.)
             let (bounded, status) = indirect::bound(kind, r, indices);
             add(&C.indirect_records, 1);
-            add(
-                &C.indirect_mesh_not_along_x,
-                u64::from(status & indirect::NOT_ALONG_X != 0),
-            );
-            add(
-                &C.indirect_instances_clamped,
-                u64::from(status & indirect::INSTANCES_CLAMPED != 0),
-            );
+            add(&C.indirect_mesh_not_along_x, u64::from(status & indirect::NOT_ALONG_X != 0));
+            add(&C.indirect_instances_clamped, u64::from(status & indirect::INSTANCES_CLAMPED != 0));
             match status & 0xff {
                 indirect::EMPTY => add(&C.indirect_records_empty, 1),
                 indirect::VALID => records.push(bounded),
                 _ => {
-                    let n = C
-                        .indirect_records_invalid
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let n = C.indirect_records_invalid.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if n < 64 || n.is_power_of_two() {
-                        let shaders: Vec<String> =
-                            crate::pipeline::stages(state.pipeline as crate::object::This)
-                                .map(|(stage, hash, _)| format!("{stage} {hash}"))
-                                .collect();
+                        let shaders: Vec<String> = crate::pipeline::stages(state.pipeline as crate::object::This).map(|(stage, hash, _)| format!("{stage} {hash}")).collect();
                         tracing::error!(n, kind, record = i, of = commands, words = ?&r[..words], arguments = format_args!("{arguments:#x}"), stride, indices, ?shaders, frame = self.frame, "an indirect record outside what the API allows (garbage where a program was to write arguments?): not run");
                     }
                 }
@@ -7035,13 +4786,8 @@ impl Run<'_> {
         let mut placed: Vec<(u32, u32, u32, bool, bool)> = Vec::new();
         for e in &g.inputs {
             let slot = e.slot.min(31) as usize;
-            let size =
-                xenora_shader_metal::metal::vertex_format(e.format).map_or(0, |(_, size)| size);
-            let offset = if e.offset == u32::MAX {
-                next[slot].next_multiple_of(size.clamp(1, 4))
-            } else {
-                e.offset
-            };
+            let size = xenora_shader_metal::metal::vertex_format(e.format).map_or(0, |(_, size)| size);
+            let offset = if e.offset == u32::MAX { next[slot].next_multiple_of(size.clamp(1, 4)) } else { e.offset };
             next[slot] = offset.saturating_add(size);
             let is_pos = e.semantic.eq_ignore_ascii_case("POSITION") && e.index == 0;
             placed.push((e.slot, offset, e.format, e.per_instance, is_pos));
@@ -7051,32 +4797,19 @@ impl Run<'_> {
         }
         let mut slots = Vec::new();
         let mut pos_input: Option<indirect::RectPosInput> = None;
-        for slot in placed
-            .iter()
-            .map(|e| e.0)
-            .collect::<std::collections::BTreeSet<u32>>()
-        {
+        for slot in placed.iter().map(|e| e.0).collect::<std::collections::BTreeSet<u32>>() {
             let per_instance = placed.iter().any(|e| e.0 == slot && e.3);
             if per_instance {
                 continue;
             }
-            let Some(v) = state
-                .vertex
-                .get(slot as usize)
-                .copied()
-                .flatten()
-                .filter(|v| v.address != 0 && v.bytes != 0)
-            else {
+            let Some(v) = state.vertex.get(slot as usize).copied().flatten().filter(|v| v.address != 0 && v.bytes != 0) else {
                 return Err("an input layout slot without a vertex buffer");
             };
             let stride = v.stride as usize;
             if stride == 0 {
                 return Err("rectangle vertices outside their buffer");
             }
-            let Some(memory) =
-                self.views
-                    .of(self.host, v.address as usize, v.bytes as usize, false)
-            else {
+            let Some(memory) = self.views.of(self.host, v.address as usize, v.bytes as usize, false) else {
                 return Err("a vertex buffer in memory that is not there");
             };
             let mut elems = Vec::new();
@@ -7092,12 +4825,7 @@ impl Run<'_> {
                             kind,
                         });
                     }
-                    elems.push(indirect::RectElem {
-                        offset,
-                        kind,
-                        comps,
-                        pad: 0,
-                    });
+                    elems.push(indirect::RectElem { offset, kind, comps, pad: 0 });
                 }
             }
             slots.push(indirect::RectSlotInput {
@@ -7119,26 +4847,14 @@ impl Run<'_> {
     /// `first..first + count` as two triangles each, the fourth corner made
     /// from the other three (`crate::primitive`). False if the pipeline has
     /// no per-vertex inputs to make it from.
-    fn rectangles(
-        &mut self,
-        encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-        g: &Graphics,
-        state: &DrawState,
-        first: usize,
-        count: usize,
-    ) -> Result<bool, Skip> {
+    fn rectangles(&mut self, encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, g: &Graphics, state: &DrawState, first: usize, count: usize) -> Result<bool, Skip> {
         // Byte offsets as D3D12 places appended elements.
         let mut next = [0u32; 32];
         let mut placed: Vec<(u32, u32, u32, bool)> = Vec::new();
         for e in &g.inputs {
             let slot = e.slot.min(31) as usize;
-            let size =
-                xenora_shader_metal::metal::vertex_format(e.format).map_or(0, |(_, size)| size);
-            let offset = if e.offset == u32::MAX {
-                next[slot].next_multiple_of(size.clamp(1, 4))
-            } else {
-                e.offset
-            };
+            let size = xenora_shader_metal::metal::vertex_format(e.format).map_or(0, |(_, size)| size);
+            let offset = if e.offset == u32::MAX { next[slot].next_multiple_of(size.clamp(1, 4)) } else { e.offset };
             next[slot] = offset.saturating_add(size);
             placed.push((e.slot, offset, e.format, e.per_instance));
         }
@@ -7146,69 +4862,34 @@ impl Run<'_> {
             return Ok(false);
         }
         let rects = count / 3;
-        for slot in placed
-            .iter()
-            .map(|e| e.0)
-            .collect::<std::collections::BTreeSet<u32>>()
-        {
-            let Some(v) = state
-                .vertex
-                .get(slot as usize)
-                .copied()
-                .flatten()
-                .filter(|v| v.address != 0)
-            else {
+        for slot in placed.iter().map(|e| e.0).collect::<std::collections::BTreeSet<u32>>() {
+            let Some(v) = state.vertex.get(slot as usize).copied().flatten().filter(|v| v.address != 0) else {
                 return Err("an input layout slot without a vertex buffer");
             };
             let per_instance = placed.iter().any(|e| e.0 == slot && e.3);
-            let index =
-                xenora_shader_metal::runtime::VERTEX_BUFFER_BIND_POINT as usize + slot as usize;
+            let index = xenora_shader_metal::runtime::VERTEX_BUFFER_BIND_POINT as usize + slot as usize;
             if per_instance {
-                let Some(memory) =
-                    self.views
-                        .of(self.host, v.address as usize, v.bytes as usize, false)
-                else {
+                let Some(memory) = self.views.of(self.host, v.address as usize, v.bytes as usize, false) else {
                     return Err("a vertex buffer in memory that is not there");
                 };
                 // SAFETY: a live buffer and an offset inside it.
-                unsafe {
-                    encoder.setVertexBuffer_offset_attributeStride_atIndex(
-                        Some(&memory.buffer),
-                        memory.offset,
-                        v.stride as usize,
-                        index,
-                    )
-                };
+                unsafe { encoder.setVertexBuffer_offset_attributeStride_atIndex(Some(&memory.buffer), memory.offset, v.stride as usize, index) };
                 continue;
             }
             let stride = v.stride as usize;
-            let elements: Vec<(u32, u32)> = placed
-                .iter()
-                .filter(|e| e.0 == slot)
-                .map(|e| (e.1, e.2))
-                .collect();
+            let elements: Vec<(u32, u32)> = placed.iter().filter(|e| e.0 == slot).map(|e| (e.1, e.2)).collect();
             if stride == 0 || (first + count) * stride > v.bytes as usize {
                 return Err("rectangle vertices outside their buffer");
             }
             let mut source = vec![0u8; rects * 3 * stride];
-            if !crate::null::read_into(
-                (v.address as usize + first * stride) as *const u8,
-                &mut source,
-            ) {
+            if !crate::null::read_into((v.address as usize + first * stride) as *const u8, &mut source) {
                 return Err("rectangle vertices in memory that is not there");
             }
             let mut expanded = vec![0u8; rects * 6 * stride];
             crate::primitive::expand_rects(&source, &mut expanded, stride, &elements);
             let buffer = self.scratch(&expanded).ok_or("Metal made no buffer")?;
             // SAFETY: a live buffer of whole vertices.
-            unsafe {
-                encoder.setVertexBuffer_offset_attributeStride_atIndex(
-                    Some(&buffer),
-                    0,
-                    stride,
-                    index,
-                )
-            };
+            unsafe { encoder.setVertexBuffer_offset_attributeStride_atIndex(Some(&buffer), 0, stride, index) };
         }
         add(&C.rectangles_expanded, 1);
         Ok(true)
@@ -7236,9 +4917,7 @@ impl Run<'_> {
             Call::Indirect { arguments, .. } => read32(arguments).unwrap_or(0),
             _ => 0,
         };
-        let Some(mirror) = heaps::of(self.host, record.state.heaps[0]) else {
-            return;
-        };
+        let Some(mirror) = heaps::of(self.host, record.state.heaps[0]) else { return };
         let root = record.root();
         let Some((_, slot)) = root.0.iter().find_map(|a| match a {
             RootArgument::Constants(w) if w.len() >= 2 => Some((w[0], w[1])),
@@ -7249,17 +4928,11 @@ impl Run<'_> {
         let null = heaps::nulls(self.host).map(|n| n.view());
         let mut class = [0u32; 8];
         let mut notes = Vec::new();
-        let scene = (slot < mirror.count())
-            .then(|| heaps::buffer_range(mirror.handle_of(slot)))
-            .flatten();
+        let scene = (slot < mirror.count()).then(|| heaps::buffer_range(mirror.handle_of(slot))).flatten();
         let view = pipeline
             .compute
             .as_ref()
-            .and_then(|(s, _)| {
-                s.used.iter().find(|u| {
-                    u.root == RootType::Table && u.kind == ResourceType::Srv && u.lower_bound == 77
-                })
-            })
+            .and_then(|(s, _)| s.used.iter().find(|u| u.root == RootType::Table && u.kind == ResourceType::Srv && u.lower_bound == 77))
             .and_then(|u| table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4))
             .and_then(heaps::buffer_range);
         let base = view.and_then(|(at, _)| read32(at));
@@ -7278,10 +4951,7 @@ impl Run<'_> {
                 continue;
             };
             let (index, first) = (w0 & 0x00ff_ffff, w3 & 0xffff);
-            let k = match (index < mirror.count())
-                .then(|| heaps::buffer_range(mirror.handle_of(index)))
-                .flatten()
-            {
+            let k = match (index < mirror.count()).then(|| heaps::buffer_range(mirror.handle_of(index))).flatten() {
                 None => 3,
                 Some((mesh, bytes)) => {
                     let entry = mirror.entry_at(index);
@@ -7298,21 +4968,11 @@ impl Run<'_> {
             };
             class[k] += 1;
             if k != 0 && notes.len() < 2 {
-                notes.push(format!(
-                    "group {g}: slot {index} {} view {:x?} entry {:x?}",
-                    super::dump::CULL_CLASSES[k],
-                    crate::descriptor::view(
-                        mirror.handle_of(index.min(mirror.count().saturating_sub(1)))
-                    ),
-                    mirror.entry_at(index.min(mirror.count().saturating_sub(1)))
-                ));
+                notes.push(format!("group {g}: slot {index} {} view {:x?} entry {:x?}", super::dump::CULL_CLASSES[k], crate::descriptor::view(mirror.handle_of(index.min(mirror.count().saturating_sub(1)))), mirror.entry_at(index.min(mirror.count().saturating_sub(1)))));
             }
         }
         if scene.is_none() || base.is_none() {
-            notes.push(format!(
-                "scene slot {slot} range {scene:x?} entry {:x?}, per-view {view:x?} base {base:x?}",
-                (slot < mirror.count()).then(|| mirror.entry_at(slot))
-            ));
+            notes.push(format!("scene slot {slot} range {scene:x?} entry {:x?}, per-view {view:x?} base {base:x?}", (slot < mirror.count()).then(|| mirror.entry_at(slot))));
         }
         super::dump::cull_in(self.frame, groups, class, notes);
     }
@@ -7326,8 +4986,7 @@ impl Run<'_> {
     /// one (a float written over with 1, run ri2) ended in GPU address
     /// faults.
     fn poke(&mut self, record: &DrawCall<'_>, pipeline: &HostPipeline) {
-        static POKES: std::sync::OnceLock<Vec<(String, u32, u64, (u8, u32))>> =
-            std::sync::OnceLock::new();
+        static POKES: std::sync::OnceLock<Vec<(String, u32, u64, (u8, u32))>> = std::sync::OnceLock::new();
         let pokes = POKES.get_or_init(|| {
             std::env::var("XH_GPU_POKE")
                 .unwrap_or_default()
@@ -7354,28 +5013,15 @@ impl Run<'_> {
         if pokes.is_empty() {
             return;
         }
-        let Some((shader, _)) = pipeline.compute.as_ref() else {
-            return;
-        };
+        let Some((shader, _)) = pipeline.compute.as_ref() else { return };
         let root = record.root();
         for (_, register, dword, value) in pokes.iter().filter(|p| p.0 == shader.hash) {
-            let Some(u) = shader
-                .used
-                .iter()
-                .find(|u| u.kind == ResourceType::Cbv && u.lower_bound == *register)
-            else {
-                continue;
-            };
+            let Some(u) = shader.used.iter().find(|u| u.kind == ResourceType::Cbv && u.lower_bound == *register) else { continue };
             let address = match u.root {
-                RootType::Table => table(root, u.slot)
-                    .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                    .and_then(heaps::buffer_at)
-                    .map(|(address, _)| address),
+                RootType::Table => table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(heaps::buffer_at).map(|(address, _)| address),
                 _ => view(root, u.slot),
             };
-            let Some(address) = address.filter(|a| *a != 0) else {
-                continue;
-            };
+            let Some(address) = address.filter(|a| *a != 0) else { continue };
             let at = address + dword * 4;
             let mut was = [0u8; 4];
             let read = crate::null::read_into(at as *const u8, &mut was);
@@ -7426,16 +5072,10 @@ impl Run<'_> {
                 Ok("hair") => 2,
                 _ => 0,
             };
-            (
-                mode,
-                std::env::var("XH_GPU_SHADOW_HAIR_BIT14").is_ok_and(|v| v == "1"),
-            )
+            (mode, std::env::var("XH_GPU_SHADOW_HAIR_BIT14").is_ok_and(|v| v == "1"))
         });
         if let Some((shader, _)) = pipeline.compute.as_ref()
-            && matches!(
-                shader.hash.as_str(),
-                "0c028454b58543f0" | "9991e29feaa26e3e"
-            )
+            && matches!(shader.hash.as_str(), "0c028454b58543f0" | "9991e29feaa26e3e")
         {
             super::hairshadow::chain_ran(self.frame);
         }
@@ -7452,34 +5092,20 @@ impl Run<'_> {
         if super::dump::active(self.frame)
             && let Some((shader, _)) = pipeline.compute.as_ref()
         {
-            static COPY: std::sync::Mutex<Option<(u64, u64, Vec<u32>)>> =
-                std::sync::Mutex::new(None);
-            static TRACED_OUT: std::sync::Mutex<Option<(String, u64, u64)>> =
-                std::sync::Mutex::new(None);
+            static COPY: std::sync::Mutex<Option<(u64, u64, Vec<u32>)>> = std::sync::Mutex::new(None);
+            static TRACED_OUT: std::sync::Mutex<Option<(String, u64, u64)>> = std::sync::Mutex::new(None);
             let root = record.root();
             let of = |kind: ResourceType, register: u32| {
-                let u = shader
-                    .used
-                    .iter()
-                    .find(|u| u.kind == kind && u.lower_bound == register)?;
+                let u = shader.used.iter().find(|u| u.kind == kind && u.lower_bound == register)?;
                 match u.root {
-                    RootType::Table => table(root, u.slot)
-                        .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                        .and_then(heaps::buffer_at),
+                    RootType::Table => table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(heaps::buffer_at),
                     _ => view(root, u.slot).map(|address| (address, 8)),
                 }
             };
             match shader.hash.as_str() {
                 "1b665832ef2a0ca6" => {
                     let mut cb = [0u8; 0x28];
-                    let words = of(ResourceType::Cbv, 26)
-                        .filter(|(a, _)| crate::null::read_into(*a as *const u8, &mut cb))
-                        .map(|_| {
-                            cb.chunks_exact(4)
-                                .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
-                                .collect::<Vec<u32>>()
-                        })
-                        .unwrap_or_default();
+                    let words = of(ResourceType::Cbv, 26).filter(|(a, _)| crate::null::read_into(*a as *const u8, &mut cb)).map(|_| cb.chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect::<Vec<u32>>()).unwrap_or_default();
                     // (The records go to u30, the table at user data 4 + 488 dwords:
                     // `s_load_dwordx4 s[8:11], s[4:5], 0x7a0`, stored at list x 32 bytes;
                     // u43 is the per-chunk counts it sums and clears, u39 the prefix
@@ -7497,9 +5123,7 @@ impl Run<'_> {
                 // (At the deferred apply: what the last shadow tracer left in its
                 // output buffer, now that it has run.)
                 "577248728544d74b" => {
-                    if let Some((hash, at, len)) =
-                        TRACED_OUT.lock().unwrap_or_else(|e| e.into_inner()).take()
-                    {
+                    if let Some((hash, at, len)) = TRACED_OUT.lock().unwrap_or_else(|e| e.into_inner()).take() {
                         self.flush();
                         let mut bytes = vec![0u8; (len as usize).min(16 << 20)];
                         let read = crate::null::read_into(at as *const u8, &mut bytes);
@@ -7512,24 +5136,12 @@ impl Run<'_> {
                 }
                 "495c6013589afd60" => {
                     let mut cb = [0u8; 4];
-                    let checker = of(ResourceType::Cbv, 5)
-                        .filter(|(a, _)| crate::null::read_into((*a + 0x88) as *const u8, &mut cb))
-                        .map(|_| u32::from_le_bytes(cb));
+                    let checker = of(ResourceType::Cbv, 5).filter(|(a, _)| crate::null::read_into((*a + 0x88) as *const u8, &mut cb)).map(|_| u32::from_le_bytes(cb));
                     let (counts, len) = of(ResourceType::Uav, 31).unwrap_or((0, 0));
                     let mut words = [0u8; 32];
-                    let read =
-                        counts != 0 && crate::null::read_into(counts as *const u8, &mut words);
-                    let w: Vec<u32> = words
-                        .chunks_exact(4)
-                        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                        .collect();
-                    let constant = root.0.iter().find_map(|a| {
-                        if let RootArgument::Constants(c) = a {
-                            c.first().copied()
-                        } else {
-                            None
-                        }
-                    });
+                    let read = counts != 0 && crate::null::read_into(counts as *const u8, &mut words);
+                    let w: Vec<u32> = words.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+                    let constant = root.0.iter().find_map(|a| if let RootArgument::Constants(c) = a { c.first().copied() } else { None });
                     tracing::warn!(
                         frame = self.frame,
                         counts = format_args!("{counts:#x}"),
@@ -7550,35 +5162,12 @@ impl Run<'_> {
                         .used
                         .iter()
                         .filter(|u| u.kind == ResourceType::Uav)
-                        .map(|u| {
-                            format!(
-                                "u{}:{}",
-                                u.lower_bound,
-                                of(ResourceType::Uav, u.lower_bound)
-                                    .map_or("texture or unresolved".to_owned(), |(a, l)| format!(
-                                        "{a:#x}+{l:#x}"
-                                    ))
-                            )
-                        })
+                        .map(|u| format!("u{}:{}", u.lower_bound, of(ResourceType::Uav, u.lower_bound).map_or("texture or unresolved".to_owned(), |(a, l)| format!("{a:#x}+{l:#x}"))))
                         .collect();
-                    let srvs: Vec<String> = shader
-                        .used
-                        .iter()
-                        .filter(|u| u.kind == ResourceType::Srv)
-                        .filter_map(|u| {
-                            of(ResourceType::Srv, u.lower_bound)
-                                .map(|(a, l)| format!("t{}:{a:#x}+{l:#x}", u.lower_bound))
-                        })
-                        .collect();
+                    let srvs: Vec<String> = shader.used.iter().filter(|u| u.kind == ResourceType::Srv).filter_map(|u| of(ResourceType::Srv, u.lower_bound).map(|(a, l)| format!("t{}:{a:#x}+{l:#x}", u.lower_bound))).collect();
                     tracing::warn!(frame = self.frame, hash = %shader.hash, uavs = %uavs.join(" "), buffer_srvs = %srvs.join(" "), "XH_GPU_DUMP: a shadow tracer's outputs and buffer inputs");
-                    if let Some(out) = shader
-                        .used
-                        .iter()
-                        .filter(|u| u.kind == ResourceType::Uav)
-                        .find_map(|u| of(ResourceType::Uav, u.lower_bound))
-                    {
-                        *TRACED_OUT.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some((shader.hash.clone(), out.0, out.1));
+                    if let Some(out) = shader.used.iter().filter(|u| u.kind == ResourceType::Uav).find_map(|u| of(ResourceType::Uav, u.lower_bound)) {
+                        *TRACED_OUT.lock().unwrap_or_else(|e| e.into_inner()) = Some((shader.hash.clone(), out.0, out.1));
                     }
                     let copied = COPY.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     let arguments = match record.call {
@@ -7591,29 +5180,14 @@ impl Run<'_> {
                         self.flush();
                         let mut bytes = vec![0u8; (len as usize).min(25 * 32)];
                         let read = crate::null::read_into(args as *const u8, &mut bytes);
-                        let lists: Vec<String> = bytes
-                            .chunks_exact(32)
-                            .enumerate()
-                            .map(|(i, r)| {
-                                format!(
-                                    "{i}:[{} {} {}]",
-                                    u32::from_le_bytes([r[0], r[1], r[2], r[3]]),
-                                    u32::from_le_bytes([r[4], r[5], r[6], r[7]]),
-                                    u32::from_le_bytes([r[8], r[9], r[10], r[11]])
-                                )
-                            })
-                            .collect();
-                        let list = (arguments >= args && arguments < args + len)
-                            .then(|| (arguments - args) / 32);
+                        let lists: Vec<String> = bytes.chunks_exact(32).enumerate().map(|(i, r)| format!("{i}:[{} {} {}]", u32::from_le_bytes([r[0], r[1], r[2], r[3]]), u32::from_le_bytes([r[4], r[5], r[6], r[7]]), u32::from_le_bytes([r[8], r[9], r[10], r[11]]))).collect();
+                        let list = (arguments >= args && arguments < args + len).then(|| (arguments - args) / 32);
                         tracing::warn!(frame = self.frame, hash = %shader.hash, arguments = format_args!("{arguments:#x}"), its_list = ?list, read, records = %lists.join(" "), "XH_GPU_DUMP: a shadow ray dispatch's arguments against the records CS_CopyShadowTileCounts wrote");
                         // Who wrote its arguments: a buffer copy of this frame, from which list.
                         let copy = super::exec::copied_to(arguments as usize);
                         let mut now = [0u8; 12];
                         let _ = crate::null::read_into(arguments as *const u8, &mut now);
-                        let words: Vec<u32> = now
-                            .chunks_exact(4)
-                            .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
-                            .collect();
+                        let words: Vec<u32> = now.chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect();
                         tracing::warn!(
                             frame = self.frame,
                             hash = %shader.hash,
@@ -7635,51 +5209,28 @@ impl Run<'_> {
         // The class words' address and the tile count, from the classifier's dispatch.
         static WORDS: std::sync::Mutex<Option<(u64, u64, u32, u32)>> = std::sync::Mutex::new(None);
         static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let Some((shader, _)) = pipeline.compute.as_ref() else {
-            return;
-        };
+        let Some((shader, _)) = pipeline.compute.as_ref() else { return };
         match shader.hash.as_str() {
             "9991e29feaa26e3e" => {
                 let root = record.root();
                 let of = |kind: ResourceType, register: u32| {
-                    let u = shader
-                        .used
-                        .iter()
-                        .find(|u| u.kind == kind && u.lower_bound == register)?;
+                    let u = shader.used.iter().find(|u| u.kind == kind && u.lower_bound == register)?;
                     match u.root {
-                        RootType::Table => table(root, u.slot)
-                            .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                            .and_then(heaps::buffer_at),
+                        RootType::Table => table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(heaps::buffer_at),
                         _ => view(root, u.slot).map(|address| (address, 8)),
                     }
                 };
-                let (Some((words, len)), Some((constants, _))) =
-                    (of(ResourceType::Uav, 17), of(ResourceType::Cbv, 26))
-                else {
-                    return;
-                };
+                let (Some((words, len)), Some((constants, _))) = (of(ResourceType::Uav, 17), of(ResourceType::Cbv, 26)) else { return };
                 let mut head = [0u8; 8];
-                if words == 0
-                    || constants == 0
-                    || !crate::null::read_into(constants as *const u8, &mut head)
-                {
+                if words == 0 || constants == 0 || !crate::null::read_into(constants as *const u8, &mut head) {
                     return;
                 }
                 // (b26 dword 0: the flags the list program reads bit 8 of; dword 1: the tile count.)
                 let flags = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
-                *WORDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((
-                    words,
-                    len,
-                    u32::from_le_bytes([head[4], head[5], head[6], head[7]]),
-                    flags,
-                ));
+                *WORDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((words, len, u32::from_le_bytes([head[4], head[5], head[6], head[7]]), flags));
             }
             "eae3498e6553afa8" => {
-                let Some((words, len, count, flags)) =
-                    WORDS.lock().unwrap_or_else(|e| e.into_inner()).take()
-                else {
-                    return;
-                };
+                let Some((words, len, count, flags)) = WORDS.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
                 // (`XH_GPU_SHADOW_HAIR`: bits cleared from and set on every word
                 // after the ray bits: `hairshadow::mode`.)
                 let (hair_clear, hair_set) = super::hairshadow::mode();
@@ -7698,23 +5249,14 @@ impl Run<'_> {
                 static ON_GPU: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
                 let hair_set_all = if hair_bit14 { 0x4000 } else { 0 };
                 let hair_set = hair_set | hair_set_all;
-                let edit = if mode == 2 {
-                    [0x2004 | hair_clear, 0x40, 0x2000 | hair_clear, hair_set]
-                } else {
-                    [0x2004 | hair_clear, 0x40, 0x2004 | hair_clear, hair_set]
-                };
-                if *ON_GPU.get_or_init(|| {
-                    std::env::var("XH_GPU_SHADOW_NO_RAYS_GPU").is_ok_and(|v| v == "1")
-                }) && (hair_clear | hair_set) == 0
+                let edit = if mode == 2 { [0x2004 | hair_clear, 0x40, 0x2000 | hair_clear, hair_set] } else { [0x2004 | hair_clear, 0x40, 0x2004 | hair_clear, hair_set] };
+                if *ON_GPU.get_or_init(|| std::env::var("XH_GPU_SHADOW_NO_RAYS_GPU").is_ok_and(|v| v == "1"))
+                    && (hair_clear | hair_set) == 0
                     && !super::dump::active(self.frame)
                     && self.edit_words(words + first, count as usize, edit)
                 {
                     if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3 {
-                        tracing::info!(
-                            tiles = count,
-                            frame = self.frame,
-                            "XH_GPU_SHADOW_NO_RAYS: the tiles' class words, the ray bits cleared by a pass on the GPU"
-                        );
+                        tracing::info!(tiles = count, frame = self.frame, "XH_GPU_SHADOW_NO_RAYS: the tiles' class words, the ray bits cleared by a pass on the GPU");
                     }
                     return;
                 }
@@ -7729,24 +5271,12 @@ impl Run<'_> {
                 if super::dump::active(self.frame)
                     && let Some(dir) = std::env::var_os("XH_GPU_SCREENSHOT")
                 {
-                    let _ = std::fs::write(
-                        std::path::PathBuf::from(dir)
-                            .join(format!("classes-{:06}.bin", self.frame)),
-                        &classes,
-                    );
+                    let _ = std::fs::write(std::path::PathBuf::from(dir).join(format!("classes-{:06}.bin", self.frame)), &classes);
                 }
-                let mut old_words = Some(
-                    classes
-                        .chunks_exact(4)
-                        .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
-                        .collect::<Vec<u32>>(),
-                );
+                let mut old_words = Some(classes.chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect::<Vec<u32>>());
                 if mode == 0 {
                     let words = old_words.take().unwrap_or_default();
-                    let (ray, raster) = (
-                        words.iter().filter(|w| *w & 0x2004 != 0).count(),
-                        words.iter().filter(|w| *w & 1 != 0).count(),
-                    );
+                    let (ray, raster) = (words.iter().filter(|w| *w & 0x2004 != 0).count(), words.iter().filter(|w| *w & 1 != 0).count());
                     let mut by_bit = [0u32; 16];
                     for w in &words {
                         for (bit, n) in by_bit.iter_mut().enumerate() {
@@ -7759,40 +5289,16 @@ impl Run<'_> {
                     // `tools/tile_overlay.py` lays them over the presented frame.)
                     if let Some(dir) = std::env::var_os("XH_GPU_SCREENSHOT") {
                         let dir = std::path::PathBuf::from(dir);
-                        let _ = std::fs::write(
-                            dir.join(format!("classes-{:06}.bin", self.frame)),
-                            &classes,
-                        );
-                        let _ = std::fs::write(
-                            dir.join(format!("classes-{:06}.flags", self.frame)),
-                            flags.to_le_bytes(),
-                        );
-                        let across = if count == 3600 {
-                            80
-                        } else {
-                            (count as f64 * 16.0 / 9.0).sqrt().round() as usize
-                        };
-                        let _ = super::hairshadow::picture(
-                            &words,
-                            across,
-                            flags,
-                            &dir.join(format!("lists-{:06}-title.bmp", self.frame)),
-                        );
+                        let _ = std::fs::write(dir.join(format!("classes-{:06}.bin", self.frame)), &classes);
+                        let _ = std::fs::write(dir.join(format!("classes-{:06}.flags", self.frame)), flags.to_le_bytes());
+                        let across = if count == 3600 { 80 } else { (count as f64 * 16.0 / 9.0).sqrt().round() as usize };
+                        let _ = super::hairshadow::picture(&words, across, flags, &dir.join(format!("lists-{:06}-title.bmp", self.frame)));
                     }
                     return;
                 }
-                let looks_like_classes = old_words
-                    .as_ref()
-                    .is_some_and(|w| w.iter().all(|w| w >> 16 == 0));
-                if (hair_clear | hair_set) != 0
-                    && !looks_like_classes
-                    && SAID.load(std::sync::atomic::Ordering::Relaxed) < 64
-                {
-                    tracing::warn!(
-                        tiles = count,
-                        frame = self.frame,
-                        "XH_GPU_SHADOW_HAIR: the words at the classifier's index are not class words (a word with bits above 15): left as they are"
-                    );
+                let looks_like_classes = old_words.as_ref().is_some_and(|w| w.iter().all(|w| w >> 16 == 0));
+                if (hair_clear | hair_set) != 0 && !looks_like_classes && SAID.load(std::sync::atomic::Ordering::Relaxed) < 64 {
+                    tracing::warn!(tiles = count, frame = self.frame, "XH_GPU_SHADOW_HAIR: the words at the classifier's index are not class words (a word with bits above 15): left as they are");
                 }
                 let (mut ray, mut raster, mut changed) = (0u32, 0u32, false);
                 // (How many words have each bit, as the classifier left them.)
@@ -7805,11 +5311,7 @@ impl Run<'_> {
                         *n += class >> bit & 1;
                     }
                     let far = class & 0x40 != 0;
-                    let mut new = if mode == 2 && far {
-                        class & !0x2000
-                    } else {
-                        class & !0x2004
-                    };
+                    let mut new = if mode == 2 && far { class & !0x2000 } else { class & !0x2004 };
                     if hair_bit14 {
                         new |= 0x4000;
                     }
@@ -7823,17 +5325,12 @@ impl Run<'_> {
                     changed |= new != class;
                     word.copy_from_slice(&new.to_le_bytes());
                 }
-                let written =
-                    !changed || crate::null::write_from((words + first) as *mut u8, &classes);
+                let written = !changed || crate::null::write_from((words + first) as *mut u8, &classes);
                 // (The tiles on each of the title's lists, before and after the
                 // edit; in a dumped frame also the edited words and both as
                 // pictures, `lists-<frame>-{title,edited}.bmp`: `hairshadow`.)
                 let (before, after) = {
-                    let unpack = |b: &[u8]| -> Vec<u32> {
-                        b.chunks_exact(4)
-                            .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
-                            .collect()
-                    };
+                    let unpack = |b: &[u8]| -> Vec<u32> { b.chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect() };
                     (old_words.take().unwrap_or_default(), unpack(&classes))
                 };
                 let dumped = super::dump::active(self.frame);
@@ -7844,69 +5341,30 @@ impl Run<'_> {
                 }
                 if dumped && let Some(dir) = std::env::var_os("XH_GPU_SCREENSHOT") {
                     let dir = std::path::PathBuf::from(dir);
-                    let _ = std::fs::write(
-                        dir.join(format!("classes-{:06}-edited.bin", self.frame)),
-                        &classes,
-                    );
-                    let across = if count == 3600 {
-                        80
-                    } else {
-                        (count as f64 * 16.0 / 9.0).sqrt().round() as usize
-                    };
-                    let _ = super::hairshadow::picture(
-                        &before,
-                        across,
-                        flags,
-                        &dir.join(format!("lists-{:06}-title.bmp", self.frame)),
-                    );
-                    let _ = super::hairshadow::picture(
-                        &after,
-                        across,
-                        flags,
-                        &dir.join(format!("lists-{:06}-edited.bmp", self.frame)),
-                    );
+                    let _ = std::fs::write(dir.join(format!("classes-{:06}-edited.bin", self.frame)), &classes);
+                    let across = if count == 3600 { 80 } else { (count as f64 * 16.0 / 9.0).sqrt().round() as usize };
+                    let _ = super::hairshadow::picture(&before, across, flags, &dir.join(format!("lists-{:06}-title.bmp", self.frame)));
+                    let _ = super::hairshadow::picture(&after, across, flags, &dir.join(format!("lists-{:06}-edited.bmp", self.frame)));
                 }
                 let n = SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if n < 6 || n % 512 == 0 || super::dump::active(self.frame) {
-                    let by_bit: Vec<String> = by_bit
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, n)| **n != 0)
-                        .map(|(bit, n)| format!("{bit}:{n}"))
-                        .collect();
+                    let by_bit: Vec<String> = by_bit.iter().enumerate().filter(|(_, n)| **n != 0).map(|(bit, n)| format!("{bit}:{n}")).collect();
                     tracing::info!(tiles = count, to_the_rays = ray, with_the_raster_bit = raster, by_bit = %by_bit.join(" "), written, frame = self.frame, "XH_GPU_SHADOW_NO_RAYS: the tiles' class words, the ray bits cleared");
                 }
             }
             hash => {
                 // (Which list each raster shadow kernel takes, from b27 dword 0:
                 // once a kernel for the first frames, and in a dumped frame.)
-                let Some((_, name)) = super::hairshadow::RASTER_KERNELS
-                    .iter()
-                    .find(|(h, _)| *h == hash)
-                else {
-                    return;
-                };
+                let Some((_, name)) = super::hairshadow::RASTER_KERNELS.iter().find(|(h, _)| *h == hash) else { return };
                 static KERNELS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-                if KERNELS.load(std::sync::atomic::Ordering::Relaxed) >= 64
-                    && self.frame % 128 != 0
-                    && !super::dump::active(self.frame)
-                {
+                if KERNELS.load(std::sync::atomic::Ordering::Relaxed) >= 64 && self.frame % 128 != 0 && !super::dump::active(self.frame) {
                     return;
                 }
                 KERNELS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let root = record.root();
-                let Some(u) = shader
-                    .used
-                    .iter()
-                    .find(|u| u.kind == ResourceType::Cbv && u.lower_bound == 27)
-                else {
-                    return;
-                };
+                let Some(u) = shader.used.iter().find(|u| u.kind == ResourceType::Cbv && u.lower_bound == 27) else { return };
                 let at = match u.root {
-                    RootType::Table => table(root, u.slot)
-                        .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                        .and_then(heaps::buffer_at)
-                        .map(|(a, _)| a),
+                    RootType::Table => table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(heaps::buffer_at).map(|(a, _)| a),
                     _ => view(root, u.slot),
                 };
                 let mut word = [0u8; 4];
@@ -7914,14 +5372,7 @@ impl Run<'_> {
                     && crate::null::read_into(at as *const u8, &mut word)
                 {
                     let word = u32::from_le_bytes(word);
-                    tracing::info!(
-                        hash,
-                        kernel = name,
-                        list = word & 31,
-                        b27_dword0 = format_args!("{word:#x}"),
-                        frame = self.frame,
-                        "XH_GPU_SHADOW_HAIR: a raster shadow kernel and the list it takes"
-                    );
+                    tracing::info!(hash, kernel = name, list = word & 31, b27_dword0 = format_args!("{word:#x}"), frame = self.frame, "XH_GPU_SHADOW_HAIR: a raster shadow kernel and the list it takes");
                 }
             }
         }
@@ -7956,32 +5407,17 @@ impl Run<'_> {
         if on == 0 {
             return;
         }
-        let Some(Ok(shader)) = pipeline.pixel.as_ref() else {
-            return;
-        };
-        if !super::hairshadow::STALE_READERS.contains(&shader.hash.as_str())
-            || (on == 1 && super::hairshadow::chain_ran_in(self.frame))
-        {
+        let Some(Ok(shader)) = pipeline.pixel.as_ref() else { return };
+        if !super::hairshadow::STALE_READERS.contains(&shader.hash.as_str()) || (on == 1 && super::hairshadow::chain_ran_in(self.frame)) {
             return;
         }
         let root = record.root();
-        let Some(u) = shader
-            .used
-            .iter()
-            .find(|u| u.kind == ResourceType::Cbv && u.lower_bound == 5)
-        else {
-            return;
-        };
+        let Some(u) = shader.used.iter().find(|u| u.kind == ResourceType::Cbv && u.lower_bound == 5) else { return };
         let address = match u.root {
-            RootType::Table => table(root, u.slot)
-                .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                .and_then(heaps::buffer_at)
-                .map(|(a, _)| a),
+            RootType::Table => table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(heaps::buffer_at).map(|(a, _)| a),
             _ => view(root, u.slot),
         };
-        let Some(at) = address.filter(|a| *a != 0).map(|a| a + 0x30) else {
-            return;
-        };
+        let Some(at) = address.filter(|a| *a != 0).map(|a| a + 0x30) else { return };
         let mut was = [0u8; 4];
         if !crate::null::read_into(at as *const u8, &mut was) || was == [0; 4] {
             return;
@@ -7994,11 +5430,7 @@ impl Run<'_> {
         }
     }
 
-    pub(super) fn dispatch(
-        &mut self,
-        record: &DrawCall<'_>,
-        pipeline: &HostPipeline,
-    ) -> Result<(), Skip> {
+    pub(super) fn dispatch(&mut self, record: &DrawCall<'_>, pipeline: &HostPipeline) -> Result<(), Skip> {
         if !self.wireframe
             && super::rt_accel::on()
             && let Some(ran) = super::rt_tracers::try_dispatch(self, record, pipeline)
@@ -8009,113 +5441,52 @@ impl Run<'_> {
         if !self.wireframe {
             self.shadow_no_rays(record, pipeline);
         }
-        if super::dump::tally(self.frame)
-            && pipeline.compute.as_ref().is_some_and(|(s, _)| {
-                matches!(s.hash.as_str(), "3b471c122be79b3e" | "fc5e66f8f873d3bb")
-            })
-        {
+        if super::dump::tally(self.frame) && pipeline.compute.as_ref().is_some_and(|(s, _)| matches!(s.hash.as_str(), "3b471c122be79b3e" | "fc5e66f8f873d3bb")) {
             self.cull_inputs(record, pipeline);
         }
         // (`XH_GPU_WRITABLE_WATCH=1`: where `CS_BatchCullInitArgs` writes its
         // records, and what else of the title's memory shows the same
         // physical pages then.)
-        if super::dump::watch_writable()
-            && pipeline
-                .compute
-                .as_ref()
-                .is_some_and(|(s, _)| s.hash == "9146291b38ea9ce1")
-        {
+        if super::dump::watch_writable() && pipeline.compute.as_ref().is_some_and(|(s, _)| s.hash == "9146291b38ea9ce1") {
             let root = record.root();
-            let handle = pipeline
-                .compute
-                .as_ref()
-                .and_then(|(s, _)| {
-                    s.used
-                        .iter()
-                        .find(|u| u.root == RootType::Table && u.kind == ResourceType::Uav)
-                })
-                .and_then(|u| {
-                    table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                });
+            let handle = pipeline.compute.as_ref().and_then(|(s, _)| s.used.iter().find(|u| u.root == RootType::Table && u.kind == ResourceType::Uav)).and_then(|u| table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4));
             if let Some(handle) = handle {
                 let range = heaps::buffer_range(handle);
-                let entry = heaps::of(self.host, record.state.heaps[0])
-                    .and_then(|m| m.index(handle).map(|i| (i, m.entry_at(i))));
-                super::dump::init_args(
-                    self.frame,
-                    handle,
-                    range,
-                    entry,
-                    format!("{:?}", record.call),
-                );
+                let entry = heaps::of(self.host, record.state.heaps[0]).and_then(|m| m.index(handle).map(|i| (i, m.entry_at(i))));
+                super::dump::init_args(self.frame, handle, range, entry, format!("{:?}", record.call));
             }
         }
         // (`XH_GPU_DUMP`: in a dumped frame, the textures a dispatch writes
         // are copied out right after it.)
         let dumped = super::dump::active(self.frame);
-        let lit = !self.wireframe
-            && super::lit::enabled()
-            && pipeline
-                .compute
-                .as_ref()
-                .is_some_and(|(s, _)| super::lit::program(&s.hash));
-        let shadow_fill = (!self.wireframe)
-            .then(super::lit::shadow_fill)
-            .flatten()
-            .filter(|_| {
-                pipeline
-                    .compute
-                    .as_ref()
-                    .is_some_and(|(s, _)| super::lit::shadow_program(&s.hash))
-            });
+        let lit = !self.wireframe && super::lit::enabled() && pipeline.compute.as_ref().is_some_and(|(s, _)| super::lit::program(&s.hash));
+        let shadow_fill = (!self.wireframe).then(super::lit::shadow_fill).flatten().filter(|_| pipeline.compute.as_ref().is_some_and(|(s, _)| super::lit::shadow_program(&s.hash)));
         let ambient_role = (!self.wireframe && super::ambient::on())
             .then(|| pipeline.compute.as_ref().and_then(|(s, _)| s.ambient))
             .flatten();
         // (`XH_GPU_ZERO_OUTPUTS=<hash>,...`: what these programs write is
         // cleared to zero right after they run, an experiment.)
-        let zeroed = pipeline
-            .compute
-            .as_ref()
-            .is_some_and(|(s, _)| super::standin::zeroed(&s.hash));
+        let zeroed = pipeline.compute.as_ref().is_some_and(|(s, _)| super::standin::zeroed(&s.hash));
         // (`XH_GPU_FILL_AFTER`: a test, see `lit::fill_after`. Taken with
         // the zeroing's path: both need what the program wrote.)
-        let fill_after = pipeline
-            .compute
-            .as_ref()
-            .and_then(|(s, _)| super::lit::fill_after(&s.hash));
+        let fill_after = pipeline.compute.as_ref().and_then(|(s, _)| super::lit::fill_after(&s.hash));
         let zeroed_or_filled = zeroed || fill_after.is_some();
         // (`XH_GPU_WATCH_WRITES`: once a second, what these programs write.)
-        let watched = pipeline
-            .compute
-            .as_ref()
-            .is_some_and(|(s, _)| super::dump::watch_due(&s.hash));
+        let watched = pipeline.compute.as_ref().is_some_and(|(s, _)| super::dump::watch_due(&s.hash));
         // (`XH_GPU_WATCH_BUFFER`: once a second, the words of a buffer it reads.)
         if let Some((shader, _)) = pipeline.compute.as_ref() {
             let registers = super::dump::watch_buffer_registers(&shader.hash);
-            if !registers.is_empty()
-                && super::dump::once_a_second(&format!("{}:buffer", shader.hash))
-            {
+            if !registers.is_empty() && super::dump::once_a_second(&format!("{}:buffer", shader.hash)) {
                 let root = record.root();
-                for u in shader
-                    .used
-                    .iter()
-                    .filter(|u| u.kind == ResourceType::Srv && registers.contains(&u.lower_bound))
-                {
+                for u in shader.used.iter().filter(|u| u.kind == ResourceType::Srv && registers.contains(&u.lower_bound)) {
                     let at = match u.root {
-                        RootType::Table => table(root, u.slot)
-                            .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                            .and_then(heaps::buffer_at),
+                        RootType::Table => table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(heaps::buffer_at),
                         _ => view(root, u.slot).map(|a| (a, 32)),
                     };
-                    let Some((address, _)) = at.filter(|(a, _)| *a != 0) else {
-                        continue;
-                    };
+                    let Some((address, _)) = at.filter(|(a, _)| *a != 0) else { continue };
                     let mut bytes = [0u8; 32];
                     if crate::null::read_into(address as *const u8, &mut bytes) {
-                        let floats: Vec<f32> = bytes
-                            .chunks_exact(4)
-                            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                            .collect();
+                        let floats: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
                         tracing::warn!(frame = self.frame, seconds = format_args!("{:.1}", super::dump::watch_seconds()), hash = %shader.hash, register = u.lower_bound, address = format_args!("{address:#x}"), ?floats, "XH_GPU_WATCH_BUFFER: a buffer a program reads, as the title's memory holds it at the dispatch");
                         super::dump::note_watched(&floats);
                     }
@@ -8133,44 +5504,20 @@ impl Run<'_> {
         {
             let root = record.root();
             if shader.hash == "76c35de1c2444e67"
-                && let Some(u) = shader.used.iter().find(|u| {
-                    u.kind == ResourceType::Srv
-                        && u.root == RootType::Table
-                        && u.table_offset_dwords == 16
-                })
-                && let Some((at, len)) = table(root, u.slot)
-                    .map(|t| t + 0x40)
-                    .and_then(heaps::buffer_at)
-                    .filter(|(a, _)| *a != 0)
+                && let Some(u) = shader.used.iter().find(|u| u.kind == ResourceType::Srv && u.root == RootType::Table && u.table_offset_dwords == 16)
+                && let Some((at, len)) = table(root, u.slot).map(|t| t + 0x40).and_then(heaps::buffer_at).filter(|(a, _)| *a != 0)
             {
                 super::dump::watch_values_range(at, len, self.frame);
             }
             if let Some((lo, hi)) = super::dump::watch_values_at() {
                 let over = |at: u64, len: u64| at < hi && at + len > lo;
-                for u in shader
-                    .used
-                    .iter()
-                    .filter(|u| matches!(u.kind, ResourceType::Srv | ResourceType::Uav))
-                {
+                for u in shader.used.iter().filter(|u| matches!(u.kind, ResourceType::Srv | ResourceType::Uav)) {
                     let at = match u.root {
-                        RootType::Table => table(root, u.slot)
-                            .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                            .and_then(heaps::buffer_at),
+                        RootType::Table => table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(heaps::buffer_at),
                         _ => view(root, u.slot).map(|a| (a, 4)),
                     };
                     if let Some((at, len)) = at.filter(|&(a, l)| a != 0 && over(a, l)) {
-                        super::dump::watch_values_named(
-                            self.frame,
-                            &shader.hash,
-                            format!(
-                                "{:?} register {} (table byte {:#x})",
-                                u.kind,
-                                u.lower_bound,
-                                u.table_offset_dwords * 4
-                            ),
-                            at,
-                            len,
-                        );
+                        super::dump::watch_values_named(self.frame, &shader.hash, format!("{:?} register {} (table byte {:#x})", u.kind, u.lower_bound, u.table_offset_dwords * 4), at, len);
                     }
                 }
                 if let Some(mirror) = heaps::of(self.host, record.state.heaps[0]) {
@@ -8180,33 +5527,13 @@ impl Run<'_> {
                     };
                     let mut range: PickRange = None;
                     for (k, pick) in picks.iter().enumerate() {
-                        let Some(index) = pick_slot(pick, root, &mirror, &mut range) else {
-                            continue;
-                        };
-                        if let Some((at, len)) = heaps::buffer_at(mirror.handle_of(index))
-                            .filter(|&(a, l)| a != 0 && over(a, l))
-                        {
-                            super::dump::watch_values_named(
-                                self.frame,
-                                &shader.hash,
-                                format!(
-                                    "heap pick {k} of {} (slot {index}, heap byte {:#x})",
-                                    picks.len(),
-                                    pick.offset
-                                ),
-                                at,
-                                len,
-                            );
+                        let Some(index) = pick_slot(pick, root, &mirror, &mut range) else { continue };
+                        if let Some((at, len)) = heaps::buffer_at(mirror.handle_of(index)).filter(|&(a, l)| a != 0 && over(a, l)) {
+                            super::dump::watch_values_named(self.frame, &shader.hash, format!("heap pick {k} of {} (slot {index}, heap byte {:#x})", picks.len(), pick.offset), at, len);
                         }
                     }
                     if !exact && shader.picks_from_heap {
-                        super::dump::watch_values_named(
-                            self.frame,
-                            &shader.hash,
-                            "HAS PICKS ONLY THE GPU KNOWS (could reach it unseen)".to_owned(),
-                            0,
-                            0,
-                        );
+                        super::dump::watch_values_named(self.frame, &shader.hash, "HAS PICKS ONLY THE GPU KNOWS (could reach it unseen)".to_owned(), 0, 0);
                     }
                 }
             }
@@ -8222,51 +5549,29 @@ impl Run<'_> {
         {
             let root = record.root();
             let call = match record.call {
-                Call::Indirect {
-                    kind,
-                    max,
-                    arguments,
-                    ..
-                } => {
+                Call::Indirect { kind, max, arguments, .. } => {
                     let mut bytes = [0u8; 12];
                     let read = crate::null::read_into(arguments as *const u8, &mut bytes);
-                    let w: Vec<u32> = bytes
-                        .chunks_exact(4)
-                        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                        .collect();
+                    let w: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
                     format!("indirect kind {kind} max {max} arguments {w:?} (read {read})")
                 }
                 other => format!("{other:?}").chars().take(120).collect(),
             };
             tracing::warn!(frame = self.frame, seconds = format_args!("{:.1}", super::dump::watch_seconds()), hash = %shader.hash, call = %call, "XH_GPU_WATCH_BUFFERS: a dispatch");
-            for u in shader.used.iter().filter(|u| {
-                matches!(
-                    u.kind,
-                    ResourceType::Srv | ResourceType::Uav | ResourceType::Cbv
-                )
-            }) {
+            for u in shader.used.iter().filter(|u| matches!(u.kind, ResourceType::Srv | ResourceType::Uav | ResourceType::Cbv)) {
                 let at = match u.root {
-                    RootType::Table => table(root, u.slot)
-                        .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                        .and_then(|h| match crate::descriptor::view(h) {
-                            Some(crate::descriptor::View::Constant(a, n)) => {
-                                Some((a, u64::from(n)))
-                            }
-                            _ => heaps::buffer_at(h),
-                        }),
+                    RootType::Table => table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(|h| match crate::descriptor::view(h) {
+                        Some(crate::descriptor::View::Constant(a, n)) => Some((a, u64::from(n))),
+                        _ => heaps::buffer_at(h),
+                    }),
                     _ => view(root, u.slot).map(|a| (a, 256)),
                 };
-                let Some((address, len)) = at.filter(|(a, _)| *a != 0) else {
-                    continue;
-                };
+                let Some((address, len)) = at.filter(|(a, _)| *a != 0) else { continue };
                 let mut bytes = vec![0u8; (len as usize).min(64 << 10) & !3];
                 if !crate::null::read_into(address as *const u8, &mut bytes) {
                     continue;
                 }
-                let words: Vec<u32> = bytes
-                    .chunks_exact(4)
-                    .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                    .collect();
+                let words: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
                 let nonzero = words.iter().filter(|&&w| w != 0).count();
                 let first_nonzero = words.iter().position(|&w| w != 0);
                 tracing::warn!(
@@ -8286,13 +5591,7 @@ impl Run<'_> {
                 );
             }
         }
-        if !dumped
-            && !lit
-            && shadow_fill.is_none()
-            && ambient_role.is_none()
-            && !zeroed_or_filled
-            && !watched
-        {
+        if !dumped && !lit && shadow_fill.is_none() && ambient_role.is_none() && !zeroed_or_filled && !watched {
             return self.dispatch_now(record, pipeline);
         }
         if !dumped && !lit && shadow_fill.is_none() && !zeroed_or_filled && !watched {
@@ -8300,13 +5599,7 @@ impl Run<'_> {
             if let Some(role) = ambient_role {
                 if ran.is_ok() {
                     self.ambient_after(record, pipeline, role, false);
-                } else if super::ambient::instead_of_skipped(
-                    role,
-                    pipeline
-                        .compute
-                        .as_ref()
-                        .map_or("", |(s, _)| s.hash.as_str()),
-                ) {
+                } else if super::ambient::instead_of_skipped(role, pipeline.compute.as_ref().map_or("", |(s, _)| s.hash.as_str())) {
                     self.ambient_after(record, pipeline, role, true);
                 }
             }
@@ -8320,148 +5613,83 @@ impl Run<'_> {
             // position. Read from the title's memory: the GPU writes it, so this is the frame
             // before's when it is not yet written back.)
             if shader.hash == "307e048e4cdd99d4"
-                && let Some(u) = shader.used.iter().find(|u| {
-                    u.kind == ResourceType::Srv && u.root == RootType::Table && u.stride == 8
-                })
-                && let Some((at, len)) = table(record.root(), u.slot)
-                    .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                    .and_then(heaps::buffer_at)
-                    .filter(|(a, _)| *a != 0)
+                && let Some(u) = shader.used.iter().find(|u| u.kind == ResourceType::Srv && u.root == RootType::Table && u.stride == 8)
+                && let Some((at, len)) = table(record.root(), u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(heaps::buffer_at).filter(|(a, _)| *a != 0)
             {
                 let mut bytes = vec![0u8; (len as usize).min(512) & !7];
                 let read = crate::null::read_into(at as *const u8, &mut bytes);
-                let pairs: Vec<(i32, i32)> = bytes
-                    .chunks_exact(8)
-                    .map(|c| {
-                        (
-                            i32::from_le_bytes([c[0], c[1], c[2], c[3]]),
-                            i32::from_le_bytes([c[4], c[5], c[6], c[7]]),
-                        )
-                    })
-                    .collect();
+                let pairs: Vec<(i32, i32)> = bytes.chunks_exact(8).map(|c| (i32::from_le_bytes([c[0], c[1], c[2], c[3]]), i32::from_le_bytes([c[4], c[5], c[6], c[7]]))).collect();
                 tracing::warn!(frame = self.frame, at = format_args!("{at:#x}"), len, read, pairs = ?pairs, "XH_GPU_DUMP: the shadow tile table's offsets by shadow index");
             }
         }
         super::dump::collect_uavs();
-        let reads = dumped
-            && pipeline
-                .compute
-                .as_ref()
-                .is_some_and(|(s, _)| super::dump::reads_wanted(&s.hash));
+        let reads = dumped && pipeline.compute.as_ref().is_some_and(|(s, _)| super::dump::reads_wanted(&s.hash));
         if reads {
             super::dump::collect_reads();
         }
         let ran = self.dispatch_now(record, pipeline);
         if dumped {
             // (In the frame's order with its draws.)
-            let hash = pipeline
-                .compute
-                .as_ref()
-                .map_or("?", |(s, _)| s.hash.as_str());
+            let hash = pipeline.compute.as_ref().map_or("?", |(s, _)| s.hash.as_str());
             // (`XH_GPU_DUMP_TABLES=<hash>[,...]`: with what its root names: the
             // constants, and the first words of each buffer its tables name,
             // as the title's heap holds them now.)
             static TABLES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-            let tables = TABLES.get_or_init(|| {
-                std::env::var("XH_GPU_DUMP_TABLES")
-                    .unwrap_or_default()
-                    .split(',')
-                    .map(|h| h.trim().to_owned())
-                    .filter(|h| !h.is_empty())
-                    .collect()
-            });
+            let tables = TABLES.get_or_init(|| std::env::var("XH_GPU_DUMP_TABLES").unwrap_or_default().split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect());
             let mut root_text = String::new();
             // (`all`: every program of the dumped frame, to find who binds an address.)
             if tables.iter().any(|h| h == hash || h == "all") {
                 let root = record.root();
                 for (slot, argument) in root.0.iter().enumerate() {
                     if let RootArgument::Constants(words) = argument {
-                        root_text +=
-                            &format!(" | constants {slot}: {:x?}", &words[..words.len().min(8)]);
+                        root_text += &format!(" | constants {slot}: {:x?}", &words[..words.len().min(8)]);
                     }
                 }
                 // (`XH_GPU_DUMP_TABLE_BYTES=1`: and the bytes of each view of placed
                 // memory, once the dispatch has run, as `tables-<n>-<view>.bin`
                 // beside the screenshots: what the program read and left.)
                 static FILES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-                let files = std::env::var("XH_GPU_DUMP_TABLE_BYTES")
-                    .is_ok_and(|v| v == "1")
-                    .then(|| std::env::var_os("XH_GPU_SCREENSHOT"))
-                    .flatten()
-                    .map(std::path::PathBuf::from);
+                let files = std::env::var("XH_GPU_DUMP_TABLE_BYTES").is_ok_and(|v| v == "1").then(|| std::env::var_os("XH_GPU_SCREENSHOT")).flatten().map(std::path::PathBuf::from);
                 let n = FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if files.is_some() {
                     self.flush();
                     root_text += &format!(" | files {n}");
                 }
-                for u in pipeline
-                    .compute
-                    .as_ref()
-                    .map_or(&[][..], |(s, _)| &s.used[..])
-                    .iter()
-                    .filter(|u| u.root == RootType::Table)
-                {
-                    let Some(handle) =
-                        table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                    else {
-                        continue;
-                    };
+                for u in pipeline.compute.as_ref().map_or(&[][..], |(s, _)| &s.used[..]).iter().filter(|u| u.root == RootType::Table) {
+                    let Some(handle) = table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4) else { continue };
                     use crate::descriptor::View;
-                    let entry = heaps::of(self.host, record.state.heaps[0])
-                        .and_then(|m| m.index(handle).map(|i| m.entry_at(i)));
+                    let entry = heaps::of(self.host, record.state.heaps[0]).and_then(|m| m.index(handle).map(|i| m.entry_at(i)));
                     // (The view as the title made it: a resource's memory and the
                     // description's first element, count and stride; and what the
                     // mirror's entry holds for it: the length a store is checked against.)
                     let view = match crate::descriptor::view(handle) {
                         Some(View::Unordered(r, _, desc)) | Some(View::Shader(r, desc)) => {
-                            let (at, bytes) =
-                                crate::resource::buffer_bytes(r as crate::object::This)
-                                    .map_or((0, 0), |(p, n)| (p as usize, n));
+                            let (at, bytes) = crate::resource::buffer_bytes(r as crate::object::This).map_or((0, 0), |(p, n)| (p as usize, n));
                             // (Words 0 and 8 too: the format, and the raw flag.)
-                            format!(
-                                "resource {at:x}+{bytes:x} desc {:x?}",
-                                desc.map(|d| [d[0], d[2], d[3], d[4], d[5], d[8]])
-                            )
+                            format!("resource {at:x}+{bytes:x} desc {:x?}", desc.map(|d| [d[0], d[2], d[3], d[4], d[5], d[8]]))
                         }
                         Some(View::Constant(at, bytes)) => format!("constants {at:x}+{bytes:x}"),
                         Some(View::Placed(_, _, d)) => {
                             let at = u64::from(d[10]) | u64::from(d[11]) << 32;
                             let len = entry.map_or(0, |e| (e[2] & 0xFFFF_FFFF) as usize);
-                            if let Some(dir) = files.as_ref().filter(|_| len != 0 && len <= 4 << 20)
-                            {
+                            if let Some(dir) = files.as_ref().filter(|_| len != 0 && len <= 4 << 20) {
                                 let mut bytes = vec![0u8; len];
                                 if crate::null::read_into(at as *const u8, &mut bytes) {
-                                    let _ = std::fs::write(
-                                        dir.join(format!(
-                                            "tables-{n}-{:?}{}.bin",
-                                            u.kind, u.lower_bound
-                                        )),
-                                        &bytes,
-                                    );
+                                    let _ = std::fs::write(dir.join(format!("tables-{n}-{:?}{}.bin", u.kind, u.lower_bound)), &bytes);
                                 }
                             }
                             format!("placed {at:x} {:x?}", &d[..8])
                         }
                         other => format!("{other:?}"),
                     };
-                    root_text +=
-                        &format!(" | {:?}{} {view} entry {:x?}", u.kind, u.lower_bound, entry);
+                    root_text += &format!(" | {:?}{} {view} entry {:x?}", u.kind, u.lower_bound, entry);
                 }
             }
-            super::dump::ordered(format!(
-                "compute {hash} {:?} {} {}{root_text}",
-                record.call,
-                ran.err().unwrap_or("ran"),
-                super::dump::take_records()
-            ));
+            super::dump::ordered(format!("compute {hash} {:?} {} {}{root_text}", record.call, ran.err().unwrap_or("ran"), super::dump::take_records()));
         }
         let read = super::dump::take_read();
         if reads && ran.is_ok() {
-            let hash = pipeline
-                .compute
-                .as_ref()
-                .map_or("?", |(s, _)| s.hash.as_str())
-                .to_owned();
+            let hash = pipeline.compute.as_ref().map_or("?", |(s, _)| s.hash.as_str()).to_owned();
             self.end_pass();
             let host = self.host;
             let label = format!("frame {} reads of compute {hash}", self.frame);
@@ -8470,50 +5698,22 @@ impl Run<'_> {
             }
         }
         let written = super::dump::take_written();
-        if dumped
-            && ran.is_ok()
-            && pipeline
-                .compute
-                .as_ref()
-                .is_some_and(|(s, _)| super::dump::writes_wanted(&s.hash))
-        {
-            let hash = pipeline
-                .compute
-                .as_ref()
-                .map_or("?", |(s, _)| s.hash.as_str())
-                .to_owned();
+        if dumped && ran.is_ok() && pipeline.compute.as_ref().is_some_and(|(s, _)| super::dump::writes_wanted(&s.hash)) {
+            let hash = pipeline.compute.as_ref().map_or("?", |(s, _)| s.hash.as_str()).to_owned();
             self.end_pass();
             let host = self.host;
             let label = format!("frame {} writes of compute {hash}", self.frame);
             if let Some(commands) = self.commands_raw() {
-                super::dump::after_pass(
-                    host,
-                    commands,
-                    label,
-                    super::dump::as_targets(written.clone()),
-                );
+                super::dump::after_pass(host, commands, label, super::dump::as_targets(written.clone()));
             }
         }
         if watched && ran.is_ok() {
-            let hash = pipeline
-                .compute
-                .as_ref()
-                .map_or("?", |(s, _)| s.hash.as_str())
-                .to_owned();
+            let hash = pipeline.compute.as_ref().map_or("?", |(s, _)| s.hash.as_str()).to_owned();
             self.end_pass();
             let host = self.host;
-            let label = format!(
-                "frame {} watch of compute {hash} at {:.1} s",
-                self.frame,
-                super::dump::watch_seconds()
-            );
+            let label = format!("frame {} watch of compute {hash} at {:.1} s", self.frame, super::dump::watch_seconds());
             if let Some(commands) = self.commands_raw() {
-                super::dump::after_pass(
-                    host,
-                    commands,
-                    label,
-                    super::dump::as_targets(written.clone()),
-                );
+                super::dump::after_pass(host, commands, label, super::dump::as_targets(written.clone()));
             }
         }
         if lit && ran.is_ok() {
@@ -8545,27 +5745,13 @@ impl Run<'_> {
         if let Some(role) = ambient_role {
             if ran.is_ok() {
                 self.ambient_after(record, pipeline, role, false);
-            } else if super::ambient::instead_of_skipped(
-                role,
-                pipeline
-                    .compute
-                    .as_ref()
-                    .map_or("", |(s, _)| s.hash.as_str()),
-            ) {
+            } else if super::ambient::instead_of_skipped(role, pipeline.compute.as_ref().map_or("", |(s, _)| s.hash.as_str())) {
                 self.ambient_after(record, pipeline, role, true);
             }
         }
-        let uavs = if dumped && super::dump::writes_unlisted() {
-            super::dump::as_targets(written)
-        } else {
-            Vec::new()
-        };
+        let uavs = if dumped && super::dump::writes_unlisted() { super::dump::as_targets(written) } else { Vec::new() };
         if ran.is_ok() && !uavs.is_empty() {
-            let hash = pipeline
-                .compute
-                .as_ref()
-                .map_or("?", |(s, _)| s.hash.as_str())
-                .to_owned();
+            let hash = pipeline.compute.as_ref().map_or("?", |(s, _)| s.hash.as_str()).to_owned();
             self.end_pass();
             let host = self.host;
             let label = format!("frame {} compute {hash}", self.frame);
@@ -8594,29 +5780,12 @@ impl Run<'_> {
     /// has a luminance times its fourth value above 0.001; and the instance's nearest depth (byte
     /// 128) is below the tile's farthest, which is clamped between the view's value at byte 0x34
     /// and the half float in element 1024 of register 46.
-    fn proxy_lights(
-        &self,
-        record: &DrawCall<'_>,
-        used: &[victory_shader::native::UsedResource],
-        instances: u32,
-    ) {
+    fn proxy_lights(&self, record: &DrawCall<'_>, used: &[victory_shader::native::UsedResource], instances: u32) {
         let root = record.root();
-        let at = |slot: u8, bytes: u64| {
-            table(root, slot)
-                .map(|t| t + bytes)
-                .and_then(heaps::buffer_at)
-                .filter(|(a, _)| *a != 0)
-        };
-        let slot_of = |user: u8| {
-            used.iter()
-                .find(|u| u.root == RootType::Table && u.user_data == user)
-                .map(|u| u.slot)
-        };
+        let at = |slot: u8, bytes: u64| table(root, slot).map(|t| t + bytes).and_then(heaps::buffer_at).filter(|(a, _)| *a != 0);
+        let slot_of = |user: u8| used.iter().find(|u| u.root == RootType::Table && u.user_data == user).map(|u| u.slot);
         let (Some(t0), Some(t1)) = (slot_of(8), slot_of(9)) else {
-            tracing::warn!(
-                frame = self.frame,
-                "XH_GPU_DUMP: light proxies: the tables are not both named"
-            );
+            tracing::warn!(frame = self.frame, "XH_GPU_DUMP: light proxies: the tables are not both named");
             return;
         };
         let read = |place: Option<(u64, u64)>, offset: u64, n: usize| -> Option<Vec<u32>> {
@@ -8625,41 +5794,20 @@ impl Run<'_> {
                 return None;
             }
             let mut bytes = vec![0u8; n * 4];
-            crate::null::read_into((a + offset) as *const u8, &mut bytes).then(|| {
-                bytes
-                    .chunks_exact(4)
-                    .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                    .collect()
-            })
+            crate::null::read_into((a + offset) as *const u8, &mut bytes).then(|| bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
         };
         let f = |w: u32| f32::from_bits(w);
-        let (inst, view_, lights, colours, frame_, limits, flags) = (
-            at(t1, 0),
-            at(t1, 0x60),
-            at(t0, 0xa0),
-            at(t0, 0xc0),
-            at(t0, 0x80),
-            at(t0, 0x40),
-            at(t0, 0),
-        );
-        let lens =
-            [inst, view_, lights, colours, frame_, limits, flags].map(|p| p.map_or(0, |(_, l)| l));
+        let (inst, view_, lights, colours, frame_, limits, flags) = (at(t1, 0), at(t1, 0x60), at(t0, 0xa0), at(t0, 0xc0), at(t0, 0x80), at(t0, 0x40), at(t0, 0));
+        let lens = [inst, view_, lights, colours, frame_, limits, flags].map(|p| p.map_or(0, |(_, l)| l));
         let view_words = read(view_, 0x10, 12).unwrap_or_default();
         let grid = read(frame_, 0x50c, 4).unwrap_or_default();
         // (A half float's value; the element is read both as a 4-byte and as a 2-byte one.)
         let half = |h: u32| {
             let (e, m) = ((h >> 10) & 31, (h & 1023) as f32);
-            let v = if e == 0 {
-                m * 2f32.powi(-24)
-            } else if e == 31 {
-                f32::INFINITY
-            } else {
-                (1.0 + m / 1024.0) * 2f32.powi(e as i32 - 15)
-            };
+            let v = if e == 0 { m * 2f32.powi(-24) } else if e == 31 { f32::INFINITY } else { (1.0 + m / 1024.0) * 2f32.powi(e as i32 - 15) };
             if h & 0x8000 != 0 { -v } else { v }
         };
-        let limit = [read(limits, 1024 * 4, 1), read(limits, 1024 * 2, 1)]
-            .map(|w| w.map(|w| (w[0], half(w[0] & 0xffff))));
+        let limit = [read(limits, 1024 * 4, 1), read(limits, 1024 * 2, 1)].map(|w| w.map(|w| (w[0], half(w[0] & 0xffff))));
         tracing::warn!(
             frame = self.frame,
             instances,
@@ -8671,19 +5819,13 @@ impl Run<'_> {
         );
         for i in 0..instances.min(48) {
             let Some(w) = read(inst, u64::from(i) * 136, 34) else {
-                tracing::warn!(
-                    frame = self.frame,
-                    i,
-                    "XH_GPU_DUMP: light proxies: an instance not read"
-                );
+                tracing::warn!(frame = self.frame, i, "XH_GPU_DUMP: light proxies: an instance not read");
                 continue;
             };
             let light = w[3] & 0x1ff;
             let record_ = read(lights, u64::from(light) * 512, 32);
             let colour_index = record_.as_ref().map(|r| r[4] & 0x1ff);
-            let colour = colour_index
-                .and_then(|c| read(colours, u64::from(c) * 16, 4))
-                .map(|c| [f(c[0]), f(c[1]), f(c[2]), f(c[3])]);
+            let colour = colour_index.and_then(|c| read(colours, u64::from(c) * 16, 4)).map(|c| [f(c[0]), f(c[1]), f(c[2]), f(c[3])]);
             let lum = colour.map(|c| (c[1] * 0.7154 + c[0] * 0.2125 + c[2] * 0.0721) * c[3]);
             tracing::warn!(
                 frame = self.frame,
@@ -8710,8 +5852,7 @@ impl Run<'_> {
             // (The light's two textures, which the tiled lighting's pixel programs pick from the
             // heap by the low 24 bits of the record's words at bytes 48 and 76 (0: none) and
             // multiply the light's colour by: what the host holds in those slots.)
-            if let (Some(r), Some(mirror)) = (&record_, heaps::of(self.host, record.state.heaps[0]))
-            {
+            if let (Some(r), Some(mirror)) = (&record_, heaps::of(self.host, record.state.heaps[0])) {
                 // (The light's record in register 22, 136 bytes, by bits 9 to 17 of the light's
                 // word at byte 16 (0x1ff: none): `CS_GenerateShadowMasks_*` picks the light's
                 // shadow map from the heap by that record's word at byte 4 and compares against
@@ -8732,31 +5873,21 @@ impl Run<'_> {
         }
     }
 
-    fn find_constants(
-        &self,
-        record: &DrawCall<'_>,
-        used: &[victory_shader::native::UsedResource],
-        hash: &str,
-    ) {
+    fn find_constants(&self, record: &DrawCall<'_>, used: &[victory_shader::native::UsedResource], hash: &str) {
         if !super::dump::find_constants_on() {
             return;
         }
         let targets = super::dump::constant_targets();
         let root = record.root();
-        for u in used
-            .iter()
-            .filter(|u| matches!(u.kind, ResourceType::Cbv | ResourceType::Srv))
-        {
+        for u in used.iter().filter(|u| matches!(u.kind, ResourceType::Cbv | ResourceType::Srv)) {
             // (A table's constant buffer view is a `View::Constant`, which
             // `buffer_at` does not resolve: run xa12 found nothing for the
             // tiled lighting's table-rooted b11 so.)
             let at = match u.root {
-                RootType::Table => table(root, u.slot)
-                    .map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                    .and_then(|h| match crate::descriptor::view(h) {
-                        Some(crate::descriptor::View::Constant(a, n)) => Some((a, u64::from(n))),
-                        _ => heaps::buffer_at(h),
-                    }),
+                RootType::Table => table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4).and_then(|h| match crate::descriptor::view(h) {
+                    Some(crate::descriptor::View::Constant(a, n)) => Some((a, u64::from(n))),
+                    _ => heaps::buffer_at(h),
+                }),
                 _ => view(root, u.slot).map(|a| (a, 4096)),
             };
             let Some((address, len)) = at.filter(|(a, _)| *a != 0) else {
@@ -8765,36 +5896,19 @@ impl Run<'_> {
                 }
                 continue;
             };
-            let n = (len as usize).min(if u.kind == ResourceType::Cbv {
-                4096
-            } else {
-                64
-            }) & !3;
+            let n = (len as usize).min(if u.kind == ResourceType::Cbv { 4096 } else { 64 }) & !3;
             let mut bytes = vec![0u8; n];
             if n == 0 || !crate::null::read_into(address as *const u8, &mut bytes) {
                 continue;
             }
             // (The exposure buffer t90 itself, whatever it holds.)
             if u.kind == ResourceType::Srv && u.lower_bound == 90 {
-                let floats: Vec<f32> = bytes
-                    .chunks_exact(4)
-                    .take(8)
-                    .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                    .collect();
-                tracing::warn!(
-                    frame = self.frame,
-                    hash,
-                    address = format_args!("{address:#x}"),
-                    ?floats,
-                    "XH_GPU_DUMP_FIND_CONSTANTS: the t90 a program reads"
-                );
+                let floats: Vec<f32> = bytes.chunks_exact(4).take(8).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+                tracing::warn!(frame = self.frame, hash, address = format_args!("{address:#x}"), ?floats, "XH_GPU_DUMP_FIND_CONSTANTS: the t90 a program reads");
             }
             for (i, c) in bytes.chunks_exact(4).enumerate() {
                 let v = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
-                if let Some((name, want)) = targets
-                    .iter()
-                    .find(|(_, t)| *t != 0.0 && v.is_finite() && ((v - t) / t).abs() < 1e-4)
-                {
+                if let Some((name, want)) = targets.iter().find(|(_, t)| *t != 0.0 && v.is_finite() && ((v - t) / t).abs() < 1e-4) {
                     tracing::warn!(frame = self.frame, hash, kind = ?u.kind, register = u.lower_bound, word = i, value = v, matches = %name, want, "XH_GPU_DUMP_FIND_CONSTANTS: a pre-exposure value a program receives");
                 }
             }
@@ -8803,47 +5917,25 @@ impl Run<'_> {
 
     pub(super) fn stand_in(&mut self, record: &DrawCall<'_>) -> bool {
         use objc2_metal::MTLTexture as _;
-        let Some((hash, container)) =
-            crate::pipeline::stages(record.state.pipeline as crate::object::This)
-                .find(|s| s.0 == "compute")
-                .map(|s| (s.1.to_owned(), s.2.to_vec()))
-        else {
-            return false;
-        };
+        let Some((hash, container)) = crate::pipeline::stages(record.state.pipeline as crate::object::This).find(|s| s.0 == "compute").map(|s| (s.1.to_owned(), s.2.to_vec())) else { return false };
         // `XH_GPU_FILL_SKIPPED`: an untranslated program's texture outputs
         // are cleared to a value in its place (what it would have written
         // for "nothing found": a shadow ray that hit nothing).
         if let Some(value) = super::lit::fill_skipped(&hash) {
-            let Some(mirror) = heaps::of(self.host, record.state.heaps[0]) else {
-                return false;
-            };
+            let Some(mirror) = heaps::of(self.host, record.state.heaps[0]) else { return false };
             let root = record.root();
             let (host, epoch_frame) = (self.host, (self.epoch, self.frame));
             let mut written = Vec::new();
-            for u in super::shader::used_resources(&container)
-                .iter()
-                .filter(|u| u.root == RootType::Table && u.kind == ResourceType::Uav)
-            {
-                let Some(handle) =
-                    table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4)
-                else {
-                    continue;
-                };
-                let Some(index) = mirror.index(handle) else {
-                    continue;
-                };
-                if let Some(Use::Texture(view, _)) =
-                    mirror.sync(host, &mut self.views, epoch_frame, index, true)
-                {
+            for u in super::shader::used_resources(&container).iter().filter(|u| u.root == RootType::Table && u.kind == ResourceType::Uav) {
+                let Some(handle) = table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4) else { continue };
+                let Some(index) = mirror.index(handle) else { continue };
+                if let Some(Use::Texture(view, _)) = mirror.sync(host, &mut self.views, epoch_frame, index, true) {
                     written.push(view);
                 }
             }
             static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4 {
-                let what: Vec<String> = written
-                    .iter()
-                    .map(|t| format!("{}x{} {:?}", t.0.width(), t.0.height(), t.0.pixelFormat()))
-                    .collect();
+                let what: Vec<String> = written.iter().map(|t| format!("{}x{} {:?}", t.0.width(), t.0.height(), t.0.pixelFormat())).collect();
                 tracing::info!(hash, value, textures = ?what, frame = self.frame, "XH_GPU_FILL_SKIPPED: a skipped program's outputs cleared");
             }
             if written.is_empty() {
@@ -8861,54 +5953,19 @@ impl Run<'_> {
         if !super::standin::wanted(&container) {
             return false;
         }
-        let Some(mirror) = heaps::of(self.host, record.state.heaps[0]) else {
-            return false;
-        };
+        let Some(mirror) = heaps::of(self.host, record.state.heaps[0]) else { return false };
         let root = record.root();
         let host = self.host;
         let epoch_frame = (self.epoch, self.frame);
-        let colour = |t: &super::Texture| {
-            matches!(
-                t.0.pixelFormat(),
-                MTLPixelFormat::RG11B10Float | MTLPixelFormat::RGBA16Float
-            ) && t.0.textureType() == objc2_metal::MTLTextureType::Type2D
-        };
+        let colour = |t: &super::Texture| matches!(t.0.pixelFormat(), MTLPixelFormat::RG11B10Float | MTLPixelFormat::RGBA16Float) && t.0.textureType() == objc2_metal::MTLTextureType::Type2D;
         let (mut read, mut written, mut all) = (Vec::new(), Vec::new(), Vec::new());
-        for u in super::shader::used_resources(&container)
-            .iter()
-            .filter(|u| {
-                u.root == RootType::Table && matches!(u.kind, ResourceType::Srv | ResourceType::Uav)
-            })
-        {
-            let Some(handle) =
-                table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4)
-            else {
-                continue;
-            };
-            let Some(index) = mirror.index(handle) else {
-                continue;
-            };
-            let Some(Use::Texture(view, _)) =
-                mirror.sync(host, &mut self.views, epoch_frame, index, true)
-            else {
-                continue;
-            };
-            all.push(format!(
-                "{:?} slot {} +{}: {}x{} {:?} levels {}",
-                u.kind,
-                u.slot,
-                u.table_offset_dwords,
-                view.0.width(),
-                view.0.height(),
-                view.0.pixelFormat(),
-                view.0.mipmapLevelCount()
-            ));
+        for u in super::shader::used_resources(&container).iter().filter(|u| u.root == RootType::Table && matches!(u.kind, ResourceType::Srv | ResourceType::Uav)) {
+            let Some(handle) = table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4) else { continue };
+            let Some(index) = mirror.index(handle) else { continue };
+            let Some(Use::Texture(view, _)) = mirror.sync(host, &mut self.views, epoch_frame, index, true) else { continue };
+            all.push(format!("{:?} slot {} +{}: {}x{} {:?} levels {}", u.kind, u.slot, u.table_offset_dwords, view.0.width(), view.0.height(), view.0.pixelFormat(), view.0.mipmapLevelCount()));
             if colour(&view) {
-                if u.kind == ResourceType::Uav {
-                    written.push(view)
-                } else {
-                    read.push(view)
-                }
+                if u.kind == ResourceType::Uav { written.push(view) } else { read.push(view) }
             }
         }
         static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -8918,9 +5975,7 @@ impl Run<'_> {
         read.sort_by_key(|t| std::cmp::Reverse(t.0.width()));
         written.sort_by_key(|t| std::cmp::Reverse(t.0.width()));
         written.dedup_by(|a, b| Retained::as_ptr(&a.0) == Retained::as_ptr(&b.0));
-        let Some(from) = read.first().cloned() else {
-            return false;
-        };
+        let Some(from) = read.first().cloned() else { return false };
         written.retain(|t| Retained::as_ptr(&t.0) != Retained::as_ptr(&from.0));
         if written.is_empty() {
             return false;
@@ -8935,29 +5990,17 @@ impl Run<'_> {
 
     /// `instead`: the title's program was skipped (`XH_GPU_AMBIENT_SKIPPED`):
     /// the stand-in writes its image in its place, ignoring what it held.
-    fn ambient_after(
-        &mut self,
-        record: &DrawCall<'_>,
-        pipeline: &HostPipeline,
-        role: super::ambient::Role,
-        instead: bool,
-    ) {
-        use super::ambient::{AIR, DEPTH_CANDIDATES, LIGHT_CANDIDATES, RADIANCE, Role, Views};
+    fn ambient_after(&mut self, record: &DrawCall<'_>, pipeline: &HostPipeline, role: super::ambient::Role, instead: bool) {
         use objc2_metal::MTLTexture as _;
-        let Some((shader, _)) = pipeline.compute.as_ref() else {
-            return;
-        };
-        let Some(mirror) = heaps::of(self.host, record.state.heaps[0]) else {
-            return;
-        };
+        use super::ambient::{AIR, DEPTH_CANDIDATES, LIGHT_CANDIDATES, RADIANCE, Role, Views};
+        let Some((shader, _)) = pipeline.compute.as_ref() else { return };
+        let Some(mirror) = heaps::of(self.host, record.state.heaps[0]) else { return };
         let root = record.root();
         let host = self.host;
         let epoch_frame = (self.epoch, self.frame);
         let mut entry = |kind: ResourceType, (slot, offset): (u8, u32)| -> Option<super::Texture> {
             shader.used.iter().find(|u| {
-                u.kind == kind
-                    && u.root == RootType::Table
-                    && (u.slot, u.table_offset_dwords) == (slot, offset)
+                u.kind == kind && u.root == RootType::Table && (u.slot, u.table_offset_dwords) == (slot, offset)
             })?;
             let handle = table(root, slot)? + u64::from(offset) * 4;
             let index = mirror.index(handle)?;
@@ -8969,23 +6012,14 @@ impl Run<'_> {
         // (The title's exposure scalars, where the program has their buffer:
         // t90, sixteen bytes an element.)
         if role == Role::Radiance
-            && let Some(u) = shader.used.iter().find(|u| {
-                u.kind == ResourceType::Srv
-                    && u.root == RootType::Table
-                    && u.lower_bound == 90
-                    && u.stride == 16
-            })
-            && let Some(handle) =
-                table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4)
+            && let Some(u) = shader.used.iter().find(|u| u.kind == ResourceType::Srv && u.root == RootType::Table && u.lower_bound == 90 && u.stride == 16)
+            && let Some(handle) = table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4)
             && let Some((address, len)) = heaps::buffer_at(handle)
             && len >= 8
         {
             let mut words = [0u8; 8];
             if crate::null::read_into(address as *const u8, &mut words) {
-                super::ambient::note_exposure(
-                    f32::from_le_bytes([words[0], words[1], words[2], words[3]]),
-                    f32::from_le_bytes([words[4], words[5], words[6], words[7]]),
-                );
+                super::ambient::note_exposure(f32::from_le_bytes([words[0], words[1], words[2], words[3]]), f32::from_le_bytes([words[4], words[5], words[6], words[7]]));
             }
         }
         let (at, image) = match role {
@@ -9027,15 +6061,8 @@ impl Run<'_> {
         // the stand-in's image copied into those too; a dumped frame lists
         // them all.
         let mut others: Vec<(u32, super::Texture)> = Vec::new();
-        if role == Role::Resolve
-            && (super::dump::active(epoch_frame.1) || !ambient_also().is_empty())
-        {
-            let offsets: Vec<(u8, u32)> = shader
-                .used
-                .iter()
-                .filter(|u| u.kind == ResourceType::Uav && u.root == RootType::Table)
-                .map(|u| (u.slot, u.table_offset_dwords))
-                .collect();
+        if role == Role::Resolve && (super::dump::active(epoch_frame.1) || !ambient_also().is_empty()) {
+            let offsets: Vec<(u8, u32)> = shader.used.iter().filter(|u| u.kind == ResourceType::Uav && u.root == RootType::Table).map(|u| (u.slot, u.table_offset_dwords)).collect();
             for (slot, offset) in offsets {
                 if (slot, offset) != at
                     && let Some(t) = entry(ResourceType::Uav, (slot, offset))
@@ -9090,23 +6117,8 @@ impl Run<'_> {
         let size_of_image = (image.0.width(), image.0.height(), image.0.pixelFormat());
         // (A dumped frame: the image as the stand-in leaves it.)
         let dumped = (super::dump::active(self.frame) && !is_3d).then(|| {
-            let attached = super::dump::Attached {
-                view: image.clone(),
-                format: image.0.pixelFormat(),
-                level: 0,
-                slice: 0,
-                width: image.0.width() as u32,
-                height: image.0.height() as u32,
-                index: 0,
-                origin: None,
-            };
-            (
-                format!(
-                    "frame {} ambient stand-in {role:?} (instead of a skipped program: {instead})",
-                    self.frame
-                ),
-                attached,
-            )
+            let attached = super::dump::Attached { view: image.clone(), format: image.0.pixelFormat(), level: 0, slice: 0, width: image.0.width() as u32, height: image.0.height() as u32, index: 0, origin: None };
+            (format!("frame {} ambient stand-in {role:?} (instead of a skipped program: {instead})", self.frame), attached)
         });
         if let Some(commands) = self.commands_raw() {
             let done = if instead {
@@ -9119,12 +6131,7 @@ impl Run<'_> {
                 let also = ambient_also();
                 let like: Vec<&(u32, super::Texture)> = others
                     .iter()
-                    .filter(|(offset, t)| {
-                        (also.iter().any(|a| a == "all")
-                            || also.iter().any(|a| a.parse() == Ok(*offset)))
-                            && t.0.pixelFormat() == size_of_image.2
-                            && (t.0.width(), t.0.height()) == (size_of_image.0, size_of_image.1)
-                    })
+                    .filter(|(offset, t)| (also.iter().any(|a| a == "all") || also.iter().any(|a| a.parse() == Ok(*offset))) && t.0.pixelFormat() == size_of_image.2 && (t.0.width(), t.0.height()) == (size_of_image.0, size_of_image.1))
                     .collect();
                 if !like.is_empty()
                     && let Some(blit) = commands.blitCommandEncoder()
@@ -9153,26 +6160,10 @@ impl Run<'_> {
                 let mut all = vec![attached];
                 for (offset, t) in &others {
                     if t.0.textureType() == objc2_metal::MTLTextureType::Type2D {
-                        all.push(super::dump::Attached {
-                            view: t.clone(),
-                            format: t.0.pixelFormat(),
-                            level: 0,
-                            slice: 0,
-                            width: t.0.width() as u32,
-                            height: t.0.height() as u32,
-                            index: *offset as usize,
-                            origin: None,
-                        });
+                        all.push(super::dump::Attached { view: t.clone(), format: t.0.pixelFormat(), level: 0, slice: 0, width: t.0.width() as u32, height: t.0.height() as u32, index: *offset as usize, origin: None });
                     }
                 }
-                super::dump::after_pass(
-                    host,
-                    commands,
-                    format!(
-                        "{label} done {done} (targets after 0: the program's other outputs by table offset)"
-                    ),
-                    all,
-                );
+                super::dump::after_pass(host, commands, format!("{label} done {done} (targets after 0: the program's other outputs by table offset)"), all);
             }
         }
     }
@@ -9185,38 +6176,17 @@ impl Run<'_> {
             return;
         }
         self.end_pass();
-        let heaps = Heaps {
-            views: heaps::of(self.host, record.state.heaps[0]),
-            samplers: heaps::of(self.host, record.state.heaps[1]),
-        };
-        let Ok(encoder) = self.compute_encoder() else {
-            return;
-        };
+        let heaps = Heaps { views: heaps::of(self.host, record.state.heaps[0]), samplers: heaps::of(self.host, record.state.heaps[1]) };
+        let Ok(encoder) = self.compute_encoder() else { return };
         let threads_x = match record.call {
             Call::Dispatch { groups, flags } if flags & THREAD_DIMENSIONS != 0 => groups[0],
             _ => 0,
         };
         super::capture_cs::arm();
         let mut resident = std::mem::take(&mut self.compute_resident);
-        let bound = self.bind(
-            &Encoder::Compute(&encoder),
-            Table::Compute,
-            shader,
-            record,
-            &heaps,
-            &mut resident,
-            threads_x,
-        );
+        let bound = self.bind(&Encoder::Compute(&encoder), Table::Compute, shader, record, &heaps, &mut resident, threads_x);
         self.compute_resident = resident;
-        super::capture_cs::take(
-            self,
-            record,
-            shader,
-            heaps.views.as_deref(),
-            heaps.samplers.as_deref(),
-            &encoder,
-            bound,
-        );
+        super::capture_cs::take(self, record, shader, heaps.views.as_deref(), heaps.samplers.as_deref(), &encoder, bound);
     }
 
     fn dispatch_now(&mut self, record: &DrawCall<'_>, pipeline: &HostPipeline) -> Result<(), Skip> {
@@ -9230,11 +6200,7 @@ impl Run<'_> {
         ran
     }
 
-    fn dispatch_inner(
-        &mut self,
-        record: &DrawCall<'_>,
-        pipeline: &HostPipeline,
-    ) -> Result<(), Skip> {
+    fn dispatch_inner(&mut self, record: &DrawCall<'_>, pipeline: &HostPipeline) -> Result<(), Skip> {
         let _g0 = super::g0::scope(super::g0::DISPATCH);
         let no_work = super::g0::no_work();
         let host = self.host;
@@ -9250,15 +6216,12 @@ impl Run<'_> {
         if shader.upscaler && super::lit::skips_upscaler() {
             return Err("a pass of the title's upscaler, which the lit view does not show");
         }
-        if !shader.atomic_sites.is_empty()
-            && let Some(why) = atomic_misfit(record.root(), shader)
-        {
+        if !shader.atomic_sites.is_empty() && let Some(why) = atomic_misfit(record.root(), shader) {
             return Err(why);
         }
         // (A plain dispatch of a listed program goes into a concurrent pass,
         // anything else into a serial one: the pass changes between them.)
-        let concurrent = (all_concurrent() || matches!(record.call, Call::Dispatch { .. }))
-            && concurrent_program(&shader.hash);
+        let concurrent = (all_concurrent() || matches!(record.call, Call::Dispatch { .. })) && concurrent_program(&shader.hash);
         if self.compute.is_some() && self.compute_concurrent != concurrent {
             self.end_pass();
         }
@@ -9270,13 +6233,11 @@ impl Run<'_> {
             && self.compute_dirty_scope != 0
             && let Some(encoder) = &self.compute
             && (self.compute_set.pipeline == 0
-                || (concurrent
-                    && concurrent_mode() == Concurrency::Same
+                || (concurrent && concurrent_mode() == Concurrency::Same
                     && self.encoded.last().is_some_and(|e| {
                         e.encoder == self.encoder_n
                             && e.shader.hash != shader.hash
-                            && !(shader.concurrent_family != 0
-                                && e.shader.concurrent_family == shader.concurrent_family)
+                            && !(shader.concurrent_family != 0 && e.shader.concurrent_family == shader.concurrent_family)
                     })))
         {
             encoder.memoryBarrierWithScope(super::exec::barrier_scope(self.compute_dirty_scope));
@@ -9287,9 +6248,7 @@ impl Run<'_> {
             && let Some(lean) = super::flow::lean()
             && lean.program(&shader.hash)
         {
-            return Err(
-                "a program whose outputs feed only pixel shading (left out of the lean wireframe view)",
-            );
+            return Err("a program whose outputs feed only pixel shading (left out of the lean wireframe view)");
         }
         if super::flow::on()
             && let Call::Indirect { arguments, .. } = record.call
@@ -9307,79 +6266,35 @@ impl Run<'_> {
         if super::capture_cs::on() && super::capture_cs::due(&shader.hash) {
             self.capture_cs(record, shader);
         }
-        let size = shader
-            .info
-            .threads_per_group()
-            .unwrap_or([1, 1, 1])
-            .map(|n| n.max(1));
+        let size = shader.info.threads_per_group().unwrap_or([1, 1, 1]).map(|n| n.max(1));
         let (groups, flags) = match record.call {
             Call::Dispatch { groups, flags } => (groups, flags),
-            Call::Indirect {
-                signature,
-                stride,
-                kind,
-                max,
-                arguments,
-                count,
-            } => {
+            Call::Indirect { signature, stride, kind, max, arguments, count } => {
                 if !matches!(kind, INDIRECT_DISPATCH | INDIRECT_DISPATCH_SINGLE) {
                     return Err("an indirect execution of a kind its pipeline does not run");
                 }
-                let commands =
-                    self.indirect_commands(signature, kind, stride, max, arguments, count)?;
+                let commands = self.indirect_commands(signature, kind, stride, max, arguments, count)?;
                 if commands == 0 {
                     return Ok(());
                 }
-                if super::gputime::split_programs(self.frame)
-                    && self
-                        .encoded
-                        .last()
-                        .is_some_and(|e| e.shader.hash != shader.hash)
-                {
+                if super::gputime::split_programs(self.frame) && self.encoded.last().is_some_and(|e| e.shader.hash != shader.hash) {
                     self.end_pass();
                 }
                 // Bounded on the GPU, in the pass the dispatch goes into,
                 // where the GPU may have written the records since the
                 // last wait.
-                if indirect::mode() == Mode::Clamp
-                    && self.gpu_writes_pending
-                    && !super::dump::on_cpu(self.frame)
-                {
+                if indirect::mode() == Mode::Clamp && self.gpu_writes_pending && !super::dump::on_cpu(self.frame) {
                     let slots = self
-                        .clamp_made_ahead(
-                            kind,
-                            stride as usize,
-                            commands,
-                            arguments,
-                            0,
-                            record.state.pipeline,
-                        )
+                        .clamp_made_ahead(kind, stride as usize, commands, arguments, 0, record.state.pipeline)
                         .or_else(|| {
                             let _ = self.compute_encoder().ok()?;
-                            self.clamp_now(
-                                kind,
-                                stride as usize,
-                                commands,
-                                arguments,
-                                record.state.pipeline,
-                            )
+                            self.clamp_now(kind, stride as usize, commands, arguments, record.state.pipeline)
                         });
                     if let Some(slots) = slots {
                         let encoder = self.compute_encoder()?;
-                        let heaps = Heaps {
-                            views: heaps::of(host, record.state.heaps[0]),
-                            samplers: heaps::of(host, record.state.heaps[1]),
-                        };
+                        let heaps = Heaps { views: heaps::of(host, record.state.heaps[0]), samplers: heaps::of(host, record.state.heaps[1]) };
                         let mut resident = std::mem::take(&mut self.compute_resident);
-                        let bound = self.bind(
-                            &Encoder::Compute(&encoder),
-                            Table::Compute,
-                            shader,
-                            record,
-                            &heaps,
-                            &mut resident,
-                            0,
-                        );
+                        let bound = self.bind(&Encoder::Compute(&encoder), Table::Compute, shader, record, &heaps, &mut resident, 0);
                         self.compute_resident = resident;
                         if bound.is_ok() {
                             let _g0 = super::g0::scope(super::g0::DISPATCH_CALL);
@@ -9397,99 +6312,52 @@ impl Run<'_> {
                             }
                             add(&C.indirect_commands, commands as u64);
                             self.gpu_writes_pending = true;
-                            self.compute_dirty_scope |=
-                                shader.write_scope | self.compute_set.last_extra_scope;
-                            self.encoded.push(super::exec::Encoded {
-                                encoder: self.encoder_n,
-                                shader: shader.clone(),
-                                what: "indirect dispatch (bounded on the GPU)",
-                                numbers: [0; 3],
-                                arguments,
-                                records: commands as u32,
-                                pass: 0,
-                                bound: Some((slots.buffer.0.clone(), slots.offset)),
-                            });
+                            self.compute_dirty_scope |= shader.write_scope | self.compute_set.last_extra_scope;
+                            self.encoded.push(super::exec::Encoded { encoder: self.encoder_n, shader: shader.clone(), what: "indirect dispatch (bounded on the GPU)", numbers: [0; 3], arguments, records: commands as u32, pass: 0, bound: Some((slots.buffer.0.clone(), slots.offset)) });
                         }
                         return bound;
                     }
                 }
                 if indirect::mode() != Mode::Unbounded {
-                    let records =
-                        self.indirect_records(kind, stride, commands, arguments, record.state)?;
+                    let records = self.indirect_records(kind, stride, commands, arguments, record.state)?;
                     if records.is_empty() {
                         return Ok(());
                     }
-                    let heaps = Heaps {
-                        views: heaps::of(host, record.state.heaps[0]),
-                        samplers: heaps::of(host, record.state.heaps[1]),
-                    };
+                    let heaps = Heaps { views: heaps::of(host, record.state.heaps[0]), samplers: heaps::of(host, record.state.heaps[1]) };
                     let encoder = self.compute_encoder()?;
                     let mut resident = std::mem::take(&mut self.compute_resident);
-                    let bound = self.bind(
-                        &Encoder::Compute(&encoder),
-                        Table::Compute,
-                        shader,
-                        record,
-                        &heaps,
-                        &mut resident,
-                        0,
-                    );
+                    let bound = self.bind(&Encoder::Compute(&encoder), Table::Compute, shader, record, &heaps, &mut resident, 0);
                     self.compute_resident = resident;
                     if bound.is_ok() {
                         let _g0 = super::g0::scope(super::g0::DISPATCH_CALL);
                         self.set_compute_pipeline(&encoder, metal);
                         for r in records.iter().filter(|_| !no_work) {
                             encoder.dispatchThreadgroups_threadsPerThreadgroup(
-                                MTLSize {
-                                    width: r[0] as usize,
-                                    height: r[1] as usize,
-                                    depth: r[2] as usize,
-                                },
-                                MTLSize {
-                                    width: size[0] as usize,
-                                    height: size[1] as usize,
-                                    depth: size[2] as usize,
-                                },
+                                MTLSize { width: r[0] as usize, height: r[1] as usize, depth: r[2] as usize },
+                                MTLSize { width: size[0] as usize, height: size[1] as usize, depth: size[2] as usize },
                             );
                         }
                         add(&C.indirect_commands, records.len() as u64);
                         self.gpu_writes_pending = true;
-                        self.compute_dirty_scope |=
-                            shader.write_scope | self.compute_set.last_extra_scope;
-                        self.encoded.push(super::exec::Encoded {
-                            encoder: self.encoder_n,
+                        self.compute_dirty_scope |= shader.write_scope | self.compute_set.last_extra_scope;
+                        self.encoded.push(super::exec::Encoded { encoder: self.encoder_n,
                             shader: shader.clone(),
                             what: "indirect dispatch",
                             numbers: [records[0][0], records[0][1], records[0][2]],
                             arguments,
                             records: records.len() as u32,
-                            pass: 0,
-                            bound: None,
+                            pass: 0, bound: None
                         });
                     }
                     return bound;
                 }
-                let Some(records) =
-                    self.views
-                        .of(host, arguments as usize, stride as usize * commands, false)
-                else {
+                let Some(records) = self.views.of(host, arguments as usize, stride as usize * commands, false) else {
                     return Err("indirect arguments in memory that is not there");
                 };
-                let heaps = Heaps {
-                    views: heaps::of(host, record.state.heaps[0]),
-                    samplers: heaps::of(host, record.state.heaps[1]),
-                };
+                let heaps = Heaps { views: heaps::of(host, record.state.heaps[0]), samplers: heaps::of(host, record.state.heaps[1]) };
                 let encoder = self.compute_encoder()?;
                 let mut resident = std::mem::take(&mut self.compute_resident);
-                let bound = self.bind(
-                    &Encoder::Compute(&encoder),
-                    Table::Compute,
-                    shader,
-                    record,
-                    &heaps,
-                    &mut resident,
-                    0,
-                );
+                let bound = self.bind(&Encoder::Compute(&encoder), Table::Compute, shader, record, &heaps, &mut resident, 0);
                 self.compute_resident = resident;
                 if bound.is_ok() {
                     let _g0 = super::g0::scope(super::g0::DISPATCH_CALL);
@@ -9507,18 +6375,8 @@ impl Run<'_> {
                     }
                     add(&C.indirect_commands, commands as u64);
                     self.gpu_writes_pending = true;
-                    self.compute_dirty_scope |=
-                        shader.write_scope | self.compute_set.last_extra_scope;
-                    self.encoded.push(super::exec::Encoded {
-                        encoder: self.encoder_n,
-                        shader: shader.clone(),
-                        what: "indirect dispatch (GPU)",
-                        numbers: [0; 3],
-                        arguments,
-                        records: commands as u32,
-                        pass: 0,
-                        bound: None,
-                    });
+                    self.compute_dirty_scope |= shader.write_scope | self.compute_set.last_extra_scope;
+                    self.encoded.push(super::exec::Encoded { encoder: self.encoder_n, shader: shader.clone(), what: "indirect dispatch (GPU)", numbers: [0; 3], arguments, records: commands as u32, pass: 0, bound: None });
                 }
                 return bound;
             }
@@ -9526,40 +6384,17 @@ impl Run<'_> {
         };
         // Counted in threads: whole groups of them, and the program is told
         // how many run along x, where it asks.
-        let (groups, threads_x) = if flags & THREAD_DIMENSIONS != 0 {
-            (
-                std::array::from_fn(|i| groups[i].div_ceil(size[i])),
-                groups[0],
-            )
-        } else {
-            (groups, 0)
-        };
+        let (groups, threads_x) = if flags & THREAD_DIMENSIONS != 0 { (std::array::from_fn(|i| groups[i].div_ceil(size[i])), groups[0]) } else { (groups, 0) };
         if groups.contains(&0) {
             return Ok(());
         }
-        if super::gputime::split_programs(self.frame)
-            && self
-                .encoded
-                .last()
-                .is_some_and(|e| e.shader.hash != shader.hash)
-        {
+        if super::gputime::split_programs(self.frame) && self.encoded.last().is_some_and(|e| e.shader.hash != shader.hash) {
             self.end_pass();
         }
-        let heaps = Heaps {
-            views: heaps::of(host, record.state.heaps[0]),
-            samplers: heaps::of(host, record.state.heaps[1]),
-        };
+        let heaps = Heaps { views: heaps::of(host, record.state.heaps[0]), samplers: heaps::of(host, record.state.heaps[1]) };
         let encoder = self.compute_encoder()?;
         let mut resident = std::mem::take(&mut self.compute_resident);
-        let bound = self.bind(
-            &Encoder::Compute(&encoder),
-            Table::Compute,
-            shader,
-            record,
-            &heaps,
-            &mut resident,
-            threads_x,
-        );
+        let bound = self.bind(&Encoder::Compute(&encoder), Table::Compute, shader, record, &heaps, &mut resident, threads_x);
         self.compute_resident = resident;
         if bound.is_ok() {
             let _g0 = super::g0::scope(super::g0::DISPATCH_CALL);
@@ -9568,30 +6403,13 @@ impl Run<'_> {
                 super::g0::NO_WORK_DISPATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             } else {
                 encoder.dispatchThreadgroups_threadsPerThreadgroup(
-                    MTLSize {
-                        width: groups[0] as usize,
-                        height: groups[1] as usize,
-                        depth: groups[2] as usize,
-                    },
-                    MTLSize {
-                        width: size[0] as usize,
-                        height: size[1] as usize,
-                        depth: size[2] as usize,
-                    },
+                    MTLSize { width: groups[0] as usize, height: groups[1] as usize, depth: groups[2] as usize },
+                    MTLSize { width: size[0] as usize, height: size[1] as usize, depth: size[2] as usize },
                 );
             }
             self.gpu_writes_pending = true;
             self.compute_dirty_scope |= shader.write_scope | self.compute_set.last_extra_scope;
-            self.encoded.push(super::exec::Encoded {
-                encoder: self.encoder_n,
-                shader: shader.clone(),
-                what: "dispatch",
-                numbers: groups,
-                arguments: 0,
-                records: 0,
-                pass: 0,
-                bound: None,
-            });
+            self.encoded.push(super::exec::Encoded { encoder: self.encoder_n, shader: shader.clone(), what: "dispatch", numbers: groups, arguments: 0, records: 0, pass: 0, bound: None });
         }
         bound
     }
@@ -9611,15 +6429,8 @@ mod tests {
 
     #[test]
     fn root_arguments_are_read_by_kind() {
-        let root = RootArguments(vec![
-            RootArgument::Table(0x7000),
-            RootArgument::View(0x9000),
-            RootArgument::Constants(vec![1, 2]),
-        ]);
-        assert_eq!(
-            (table(&root, 0), table(&root, 1), table(&root, 9)),
-            (Some(0x7000), None, None)
-        );
+        let root = RootArguments(vec![RootArgument::Table(0x7000), RootArgument::View(0x9000), RootArgument::Constants(vec![1, 2])]);
+        assert_eq!((table(&root, 0), table(&root, 1), table(&root, 9)), (Some(0x7000), None, None));
         assert_eq!((view(&root, 1), view(&root, 0)), (Some(0x9000), None));
         assert_eq!(stencil_operation(3), MTLStencilOperation::Replace);
         assert_eq!(stencil_operation(0), MTLStencilOperation::Keep);
@@ -9633,49 +6444,16 @@ mod tests {
     fn a_computed_pick_index_is_worked_out_from_the_root_arguments() {
         use victory_shader::resource::CpuDword as D;
         let b = |d: D| Box::new(d);
-        let root = RootArguments(vec![
-            RootArgument::Table(0),
-            RootArgument::View(0x9000),
-            RootArgument::Constants(vec![7, 0x2d57720]),
-        ]);
+        let root = RootArguments(vec![RootArgument::Table(0), RootArgument::View(0x9000), RootArgument::Constants(vec![7, 0x2d57720])]);
         let mut range: PickRange = None;
         let row = D::Add(b(D::RootConstant { slot: 2, dword: 1 }), b(D::Const(28)));
         assert_eq!(cpu_dword(&row, &root, &mut range), Some(0x2d57720 + 28));
-        let field = D::And(
-            b(D::Shr(
-                b(D::Mul(
-                    b(D::RootConstant { slot: 2, dword: 0 }),
-                    b(D::Const(12)),
-                )),
-                2,
-            )),
-            b(D::Or(b(D::Shl(b(D::Const(1)), 4)), b(D::Const(5)))),
-        );
-        assert_eq!(
-            cpu_dword(&field, &root, &mut range),
-            Some((7 * 12 >> 2) & (16 | 5))
-        );
-        assert_eq!(
-            cpu_dword(&D::RootConstant { slot: 2, dword: 2 }, &root, &mut range),
-            None
-        );
-        assert_eq!(
-            cpu_dword(&D::RootConstant { slot: 1, dword: 0 }, &root, &mut range),
-            None
-        );
+        let field = D::And(b(D::Shr(b(D::Mul(b(D::RootConstant { slot: 2, dword: 0 }), b(D::Const(12)))), 2)), b(D::Or(b(D::Shl(b(D::Const(1)), 4)), b(D::Const(5)))));
+        assert_eq!(cpu_dword(&field, &root, &mut range), Some((7 * 12 >> 2) & (16 | 5)));
+        assert_eq!(cpu_dword(&D::RootConstant { slot: 2, dword: 2 }, &root, &mut range), None);
+        assert_eq!(cpu_dword(&D::RootConstant { slot: 1, dword: 0 }, &root, &mut range), None);
         // (Root slot 1 is no table: there is no buffer to read the index from.)
-        assert_eq!(
-            cpu_dword(
-                &D::TableBuffer {
-                    table: 1,
-                    entry: 2752,
-                    at: b(row)
-                },
-                &root,
-                &mut range
-            ),
-            None
-        );
+        assert_eq!(cpu_dword(&D::TableBuffer { table: 1, entry: 2752, at: b(row) }, &root, &mut range), None);
         assert!(range.is_none());
     }
 
@@ -9683,9 +6461,7 @@ mod tests {
     /// a state that passes everything; one state per distinct description.
     #[test]
     fn depth_states_follow_the_pipeline_and_the_pass() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         let g = Graphics::default();
         let with = depth_state(host, &g, true, false).unwrap();
         let again = depth_state(host, &g, true, false).unwrap();
@@ -9696,23 +6472,8 @@ mod tests {
 
     /// What a translation says of a stage, for one written by hand: its
     /// user data in a top-level argument buffer of `dwords` dwords.
-    fn info(
-        stage: Stage,
-        entry: &str,
-        reflection: StageInfo,
-        user_data: Vec<UserData>,
-        dwords: u32,
-    ) -> xsm::MetalShader {
-        let entries = if dwords == 0 {
-            Vec::new()
-        } else {
-            vec![xsm::ArgumentEntry {
-                offset: 0,
-                size: 4 * dwords,
-                kind: ArgumentKind::UserData { dwords },
-                parameter: Some(0),
-            }]
-        };
+    fn info(stage: Stage, entry: &str, reflection: StageInfo, user_data: Vec<UserData>, dwords: u32) -> xsm::MetalShader {
+        let entries = if dwords == 0 { Vec::new() } else { vec![xsm::ArgumentEntry { offset: 0, size: 4 * dwords, kind: ArgumentKind::UserData { dwords }, parameter: Some(0) }] };
         xsm::MetalShader {
             stage,
             metallib: Vec::new(),
@@ -9726,20 +6487,10 @@ mod tests {
                 stage: reflection,
             },
             reflection_json: String::new(),
-            root_signature: xsm::HostRootSignature {
-                params: Vec::new(),
-                static_samplers: Vec::new(),
-                flags: 0,
-            },
-            arguments: xsm::ArgumentLayout {
-                entries,
-                size: 4 * dwords,
-            },
+            root_signature: xsm::HostRootSignature { params: Vec::new(), static_samplers: Vec::new(), flags: 0 },
+            arguments: xsm::ArgumentLayout { entries, size: 4 * dwords },
             resources: Vec::new(),
-            host: xsm::HostBindings {
-                user_data,
-                ..Default::default()
-            },
+            host: xsm::HostBindings { user_data, ..Default::default() },
             dxil_len: 0,
             timing: xsm::Timing::default(),
         }
@@ -9751,72 +6502,24 @@ mod tests {
 
     /// A render target of the DXGI `format`.
     fn target_of(host: &Host, format: u32, width: u64, height: u32) -> (Arc<HostTexture>, Target) {
-        let desc = ResourceDesc {
-            dimension: 3,
-            alignment: 0,
-            width,
-            height,
-            depth_or_array_size: 1,
-            mip_levels: 1,
-            format,
-            sample_count: 1,
-            sample_quality: 0,
-            layout: 1,
-            flags: 1,
-        };
+        let desc = ResourceDesc { dimension: 3, alignment: 0, width, height, depth_or_array_size: 1, mip_levels: 1, format, sample_count: 1, sample_quality: 0, layout: 1, flags: 1 };
         let texture = Arc::new(HostTexture::make(host, &desc, 0).unwrap());
-        let target = Target {
-            texture: texture.clone(),
-            view: texture.texture().clone(),
-            format: texture.format.metal,
-            level: 0,
-            slice: 0,
-            plane: 0,
-        };
+        let target = Target { texture: texture.clone(), view: texture.texture().clone(), format: texture.format.metal, level: 0, slice: 0, plane: 0 };
         (texture, target)
     }
 
     /// A depth buffer (D32_FLOAT) nothing but a depth view was made of.
     fn depth_target(host: &Host, width: u64, height: u32) -> (Arc<HostTexture>, Target) {
-        let desc = ResourceDesc {
-            dimension: 3,
-            alignment: 0,
-            width,
-            height,
-            depth_or_array_size: 1,
-            mip_levels: 1,
-            format: 40,
-            sample_count: 1,
-            sample_quality: 0,
-            layout: 1,
-            flags: 2,
-        };
+        let desc = ResourceDesc { dimension: 3, alignment: 0, width, height, depth_or_array_size: 1, mip_levels: 1, format: 40, sample_count: 1, sample_quality: 0, layout: 1, flags: 2 };
         let texture = Arc::new(HostTexture::make(host, &desc, 0).unwrap());
-        let target = Target {
-            texture: texture.clone(),
-            view: texture.texture().clone(),
-            format: texture.format.metal,
-            level: 0,
-            slice: 0,
-            plane: 0,
-        };
+        let target = Target { texture: texture.clone(), view: texture.texture().clone(), format: texture.format.metal, level: 0, slice: 0, plane: 0 };
         (texture, target)
     }
 
     /// A pass's key as `Run::pass` builds it: each colour view, then the depth view.
     fn pass_key(targets: &Targets) -> Vec<(usize, u32, u32, u32)> {
-        let mut key: Vec<_> = targets
-            .color
-            .iter()
-            .map(|t| {
-                t.as_ref().map_or((0, 0, 0, 0), |t| {
-                    (Arc::as_ptr(&t.texture) as usize, t.level, t.slice, t.plane)
-                })
-            })
-            .collect();
-        key.push(targets.depth.as_ref().map_or((0, 0, 0, 0), |t| {
-            (Arc::as_ptr(&t.texture) as usize, t.level, t.slice, 0)
-        }));
+        let mut key: Vec<_> = targets.color.iter().map(|t| t.as_ref().map_or((0, 0, 0, 0), |t| (Arc::as_ptr(&t.texture) as usize, t.level, t.slice, t.plane))).collect();
+        key.push(targets.depth.as_ref().map_or((0, 0, 0, 0), |t| (Arc::as_ptr(&t.texture) as usize, t.level, t.slice, 0)));
         key
     }
 
@@ -9825,50 +6528,18 @@ mod tests {
     /// before anything that could read it.
     #[test]
     fn a_store_is_dropped_only_before_a_whole_clear_nothing_reads_first() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         TEST_DONT_CARE_STORE.with(|t| t.set(Some(true)));
         let (colour, colour_target) = target(host, 64, 32);
         let (_other, other_target) = target(host, 64, 32);
         let (_depth, depth) = depth_target(host, 64, 32);
-        let targets = Targets {
-            color: vec![Some(colour_target.clone())],
-            depth: Some(depth.clone()),
-            missing: 0,
-        };
-        let elsewhere = Targets {
-            color: vec![Some(other_target.clone())],
-            depth: None,
-            missing: 0,
-        };
+        let targets = Targets { color: vec![Some(colour_target.clone())], depth: Some(depth.clone()), missing: 0 };
+        let elsewhere = Targets { color: vec![Some(other_target.clone())], depth: None, missing: 0 };
         let key = pass_key(&targets);
-        let draw = || {
-            Op::Call(Call::Draw {
-                vertices: 3,
-                instances: 1,
-                first_vertex: 0,
-                first_instance: 0,
-            })
-        };
-        let dispatch = || {
-            Op::Call(Call::Dispatch {
-                groups: [1, 1, 1],
-                flags: 0,
-            })
-        };
-        let clear_colour = |t: &Target, rects| Op::ClearColor {
-            target: Box::new(t.clone()),
-            color: [0.0; 4],
-            rects,
-        };
-        let clear_depth = |t: &Target, flags, rects| Op::ClearDepth {
-            target: Box::new(t.clone()),
-            flags,
-            depth: 1.0,
-            stencil: 0,
-            rects,
-        };
+        let draw = || Op::Call(Call::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 });
+        let dispatch = || Op::Call(Call::Dispatch { groups: [1, 1, 1], flags: 0 });
+        let clear_colour = |t: &Target, rects| Op::ClearColor { target: Box::new(t.clone()), color: [0.0; 4], rects };
+        let clear_depth = |t: &Target, flags, rects| Op::ClearDepth { target: Box::new(t.clone()), flags, depth: 1.0, stencil: 0, rects };
         // The recording begins with the pass's own targets and first draw (the op the
         // pass is opened at, `at_op` 1); `rest` is what the look ahead sees.
         let asks = |rest: Vec<Op>, tail: Vec<Vec<Op>>, target: &Target, aspect: StoreAspect| {
@@ -9876,13 +6547,7 @@ mod tests {
             recording.ops.push(Op::Targets(Box::new(targets.clone())));
             recording.ops.push(draw());
             recording.ops.extend(rest);
-            let tail: Vec<Recording> = tail
-                .into_iter()
-                .map(|ops| Recording {
-                    ops,
-                    ..Recording::default()
-                })
-                .collect();
+            let tail: Vec<Recording> = tail.into_iter().map(|ops| Recording { ops, ..Recording::default() }).collect();
             let mut run = Run::new(host);
             run.at_op = 1;
             run.lookahead_recording = &recording;
@@ -9895,143 +6560,45 @@ mod tests {
         use StoreAspect::{Color, Depth, Stencil};
 
         // More draws of the same pass, then whole clears: neither is stored.
-        assert!(asks(
-            vec![draw(), clear_colour(&colour_target, (0, 0))],
-            vec![],
-            &colour_target,
-            Color
-        ));
-        assert!(asks(
-            vec![
-                draw(),
-                clear_colour(&colour_target, (0, 0)),
-                clear_depth(&depth, 1, (0, 0))
-            ],
-            vec![],
-            &depth,
-            Depth
-        ));
+        assert!(asks(vec![draw(), clear_colour(&colour_target, (0, 0))], vec![], &colour_target, Color));
+        assert!(asks(vec![draw(), clear_colour(&colour_target, (0, 0)), clear_depth(&depth, 1, (0, 0))], vec![], &depth, Depth));
         // The clear names what it clears: depth alone leaves the stencil stored, and the
         // other way round; a clear of another texture is no clear of this one.
-        assert!(!asks(
-            vec![clear_depth(&depth, 1, (0, 0))],
-            vec![],
-            &depth,
-            Stencil
-        ));
-        assert!(asks(
-            vec![clear_depth(&depth, 2, (0, 0))],
-            vec![],
-            &depth,
-            Stencil
-        ));
-        assert!(!asks(
-            vec![clear_depth(&depth, 2, (0, 0))],
-            vec![],
-            &depth,
-            Depth
-        ));
-        assert!(!asks(
-            vec![clear_colour(&other_target, (0, 0))],
-            vec![],
-            &colour_target,
-            Color
-        ));
+        assert!(!asks(vec![clear_depth(&depth, 1, (0, 0))], vec![], &depth, Stencil));
+        assert!(asks(vec![clear_depth(&depth, 2, (0, 0))], vec![], &depth, Stencil));
+        assert!(!asks(vec![clear_depth(&depth, 2, (0, 0))], vec![], &depth, Depth));
+        assert!(!asks(vec![clear_colour(&other_target, (0, 0))], vec![], &colour_target, Color));
         // A clear of rectangles keeps the rest of the view: stored.
-        assert!(!asks(
-            vec![clear_colour(&colour_target, (0, 1))],
-            vec![],
-            &colour_target,
-            Color
-        ));
+        assert!(!asks(vec![clear_colour(&colour_target, (0, 1))], vec![], &colour_target, Color));
         // The end of the submission with no clear (a presented picture): stored.
         assert!(!asks(vec![draw()], vec![], &colour_target, Color));
         assert!(!asks(vec![], vec![], &depth, Depth));
         // The clear in the submission's next list counts too.
-        assert!(asks(
-            vec![],
-            vec![vec![clear_colour(&colour_target, (0, 0))]],
-            &colour_target,
-            Color
-        ));
+        assert!(asks(vec![], vec![vec![clear_colour(&colour_target, (0, 0))]], &colour_target, Color));
         // A copy from the target before its clear reads it: stored.
         let copy = Op::CopyTexture(Box::new(TextureCopy {
-            dst: CopyEnd::Texture {
-                texture: other_target.texture.clone(),
-                subresource: 0,
-            },
+            dst: CopyEnd::Texture { texture: other_target.texture.clone(), subresource: 0 },
             at: [0; 3],
-            src: CopyEnd::Texture {
-                texture: colour.clone(),
-                subresource: 0,
-            },
+            src: CopyEnd::Texture { texture: colour.clone(), subresource: 0 },
             source_box: None,
         }));
-        assert!(!asks(
-            vec![copy, clear_colour(&colour_target, (0, 0))],
-            vec![],
-            &colour_target,
-            Color
-        ));
+        assert!(!asks(vec![copy, clear_colour(&colour_target, (0, 0))], vec![], &colour_target, Color));
         // A draw into other targets, or a dispatch, between the pass and the clear: a
         // depth buffer no shader view was made of cannot be read by either...
-        assert!(asks(
-            vec![
-                Op::Targets(Box::new(elsewhere.clone())),
-                draw(),
-                clear_depth(&depth, 1, (0, 0))
-            ],
-            vec![],
-            &depth,
-            Depth
-        ));
-        assert!(asks(
-            vec![dispatch(), clear_depth(&depth, 1, (0, 0))],
-            vec![],
-            &depth,
-            Depth
-        ));
+        assert!(asks(vec![Op::Targets(Box::new(elsewhere.clone())), draw(), clear_depth(&depth, 1, (0, 0))], vec![], &depth, Depth));
+        assert!(asks(vec![dispatch(), clear_depth(&depth, 1, (0, 0))], vec![], &depth, Depth));
         // ...a later draw over the same depth buffer loads it: stored.
-        assert!(!asks(
-            vec![dispatch(), draw(), clear_depth(&depth, 1, (0, 0))],
-            vec![],
-            &depth,
-            Depth
-        ));
+        assert!(!asks(vec![dispatch(), draw(), clear_depth(&depth, 1, (0, 0))], vec![], &depth, Depth));
         // ...and a texture the title made a shader view of may be read by any call
         // through the heaps: stored.
         colour.mark_shader_viewed();
-        assert!(!asks(
-            vec![dispatch(), clear_colour(&colour_target, (0, 0))],
-            vec![],
-            &colour_target,
-            Color
-        ));
-        assert!(!asks(
-            vec![
-                Op::Targets(Box::new(elsewhere.clone())),
-                draw(),
-                clear_colour(&colour_target, (0, 0))
-            ],
-            vec![],
-            &colour_target,
-            Color
-        ));
+        assert!(!asks(vec![dispatch(), clear_colour(&colour_target, (0, 0))], vec![], &colour_target, Color));
+        assert!(!asks(vec![Op::Targets(Box::new(elsewhere.clone())), draw(), clear_colour(&colour_target, (0, 0))], vec![], &colour_target, Color));
         // (With nothing between the pass and the clear the view does not matter.)
-        assert!(asks(
-            vec![clear_colour(&colour_target, (0, 0))],
-            vec![],
-            &colour_target,
-            Color
-        ));
+        assert!(asks(vec![clear_colour(&colour_target, (0, 0))], vec![], &colour_target, Color));
         // Off: always stored.
         TEST_DONT_CARE_STORE.with(|t| t.set(Some(false)));
-        assert!(!asks(
-            vec![clear_colour(&colour_target, (0, 0))],
-            vec![],
-            &colour_target,
-            Color
-        ));
+        assert!(!asks(vec![clear_colour(&colour_target, (0, 0))], vec![], &colour_target, Color));
         TEST_DONT_CARE_STORE.with(|t| t.set(None));
     }
 
@@ -10090,9 +6657,7 @@ kernel void test_compute(const device Words *heap [[buffer(0)]], constant Argume
     /// writes "title" memory in place through an unordered buffer view.
     #[test]
     fn draws_and_dispatches_run_through_the_converters_binding_model() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         let null = std::ptr::null();
         // The title's heap: a constant buffer view at slot 3, an unordered
         // view of a buffer placed in memory at slot 5.
@@ -10100,11 +6665,7 @@ kernel void test_compute(const device Words *heap [[buffer(0)]], constant Argume
         let start = crate::descriptor::heap(heap).start;
         let colour: Vec<f32> = vec![0.0, 1.0, 0.5, 1.0];
         let constants = colour.as_ptr() as u64;
-        crate::descriptor::create_cbv(
-            null,
-            &[constants as u32, (constants >> 32) as u32, 16, 0],
-            start + 3 * 32,
-        );
+        crate::descriptor::create_cbv(null, &[constants as u32, (constants >> 32) as u32, 16, 0], start + 3 * 32);
         let mut written = vec![0u32; 64];
         let memory = written.as_mut_ptr() as u64;
         let mut placed = [0u32; 16];
@@ -10125,12 +6686,7 @@ kernel void test_compute(const device Words *heap [[buffer(0)]], constant Argume
                     instance_id_index: -1,
                     needs_draw_params: false,
                     output_size_in_bytes: 16,
-                    inputs: vec![xsm::reflection::Attribute {
-                        name: "position0".into(),
-                        index: 0,
-                        element_type: "Float".into(),
-                        columns: 2,
-                    }],
+                    inputs: vec![xsm::reflection::Attribute { name: "position0".into(), index: 0, element_type: "Float".into(), columns: 2 }],
                     outputs: Vec::new(),
                 }),
                 Vec::new(),
@@ -10138,33 +6694,15 @@ kernel void test_compute(const device Words *heap [[buffer(0)]], constant Argume
             ),
             Vec::new(),
         );
-        let table = |kind: ResourceType| UsedResource {
-            kind,
-            root: RootType::Table,
-            table_offset_dwords: 0,
-            lower_bound: 0,
-            stride: 0,
-            dwords: 4,
-            user_data: 0,
-            slot: 0,
-        };
+        let table = |kind: ResourceType| UsedResource { kind, root: RootType::Table, table_offset_dwords: 0, lower_bound: 0, stride: 0, dwords: 4, user_data: 0, slot: 0 };
         let pixel = MetalShader::for_test(
             host,
             STAGES,
             info(
                 Stage::Pixel,
                 "test_fragment",
-                StageInfo::Fragment(xsm::reflection::FragmentInfo {
-                    num_render_targets: 1,
-                    rt_index_int: 0,
-                    discards: false,
-                }),
-                vec![UserData {
-                    index: 1,
-                    slot: 0,
-                    root: RootType::Table,
-                    dword: 0,
-                }],
+                StageInfo::Fragment(xsm::reflection::FragmentInfo { num_render_targets: 1, rt_index_int: 0, discards: false }),
+                vec![UserData { index: 1, slot: 0, root: RootType::Table, dword: 0 }],
                 4,
             ),
             vec![table(ResourceType::Cbv)],
@@ -10174,121 +6712,34 @@ kernel void test_compute(const device Words *heap [[buffer(0)]], constant Argume
             depth_enable: false,
             topology: 3,
             target_count: 1,
-            inputs: vec![xsm::metal::InputElement {
-                semantic: "POSITION".into(),
-                index: 0,
-                format: 16,
-                slot: 0,
-                offset: 0,
-                per_instance: false,
-                step_rate: 0,
-            }],
+            inputs: vec![xsm::metal::InputElement { semantic: "POSITION".into(), index: 0, format: 16, slot: 0, offset: 0, per_instance: false, step_rate: 0 }],
             ..Graphics::default()
         };
-        let description = Description {
-            kind: Kind::Vertex,
-            stages: vec!["vertex", "pixel"],
-            root: None,
-            graphics: Some(graphics),
-        };
+        let description = Description { kind: Kind::Vertex, stages: vec!["vertex", "pixel"], root: None, graphics: Some(graphics) };
         let pipeline = HostPipeline::for_test(host, Some(vertex), Some(pixel), None);
 
         // A triangle over the left half, then a rectangle (three corners:
         // top left, bottom left, bottom right of the right half's lower
         // part) whose fourth corner the backend makes.
-        let vertices: Vec<[f32; 2]> = vec![
-            [-1.0, 3.0],
-            [-1.0, -1.0],
-            [0.0, -1.0],
-            [0.0, 0.0],
-            [0.0, -1.0],
-            [1.0, -1.0],
-        ];
+        let vertices: Vec<[f32; 2]> = vec![[-1.0, 3.0], [-1.0, -1.0], [0.0, -1.0], [0.0, 0.0], [0.0, -1.0], [1.0, -1.0]];
         let (texture, colour_target) = target(host, 64, 32);
         let mut state = DrawState::new(0);
         state.heaps = [heap as usize, 0];
         state.graphics = RootArguments(vec![RootArgument::Table(start + 3 * 32)]);
         state.topology = 4;
-        state.vertex = vec![Some(VertexView {
-            address: vertices.as_ptr() as u64,
-            bytes: 48,
-            stride: 8,
-        })];
-        state.viewports = vec![Viewport {
-            x: 0.0,
-            y: 0.0,
-            width: 64.0,
-            height: 32.0,
-            min_depth: 0.0,
-            max_depth: 1.0,
-        }];
-        state.scissors = vec![Rect {
-            left: 0,
-            top: 0,
-            right: 64,
-            bottom: 32,
-        }];
-        state.targets = Targets {
-            color: vec![Some(colour_target)],
-            depth: None,
-            missing: 0,
-        };
+        state.vertex = vec![Some(VertexView { address: vertices.as_ptr() as u64, bytes: 48, stride: 8 })];
+        state.viewports = vec![Viewport { x: 0.0, y: 0.0, width: 64.0, height: 32.0, min_depth: 0.0, max_depth: 1.0 }];
+        state.scissors = vec![Rect { left: 0, top: 0, right: 64, bottom: 32 }];
+        state.targets = Targets { color: vec![Some(colour_target)], depth: None, missing: 0 };
         let mut run = Run::new(host);
-        let draw = |first_vertex| Call::Draw {
-            vertices: 3,
-            instances: 1,
-            first_vertex,
-            first_instance: 0,
-        };
-        assert_eq!(
-            run.draw(
-                &DrawCall {
-                    call: draw(0),
-                    state: &state
-                },
-                &description,
-                &pipeline
-            ),
-            Ok(())
-        );
+        let draw = |first_vertex| Call::Draw { vertices: 3, instances: 1, first_vertex, first_instance: 0 };
+        assert_eq!(run.draw(&DrawCall { call: draw(0), state: &state }, &description, &pipeline), Ok(()));
         state.topology = RECTANGLES;
-        assert_eq!(
-            run.draw(
-                &DrawCall {
-                    call: draw(3),
-                    state: &state
-                },
-                &description,
-                &pipeline
-            ),
-            Ok(())
-        );
+        assert_eq!(run.draw(&DrawCall { call: draw(3), state: &state }, &description, &pipeline), Ok(()));
         // What the backend does not draw says so.
         state.topology = 6;
-        assert!(
-            run.draw(
-                &DrawCall {
-                    call: draw(0),
-                    state: &state
-                },
-                &description,
-                &pipeline
-            )
-            .is_err()
-        );
-        assert!(
-            run.dispatch(
-                &DrawCall {
-                    call: Call::Dispatch {
-                        groups: [1, 1, 1],
-                        flags: 0
-                    },
-                    state: &state
-                },
-                &pipeline
-            )
-            .is_err()
-        );
+        assert!(run.draw(&DrawCall { call: draw(0), state: &state }, &description, &pipeline).is_err());
+        assert!(run.dispatch(&DrawCall { call: Call::Dispatch { groups: [1, 1, 1], flags: 0 }, state: &state }, &pipeline).is_err());
 
         // The dispatch: 4 groups of 16 threads write 64 dwords.
         let compute = MetalShader::for_test(
@@ -10297,73 +6748,25 @@ kernel void test_compute(const device Words *heap [[buffer(0)]], constant Argume
             info(
                 Stage::Compute,
                 "test_compute",
-                StageInfo::Compute {
-                    threads: [16, 1, 1],
-                },
-                vec![
-                    UserData {
-                        index: 0,
-                        slot: 0,
-                        root: RootType::Table,
-                        dword: 0,
-                    },
-                    UserData {
-                        index: 2,
-                        slot: 1,
-                        root: RootType::Constants,
-                        dword: 1,
-                    },
-                ],
+                StageInfo::Compute { threads: [16, 1, 1] },
+                vec![UserData { index: 0, slot: 0, root: RootType::Table, dword: 0 }, UserData { index: 2, slot: 1, root: RootType::Constants, dword: 1 }],
                 4,
             ),
             vec![table(ResourceType::Uav)],
         );
         let computes = HostPipeline::for_test(host, None, None, Some(compute));
-        state.compute = RootArguments(vec![
-            RootArgument::Table(start + 5 * 32),
-            RootArgument::Constants(vec![0, 1000]),
-        ]);
-        assert_eq!(
-            run.dispatch(
-                &DrawCall {
-                    call: Call::Dispatch {
-                        groups: [4, 1, 1],
-                        flags: 0
-                    },
-                    state: &state
-                },
-                &computes
-            ),
-            Ok(())
-        );
+        state.compute = RootArguments(vec![RootArgument::Table(start + 5 * 32), RootArgument::Constants(vec![0, 1000])]);
+        assert_eq!(run.dispatch(&DrawCall { call: Call::Dispatch { groups: [4, 1, 1], flags: 0 }, state: &state }, &computes), Ok(()));
         // Counted in threads (the console's `DispatchX`): 20 threads are 2 groups.
-        assert_eq!(
-            run.dispatch(
-                &DrawCall {
-                    call: Call::Dispatch {
-                        groups: [20, 1, 1],
-                        flags: THREAD_DIMENSIONS
-                    },
-                    state: &state
-                },
-                &computes
-            ),
-            Ok(())
-        );
+        assert_eq!(run.dispatch(&DrawCall { call: Call::Dispatch { groups: [20, 1, 1], flags: THREAD_DIMENSIONS }, state: &state }, &computes), Ok(()));
         run.flush();
 
         let read = |x, y| read_texels(host, &texture.texture(), 0, 0, (x, y), (1, 1), 4).unwrap();
         let drawn = vec![0, 255, 128, 255];
         // The triangle covers the left half (its right edge is at x = 32).
-        assert_eq!(
-            (read(2, 2), read(30, 30), read(40, 2)),
-            (drawn.clone(), drawn.clone(), vec![0; 4])
-        );
+        assert_eq!((read(2, 2), read(30, 30), read(40, 2)), (drawn.clone(), drawn.clone(), vec![0; 4]));
         // The rectangle: the right half's lower half, both of its triangles.
-        assert_eq!(
-            (read(34, 30), read(62, 18), read(62, 30), read(62, 14)),
-            (drawn.clone(), drawn.clone(), drawn, vec![0; 4])
-        );
+        assert_eq!((read(34, 30), read(62, 18), read(62, 30), read(62, 14)), (drawn.clone(), drawn.clone(), drawn, vec![0; 4]));
         // The dispatch wrote the "title's" memory itself.
         let expected: Vec<u32> = (0..64).map(|i| i * 3 + 1000).collect();
         assert_eq!(written, expected);
@@ -10378,9 +6781,7 @@ kernel void test_compute(const device Words *heap [[buffer(0)]], constant Argume
     /// value. One whose output there is float is refused.
     #[test]
     fn integer_targets_take_integer_outputs_bit_for_bit() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         const SOURCE: &str = r#"
 #include <metal_stdlib>
 using namespace metal;
@@ -10412,12 +6813,7 @@ fragment Targets test_ids(Out in [[stage_in]]) {
                         instance_id_index: -1,
                         needs_draw_params: false,
                         output_size_in_bytes: 16,
-                        inputs: vec![xsm::reflection::Attribute {
-                            name: "position0".into(),
-                            index: 0,
-                            element_type: "Float".into(),
-                            columns: 2,
-                        }],
+                        inputs: vec![xsm::reflection::Attribute { name: "position0".into(), index: 0, element_type: "Float".into(), columns: 2 }],
                         outputs: Vec::new(),
                     }),
                     Vec::new(),
@@ -10427,45 +6823,17 @@ fragment Targets test_ids(Out in [[stage_in]]) {
             )
         };
         let pixel = |rt_index_int| {
-            MetalShader::for_test(
-                host,
-                SOURCE,
-                info(
-                    Stage::Pixel,
-                    "test_ids",
-                    StageInfo::Fragment(xsm::reflection::FragmentInfo {
-                        num_render_targets: 2,
-                        rt_index_int,
-                        discards: false,
-                    }),
-                    Vec::new(),
-                    0,
-                ),
-                Vec::new(),
-            )
+            MetalShader::for_test(host, SOURCE, info(Stage::Pixel, "test_ids", StageInfo::Fragment(xsm::reflection::FragmentInfo { num_render_targets: 2, rt_index_int, discards: false }), Vec::new(), 0), Vec::new())
         };
         let graphics = Graphics {
             cull: 1,
             depth_enable: false,
             topology: 3,
             target_count: 2,
-            inputs: vec![xsm::metal::InputElement {
-                semantic: "POSITION".into(),
-                index: 0,
-                format: 16,
-                slot: 0,
-                offset: 0,
-                per_instance: false,
-                step_rate: 0,
-            }],
+            inputs: vec![xsm::metal::InputElement { semantic: "POSITION".into(), index: 0, format: 16, slot: 0, offset: 0, per_instance: false, step_rate: 0 }],
             ..Graphics::default()
         };
-        let description = Description {
-            kind: Kind::Vertex,
-            stages: vec!["vertex", "pixel"],
-            root: None,
-            graphics: Some(graphics),
-        };
+        let description = Description { kind: Kind::Vertex, stages: vec!["vertex", "pixel"], root: None, graphics: Some(graphics) };
         let pipeline = HostPipeline::for_test(host, Some(vertex()), Some(pixel(0b10)), None);
         let float_output = HostPipeline::for_test(host, Some(vertex()), Some(pixel(0)), None);
 
@@ -10475,62 +6843,21 @@ fragment Targets test_ids(Out in [[stage_in]]) {
         let (ids, id_target) = target_of(host, 42, 64, 32);
         let mut state = DrawState::new(0);
         state.topology = 4;
-        state.vertex = vec![Some(VertexView {
-            address: vertices.as_ptr() as u64,
-            bytes: 24,
-            stride: 8,
-        })];
-        state.viewports = vec![Viewport {
-            x: 0.0,
-            y: 0.0,
-            width: 64.0,
-            height: 32.0,
-            min_depth: 0.0,
-            max_depth: 1.0,
-        }];
-        state.scissors = vec![Rect {
-            left: 0,
-            top: 0,
-            right: 64,
-            bottom: 32,
-        }];
-        state.targets = Targets {
-            color: vec![Some(colour_target), Some(id_target)],
-            depth: None,
-            missing: 0,
-        };
+        state.vertex = vec![Some(VertexView { address: vertices.as_ptr() as u64, bytes: 24, stride: 8 })];
+        state.viewports = vec![Viewport { x: 0.0, y: 0.0, width: 64.0, height: 32.0, min_depth: 0.0, max_depth: 1.0 }];
+        state.scissors = vec![Rect { left: 0, top: 0, right: 64, bottom: 32 }];
+        state.targets = Targets { color: vec![Some(colour_target), Some(id_target)], depth: None, missing: 0 };
         let mut run = Run::new(host);
-        let draw = DrawCall {
-            call: Call::Draw {
-                vertices: 3,
-                instances: 1,
-                first_vertex: 0,
-                first_instance: 0,
-            },
-            state: &state,
-        };
+        let draw = DrawCall { call: Call::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 }, state: &state };
         assert!(run.draw(&draw, &description, &float_output).is_err());
         assert_eq!(run.draw(&draw, &description, &pipeline), Ok(()));
         run.flush();
 
-        let id = |x| {
-            u32::from_le_bytes(
-                read_texels(host, &ids.texture(), 0, 0, (x, 4), (1, 1), 4)
-                    .unwrap()
-                    .try_into()
-                    .unwrap(),
-            )
-        };
+        let id = |x| u32::from_le_bytes(read_texels(host, &ids.texture(), 0, 0, (x, 4), (1, 1), 4).unwrap().try_into().unwrap());
         assert_eq!((id(2), id(60)), ((-2.5f32).to_bits(), 0xDEAD_BEEF));
         // RGBA16_FLOAT 0.25, 0.5, 0.75, 1.0.
-        let half: Vec<u8> = [0x3400u16, 0x3800, 0x3a00, 0x3c00]
-            .iter()
-            .flat_map(|h| h.to_le_bytes())
-            .collect();
-        assert_eq!(
-            read_texels(host, &colour.texture(), 0, 0, (2, 4), (1, 1), 8).unwrap(),
-            half
-        );
+        let half: Vec<u8> = [0x3400u16, 0x3800, 0x3a00, 0x3c00].iter().flat_map(|h| h.to_le_bytes()).collect();
+        assert_eq!(read_texels(host, &colour.texture(), 0, 0, (2, 4), (1, 1), 8).unwrap(), half);
     }
 
     /// Mesh pipelines and indirect executions: a mesh dispatch draws one
@@ -10539,22 +6866,14 @@ fragment Targets test_ids(Out in [[stage_in]]) {
     /// as the count the title keeps in memory says.
     #[test]
     fn mesh_dispatches_and_indirect_executions_run() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         let mesh = MetalShader::for_test(
             host,
             STAGES,
             info(
                 Stage::Mesh,
                 "test_mesh",
-                StageInfo::Mesh(xsm::reflection::MeshInfo {
-                    max_vertex_output_count: 3,
-                    max_primitive_output_count: 1,
-                    primitive_topology: "Triangle".into(),
-                    max_payload_size_in_bytes: 0,
-                    num_threads: [1, 1, 1],
-                }),
+                StageInfo::Mesh(xsm::reflection::MeshInfo { max_vertex_output_count: 3, max_primitive_output_count: 1, primitive_topology: "Triangle".into(), max_payload_size_in_bytes: 0, num_threads: [1, 1, 1] }),
                 Vec::new(),
                 0,
             ),
@@ -10565,11 +6884,7 @@ fragment Targets test_ids(Out in [[stage_in]]) {
         let start = crate::descriptor::heap(heap).start;
         let colour: Vec<f32> = vec![1.0, 0.0, 0.0, 1.0];
         let constants = colour.as_ptr() as u64;
-        crate::descriptor::create_cbv(
-            std::ptr::null(),
-            &[constants as u32, (constants >> 32) as u32, 16, 0],
-            start + 32,
-        );
+        crate::descriptor::create_cbv(std::ptr::null(), &[constants as u32, (constants >> 32) as u32, 16, 0], start + 32);
         let pixel = || {
             MetalShader::for_test(
                 host,
@@ -10577,44 +6892,15 @@ fragment Targets test_ids(Out in [[stage_in]]) {
                 info(
                     Stage::Pixel,
                     "test_fragment",
-                    StageInfo::Fragment(xsm::reflection::FragmentInfo {
-                        num_render_targets: 1,
-                        rt_index_int: 0,
-                        discards: false,
-                    }),
-                    vec![UserData {
-                        index: 1,
-                        slot: 0,
-                        root: RootType::Table,
-                        dword: 0,
-                    }],
+                    StageInfo::Fragment(xsm::reflection::FragmentInfo { num_render_targets: 1, rt_index_int: 0, discards: false }),
+                    vec![UserData { index: 1, slot: 0, root: RootType::Table, dword: 0 }],
                     4,
                 ),
-                vec![UsedResource {
-                    kind: ResourceType::Cbv,
-                    root: RootType::Table,
-                    table_offset_dwords: 0,
-                    lower_bound: 0,
-                    stride: 0,
-                    dwords: 4,
-                    user_data: 0,
-                    slot: 0,
-                }],
+                vec![UsedResource { kind: ResourceType::Cbv, root: RootType::Table, table_offset_dwords: 0, lower_bound: 0, stride: 0, dwords: 4, user_data: 0, slot: 0 }],
             )
         };
-        let graphics = Graphics {
-            cull: 1,
-            depth_enable: false,
-            topology: 3,
-            target_count: 1,
-            ..Graphics::default()
-        };
-        let description = Description {
-            kind: Kind::Mesh,
-            stages: vec!["mesh", "pixel"],
-            root: None,
-            graphics: Some(graphics.clone()),
-        };
+        let graphics = Graphics { cull: 1, depth_enable: false, topology: 3, target_count: 1, ..Graphics::default() };
+        let description = Description { kind: Kind::Mesh, stages: vec!["mesh", "pixel"], root: None, graphics: Some(graphics.clone()) };
         let meshes = HostPipeline::for_test(host, Some(mesh), Some(pixel()), None);
         let (direct, direct_target) = target(host, 64, 32);
         let (indirect, indirect_target) = target(host, 64, 32);
@@ -10622,68 +6908,18 @@ fragment Targets test_ids(Out in [[stage_in]]) {
         state.heaps = [heap as usize, 0];
         state.graphics = RootArguments(vec![RootArgument::Table(start + 32)]);
         state.topology = 4;
-        state.targets = Targets {
-            color: vec![Some(direct_target)],
-            depth: None,
-            missing: 0,
-        };
+        state.targets = Targets { color: vec![Some(direct_target)], depth: None, missing: 0 };
         let mut run = Run::new(host);
         // One group: the left half only.
-        assert_eq!(
-            run.draw(
-                &DrawCall {
-                    call: Call::Mesh { groups: [1, 1, 1] },
-                    state: &state
-                },
-                &description,
-                &meshes
-            ),
-            Ok(())
-        );
+        assert_eq!(run.draw(&DrawCall { call: Call::Mesh { groups: [1, 1, 1] }, state: &state }, &description, &meshes), Ok(()));
         // Indirectly, two groups: both halves.
         let groups = [2u32, 1, 1];
         let signature = crate::signature::test_signature(12, INDIRECT_MESH) as usize;
-        state.targets = Targets {
-            color: vec![Some(indirect_target)],
-            depth: None,
-            missing: 0,
-        };
-        let call = Call::Indirect {
-            signature,
-            stride: 12,
-            kind: INDIRECT_MESH,
-            max: 1,
-            arguments: groups.as_ptr() as u64,
-            count: 0,
-        };
-        assert_eq!(
-            run.draw(
-                &DrawCall {
-                    call,
-                    state: &state
-                },
-                &description,
-                &meshes
-            ),
-            Ok(())
-        );
+        state.targets = Targets { color: vec![Some(indirect_target)], depth: None, missing: 0 };
+        let call = Call::Indirect { signature, stride: 12, kind: INDIRECT_MESH, max: 1, arguments: groups.as_ptr() as u64, count: 0 };
+        assert_eq!(run.draw(&DrawCall { call, state: &state }, &description, &meshes), Ok(()));
         // A vertex draw with a mesh pipeline is not one.
-        assert!(
-            run.draw(
-                &DrawCall {
-                    call: Call::Draw {
-                        vertices: 3,
-                        instances: 1,
-                        first_vertex: 0,
-                        first_instance: 0
-                    },
-                    state: &state
-                },
-                &description,
-                &meshes
-            )
-            .is_err()
-        );
+        assert!(run.draw(&DrawCall { call: Call::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 }, state: &state }, &description, &meshes).is_err());
 
         // Indirect draws of a vertex pipeline: three records in memory, of
         // which the count in memory says two run (the third would cover
@@ -10699,12 +6935,7 @@ fragment Targets test_ids(Out in [[stage_in]]) {
                     instance_id_index: -1,
                     needs_draw_params: false,
                     output_size_in_bytes: 16,
-                    inputs: vec![xsm::reflection::Attribute {
-                        name: "position0".into(),
-                        index: 0,
-                        element_type: "Float".into(),
-                        columns: 2,
-                    }],
+                    inputs: vec![xsm::reflection::Attribute { name: "position0".into(), index: 0, element_type: "Float".into(), columns: 2 }],
                     outputs: Vec::new(),
                 }),
                 Vec::new(),
@@ -10712,113 +6943,30 @@ fragment Targets test_ids(Out in [[stage_in]]) {
             ),
             Vec::new(),
         );
-        let inputs = vec![xsm::metal::InputElement {
-            semantic: "POSITION".into(),
-            index: 0,
-            format: 16,
-            slot: 0,
-            offset: 0,
-            per_instance: false,
-            step_rate: 0,
-        }];
-        let lists = Description {
-            kind: Kind::Vertex,
-            stages: vec!["vertex", "pixel"],
-            root: None,
-            graphics: Some(Graphics { inputs, ..graphics }),
-        };
+        let inputs = vec![xsm::metal::InputElement { semantic: "POSITION".into(), index: 0, format: 16, slot: 0, offset: 0, per_instance: false, step_rate: 0 }];
+        let lists = Description { kind: Kind::Vertex, stages: vec!["vertex", "pixel"], root: None, graphics: Some(Graphics { inputs, ..graphics }) };
         let vertices_pipeline = HostPipeline::for_test(host, Some(vertex), Some(pixel()), None);
         // Three small triangles: top left, bottom left, and one over the
         // right half.
-        let vertices: Vec<[f32; 2]> = vec![
-            [-1.0, 1.0],
-            [-1.0, 0.5],
-            [-0.5, 0.5],
-            [-1.0, -0.5],
-            [-1.0, -1.0],
-            [-0.5, -1.0],
-            [0.0, 3.0],
-            [0.0, -1.0],
-            [1.0, -1.0],
-        ];
+        let vertices: Vec<[f32; 2]> = vec![[-1.0, 1.0], [-1.0, 0.5], [-0.5, 0.5], [-1.0, -0.5], [-1.0, -1.0], [-0.5, -1.0], [0.0, 3.0], [0.0, -1.0], [1.0, -1.0]];
         let records: Vec<[u32; 4]> = vec![[3, 1, 0, 0], [3, 1, 3, 0], [3, 1, 6, 0]];
         let count = 2u32;
         let (drawn, drawn_target) = target(host, 64, 32);
-        state.targets = Targets {
-            color: vec![Some(drawn_target)],
-            depth: None,
-            missing: 0,
-        };
-        state.vertex = vec![Some(VertexView {
-            address: vertices.as_ptr() as u64,
-            bytes: 72,
-            stride: 8,
-        })];
+        state.targets = Targets { color: vec![Some(drawn_target)], depth: None, missing: 0 };
+        state.vertex = vec![Some(VertexView { address: vertices.as_ptr() as u64, bytes: 72, stride: 8 })];
         let signature = crate::signature::test_signature(16, INDIRECT_DRAW) as usize;
-        let call = Call::Indirect {
-            signature,
-            stride: 16,
-            kind: INDIRECT_DRAW,
-            max: 3,
-            arguments: records.as_ptr() as u64,
-            count: (&raw const count) as u64,
-        };
-        assert_eq!(
-            run.draw(
-                &DrawCall {
-                    call,
-                    state: &state
-                },
-                &lists,
-                &vertices_pipeline
-            ),
-            Ok(())
-        );
+        let call = Call::Indirect { signature, stride: 16, kind: INDIRECT_DRAW, max: 3, arguments: records.as_ptr() as u64, count: (&raw const count) as u64 };
+        assert_eq!(run.draw(&DrawCall { call, state: &state }, &lists, &vertices_pipeline), Ok(()));
         // Of a kind the pipeline does not run: said, not drawn.
-        let call = Call::Indirect {
-            signature,
-            stride: 12,
-            kind: INDIRECT_DISPATCH,
-            max: 1,
-            arguments: groups.as_ptr() as u64,
-            count: 0,
-        };
-        assert!(
-            run.draw(
-                &DrawCall {
-                    call,
-                    state: &state
-                },
-                &lists,
-                &vertices_pipeline
-            )
-            .is_err()
-        );
+        let call = Call::Indirect { signature, stride: 12, kind: INDIRECT_DISPATCH, max: 1, arguments: groups.as_ptr() as u64, count: 0 };
+        assert!(run.draw(&DrawCall { call, state: &state }, &lists, &vertices_pipeline).is_err());
         run.flush();
 
         let red = vec![255, 0, 0, 255];
-        let read = |texture: &Arc<HostTexture>, x, y| {
-            read_texels(host, &texture.texture(), 0, 0, (x, y), (1, 1), 4).unwrap()
-        };
-        assert_eq!(
-            (read(&direct, 2, 30), read(&direct, 34, 30)),
-            (red.clone(), vec![0; 4]),
-            "one group"
-        );
-        assert_eq!(
-            (read(&indirect, 2, 30), read(&indirect, 34, 30)),
-            (red.clone(), red.clone()),
-            "two groups, counted in memory"
-        );
-        assert_eq!(
-            (
-                read(&drawn, 2, 6),
-                read(&drawn, 2, 30),
-                read(&drawn, 34, 30)
-            ),
-            (red.clone(), red, vec![0; 4]),
-            "two of three records"
-        );
+        let read = |texture: &Arc<HostTexture>, x, y| read_texels(host, &texture.texture(), 0, 0, (x, y), (1, 1), 4).unwrap();
+        assert_eq!((read(&direct, 2, 30), read(&direct, 34, 30)), (red.clone(), vec![0; 4]), "one group");
+        assert_eq!((read(&indirect, 2, 30), read(&indirect, 34, 30)), (red.clone(), red.clone()), "two groups, counted in memory");
+        assert_eq!((read(&drawn, 2, 6), read(&drawn, 2, 30), read(&drawn, 34, 30)), (red.clone(), red, vec![0; 4]), "two of three records");
         crate::metal::heaps::released(heap as usize);
     }
 
@@ -10830,9 +6978,7 @@ fragment Targets test_ids(Out in [[stage_in]]) {
     /// it wrote.
     #[test]
     fn records_the_gpu_writes_are_bounded_on_the_gpu_without_a_wait() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         if indirect::mode() != Mode::Clamp {
             return;
         }
@@ -10841,21 +6987,14 @@ fragment Targets test_ids(Out in [[stage_in]]) {
         let start = crate::descriptor::heap(heap).start;
         let colour: Vec<f32> = vec![0.0, 1.0, 0.5, 1.0];
         let constants = colour.as_ptr() as u64;
-        crate::descriptor::create_cbv(
-            null,
-            &[constants as u32, (constants >> 32) as u32, 16, 0],
-            start + 3 * 32,
-        );
+        crate::descriptor::create_cbv(null, &[constants as u32, (constants >> 32) as u32, 16, 0], start + 3 * 32);
         // Two buffers of "title" memory the compute stage writes through
         // unordered views: the records (all ones, but for four dwords of
         // zeros), and what the indirect dispatch writes.
         let mut records = vec![u32::MAX; 64];
         records[32..36].fill(0);
         let mut second = vec![0u32; 64];
-        for (slot, memory) in [
-            (5u64, records.as_mut_ptr() as u64),
-            (6, second.as_mut_ptr() as u64),
-        ] {
+        for (slot, memory) in [(5u64, records.as_mut_ptr() as u64), (6, second.as_mut_ptr() as u64)] {
             let mut placed = [0u32; 16];
             (placed[0], placed[1], placed[4]) = (42, 1, 64);
             (placed[10], placed[11]) = (memory as u32, (memory >> 32) as u32);
@@ -10863,39 +7002,15 @@ fragment Targets test_ids(Out in [[stage_in]]) {
             (buffer[0], buffer[4]) = (1, 256);
             crate::descriptor::create_placed_uav(null, &buffer, &placed, start + slot * 32);
         }
-        let table = |kind: ResourceType| UsedResource {
-            kind,
-            root: RootType::Table,
-            table_offset_dwords: 0,
-            lower_bound: 0,
-            stride: 0,
-            dwords: 4,
-            user_data: 0,
-            slot: 0,
-        };
+        let table = |kind: ResourceType| UsedResource { kind, root: RootType::Table, table_offset_dwords: 0, lower_bound: 0, stride: 0, dwords: 4, user_data: 0, slot: 0 };
         let compute = MetalShader::for_test(
             host,
             STAGES,
             info(
                 Stage::Compute,
                 "test_compute",
-                StageInfo::Compute {
-                    threads: [16, 1, 1],
-                },
-                vec![
-                    UserData {
-                        index: 0,
-                        slot: 0,
-                        root: RootType::Table,
-                        dword: 0,
-                    },
-                    UserData {
-                        index: 2,
-                        slot: 1,
-                        root: RootType::Constants,
-                        dword: 1,
-                    },
-                ],
+                StageInfo::Compute { threads: [16, 1, 1] },
+                vec![UserData { index: 0, slot: 0, root: RootType::Table, dword: 0 }, UserData { index: 2, slot: 1, root: RootType::Constants, dword: 1 }],
                 4,
             ),
             vec![table(ResourceType::Uav)],
@@ -10912,12 +7027,7 @@ fragment Targets test_ids(Out in [[stage_in]]) {
                     instance_id_index: -1,
                     needs_draw_params: false,
                     output_size_in_bytes: 16,
-                    inputs: vec![xsm::reflection::Attribute {
-                        name: "position0".into(),
-                        index: 0,
-                        element_type: "Float".into(),
-                        columns: 2,
-                    }],
+                    inputs: vec![xsm::reflection::Attribute { name: "position0".into(), index: 0, element_type: "Float".into(), columns: 2 }],
                     outputs: Vec::new(),
                 }),
                 Vec::new(),
@@ -10931,44 +7041,15 @@ fragment Targets test_ids(Out in [[stage_in]]) {
             info(
                 Stage::Pixel,
                 "test_fragment",
-                StageInfo::Fragment(xsm::reflection::FragmentInfo {
-                    num_render_targets: 1,
-                    rt_index_int: 0,
-                    discards: false,
-                }),
-                vec![UserData {
-                    index: 1,
-                    slot: 0,
-                    root: RootType::Table,
-                    dword: 0,
-                }],
+                StageInfo::Fragment(xsm::reflection::FragmentInfo { num_render_targets: 1, rt_index_int: 0, discards: false }),
+                vec![UserData { index: 1, slot: 0, root: RootType::Table, dword: 0 }],
                 4,
             ),
             vec![table(ResourceType::Cbv)],
         );
-        let inputs = vec![xsm::metal::InputElement {
-            semantic: "POSITION".into(),
-            index: 0,
-            format: 16,
-            slot: 0,
-            offset: 0,
-            per_instance: false,
-            step_rate: 0,
-        }];
-        let graphics = Graphics {
-            cull: 1,
-            depth_enable: false,
-            topology: 3,
-            target_count: 1,
-            inputs,
-            ..Graphics::default()
-        };
-        let description = Description {
-            kind: Kind::Vertex,
-            stages: vec!["vertex", "pixel"],
-            root: None,
-            graphics: Some(graphics),
-        };
+        let inputs = vec![xsm::metal::InputElement { semantic: "POSITION".into(), index: 0, format: 16, slot: 0, offset: 0, per_instance: false, step_rate: 0 }];
+        let graphics = Graphics { cull: 1, depth_enable: false, topology: 3, target_count: 1, inputs, ..Graphics::default() };
+        let description = Description { kind: Kind::Vertex, stages: vec!["vertex", "pixel"], root: None, graphics: Some(graphics) };
         let draws = HostPipeline::for_test(host, Some(vertex), Some(pixel), None);
         // The dispatch writes dwords 0..16 of the records: 3, 6, 9, 12, ...
         // As a draw record the first four are 3 vertices, 6 instances, from
@@ -10979,129 +7060,50 @@ fragment Targets test_ids(Out in [[stage_in]]) {
         let mut state = DrawState::new(0);
         state.heaps = [heap as usize, 0];
         state.graphics = RootArguments(vec![RootArgument::Table(start + 3 * 32)]);
-        state.compute = RootArguments(vec![
-            RootArgument::Table(start + 5 * 32),
-            RootArgument::Constants(vec![0, 3]),
-        ]);
+        state.compute = RootArguments(vec![RootArgument::Table(start + 5 * 32), RootArgument::Constants(vec![0, 3])]);
         state.topology = 4;
-        state.vertex = vec![Some(VertexView {
-            address: vertices.as_ptr() as u64,
-            bytes: 96,
-            stride: 8,
-        })];
-        state.targets = Targets {
-            color: vec![Some(colour_target)],
-            depth: None,
-            missing: 0,
-        };
+        state.vertex = vec![Some(VertexView { address: vertices.as_ptr() as u64, bytes: 96, stride: 8 })];
+        state.targets = Targets { color: vec![Some(colour_target)], depth: None, missing: 0 };
         let signature = crate::signature::test_signature(16, INDIRECT_DRAW) as usize;
         let at = |dword: usize| records.as_ptr() as u64 + 4 * dword as u64;
-        let indirect_draw = |dword: usize| Call::Indirect {
-            signature,
-            stride: 16,
-            kind: INDIRECT_DRAW,
-            max: 1,
-            arguments: at(dword),
-            count: 0,
-        };
+        let indirect_draw = |dword: usize| Call::Indirect { signature, stride: 16, kind: INDIRECT_DRAW, max: 1, arguments: at(dword), count: 0 };
         let dispatch_signature = crate::signature::test_signature(12, INDIRECT_DISPATCH) as usize;
         let mut recording = Recording::default();
         recording.ops = vec![
-            Op::Call(Call::Dispatch {
-                groups: [1, 1, 1],
-                flags: 0,
-            }),
+            Op::Call(Call::Dispatch { groups: [1, 1, 1], flags: 0 }),
             // Filled by the dispatch; left as it was (all ones); zeros.
             Op::Call(indirect_draw(0)),
             Op::Call(indirect_draw(16)),
             Op::Call(indirect_draw(32)),
         ];
-        let before = [&C.indirect_records_on_gpu, &C.indirect_flushes]
-            .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+        let before = [&C.indirect_records_on_gpu, &C.indirect_flushes].map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
         let mut run = Run::new(host);
-        assert_eq!(
-            run.dispatch(
-                &DrawCall {
-                    call: Call::Dispatch {
-                        groups: [1, 1, 1],
-                        flags: 0
-                    },
-                    state: &state
-                },
-                &computes
-            ),
-            Ok(())
-        );
+        assert_eq!(run.dispatch(&DrawCall { call: Call::Dispatch { groups: [1, 1, 1], flags: 0 }, state: &state }, &computes), Ok(()));
         assert!(run.gpu_writes_pending);
         run.clamp_ahead(&recording, 1, state.index);
         for op in 1..4 {
             run.at_op = op;
-            let Op::Call(call) = recording.ops[op] else {
-                unreachable!()
-            };
-            assert_eq!(
-                run.draw(
-                    &DrawCall {
-                        call,
-                        state: &state
-                    },
-                    &description,
-                    &draws
-                ),
-                Ok(())
-            );
+            let Op::Call(call) = recording.ops[op] else { unreachable!() };
+            assert_eq!(run.draw(&DrawCall { call, state: &state }, &description, &draws), Ok(()));
         }
         // An indirect dispatch of the same program into the second buffer:
         // its groups are dwords 0..3 of the records, which the first
         // dispatch made 3, 6, 9 (and which were all ones before).
-        state.compute = RootArguments(vec![
-            RootArgument::Table(start + 6 * 32),
-            RootArgument::Constants(vec![0, 500]),
-        ]);
+        state.compute = RootArguments(vec![RootArgument::Table(start + 6 * 32), RootArgument::Constants(vec![0, 500])]);
         run.at_op = 4;
-        let call = Call::Indirect {
-            signature: dispatch_signature,
-            stride: 12,
-            kind: INDIRECT_DISPATCH,
-            max: 1,
-            arguments: at(0),
-            count: 0,
-        };
-        assert_eq!(
-            run.dispatch(
-                &DrawCall {
-                    call,
-                    state: &state
-                },
-                &computes
-            ),
-            Ok(())
-        );
+        let call = Call::Indirect { signature: dispatch_signature, stride: 12, kind: INDIRECT_DISPATCH, max: 1, arguments: at(0), count: 0 };
+        assert_eq!(run.dispatch(&DrawCall { call, state: &state }, &computes), Ok(()));
         // Nothing was waited for: what the GPU writes is still pending.
         assert!(run.gpu_writes_pending, "no wait");
         run.flush();
-        let after = [&C.indirect_records_on_gpu, &C.indirect_flushes]
-            .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+        let after = [&C.indirect_records_on_gpu, &C.indirect_flushes].map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
         assert!(after[0] >= before[0] + 4, "four records bounded on the GPU");
-        assert_eq!(
-            &records[..4],
-            &[3, 6, 9, 12],
-            "the dispatch wrote the record"
-        );
+        assert_eq!(&records[..4], &[3, 6, 9, 12], "the dispatch wrote the record");
         let read = |x, y| read_texels(host, &texture.texture(), 0, 0, (x, y), (1, 1), 4).unwrap();
-        assert_eq!(
-            (read(2, 2), read(30, 30), read(40, 2)),
-            (vec![0, 255, 128, 255], vec![0, 255, 128, 255], vec![0; 4]),
-            "the record the dispatch filled was drawn, the others drew nothing"
-        );
+        assert_eq!((read(2, 2), read(30, 30), read(40, 2)), (vec![0, 255, 128, 255], vec![0, 255, 128, 255], vec![0; 4]), "the record the dispatch filled was drawn, the others drew nothing");
         // 3 groups of 16 threads along x: dwords 0..48 of the 64.
-        let expected: Vec<u32> = (0..64)
-            .map(|i| if i < 48 { i * 3 + 500 } else { 0 })
-            .collect();
-        assert_eq!(
-            second, expected,
-            "the indirect dispatch ran with the groups the first wrote"
-        );
+        let expected: Vec<u32> = (0..64).map(|i| if i < 48 { i * 3 + 500 } else { 0 }).collect();
+        assert_eq!(second, expected, "the indirect dispatch ran with the groups the first wrote");
         let _ = after[1];
         crate::metal::heaps::released(heap as usize);
     }
@@ -11111,9 +7113,7 @@ fragment Targets test_ids(Out in [[stage_in]]) {
     /// replaced; and into the overlay, where the pass gets one.
     #[test]
     fn the_wireframe_view_draws_edges_in_a_flat_colour() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         let vertex = MetalShader::for_test(
             host,
             STAGES,
@@ -11125,12 +7125,7 @@ fragment Targets test_ids(Out in [[stage_in]]) {
                     instance_id_index: -1,
                     needs_draw_params: false,
                     output_size_in_bytes: 16,
-                    inputs: vec![xsm::reflection::Attribute {
-                        name: "position0".into(),
-                        index: 0,
-                        element_type: "Float".into(),
-                        columns: 2,
-                    }],
+                    inputs: vec![xsm::reflection::Attribute { name: "position0".into(), index: 0, element_type: "Float".into(), columns: 2 }],
                     outputs: Vec::new(),
                 }),
                 Vec::new(),
@@ -11143,42 +7138,12 @@ fragment Targets test_ids(Out in [[stage_in]]) {
         let pixel = MetalShader::for_test(
             host,
             STAGES,
-            info(
-                Stage::Pixel,
-                "test_fragment",
-                StageInfo::Fragment(xsm::reflection::FragmentInfo {
-                    num_render_targets: 1,
-                    rt_index_int: 0,
-                    discards: false,
-                }),
-                Vec::new(),
-                4,
-            ),
+            info(Stage::Pixel, "test_fragment", StageInfo::Fragment(xsm::reflection::FragmentInfo { num_render_targets: 1, rt_index_int: 0, discards: false }), Vec::new(), 4),
             Vec::new(),
         );
-        let inputs = vec![xsm::metal::InputElement {
-            semantic: "POSITION".into(),
-            index: 0,
-            format: 16,
-            slot: 0,
-            offset: 0,
-            per_instance: false,
-            step_rate: 0,
-        }];
-        let graphics = Graphics {
-            cull: 1,
-            depth_enable: false,
-            topology: 3,
-            target_count: 1,
-            inputs,
-            ..Graphics::default()
-        };
-        let description = Description {
-            kind: Kind::Vertex,
-            stages: vec!["vertex", "pixel"],
-            root: None,
-            graphics: Some(graphics),
-        };
+        let inputs = vec![xsm::metal::InputElement { semantic: "POSITION".into(), index: 0, format: 16, slot: 0, offset: 0, per_instance: false, step_rate: 0 }];
+        let graphics = Graphics { cull: 1, depth_enable: false, topology: 3, target_count: 1, inputs, ..Graphics::default() };
+        let description = Description { kind: Kind::Vertex, stages: vec!["vertex", "pixel"], root: None, graphics: Some(graphics) };
         let pipeline = HostPipeline::for_test(host, Some(vertex), Some(pixel), None);
         // A triangle well inside a 640x360 target: corners at (160, 90),
         // (160, 270), (480, 270).
@@ -11186,87 +7151,34 @@ fragment Targets test_ids(Out in [[stage_in]]) {
         let (texture, colour_target) = target(host, 640, 360);
         let mut state = DrawState::new(0x7f00_1230);
         state.topology = 4;
-        state.vertex = vec![Some(VertexView {
-            address: vertices.as_ptr() as u64,
-            bytes: 24,
-            stride: 8,
-        })];
-        state.targets = Targets {
-            color: vec![Some(colour_target)],
-            depth: None,
-            missing: 0,
-        };
+        state.vertex = vec![Some(VertexView { address: vertices.as_ptr() as u64, bytes: 24, stride: 8 })];
+        state.targets = Targets { color: vec![Some(colour_target)], depth: None, missing: 0 };
         wire::plane_size(1280, 720);
         let mut run = Run::new(host);
         run.wireframe = true;
-        assert_eq!(
-            run.draw(
-                &DrawCall {
-                    call: Call::Draw {
-                        vertices: 3,
-                        instances: 1,
-                        first_vertex: 0,
-                        first_instance: 0
-                    },
-                    state: &state
-                },
-                &description,
-                &pipeline
-            ),
-            Ok(())
-        );
+        assert_eq!(run.draw(&DrawCall { call: Call::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 }, state: &state }, &description, &pipeline), Ok(()));
         let overlaid = run.pass.as_ref().is_some_and(|p| p.overlay);
         run.flush();
-        let colour: Vec<u8> = wire::colour(0x7f00_1230)
-            .iter()
-            .map(|c| (c * 255.0).round() as u8)
-            .collect();
-        let read = |texture: &ProtocolObject<dyn objc2_metal::MTLTexture>, x, y| {
-            read_texels(host, texture, 0, 0, (x, y), (1, 1), 4).unwrap()
-        };
+        let colour: Vec<u8> = wire::colour(0x7f00_1230).iter().map(|c| (c * 255.0).round() as u8).collect();
+        let read = |texture: &ProtocolObject<dyn objc2_metal::MTLTexture>, x, y| read_texels(host, texture, 0, 0, (x, y), (1, 1), 4).unwrap();
         // On the left edge (x = 160) and the bottom edge (y = 270): the
         // colour in the wireframe overlay; inside and outside: nothing.
         // The title's own colour target is not attached or written in
         // wireframe-only mode (zero G-buffer bandwidth).
         // (Within a step of it: how a half rounds is the GPU's business.)
         let is = |texel: Vec<u8>| texel.iter().zip(&colour).all(|(a, b)| a.abs_diff(*b) <= 1);
-        let edge = |texture: &ProtocolObject<dyn objc2_metal::MTLTexture>| {
-            (159..=161).any(|x| is(read(texture, x, 180)))
-                && (269..=271).any(|y| is(read(texture, 300, y)))
-        };
-        assert_eq!(
-            read(&texture.texture(), 160, 180),
-            vec![0; 4],
-            "the title's own colour target is left untouched"
-        );
-        assert_eq!(
-            (
-                read(&texture.texture(), 200, 240),
-                read(&texture.texture(), 500, 100)
-            ),
-            (vec![0; 4], vec![0; 4]),
-            "and nothing else"
-        );
+        let edge = |texture: &ProtocolObject<dyn objc2_metal::MTLTexture>| (159..=161).any(|x| is(read(texture, x, 180))) && (269..=271).any(|y| is(read(texture, 300, y)));
+        assert_eq!(read(&texture.texture(), 160, 180), vec![0; 4], "the title's own colour target is left untouched");
+        assert_eq!((read(&texture.texture(), 200, 240), read(&texture.texture(), 500, 100)), (vec![0; 4], vec![0; 4]), "and nothing else");
         assert!(overlaid, "wireframe pass attaches its own overlay");
         let overlays = wire::take_for_present();
-        assert!(
-            overlays.iter().any(|overlay| edge(overlay)),
-            "the overlay holds the triangle's edges"
-        );
-        assert!(
-            overlays
-                .iter()
-                .all(|overlay| read(overlay, 200, 240) == vec![0; 4]
-                    && read(overlay, 500, 100) == vec![0; 4]),
-            "inside and outside of the triangle stay empty"
-        );
+        assert!(overlays.iter().any(|overlay| edge(overlay)), "the overlay holds the triangle's edges");
+        assert!(overlays.iter().all(|overlay| read(overlay, 200, 240) == vec![0; 4] && read(overlay, 500, 100) == vec![0; 4]), "inside and outside of the triangle stay empty");
     }
 
     #[test]
     fn render_targetless_uav_draw_executes_fragment_shader() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         const TARGETLESS_SHADERS: &str = r#"
             #include <metal_stdlib>
             using namespace metal;
@@ -11310,44 +7222,14 @@ fragment Targets test_ids(Out in [[stage_in]]) {
             info(
                 Stage::Pixel,
                 "tl_frag",
-                StageInfo::Fragment(xsm::reflection::FragmentInfo {
-                    num_render_targets: 0,
-                    rt_index_int: 0,
-                    discards: false,
-                }),
-                vec![UserData {
-                    index: 1,
-                    slot: 0,
-                    root: RootType::Table,
-                    dword: 0,
-                }],
+                StageInfo::Fragment(xsm::reflection::FragmentInfo { num_render_targets: 0, rt_index_int: 0, discards: false }),
+                vec![UserData { index: 1, slot: 0, root: RootType::Table, dword: 0 }],
                 4,
             ),
-            vec![UsedResource {
-                kind: ResourceType::Uav,
-                root: RootType::Table,
-                table_offset_dwords: 0,
-                lower_bound: 0,
-                stride: 0,
-                dwords: 4,
-                user_data: 0,
-                slot: 0,
-            }],
+            vec![UsedResource { kind: ResourceType::Uav, root: RootType::Table, table_offset_dwords: 0, lower_bound: 0, stride: 0, dwords: 4, user_data: 0, slot: 0 }],
         );
-        let graphics = Graphics {
-            cull: 1,
-            depth_enable: false,
-            topology: 3,
-            target_count: 0,
-            inputs: Vec::new(),
-            ..Graphics::default()
-        };
-        let description = Description {
-            kind: Kind::Vertex,
-            stages: vec!["vertex", "pixel"],
-            root: None,
-            graphics: Some(graphics),
-        };
+        let graphics = Graphics { cull: 1, depth_enable: false, topology: 3, target_count: 0, inputs: Vec::new(), ..Graphics::default() };
+        let description = Description { kind: Kind::Vertex, stages: vec!["vertex", "pixel"], root: None, graphics: Some(graphics) };
         let pipeline = HostPipeline::for_test(host, Some(vertex), Some(pixel), None);
         let heap = crate::descriptor::test_heap(8, false);
         let start = crate::descriptor::heap(heap).start;
@@ -11355,72 +7237,23 @@ fragment Targets test_ids(Out in [[stage_in]]) {
         let at = out_val.as_mut_ptr() as u64;
         // Raw buffer UAV at slot 1.
         let res_desc: [u32; 14] = [1, 0, 0, 0, 256, 0, 1, 1 | (1 << 16), 0, 1, 0, 1, 4, 0];
-        let uav_desc: [u32; 16] = [
-            41,
-            1,
-            0,
-            0,
-            64,
-            0,
-            1,
-            0,
-            0,
-            0,
-            at as u32,
-            (at >> 32) as u32,
-            0,
-            0,
-            0,
-            0,
-        ];
+        let uav_desc: [u32; 16] = [41, 1, 0, 0, 64, 0, 1, 0, 0, 0, at as u32, (at >> 32) as u32, 0, 0, 0, 0];
         crate::descriptor::create_placed_uav(std::ptr::null(), &res_desc, &uav_desc, start + 32);
         let mut state = DrawState::new(0x7f00_9999);
         state.heaps = [heap as usize, 0];
         state.graphics = RootArguments(vec![RootArgument::Table(start + 32)]);
         state.topology = 4;
-        state.viewports = vec![Viewport {
-            x: 0.0,
-            y: 0.0,
-            width: 40.0,
-            height: 23.0,
-            min_depth: 0.0,
-            max_depth: 1.0,
-        }];
-        state.scissors = vec![Rect {
-            left: 0,
-            top: 0,
-            right: 40,
-            bottom: 23,
-        }];
-        state.targets = Targets {
-            color: Vec::new(),
-            depth: None,
-            missing: 0,
-        };
+        state.viewports = vec![Viewport { x: 0.0, y: 0.0, width: 40.0, height: 23.0, min_depth: 0.0, max_depth: 1.0 }];
+        state.scissors = vec![Rect { left: 0, top: 0, right: 40, bottom: 23 }];
+        state.targets = Targets { color: Vec::new(), depth: None, missing: 0 };
         let mut run = Run::new(host);
         assert_eq!(
-            run.draw(
-                &DrawCall {
-                    call: Call::Draw {
-                        vertices: 3,
-                        instances: 1,
-                        first_vertex: 0,
-                        first_instance: 0
-                    },
-                    state: &state
-                },
-                &description,
-                &pipeline
-            ),
+            run.draw(&DrawCall { call: Call::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 }, state: &state }, &description, &pipeline),
             Ok(())
         );
         run.flush();
         heaps::released(heap as usize);
-        assert_eq!(
-            out_val[0],
-            40 * 23,
-            "all 40x23 tiles must be rasterized into the UAV in a render-targetless pass"
-        );
+        assert_eq!(out_val[0], 40 * 23, "all 40x23 tiles must be rasterized into the UAV in a render-targetless pass");
     }
 
     /// Indexed `RECTLIST` draws — both direct `Call::DrawIndexed` and indirect
@@ -11429,9 +7262,7 @@ fragment Targets test_ids(Out in [[stage_in]]) {
     /// triangles on the GPU and cover the synthesized fourth corner.
     #[test]
     fn indexed_rectangles_direct_and_indirect_draw_both_triangles() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         const RECT_SHADER: &str = r#"
 #include <metal_stdlib>
 using namespace metal;
@@ -11457,12 +7288,7 @@ fragment float4 rect_fs() {
                     instance_id_index: -1,
                     needs_draw_params: false,
                     output_size_in_bytes: 16,
-                    inputs: vec![xsm::reflection::Attribute {
-                        name: "position0".into(),
-                        index: 0,
-                        element_type: "Float".into(),
-                        columns: 2,
-                    }],
+                    inputs: vec![xsm::reflection::Attribute { name: "position0".into(), index: 0, element_type: "Float".into(), columns: 2 }],
                     outputs: Vec::new(),
                 }),
                 Vec::new(),
@@ -11473,17 +7299,7 @@ fragment float4 rect_fs() {
         let pixel = MetalShader::for_test(
             host,
             RECT_SHADER,
-            info(
-                Stage::Pixel,
-                "rect_fs",
-                StageInfo::Fragment(xsm::reflection::FragmentInfo {
-                    num_render_targets: 1,
-                    rt_index_int: 0,
-                    discards: false,
-                }),
-                Vec::new(),
-                0,
-            ),
+            info(Stage::Pixel, "rect_fs", StageInfo::Fragment(xsm::reflection::FragmentInfo { num_render_targets: 1, rt_index_int: 0, discards: false }), Vec::new(), 0),
             Vec::new(),
         );
         let graphics = Graphics {
@@ -11491,23 +7307,10 @@ fragment float4 rect_fs() {
             depth_enable: false,
             topology: 19,
             target_count: 1,
-            inputs: vec![xsm::metal::InputElement {
-                semantic: "POSITION".into(),
-                index: 0,
-                format: 16,
-                slot: 0,
-                offset: 0,
-                per_instance: false,
-                step_rate: 0,
-            }],
+            inputs: vec![xsm::metal::InputElement { semantic: "POSITION".into(), index: 0, format: 16, slot: 0, offset: 0, per_instance: false, step_rate: 0 }],
             ..Graphics::default()
         };
-        let description = Description {
-            kind: Kind::Vertex,
-            stages: vec!["vertex", "pixel"],
-            root: None,
-            graphics: Some(graphics),
-        };
+        let description = Description { kind: Kind::Vertex, stages: vec!["vertex", "pixel"], root: None, graphics: Some(graphics) };
         let pipeline = HostPipeline::for_test(host, Some(vertex), Some(pixel), None);
 
         // Two rectangles in NDC:
@@ -11527,51 +7330,18 @@ fragment float4 rect_fs() {
         let (texture, colour_target) = target(host, 64, 32);
         let mut state = DrawState::new(0x7f00_abcd);
         state.topology = RECTANGLES;
-        state.vertex = vec![Some(VertexView {
-            address: vertices.as_ptr() as u64,
-            bytes: (vertices.len() * 8) as u32,
-            stride: 8,
-        })];
-        state.index = Some(crate::metal::record::IndexView {
-            address: indices.as_ptr() as u64,
-            bytes: (indices.len() * 2) as u32,
-            format: 57,
-        });
-        state.viewports = vec![Viewport {
-            x: 0.0,
-            y: 0.0,
-            width: 64.0,
-            height: 32.0,
-            min_depth: 0.0,
-            max_depth: 1.0,
-        }];
-        state.scissors = vec![Rect {
-            left: 0,
-            top: 0,
-            right: 64,
-            bottom: 32,
-        }];
-        state.targets = Targets {
-            color: vec![Some(colour_target)],
-            depth: None,
-            missing: 0,
-        };
+        state.vertex = vec![Some(VertexView { address: vertices.as_ptr() as u64, bytes: (vertices.len() * 8) as u32, stride: 8 })];
+        state.index = Some(crate::metal::record::IndexView { address: indices.as_ptr() as u64, bytes: (indices.len() * 2) as u32, format: 57 });
+        state.viewports = vec![Viewport { x: 0.0, y: 0.0, width: 64.0, height: 32.0, min_depth: 0.0, max_depth: 1.0 }];
+        state.scissors = vec![Rect { left: 0, top: 0, right: 64, bottom: 32 }];
+        state.targets = Targets { color: vec![Some(colour_target)], depth: None, missing: 0 };
 
         let signature = crate::signature::test_signature(20, INDIRECT_INDEXED) as usize;
         let mut run = Run::new(host);
         // 1. Direct indexed rectangle draw (left lower quadrant, corner 0).
         assert_eq!(
             run.draw(
-                &DrawCall {
-                    call: Call::DrawIndexed {
-                        indices: 3,
-                        instances: 1,
-                        first_index: 0,
-                        base_vertex: 0,
-                        first_instance: 0
-                    },
-                    state: &state
-                },
+                &DrawCall { call: Call::DrawIndexed { indices: 3, instances: 1, first_index: 0, base_vertex: 0, first_instance: 0 }, state: &state },
                 &description,
                 &pipeline,
             ),
@@ -11582,14 +7352,7 @@ fragment float4 rect_fs() {
         assert_eq!(
             run.draw(
                 &DrawCall {
-                    call: Call::Indirect {
-                        signature,
-                        stride: 20,
-                        kind: INDIRECT_INDEXED,
-                        max: 1,
-                        arguments: indirect_record.as_ptr() as u64,
-                        count: 0
-                    },
+                    call: Call::Indirect { signature, stride: 20, kind: INDIRECT_INDEXED, max: 1, arguments: indirect_record.as_ptr() as u64, count: 0 },
                     state: &state,
                 },
                 &description,
@@ -11605,20 +7368,12 @@ fragment float4 rect_fs() {
         // Left lower quadrant: x in 0..32, y in 16..32 (Metal origin top-left).
         // (2, 18) is near TL (1st tri); (30, 30) is near synthesized BR 4th corner (2nd tri).
         assert_eq!(read(2, 18), drawn, "direct indexed rect 1st triangle");
-        assert_eq!(
-            read(30, 30),
-            drawn,
-            "direct indexed rect synthesized 4th corner"
-        );
+        assert_eq!(read(30, 30), drawn, "direct indexed rect synthesized 4th corner");
         assert_eq!(read(2, 2), empty, "left upper quadrant untouched");
         // Right upper quadrant: x in 32..64, y in 0..16.
         // (34, 14) is near BL (1st tri); (62, 2) is near synthesized TR 4th corner (2nd tri).
         assert_eq!(read(34, 14), drawn, "indirect indexed rect 1st triangle");
-        assert_eq!(
-            read(62, 2),
-            drawn,
-            "indirect indexed rect synthesized 4th corner"
-        );
+        assert_eq!(read(62, 2), drawn, "indirect indexed rect synthesized 4th corner");
         assert_eq!(read(62, 30), empty, "right lower quadrant untouched");
     }
 }
@@ -11626,12 +7381,5 @@ fragment float4 rect_fs() {
 /// `XH_GPU_AMBIENT_ALSO`: see `Run::ambient_after`.
 fn ambient_also() -> &'static [String] {
     static LIST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    LIST.get_or_init(|| {
-        std::env::var("XH_GPU_AMBIENT_ALSO")
-            .unwrap_or_default()
-            .split(',')
-            .map(|a| a.trim().to_owned())
-            .filter(|a| !a.is_empty())
-            .collect()
-    })
+    LIST.get_or_init(|| std::env::var("XH_GPU_AMBIENT_ALSO").unwrap_or_default().split(',').map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect())
 }

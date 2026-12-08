@@ -71,36 +71,17 @@ const PAGE: usize = 4096;
 pub(crate) fn readable_end(at: usize, most: usize) -> Option<usize> {
     unsafe extern "C" {
         static mach_task_self_: u32;
-        fn mach_vm_region(
-            task: u32,
-            address: *mut u64,
-            size: *mut u64,
-            flavor: i32,
-            info: *mut i32,
-            count: *mut u32,
-            object: *mut u32,
-        ) -> i32;
+        fn mach_vm_region(task: u32, address: *mut u64, size: *mut u64, flavor: i32, info: *mut i32, count: *mut u32, object: *mut u32) -> i32;
     }
     const BASIC_INFO_64: i32 = 9;
     const READ: i32 = 1;
     let limit = at.checked_add(most)?;
     let mut end = at;
     while end < limit {
-        let (mut address, mut size, mut info, mut count, mut object) =
-            (end as u64, 0u64, [0i32; 9], 9u32, 0u32);
+        let (mut address, mut size, mut info, mut count, mut object) = (end as u64, 0u64, [0i32; 9], 9u32, 0u32);
         // SAFETY: a query of this task's own address space into locals of
         // the sizes the flavour has.
-        let kr = unsafe {
-            mach_vm_region(
-                mach_task_self_,
-                &mut address,
-                &mut size,
-                BASIC_INFO_64,
-                info.as_mut_ptr(),
-                &mut count,
-                &mut object,
-            )
-        };
+        let kr = unsafe { mach_vm_region(mach_task_self_, &mut address, &mut size, BASIC_INFO_64, info.as_mut_ptr(), &mut count, &mut object) };
         // (The kernel answers with the next mapping when there is none at
         // the address.)
         if kr != 0 || address as usize > end || info[0] & READ == 0 {
@@ -127,12 +108,7 @@ fn forget_stretches(at: usize, len: usize) {
     REPLACED_SEQ.fetch_add(1, Relaxed);
     let end = at.saturating_add(len);
     let mut all = STRETCHES.lock().unwrap_or_else(|e| e.into_inner());
-    let gone: Vec<usize> = all
-        .range(..end)
-        .rev()
-        .filter(|(_, hi)| **hi > at)
-        .map(|(lo, _)| *lo)
-        .collect();
+    let gone: Vec<usize> = all.range(..end).rev().filter(|(_, hi)| **hi > at).map(|(lo, _)| *lo).collect();
     for lo in gone {
         all.remove(&lo);
         STRETCHES_FORGOTTEN.fetch_add(1, Relaxed);
@@ -168,36 +144,17 @@ pub(crate) fn readable_stretch(at: usize, most: usize) -> Option<usize> {
 pub(crate) fn readable_region(at: usize, most: usize) -> Option<(usize, usize)> {
     unsafe extern "C" {
         static mach_task_self_: u32;
-        fn mach_vm_region(
-            task: u32,
-            address: *mut u64,
-            size: *mut u64,
-            flavor: i32,
-            info: *mut i32,
-            count: *mut u32,
-            object: *mut u32,
-        ) -> i32;
+        fn mach_vm_region(task: u32, address: *mut u64, size: *mut u64, flavor: i32, info: *mut i32, count: *mut u32, object: *mut u32) -> i32;
     }
     const BASIC_INFO_64: i32 = 9;
     const READ: i32 = 1;
     let limit = at.checked_add(most)?;
     let (mut lo, mut end) = (at, at);
     while end < limit {
-        let (mut address, mut size, mut info, mut count, mut object) =
-            (end as u64, 0u64, [0i32; 9], 9u32, 0u32);
+        let (mut address, mut size, mut info, mut count, mut object) = (end as u64, 0u64, [0i32; 9], 9u32, 0u32);
         // SAFETY: a query of this task's own address space into locals of
         // the sizes the flavour has.
-        let kr = unsafe {
-            mach_vm_region(
-                mach_task_self_,
-                &mut address,
-                &mut size,
-                BASIC_INFO_64,
-                info.as_mut_ptr(),
-                &mut count,
-                &mut object,
-            )
-        };
+        let kr = unsafe { mach_vm_region(mach_task_self_, &mut address, &mut size, BASIC_INFO_64, info.as_mut_ptr(), &mut count, &mut object) };
         if kr != 0 || address as usize > end || info[0] & READ == 0 {
             break;
         }
@@ -274,8 +231,7 @@ const PIECE: usize = 2 << 20;
 /// service's back (large blocks of the title's C runtime heap) is not
 /// reported: as a net under that, everything kept is dropped every 64
 /// frames.
-static KEPT: std::sync::Mutex<BTreeMap<usize, (usize, Buffer)>> =
-    std::sync::Mutex::new(BTreeMap::new());
+static KEPT: std::sync::Mutex<BTreeMap<usize, (usize, Buffer)>> = std::sync::Mutex::new(BTreeMap::new());
 /// Ranges reported replaced since [`settle`] last looked.
 static REPLACED: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
 static LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -330,10 +286,7 @@ pub(crate) fn replaced(at: usize, len: usize) {
     super::directory::mapping_replaced(at, len);
     super::rt_accel::mapping_replaced(at, len);
     if listening() && len != 0 {
-        REPLACED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((at, len));
+        REPLACED.lock().unwrap_or_else(|e| e.into_inner()).push((at, len));
     }
     if len != 0 {
         let mut ring = REPLACED_RING.lock().unwrap_or_else(|e| e.into_inner());
@@ -347,42 +300,22 @@ pub(crate) fn replaced(at: usize, len: usize) {
 /// The latest replaced mappings (frame, start, length) and the latest
 /// drops of kept buffers (frame, how many, all of them), for the report of
 /// a failed command buffer.
-static REPLACED_RING: std::sync::Mutex<std::collections::VecDeque<(u64, usize, usize)>> =
-    std::sync::Mutex::new(std::collections::VecDeque::new());
-static DROPS_RING: std::sync::Mutex<std::collections::VecDeque<(u64, usize, bool, u64)>> =
-    std::sync::Mutex::new(std::collections::VecDeque::new());
+static REPLACED_RING: std::sync::Mutex<std::collections::VecDeque<(u64, usize, usize)>> = std::sync::Mutex::new(std::collections::VecDeque::new());
+static DROPS_RING: std::sync::Mutex<std::collections::VecDeque<(u64, usize, bool, u64)>> = std::sync::Mutex::new(std::collections::VecDeque::new());
 
 pub(crate) fn replaced_report() -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     if let Ok(ring) = REPLACED_RING.try_lock() {
-        let _ = writeln!(
-            out,
-            "mappings reported replaced: {} so far; the latest {}:",
-            REPORTS.load(Relaxed),
-            ring.len().min(32)
-        );
+        let _ = writeln!(out, "mappings reported replaced: {} so far; the latest {}:", REPORTS.load(Relaxed), ring.len().min(32));
         for (frame, at, len) in ring.iter().rev().take(32) {
-            let _ = writeln!(
-                out,
-                "  frame {frame} {at:#x}..{:#x} ({len:#x} bytes)",
-                at + len
-            );
+            let _ = writeln!(out, "  frame {frame} {at:#x}..{:#x} ({len:#x} bytes)", at + len);
         }
     }
     if let Ok(ring) = DROPS_RING.try_lock() {
-        let _ = writeln!(
-            out,
-            "kept buffers dropped: {} so far (generation now {}); the latest drops:",
-            DROPPED.load(Relaxed),
-            GENERATION.load(Relaxed)
-        );
+        let _ = writeln!(out, "kept buffers dropped: {} so far (generation now {}); the latest drops:", DROPPED.load(Relaxed), GENERATION.load(Relaxed));
         for (frame, n, all, generation) in ring.iter().rev().take(16) {
-            let _ = writeln!(
-                out,
-                "  frame {frame}: {n} dropped{} (generation {generation})",
-                if *all { ", all of them" } else { "" }
-            );
+            let _ = writeln!(out, "  frame {frame}: {n} dropped{} (generation {generation})", if *all { ", all of them" } else { "" });
         }
     }
     out
@@ -393,9 +326,7 @@ pub(crate) fn replaced_report() -> String {
 pub(crate) fn listen() {
     LISTENING.store(true, Relaxed);
     if !xenora_host::services::memory::vm::on_mapping_replaced(replaced) {
-        tracing::warn!(
-            "the memory service already has a listener for replaced mappings: buffers over title memory are made per submission"
-        );
+        tracing::warn!("the memory service already has a listener for replaced mappings: buffers over title memory are made per submission");
         LISTENING.store(false, Relaxed);
     }
 }
@@ -409,10 +340,7 @@ pub(crate) fn still_kept(start: usize, buffer: &Buffer) -> bool {
     if super::arena::still_kept(start, buffer) {
         return true;
     }
-    KEPT.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&start)
-        .is_some_and(|(_, kept)| std::ptr::eq(&*kept.0, &*buffer.0))
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).get(&start).is_some_and(|(_, kept)| std::ptr::eq(&*kept.0, &*buffer.0))
 }
 
 /// [`still_kept`] for many at once, under one lock.
@@ -423,13 +351,7 @@ pub(crate) fn still_kept_each<'a>(buffers: impl Iterator<Item = (usize, &'a Buff
     let items: Vec<(usize, &'a Buffer)> = buffers.collect();
     let mut out = {
         let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-        items
-            .iter()
-            .map(|&(start, buffer)| {
-                kept.get(&start)
-                    .is_some_and(|(_, kept)| std::ptr::eq(&*kept.0, &*buffer.0))
-            })
-            .collect::<Vec<bool>>()
+        items.iter().map(|&(start, buffer)| kept.get(&start).is_some_and(|(_, kept)| std::ptr::eq(&*kept.0, &*buffer.0))).collect::<Vec<bool>>()
     };
     super::arena::still_kept_each(&items, &mut out);
     out
@@ -449,12 +371,7 @@ fn shadow_writes() -> bool {
 /// `XH_GPU_KEPT_NET_FRAMES`: see [`settle`].
 fn kept_net_frames() -> u64 {
     static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("XH_GPU_KEPT_NET_FRAMES")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(64)
-    })
+    *N.get_or_init(|| std::env::var("XH_GPU_KEPT_NET_FRAMES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(64))
 }
 
 /// What kept buffers are current under: grows whenever `settle` lets go
@@ -505,11 +422,7 @@ pub(crate) fn settle(frame: u64) -> Option<u64> {
     let net = kept_net_frames();
     let everything = net != 0 && frame / net != CLEARED_IN.swap(frame / net, Relaxed);
     if replaced.is_empty() && !everything {
-        return Some(if arena_resident_evicted != 0 {
-            GENERATION.fetch_add(1, Relaxed) + 1
-        } else {
-            GENERATION.load(Relaxed)
-        });
+        return Some(if arena_resident_evicted != 0 { GENERATION.fetch_add(1, Relaxed) + 1 } else { GENERATION.load(Relaxed) });
     }
     REPORTS.fetch_add(replaced.len() as u64, Relaxed);
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -555,12 +468,7 @@ pub(crate) fn settle(frame: u64) -> Option<u64> {
         if ring.len() >= 64 {
             ring.pop_front();
         }
-        ring.push_back((
-            frame,
-            dropped_kept,
-            everything || before > 1 << 16,
-            GENERATION.load(Relaxed) + 1,
-        ));
+        ring.push_back((frame, dropped_kept, everything || before > 1 << 16, GENERATION.load(Relaxed) + 1));
     }
     drop(kept);
     for &(at, len) in &replaced {
@@ -581,16 +489,10 @@ pub(crate) fn settle(frame: u64) -> Option<u64> {
 /// such a range lies in is wider than the range (a piece of two megabytes,
 /// mostly), and a program that stores past its view writes whatever of the
 /// title's lies beside it.
-static WRITABLE: std::sync::Mutex<BTreeMap<usize, (usize, &'static str, u32, u32, u32)>> =
-    std::sync::Mutex::new(BTreeMap::new());
+static WRITABLE: std::sync::Mutex<BTreeMap<usize, (usize, &'static str, u32, u32, u32)>> = std::sync::Mutex::new(BTreeMap::new());
 
 pub(crate) fn note_writable(at: usize, len: usize, kind: &'static str, frame: u32) {
-    xenora_host::services::memory::zeros::touched_as(
-        xenora_host::services::memory::zeros::T_GPU_WRITE,
-        at,
-        len,
-        kind,
-    );
+    xenora_host::services::memory::zeros::touched_as(xenora_host::services::memory::zeros::T_GPU_WRITE, at, len, kind);
     xenora_host::services::memory::filed::host_wrote(at, len);
     let mut writable = WRITABLE.lock().unwrap_or_else(|e| e.into_inner());
     if writable.len() >= 1 << 18 && !writable.contains_key(&at) {
@@ -615,21 +517,14 @@ pub(crate) fn note_writable(at: usize, len: usize, kind: &'static str, frame: u3
 /// damaged address ([`physical_report`]): a hit under another address than
 /// the page is shown at now is a write through a view of the old one.
 /// Noted once a range and frame; at most [`PHYSICAL_PAGES`] pages of a range.
-static PHYSICAL: std::sync::Mutex<
-    Option<std::collections::HashMap<usize, (usize, &'static str, u32, u32, u32)>>,
-> = std::sync::Mutex::new(None);
+static PHYSICAL: std::sync::Mutex<Option<std::collections::HashMap<usize, (usize, &'static str, u32, u32, u32)>>> = std::sync::Mutex::new(None);
 const PHYSICAL_PAGES: usize = 64;
 const PAGE64K: usize = 1 << 16;
 
 fn note_physical(at: usize, len: usize, kind: &'static str, frame: u32) {
     let first = at & !(PAGE64K - 1);
     let pages = ((at + len.max(1) - first).div_ceil(PAGE64K)).min(PHYSICAL_PAGES);
-    let pools: Vec<(usize, usize)> = (0..pages)
-        .filter_map(|i| {
-            xenora_host::services::memory::vm::pool_of(first + i * PAGE64K)
-                .map(|pool| (pool, first + i * PAGE64K))
-        })
-        .collect();
+    let pools: Vec<(usize, usize)> = (0..pages).filter_map(|i| xenora_host::services::memory::vm::pool_of(first + i * PAGE64K).map(|pool| (pool, first + i * PAGE64K))).collect();
     if pools.is_empty() {
         return;
     }
@@ -639,9 +534,7 @@ fn note_physical(at: usize, len: usize, kind: &'static str, frame: u32) {
         if physical.len() >= 1 << 18 && !physical.contains_key(&pool) {
             continue;
         }
-        let entry = physical
-            .entry(pool)
-            .or_insert((shown, kind, frame, frame, 0));
+        let entry = physical.entry(pool).or_insert((shown, kind, frame, frame, 0));
         *entry = (shown, kind, entry.2, frame, entry.4 + 1);
     }
 }
@@ -654,52 +547,28 @@ pub(crate) fn physical_report(addresses: &[u64]) -> String {
     use std::fmt::Write as _;
     use xenora_host::services::memory::vm;
     let frame = super::stats::C.frames.load(Relaxed);
-    let mut out = format!(
-        "[xhost] the GPU against the title's frames: {}\n",
-        super::exec::lag_report(frame)
-    );
+    let mut out = format!("[xhost] the GPU against the title's frames: {}\n", super::exec::lag_report(frame));
     let physical = PHYSICAL.try_lock().ok();
     let kept = KEPT.try_lock().ok();
     let mut seen = std::collections::HashSet::new();
     for &a in addresses {
         let page = a as usize & !(PAGE64K - 1);
-        let Some(pool) = vm::pool_of(page) else {
-            continue;
-        };
+        let Some(pool) = vm::pool_of(page) else { continue };
         if !seen.insert(pool) {
             continue;
         }
-        if let Some((shown, kind, first, last, times)) = physical
-            .as_ref()
-            .and_then(|p| p.as_ref())
-            .and_then(|p| p.get(&pool))
-            .copied()
-        {
+        if let Some((shown, kind, first, last, times)) = physical.as_ref().and_then(|p| p.as_ref()).and_then(|p| p.get(&pool)).copied() {
             let _ = writeln!(
                 out,
                 "[xhost]   the physical page behind {a:#x} (shown at {page:#x} now) was given to the GPU to write as {kind} when it was shown at {shown:#x}: frames {first} to {last} ({} frames ago), {times} times{}",
                 frame.saturating_sub(u64::from(last)),
-                if shown == page {
-                    ""
-                } else {
-                    ": ANOTHER ADDRESS than now (a buffer made over the old one still writes this page)"
-                }
+                if shown == page { "" } else { ": ANOTHER ADDRESS than now (a buffer made over the old one still writes this page)" }
             );
         }
         if let Some(kept) = kept.as_ref() {
-            for former in vm::shown_at(pool)
-                .into_iter()
-                .filter(|&f| f & !(PAGE64K - 1) != page)
-            {
-                if let Some((&start, (end, _))) = kept
-                    .range(..=former)
-                    .next_back()
-                    .filter(|(_, (end, _))| former < *end)
-                {
-                    let _ = writeln!(
-                        out,
-                        "[xhost]   the physical page behind {a:#x} was shown at {former:#x} before, and a buffer is STILL KEPT over {start:#x}..{end:#x}: it names this page"
-                    );
+            for former in vm::shown_at(pool).into_iter().filter(|&f| f & !(PAGE64K - 1) != page) {
+                if let Some((&start, (end, _))) = kept.range(..=former).next_back().filter(|(_, (end, _))| former < *end) {
+                    let _ = writeln!(out, "[xhost]   the physical page behind {a:#x} was shown at {former:#x} before, and a buffer is STILL KEPT over {start:#x}..{end:#x}: it names this page");
                 }
             }
         }
@@ -712,8 +581,7 @@ pub(crate) fn physical_report(addresses: &[u64]) -> String {
 /// many bytes, in which frame. They are stores through plain pointers that
 /// no other log sees; a fault report names those at or just after the
 /// addresses its registers hold.
-static BOTTOM_WRITES: std::sync::Mutex<std::collections::VecDeque<(u64, u8, u32)>> =
-    std::sync::Mutex::new(std::collections::VecDeque::new());
+static BOTTOM_WRITES: std::sync::Mutex<std::collections::VecDeque<(u64, u8, u32)>> = std::sync::Mutex::new(std::collections::VecDeque::new());
 
 pub(crate) fn note_bottom_write(address: u64, bytes: usize, frame: u32) {
     let mut writes = BOTTOM_WRITES.lock().unwrap_or_else(|e| e.into_inner());
@@ -727,27 +595,14 @@ pub(crate) fn note_bottom_write(address: u64, bytes: usize, frame: u32) {
 /// given to write, or in the same two megabytes as one.
 pub(crate) fn writable_report(addresses: &[u64]) -> String {
     use std::fmt::Write as _;
-    let Ok(writable) = WRITABLE.try_lock() else {
-        return String::new();
-    };
-    let mut out = format!(
-        "[xhost] ranges of title memory the GPU was given to write: {} (frame now {})\n",
-        writable.len(),
-        super::stats::C.frames.load(Relaxed)
-    );
+    let Ok(writable) = WRITABLE.try_lock() else { return String::new() };
+    let mut out = format!("[xhost] ranges of title memory the GPU was given to write: {} (frame now {})\n", writable.len(), super::stats::C.frames.load(Relaxed));
     if let Ok(writes) = BOTTOM_WRITES.try_lock() {
         let _ = writeln!(out, "[xhost] bottom-of-pipe writes kept: {}", writes.len());
         for &a in addresses {
-            let near: Vec<&(u64, u8, u32)> = writes
-                .iter()
-                .filter(|w| w.0 + 0x40 >= a && w.0 < a + 0x400)
-                .collect();
+            let near: Vec<&(u64, u8, u32)> = writes.iter().filter(|w| w.0 + 0x40 >= a && w.0 < a + 0x400).collect();
             for (at, bytes, frame) in near.iter().rev().take(8).rev() {
-                let _ = writeln!(
-                    out,
-                    "[xhost]   a bottom-of-pipe write of {bytes} bytes at {at:#x} (frame {frame}) lies at {:+#x} from the register value {a:#x}",
-                    *at as i64 - a as i64
-                );
+                let _ = writeln!(out, "[xhost]   a bottom-of-pipe write of {bytes} bytes at {at:#x} (frame {frame}) lies at {:+#x} from the register value {a:#x}", *at as i64 - a as i64);
             }
         }
     }
@@ -755,9 +610,7 @@ pub(crate) fn writable_report(addresses: &[u64]) -> String {
         let a = a as usize;
         let piece = a & !(PIECE - 1);
         let mut said = 0;
-        for (&at, &(len, kind, frame, times, ms)) in
-            writable.range(piece.saturating_sub(64 << 20)..piece + PIECE)
-        {
+        for (&at, &(len, kind, frame, times, ms)) in writable.range(piece.saturating_sub(64 << 20)..piece + PIECE) {
             // The buffer over it: the pieces its bytes lie in.
             let (first, last) = (at & !(PIECE - 1), (at + len.max(1) - 1) & !(PIECE - 1));
             if piece < first || piece > last {
@@ -768,20 +621,13 @@ pub(crate) fn writable_report(addresses: &[u64]) -> String {
                 let _ = writeln!(
                     out,
                     "[xhost]   {a:#x} is {} a GPU-writable {kind} of {len:#x} bytes at {at:#x} (last noted in frame {frame} at {ms} ms, {times} times)",
-                    if inside {
-                        "INSIDE"
-                    } else {
-                        "in the Metal buffer of (but outside)"
-                    }
+                    if inside { "INSIDE" } else { "in the Metal buffer of (but outside)" }
                 );
             }
             said += 1;
         }
         if said > 6 {
-            let _ = writeln!(
-                out,
-                "[xhost]   ({said} GPU-writable ranges share the two megabytes around {a:#x})"
-            );
+            let _ = writeln!(out, "[xhost]   ({said} GPU-writable ranges share the two megabytes around {a:#x})");
         }
     }
     out
@@ -792,26 +638,17 @@ pub(crate) fn writable_report(addresses: &[u64]) -> String {
 /// before names the pages that were there when it was made).
 pub(crate) fn kept_covering(addresses: &[u64]) -> String {
     use std::fmt::Write as _;
-    let Ok(kept) = KEPT.try_lock() else {
-        return String::new();
-    };
+    let Ok(kept) = KEPT.try_lock() else { return String::new() };
     let mut out = String::new();
     for &a in addresses {
         let a = a as usize;
         for (&start, (end, _)) in kept.range(..=a).rev().take(4) {
             if a < *end {
-                let _ = writeln!(
-                    out,
-                    "[xhost]   {a:#x} is in a buffer kept over {start:#x}..{end:#x}"
-                );
+                let _ = writeln!(out, "[xhost]   {a:#x} is in a buffer kept over {start:#x}..{end:#x}");
             }
         }
     }
-    let _ = writeln!(
-        out,
-        "[xhost]   buffers kept over title memory: {}",
-        kept.len()
-    );
+    let _ = writeln!(out, "[xhost]   buffers kept over title memory: {}", kept.len());
     out.push_str(&super::arena::covering(addresses));
     out
 }
@@ -821,89 +658,45 @@ pub(crate) fn kept_covering(addresses: &[u64]) -> String {
 /// `recent` frames.
 pub(crate) fn writable_covering(addresses: &[u64], frame: u32, recent: u32) -> String {
     use std::fmt::Write as _;
-    let Ok(writable) = WRITABLE.try_lock() else {
-        return String::new();
-    };
+    let Ok(writable) = WRITABLE.try_lock() else { return String::new() };
     let mut out = String::new();
     for (&at, &(len, kind, noted, times, ms)) in writable.iter() {
         for &a in addresses {
             let a = a as usize;
             if a >= at && a < at + len {
-                let _ = writeln!(
-                    out,
-                    "[xhost]   {a:#x} is INSIDE a GPU-writable {kind} of {len:#x} bytes at {at:#x}, {:#x} from its start (last noted in frame {noted} at {ms} ms, {times} times)",
-                    a - at
-                );
+                let _ = writeln!(out, "[xhost]   {a:#x} is INSIDE a GPU-writable {kind} of {len:#x} bytes at {at:#x}, {:#x} from its start (last noted in frame {noted} at {ms} ms, {times} times)", a - at);
             }
         }
     }
-    let mut late: Vec<_> = writable
-        .iter()
-        .filter(|(_, v)| v.2 + recent >= frame)
-        .map(|(&at, &v)| (v.0, at, v))
-        .collect();
+    let mut late: Vec<_> = writable.iter().filter(|(_, v)| v.2 + recent >= frame).map(|(&at, &v)| (v.0, at, v)).collect();
     late.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-    let _ = writeln!(
-        out,
-        "[xhost]   GPU-writable ranges noted in the last {recent} frames: {}; the longest:",
-        late.len()
-    );
+    let _ = writeln!(out, "[xhost]   GPU-writable ranges noted in the last {recent} frames: {}; the longest:", late.len());
     for (len, at, (_, kind, noted, times, _)) in late.into_iter().take(40) {
-        let _ = writeln!(
-            out,
-            "[xhost]     {at:#x} +{len:#x} {kind} (frame {noted}, {times} times)"
-        );
+        let _ = writeln!(out, "[xhost]     {at:#x} +{len:#x} {kind} (frame {noted}, {times} times)");
     }
     out
 }
 
 /// For the owner census: the title memory under every kept no-copy buffer.
 pub(crate) fn kept_ranges() -> Vec<(usize, usize)> {
-    KEPT.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .map(|(&at, (end, _))| (at, *end))
-        .collect()
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(&at, (end, _))| (at, *end)).collect()
 }
 
 /// For the totals line: the buffers kept over title memory (how many, their
 /// megabytes, the longest few as start+megabytes).
 /// Bytes of the buffers kept across submissions (for the census).
 pub(crate) fn kept_bytes() -> usize {
-    KEPT.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .map(|(&start, (end, _))| end - start)
-        .sum::<usize>()
-        + super::arena::bytes()
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(&start, (end, _))| end - start).sum::<usize>() + super::arena::bytes()
 }
 
 pub(crate) fn kept_summary() -> String {
     let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let total: usize = kept.iter().map(|(&start, (end, _))| end - start).sum();
-    let mut longest: Vec<(usize, usize)> = kept
-        .iter()
-        .map(|(&start, (end, _))| (end - start, start))
-        .collect();
+    let mut longest: Vec<(usize, usize)> = kept.iter().map(|(&start, (end, _))| (end - start, start)).collect();
     longest.sort_unstable_by(|a, b| b.cmp(a));
-    let top: Vec<String> = longest
-        .iter()
-        .take(8)
-        .map(|(len, start)| format!("{start:#x}+{}", len >> 20))
-        .collect();
-    let over: usize = longest
-        .iter()
-        .filter(|(len, _)| *len >= 16 << 20)
-        .map(|(len, _)| len)
-        .sum();
-    format!(
-        "{} buffers {} MB ({} MB in those of 16 MB and more): {}{}",
-        kept.len(),
-        total >> 20,
-        over >> 20,
-        top.join(" "),
-        super::arena::summary()
-    )
+    let top: Vec<String> = longest.iter().take(8).map(|(len, start)| format!("{start:#x}+{}", len >> 20)).collect();
+    let over: usize = longest.iter().filter(|(len, _)| *len >= 16 << 20).map(|(len, _)| len).sum();
+    format!("{} buffers {} MB ({} MB in those of 16 MB and more): {}{}", kept.len(), total >> 20, over >> 20, top.join(" "), super::arena::summary())
 }
 
 pub(crate) static WRAPPED: AtomicU64 = AtomicU64::new(0);
@@ -960,35 +753,18 @@ impl Views {
     /// submissions by the caller stays alive while this command buffer
     /// runs, and later views in it find it (`draw.rs` root view cache).
     pub(crate) fn hold(&mut self, start: usize, stop: usize, buffer: &Buffer) {
-        self.wrapped
-            .entry(start)
-            .or_insert_with(|| (stop, buffer.clone(), false));
+        self.wrapped.entry(start).or_insert_with(|| (stop, buffer.clone(), false));
     }
 
-    pub(crate) fn hold_arena(
-        &mut self,
-        start: usize,
-        stop: usize,
-        buffer: &Buffer,
-        arena_resident: bool,
-    ) {
-        self.wrapped
-            .entry(start)
-            .or_insert_with(|| (stop, buffer.clone(), arena_resident));
+    pub(crate) fn hold_arena(&mut self, start: usize, stop: usize, buffer: &Buffer, arena_resident: bool) {
+        self.wrapped.entry(start).or_insert_with(|| (stop, buffer.clone(), arena_resident));
     }
 
     pub(crate) fn in_place(&mut self, host: &Host, at: usize, len: usize) -> Option<View> {
         self.view(host, at, len, false, false)
     }
 
-    fn view(
-        &mut self,
-        host: &Host,
-        at: usize,
-        len: usize,
-        writes: bool,
-        may_copy: bool,
-    ) -> Option<View> {
+    fn view(&mut self, host: &Host, at: usize, len: usize, writes: bool, may_copy: bool) -> Option<View> {
         // `XH_GPU_NOCOPY_WRITES=shadow` (an audit): what the GPU may write
         // is never the title's memory itself. It writes a copy, and
         // exactly the range the title described is written back when the
@@ -998,12 +774,7 @@ impl Views {
         if writes && may_copy && shadow_writes() {
             if let Some(shadow) = self.shadows.iter_mut().find(|s| s.at == at && s.len == len) {
                 shadow.written = true;
-                return Some(View {
-                    buffer: shadow.buffer.clone(),
-                    offset: 0,
-                    copy: true,
-                    arena_resident: false,
-                });
+                return Some(View { buffer: shadow.buffer.clone(), offset: 0, copy: true, arena_resident: false });
             }
             if len > 256 << 20 {
                 return None;
@@ -1013,23 +784,13 @@ impl Views {
             // machine ran out of memory 40 frames into the world, run h1:
             // one unordered view is 174 MiB.)
             static MAX: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-            let max = *MAX.get_or_init(|| {
-                std::env::var("XH_GPU_SHADOW_MAX_KB")
-                    .ok()
-                    .and_then(|v| v.trim().parse::<usize>().ok())
-                    .unwrap_or(1024)
-                    << 10
-            });
+            let max = *MAX.get_or_init(|| std::env::var("XH_GPU_SHADOW_MAX_KB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1024) << 10);
             if len > max {
                 return self.view(host, at, len, writes, false);
             }
-            let buffer = host
-                .device
-                .newBufferWithLength_options(len, super::shared_buffer_options())?;
+            let buffer = host.device.newBufferWithLength_options(len, super::shared_buffer_options())?;
             // SAFETY: a shared buffer of `len` bytes nothing else uses yet.
-            let contents = unsafe {
-                std::slice::from_raw_parts_mut(buffer.contents().as_ptr().cast::<u8>(), len)
-            };
+            let contents = unsafe { std::slice::from_raw_parts_mut(buffer.contents().as_ptr().cast::<u8>(), len) };
             if !crate::null::read_into(at as *const u8, contents) {
                 UNREADABLE.fetch_add(1, Relaxed);
                 return None;
@@ -1038,19 +799,8 @@ impl Views {
             SHADOWED.fetch_add(1, Relaxed);
             let buffer = Shared(buffer);
             let before = Some(contents.to_vec());
-            self.shadows.push(Shadow {
-                buffer: buffer.clone(),
-                at,
-                len,
-                written: true,
-                before,
-            });
-            return Some(View {
-                buffer,
-                offset: 0,
-                copy: true,
-                arena_resident: false,
-            });
+            self.shadows.push(Shadow { buffer: buffer.clone(), at, len, written: true, before });
+            return Some(View { buffer, offset: 0, copy: true, arena_resident: false });
         }
         if at == 0 || len == 0 {
             return None;
@@ -1062,14 +812,7 @@ impl Views {
         if len >= 128 << 20 {
             static SAID: AtomicU64 = AtomicU64::new(0);
             if SAID.fetch_add(1, Relaxed) < 24 {
-                tracing::warn!(
-                    at = format_args!("{at:#x}"),
-                    mb = len >> 20,
-                    writes,
-                    may_copy,
-                    frame = super::stats::C.frames.load(Relaxed),
-                    "a very large range of title memory for the GPU"
-                );
+                tracing::warn!(at = format_args!("{at:#x}"), mb = len >> 20, writes, may_copy, frame = super::stats::C.frames.load(Relaxed), "a very large range of title memory for the GPU");
             }
         }
         // A range wrapped before that holds this one (the last one found
@@ -1078,46 +821,24 @@ impl Views {
             && *start <= at
             && *stop >= end
         {
-            return Some(View {
-                buffer: buffer.clone(),
-                offset: at - start,
-                copy: false,
-                arena_resident: *arena_resident,
-            });
+            return Some(View { buffer: buffer.clone(), offset: at - start, copy: false, arena_resident: *arena_resident });
         }
-        if let Some((&start, (stop, buffer, arena_resident))) = self
-            .wrapped
-            .range(..=at)
-            .rev()
-            .take(8)
-            .find(|(_, (stop, _, _))| *stop >= end)
-        {
+        if let Some((&start, (stop, buffer, arena_resident))) = self.wrapped.range(..=at).rev().take(8).find(|(_, (stop, _, _))| *stop >= end) {
             if view_memo() {
                 self.last = Some((start, *stop, buffer.clone(), *arena_resident));
             }
-            return Some(View {
-                buffer: buffer.clone(),
-                offset: at - start,
-                copy: false,
-                arena_resident: *arena_resident,
-            });
+            return Some(View { buffer: buffer.clone(), offset: at - start, copy: false, arena_resident: *arena_resident });
         }
         if let Some(shadow) = self.shadows.iter_mut().find(|s| s.at == at && s.len == len) {
             shadow.written |= writes;
-            return Some(View {
-                buffer: shadow.buffer.clone(),
-                offset: 0,
-                copy: true,
-                arena_resident: false,
-            });
+            return Some(View { buffer: shadow.buffer.clone(), offset: 0, copy: true, arena_resident: false });
         }
         // Persistent slab arena (`XH_MEM_ARENA=1`): serves all VM-managed
         // committed memory in disjoint slabs with a queue-level residency set.
         if let Some(view) = super::arena::lookup_or_wrap(host, at, len) {
             let start = at - view.offset;
             let stop = start + view.buffer.length();
-            self.wrapped
-                .insert(start, (stop, view.buffer.clone(), view.arena_resident));
+            self.wrapped.insert(start, (stop, view.buffer.clone(), view.arena_resident));
             if view_memo() {
                 self.last = Some((start, stop, view.buffer.clone(), view.arena_resident));
             }
@@ -1128,19 +849,9 @@ impl Views {
             let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
             // (The nearest few that begin at or before it: a small one may
             // lie between it and the larger one that holds it.)
-            if let Some((&start, (stop, buffer))) = kept
-                .range(..=at)
-                .rev()
-                .take(8)
-                .find(|(_, (stop, _))| *stop >= end)
-            {
+            if let Some((&start, (stop, buffer))) = kept.range(..=at).rev().take(8).find(|(_, (stop, _))| *stop >= end) {
                 self.wrapped.insert(start, (*stop, buffer.clone(), false));
-                return Some(View {
-                    buffer: buffer.clone(),
-                    offset: at - start,
-                    copy: false,
-                    arena_resident: false,
-                });
+                return Some(View { buffer: buffer.clone(), offset: at - start, copy: false, arena_resident: false });
             }
         }
         // (Memory that was not there a moment ago in this submission.)
@@ -1152,42 +863,29 @@ impl Views {
         // all of which is such memory is preferred to a larger one that
         // is not, which lives for this submission.
         let keep = listening();
-        for (piece, kept) in [
-            (PIECE, true),
-            (64 << 10, true),
-            (PAGE, true),
-            (PIECE, false),
-            (64 << 10, false),
-            (PAGE, false),
-        ] {
+        for (piece, kept) in [(PIECE, true), (64 << 10, true), (PAGE, true), (PIECE, false), (64 << 10, false), (PAGE, false)] {
             let start = at & !(piece - 1);
             let span = end.checked_next_multiple_of(piece)? - start;
             if kept && !(keep && xenora_host::services::memory::vm::manages(start, span)) {
                 continue;
             }
-            xenora_host::services::memory::zeros::touched(
-                xenora_host::services::memory::zeros::T_NOCOPY,
-                start,
-                span,
-            );
+            xenora_host::services::memory::zeros::touched(xenora_host::services::memory::zeros::T_NOCOPY, start, span);
             xenora_host::services::memory::filed::ensure(1, start, span);
             // SAFETY: Metal maps the pages itself and refuses a range it
             // cannot (probed); the title keeps the memory as it would for
             // the console's GPU while the buffer is in use.
             let made = unsafe {
-                host.device
-                    .newBufferWithBytesNoCopy_length_options_deallocator(
-                        NonNull::new(start as *mut std::ffi::c_void)?,
-                        span,
-                        super::shared_buffer_options(),
-                        None,
-                    )
+                host.device.newBufferWithBytesNoCopy_length_options_deallocator(
+                    NonNull::new(start as *mut std::ffi::c_void)?,
+                    span,
+                    super::shared_buffer_options(),
+                    None,
+                )
             };
             if let Some(buffer) = made {
                 WRAPPED.fetch_add(1, Relaxed);
                 let buffer = Shared(buffer);
-                self.wrapped
-                    .insert(start, (start + span, buffer.clone(), false));
+                self.wrapped.insert(start, (start + span, buffer.clone(), false));
                 if kept {
                     // (One kept buffer per start: the longer stays.)
                     let mut all = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -1199,12 +897,7 @@ impl Views {
                         all.insert(start, (start + span, buffer.clone()));
                     }
                 }
-                return Some(View {
-                    buffer,
-                    offset: at - start,
-                    copy: false,
-                    arena_resident: false,
-                });
+                return Some(View { buffer, offset: at - start, copy: false, arena_resident: false });
             }
         }
         // Refused. A copy is made of ranges the title described (a view's,
@@ -1216,18 +909,15 @@ impl Views {
             return None;
         }
         // The range itself (not its pages) through the kernel.
-        let buffer = host
-            .device
-            .newBufferWithLength_options(len, super::shared_buffer_options())?;
+        let buffer = host.device.newBufferWithLength_options(len, super::shared_buffer_options())?;
         // SAFETY: a shared buffer of `len` bytes nothing else uses yet.
-        let contents =
-            unsafe { std::slice::from_raw_parts_mut(buffer.contents().as_ptr().cast::<u8>(), len) };
+        let contents = unsafe { std::slice::from_raw_parts_mut(buffer.contents().as_ptr().cast::<u8>(), len) };
         if !crate::null::read_into(at as *const u8, contents) {
             UNREADABLE.fetch_add(1, Relaxed);
             self.missing.insert((at, len));
             return None;
         }
-        super::heaps::cost::COPIED.fetch_add(len as u64, Relaxed);
+            super::heaps::cost::COPIED.fetch_add(len as u64, Relaxed);
         let n = SHADOWED.fetch_add(1, Relaxed);
         if n < 24 || n.is_power_of_two() {
             // What Metal would not wrap, and how far the memory there
@@ -1238,30 +928,15 @@ impl Views {
                 at = format_args!("{at:#x}"),
                 len,
                 writes,
-                managed = xenora_host::services::memory::vm::manages(
-                    pages,
-                    end.next_multiple_of(PAGE) - pages
-                ),
-                readable_to =
-                    format_args!("{:#x}", readable_end(pages, len + 2 * PAGE).unwrap_or(0)),
+                managed = xenora_host::services::memory::vm::manages(pages, end.next_multiple_of(PAGE) - pages),
+                readable_to = format_args!("{:#x}", readable_end(pages, len + 2 * PAGE).unwrap_or(0)),
                 "a range of title memory Metal would not wrap: copied for this command buffer (and written back after it if the GPU writes it)"
             );
         }
         let buffer = Shared(buffer);
         let before = writes.then(|| contents.to_vec());
-        self.shadows.push(Shadow {
-            buffer: buffer.clone(),
-            at,
-            len,
-            written: writes,
-            before,
-        });
-        Some(View {
-            buffer,
-            offset: 0,
-            copy: true,
-            arena_resident: false,
-        })
+        self.shadows.push(Shadow { buffer: buffer.clone(), at, len, written: writes, before });
+        Some(View { buffer, offset: 0, copy: true, arena_resident: false })
     }
 
     /// The submission's command buffer has completed: what the GPU wrote
@@ -1270,20 +945,12 @@ impl Views {
         for shadow in self.shadows.drain(..) {
             if shadow.written {
                 // SAFETY: a shared buffer of `len` bytes the GPU is done with.
-                let bytes = unsafe {
-                    std::slice::from_raw_parts(
-                        shadow.buffer.contents().as_ptr().cast::<u8>(),
-                        shadow.len,
-                    )
-                };
+                let bytes = unsafe { std::slice::from_raw_parts(shadow.buffer.contents().as_ptr().cast::<u8>(), shadow.len) };
                 match &shadow.before {
                     // Only the bytes the GPU changed ([`changed_runs`]).
                     Some(before) => {
                         for (start, end) in changed_runs(before, bytes) {
-                            if !crate::null::write_from(
-                                (shadow.at + start) as *mut u8,
-                                &bytes[start..end],
-                            ) {
+                            if !crate::null::write_from((shadow.at + start) as *mut u8, &bytes[start..end]) {
                                 UNREADABLE.fetch_add(1, Relaxed);
                             }
                         }
@@ -1349,9 +1016,7 @@ impl Views {
 mod tests {
     use super::*;
     use crate::metal::test_host;
-    use objc2_metal::{
-        MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue,
-    };
+    use objc2_metal::{MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue};
 
     fn gpu_copy(host: &Host, from: &View, to: &View, len: usize) {
         objc2::rc::autoreleasepool(|_| {
@@ -1389,10 +1054,7 @@ mod tests {
         let target = views.of(host, to, len, true).unwrap();
         let again = views.of(host, from, len, false).unwrap();
         assert!(std::ptr::eq(&*again.buffer.0, &*source.buffer.0));
-        assert!(
-            (1..=2).contains(&views.wrapped.len()),
-            "one buffer per piece of memory, not per range"
-        );
+        assert!((1..=2).contains(&views.wrapped.len()), "one buffer per piece of memory, not per range");
         assert!(views.shadows.is_empty(), "plain memory needs no shadow");
         // Written after the view was made: still what the GPU reads.
         memory[4097 + 13] = 0xee;
@@ -1400,10 +1062,7 @@ mod tests {
         views.finish();
         assert!(views.is_empty());
         assert_eq!(memory[2 * 65536 + 5], 0xee);
-        assert_eq!(
-            memory[2 * 65536 + 5 + 1..2 * 65536 + 5 + len],
-            memory[4097 + 14..4097 + 13 + len]
-        );
+        assert_eq!(memory[2 * 65536 + 5 + 1..2 * 65536 + 5 + len], memory[4097 + 14..4097 + 13 + len]);
     }
 
     /// A range Metal refuses (its pages hold one without access) is copied
@@ -1423,23 +1082,13 @@ mod tests {
         }
         // SAFETY: a fresh anonymous mapping; one 4 KiB page of it loses access.
         let base = unsafe {
-            let p = libc::mmap(
-                std::ptr::null_mut(),
-                8 * K16,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            );
+            let p = libc::mmap(std::ptr::null_mut(), 8 * K16, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0);
             assert_ne!(p, libc::MAP_FAILED);
             let base = (p as usize).next_multiple_of(K16);
             for i in 0..4 * K16 {
                 (base as *mut u8).add(i).write(i as u8);
             }
-            assert_eq!(
-                libc::mprotect((base + K16 + PAGE) as *mut _, PAGE, libc::PROT_NONE),
-                0
-            );
+            assert_eq!(libc::mprotect((base + K16 + PAGE) as *mut _, PAGE, libc::PROT_NONE), 0);
             base
         };
         let mut views = Views::default();
@@ -1450,14 +1099,8 @@ mod tests {
         // hole's hardware page: asked for with an unaligned start, so that
         // a shadow of it is the range itself.
         let source = views.of(host, base + 100, 1000, false).unwrap();
-        let target = views
-            .of(host, base + K16 + 2 * PAGE + 100, 5000, true)
-            .unwrap();
-        eprintln!(
-            "beside an inaccessible page: wrapped {} shadowed {}",
-            views.wrapped.len(),
-            views.shadows.len()
-        );
+        let target = views.of(host, base + K16 + 2 * PAGE + 100, 5000, true).unwrap();
+        eprintln!("beside an inaccessible page: wrapped {} shadowed {}", views.wrapped.len(), views.shadows.len());
         assert_eq!(views.wrapped.len() + views.shadows.len(), 2);
         gpu_copy(host, &source, &target, 1000);
         views.finish();
@@ -1470,31 +1113,13 @@ mod tests {
         };
         assert_eq!(a, b);
         // The forced case: a shadow made by hand is written back.
-        let buffer = host
-            .device
-            .newBufferWithLength_options(64, MTLResourceOptions::StorageModeShared)
-            .unwrap();
+        let buffer = host.device.newBufferWithLength_options(64, MTLResourceOptions::StorageModeShared).unwrap();
         // SAFETY: a shared buffer of 64 bytes.
-        unsafe {
-            buffer
-                .contents()
-                .as_ptr()
-                .cast::<u8>()
-                .write_bytes(0x5a, 64)
-        };
-        views.shadows.push(Shadow {
-            buffer: Shared(buffer),
-            at: base + 3 * K16,
-            len: 64,
-            written: true,
-            before: None,
-        });
+        unsafe { buffer.contents().as_ptr().cast::<u8>().write_bytes(0x5a, 64) };
+        views.shadows.push(Shadow { buffer: Shared(buffer), at: base + 3 * K16, len: 64, written: true, before: None });
         views.finish();
         // SAFETY: readable pages of our mapping.
-        assert_eq!(
-            unsafe { std::slice::from_raw_parts((base + 3 * K16) as *const u8, 64) },
-            [0x5a; 64]
-        );
+        assert_eq!(unsafe { std::slice::from_raw_parts((base + 3 * K16) as *const u8, 64) }, [0x5a; 64]);
         // SAFETY: our mapping.
         unsafe { libc::munmap(base as *mut _, 4 * K16) };
     }
@@ -1505,39 +1130,20 @@ mod tests {
         let Some(host) = test_host() else { return };
 
         super::super::TEST_UNTRACKED_BUFFERS.with(|t| t.set(Some(false)));
-        let tracked = host
-            .device
-            .newBufferWithLength_options(4096, super::super::shared_buffer_options())
-            .unwrap();
+        let tracked = host.device.newBufferWithLength_options(4096, super::super::shared_buffer_options()).unwrap();
         assert_eq!(tracked.hazardTrackingMode(), MTLHazardTrackingMode::Tracked);
 
         super::super::TEST_UNTRACKED_BUFFERS.with(|t| t.set(Some(true)));
-        let untracked = host
-            .device
-            .newBufferWithLength_options(4096, super::super::shared_buffer_options())
-            .unwrap();
-        assert_eq!(
-            untracked.hazardTrackingMode(),
-            MTLHazardTrackingMode::Untracked
-        );
+        let untracked = host.device.newBufferWithLength_options(4096, super::super::shared_buffer_options()).unwrap();
+        assert_eq!(untracked.hazardTrackingMode(), MTLHazardTrackingMode::Untracked);
 
         let src = vec![0x3cu8; 8192];
         let mut dst = vec![0u8; 8192];
         let mut views = Views::default();
-        let a = views
-            .of(host, src.as_ptr() as usize, src.len(), false)
-            .unwrap();
-        let b = views
-            .of(host, dst.as_mut_ptr() as usize, dst.len(), true)
-            .unwrap();
-        assert_eq!(
-            a.buffer.hazardTrackingMode(),
-            MTLHazardTrackingMode::Untracked
-        );
-        assert_eq!(
-            b.buffer.hazardTrackingMode(),
-            MTLHazardTrackingMode::Untracked
-        );
+        let a = views.of(host, src.as_ptr() as usize, src.len(), false).unwrap();
+        let b = views.of(host, dst.as_mut_ptr() as usize, dst.len(), true).unwrap();
+        assert_eq!(a.buffer.hazardTrackingMode(), MTLHazardTrackingMode::Untracked);
+        assert_eq!(b.buffer.hazardTrackingMode(), MTLHazardTrackingMode::Untracked);
         gpu_copy(host, &a, &b, 4096);
         views.finish();
         assert_eq!(&dst[..4096], &src[..4096]);
@@ -1555,10 +1161,7 @@ mod stretch_tests {
         STRETCHES.lock().unwrap().insert(base, base + (8 << 20));
         // Inside, with room for a constant buffer; and an address below one
         // seen first (the stretch begins at its mapping's first byte).
-        assert_eq!(
-            stretch_end(base + (1 << 20), 64 << 10),
-            Some(base + (8 << 20))
-        );
+        assert_eq!(stretch_end(base + (1 << 20), 64 << 10), Some(base + (8 << 20)));
         assert_eq!(stretch_end(base, 64 << 10), Some(base + (8 << 20)));
         // Too near the end, or before it.
         assert_eq!(stretch_end(base + (8 << 20) - 4096, 64 << 10), None);
@@ -1614,11 +1217,7 @@ mod write_back_tests {
         }
         assert_eq!(u32::from_le_bytes(memory[8..12].try_into().unwrap()), 1);
         assert_eq!(u32::from_le_bytes(memory[40..44].try_into().unwrap()), 1);
-        assert_eq!(
-            u64::from_le_bytes(memory[16..24].try_into().unwrap()),
-            0x0000_007d_bd34_9fe0,
-            "the CPU's store was undone"
-        );
+        assert_eq!(u64::from_le_bytes(memory[16..24].try_into().unwrap()), 0x0000_007d_bd34_9fe0, "the CPU's store was undone");
     }
 }
 
@@ -1634,14 +1233,8 @@ mod physical_tests {
     fn a_page_the_gpu_was_given_to_write_is_found_under_its_next_address() {
         const P: usize = phys::PAGE64K;
         let pages = phys::allocate(2).expect("physical pages");
-        let pool: Vec<usize> = pages
-            .iter()
-            .map(|&p| phys::resolve(p).expect("a pool slice"))
-            .collect();
-        let reserve = || {
-            vm::reserve(None, 2 * P, vm::PAGE_READWRITE, &vm::ReserveOpts::default())
-                .expect("a reservation")
-        };
+        let pool: Vec<usize> = pages.iter().map(|&p| phys::resolve(p).expect("a pool slice")).collect();
+        let reserve = || vm::reserve(None, 2 * P, vm::PAGE_READWRITE, &vm::ReserveOpts::default()).expect("a reservation");
         let (old, new) = (reserve(), reserve());
         vm::map_physical(old, P, Some(pool[0])).expect("mapped");
         vm::map_physical(old + P, P, Some(pool[1])).expect("mapped");
@@ -1650,27 +1243,17 @@ mod physical_tests {
         note_writable(old + P - 0x100, 0x300, "unordered view", 9);
         // Asked at the same address: found, not called another address.
         let same = physical_report(&[(old + 0x40) as u64]);
-        assert!(
-            same.contains("frames 7 to 9") && !same.contains("ANOTHER ADDRESS"),
-            "{same}"
-        );
+        assert!(same.contains("frames 7 to 9") && !same.contains("ANOTHER ADDRESS"), "{same}");
         // The title unmaps the second page and shows it elsewhere: the next owner's chunk.
         vm::map_physical(old + P, P, None).expect("unmapped");
         vm::map_physical(new, P, Some(pool[1])).expect("mapped at its next address");
         let report = physical_report(&[(new + 0x18) as u64]);
-        assert!(
-            report.contains("ANOTHER ADDRESS")
-                && report.contains(&format!("{:#x}", old + P))
-                && report.contains("frames 7 to 9"),
-            "{report}"
-        );
+        assert!(report.contains("ANOTHER ADDRESS") && report.contains(&format!("{:#x}", old + P)) && report.contains("frames 7 to 9"), "{report}");
         assert!(report.contains("frames behind the title"), "{report}");
         // A page the GPU was never given: nothing said of it.
         vm::map_physical(new + P, P, Some(pool[0])).ok();
         let other = reserve();
-        let fresh = phys::allocate(1)
-            .and_then(|p| phys::resolve(p[0]))
-            .expect("a page");
+        let fresh = phys::allocate(1).and_then(|p| phys::resolve(p[0])).expect("a page");
         vm::map_physical(other, P, Some(fresh)).expect("mapped");
         assert!(!physical_report(&[other as u64]).contains("was given to the GPU"));
     }

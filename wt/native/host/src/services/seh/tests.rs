@@ -18,9 +18,7 @@ use std::sync::Once;
 use super::context;
 use super::dispatch::{self, Outcome};
 use super::lookup;
-use super::unwind::{
-    UNW_FLAG_CHAININFO, UNW_FLAG_EHANDLER, UNW_FLAG_NHANDLER, UNW_FLAG_UHANDLER, virtual_unwind,
-};
+use super::unwind::{UNW_FLAG_CHAININFO, UNW_FLAG_EHANDLER, UNW_FLAG_NHANDLER, UNW_FLAG_UHANDLER, virtual_unwind};
 use super::*;
 use crate::cpu;
 
@@ -43,18 +41,9 @@ fn structure_layouts_match_windows() {
     assert_eq!(offset_of!(Context, rip), 0xF8);
     assert_eq!(offset_of!(Context, flt_save), 0x100);
     assert_eq!(size_of::<FltSave>(), 512);
-    assert_eq!(
-        offset_of!(Context, flt_save) + offset_of!(FltSave, mx_csr),
-        0x118
-    );
-    assert_eq!(
-        offset_of!(Context, flt_save) + offset_of!(FltSave, float_registers),
-        0x120
-    );
-    assert_eq!(
-        offset_of!(Context, flt_save) + offset_of!(FltSave, xmm),
-        0x1A0
-    );
+    assert_eq!(offset_of!(Context, flt_save) + offset_of!(FltSave, mx_csr), 0x118);
+    assert_eq!(offset_of!(Context, flt_save) + offset_of!(FltSave, float_registers), 0x120);
+    assert_eq!(offset_of!(Context, flt_save) + offset_of!(FltSave, xmm), 0x1A0);
     assert_eq!(offset_of!(Context, vector_register), 0x300);
     assert_eq!(offset_of!(Context, vector_control), 0x4A0);
     assert_eq!(offset_of!(Context, last_exception_from_rip), 0x4C8);
@@ -80,18 +69,9 @@ fn structure_layouts_match_windows() {
     assert_eq!(size_of::<ExceptionPointers>(), 16);
 
     // The FXSAVE image inside the Mach float state starts after two reserved ints.
-    assert_eq!(
-        offset_of!(libc::__darwin_x86_float_state64, __fpu_mxcsr),
-        8 + 24
-    );
-    assert_eq!(
-        offset_of!(libc::__darwin_x86_float_state64, __fpu_stmm0),
-        8 + 32
-    );
-    assert_eq!(
-        offset_of!(libc::__darwin_x86_float_state64, __fpu_xmm0),
-        8 + 160
-    );
+    assert_eq!(offset_of!(libc::__darwin_x86_float_state64, __fpu_mxcsr), 8 + 24);
+    assert_eq!(offset_of!(libc::__darwin_x86_float_state64, __fpu_stmm0), 8 + 32);
+    assert_eq!(offset_of!(libc::__darwin_x86_float_state64, __fpu_xmm0), 8 + 160);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -124,38 +104,18 @@ const TABLE_RVA: usize = 0x1800;
 
 impl Image {
     fn new() -> Image {
-        Image {
-            mem: Box::new([0; 0x400]),
-            entries: 0,
-        }
+        Image { mem: Box::new([0; 0x400]), entries: 0 }
     }
     fn base(&self) -> usize {
         self.mem.as_ptr() as usize
     }
     fn bytes(&mut self, rva: usize, b: &[u8]) {
-        unsafe {
-            std::ptr::copy_nonoverlapping(b.as_ptr(), (self.base() + rva) as *mut u8, b.len())
-        };
+        unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), (self.base() + rva) as *mut u8, b.len()) };
     }
     /// Write an UNWIND_INFO at `rva`; `tail` follows the padded code array
     /// (handler RVA + data, or a chained RUNTIME_FUNCTION).
-    fn unwind_info(
-        &mut self,
-        rva: usize,
-        version: u8,
-        flags: u32,
-        prolog: u8,
-        frame_reg: u8,
-        frame_off16: u8,
-        codes: &[u16],
-        tail: &[u32],
-    ) {
-        let mut b = vec![
-            version | (flags as u8) << 3,
-            prolog,
-            codes.len() as u8,
-            frame_reg | frame_off16 << 4,
-        ];
+    fn unwind_info(&mut self, rva: usize, version: u8, flags: u32, prolog: u8, frame_reg: u8, frame_off16: u8, codes: &[u16], tail: &[u32]) {
+        let mut b = vec![version | (flags as u8) << 3, prolog, codes.len() as u8, frame_reg | frame_off16 << 4];
         for c in codes {
             b.extend_from_slice(&c.to_le_bytes());
         }
@@ -186,34 +146,11 @@ struct Unwound {
     frame: u64,
 }
 
-fn unwind_one(
-    handler_type: u32,
-    img: &Image,
-    fe: *const RuntimeFunction,
-    rva: usize,
-    ctx: &Context,
-    ptrs: *mut ContextPointers,
-) -> Unwound {
+fn unwind_one(handler_type: u32, img: &Image, fe: *const RuntimeFunction, rva: usize, ctx: &Context, ptrs: *mut ContextPointers) -> Unwound {
     let mut c = *ctx;
     let (mut data, mut frame) = (0u64, 0u64);
-    let handler = unsafe {
-        virtual_unwind(
-            handler_type,
-            img.base(),
-            img.base() + rva,
-            fe,
-            &mut c,
-            &mut data,
-            &mut frame,
-            ptrs,
-        )
-    };
-    Unwound {
-        ctx: c,
-        handler,
-        handler_data: data,
-        frame,
-    }
+    let handler = unsafe { virtual_unwind(handler_type, img.base(), img.base() + rva, fe, &mut c, &mut data, &mut frame, ptrs) };
+    Unwound { ctx: c, handler, handler_data: data, frame }
 }
 
 /// A context with recognisable junk in every register.
@@ -243,11 +180,7 @@ fn simple_function(img: &mut Image, flags: u32, tail: &[u32]) -> *const RuntimeF
         6,
         0,
         0,
-        &[
-            code(6, UWOP_ALLOC_SMALL, 4),
-            code(2, UWOP_PUSH_NONVOL, RSI as u8),
-            code(1, UWOP_PUSH_NONVOL, RBX as u8),
-        ],
+        &[code(6, UWOP_ALLOC_SMALL, 4), code(2, UWOP_PUSH_NONVOL, RSI as u8), code(1, UWOP_PUSH_NONVOL, RBX as u8)],
         tail,
     );
     img.function(0x100, 0x200, 0x1000)
@@ -289,27 +222,18 @@ fn unwind_inside_prologue_applies_only_executed_codes() {
     // After both pushes, before the allocation.
     ctx.gpr[RSP] = addr(&stack[5]);
     let u = unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x102, &ctx, null_mut());
-    assert_eq!(
-        (u.ctx.gpr[RSI], u.ctx.gpr[RBX], u.ctx.rip, u.ctx.gpr[RSP]),
-        (0x5151, 0xB0B0, RET, addr(&stack[8]))
-    );
+    assert_eq!((u.ctx.gpr[RSI], u.ctx.gpr[RBX], u.ctx.rip, u.ctx.gpr[RSP]), (0x5151, 0xB0B0, RET, addr(&stack[8])));
     assert_eq!(u.frame, addr(&stack[5]));
 
     // After `push rbx` only: rsi has not been saved yet.
     ctx.gpr[RSP] = addr(&stack[6]);
     let u = unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x101, &ctx, null_mut());
-    assert_eq!(
-        (u.ctx.gpr[RSI], u.ctx.gpr[RBX], u.ctx.rip, u.ctx.gpr[RSP]),
-        (0xAAAA_0006, 0xB0B0, RET, addr(&stack[8]))
-    );
+    assert_eq!((u.ctx.gpr[RSI], u.ctx.gpr[RBX], u.ctx.rip, u.ctx.gpr[RSP]), (0xAAAA_0006, 0xB0B0, RET, addr(&stack[8])));
 
     // At the first instruction: only the return address is on the stack.
     ctx.gpr[RSP] = addr(&stack[7]);
     let u = unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x100, &ctx, null_mut());
-    assert_eq!(
-        (u.ctx.gpr[RSI], u.ctx.gpr[RBX], u.ctx.rip, u.ctx.gpr[RSP]),
-        (0xAAAA_0006, 0xAAAA_0003, RET, addr(&stack[8]))
-    );
+    assert_eq!((u.ctx.gpr[RSI], u.ctx.gpr[RBX], u.ctx.rip, u.ctx.gpr[RSP]), (0xAAAA_0006, 0xAAAA_0003, RET, addr(&stack[8])));
 }
 
 #[test]
@@ -367,33 +291,18 @@ fn unwind_alloc_large_and_register_saves() {
 
     // Before the saves have run (offset 7: only the allocation is done) nothing is restored.
     let u = unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x107, &ctx, null_mut());
-    assert_eq!(
-        (u.ctx.gpr[RDI], u.ctx.gpr[14], u.ctx.rip),
-        (0xAAAA_0007, 0xAAAA_000E, RET)
-    );
+    assert_eq!((u.ctx.gpr[RDI], u.ctx.gpr[14], u.ctx.rip), (0xAAAA_0007, 0xAAAA_000E, RET));
     assert_eq!(u.ctx.flt_save.xmm[7], [0xBBBB_0007, 0]);
 
     // The 32-bit form of UWOP_ALLOC_LARGE (unscaled size in two slots).
     let mut img = Image::new();
-    img.unwind_info(
-        0x1000,
-        1,
-        0,
-        7,
-        0,
-        0,
-        &[code(7, UWOP_ALLOC_LARGE, 1), 0x1238, 0x0000],
-        &[],
-    );
+    img.unwind_info(0x1000, 1, 0, 7, 0, 0, &[code(7, UWOP_ALLOC_LARGE, 1), 0x1238, 0x0000], &[]);
     let fe = img.function(0x100, 0x200, 0x1000);
     let mut stack = vec![0u64; 0x1238 / 8 + 2];
     stack[0x1238 / 8] = RET;
     ctx.gpr[RSP] = addr(&stack[0]);
     let u = unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x150, &ctx, null_mut());
-    assert_eq!(
-        (u.ctx.rip, u.ctx.gpr[RSP]),
-        (RET, addr(&stack[0x1238 / 8 + 1]))
-    );
+    assert_eq!((u.ctx.rip, u.ctx.gpr[RSP]), (RET, addr(&stack[0x1238 / 8 + 1])));
 }
 
 /// `push rbp; sub rsp, 0x40; lea rbp, [rsp+0x20]; mov [rsp+0x30], rbx` — offsets 1, 5, 10, 15.
@@ -405,13 +314,7 @@ fn frame_pointer_function(img: &mut Image) -> *const RuntimeFunction {
         15,
         RBP as u8,
         2,
-        &[
-            code(15, UWOP_SAVE_NONVOL, RBX as u8),
-            6,
-            code(10, UWOP_SET_FPREG, 0),
-            code(5, UWOP_ALLOC_SMALL, 7),
-            code(1, UWOP_PUSH_NONVOL, RBP as u8),
-        ],
+        &[code(15, UWOP_SAVE_NONVOL, RBX as u8), 6, code(10, UWOP_SET_FPREG, 0), code(5, UWOP_ALLOC_SMALL, 7), code(1, UWOP_PUSH_NONVOL, RBP as u8)],
         &[],
     );
     img.function(0x100, 0x200, 0x1000)
@@ -439,42 +342,15 @@ fn unwind_frame_pointer_function() {
     ctx.gpr[RBP] = 0xAAAA_0005;
     let u = unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x105, &ctx, null_mut());
     assert_eq!(u.frame, addr(&stack[0]));
-    assert_eq!(
-        (u.ctx.gpr[RBP], u.ctx.gpr[RBX], u.ctx.rip, u.ctx.gpr[RSP]),
-        (0xB9B9, 0xAAAA_0003, RET, addr(&stack[10]))
-    );
+    assert_eq!((u.ctx.gpr[RBP], u.ctx.gpr[RBX], u.ctx.rip, u.ctx.gpr[RSP]), (0xB9B9, 0xAAAA_0003, RET, addr(&stack[10])));
 }
 
 #[test]
 fn unwind_machine_frame() {
     let mut img = Image::new();
     // An interrupt-style frame followed by `sub rsp, 0x18`.
-    img.unwind_info(
-        0x1000,
-        1,
-        0,
-        4,
-        0,
-        0,
-        &[
-            code(4, UWOP_ALLOC_SMALL, 2),
-            code(0, UWOP_PUSH_MACHFRAME, 0),
-        ],
-        &[],
-    );
-    img.unwind_info(
-        0x1040,
-        1,
-        0,
-        4,
-        0,
-        0,
-        &[
-            code(4, UWOP_ALLOC_SMALL, 2),
-            code(0, UWOP_PUSH_MACHFRAME, 1),
-        ],
-        &[],
-    );
+    img.unwind_info(0x1000, 1, 0, 4, 0, 0, &[code(4, UWOP_ALLOC_SMALL, 2), code(0, UWOP_PUSH_MACHFRAME, 0)], &[]);
+    img.unwind_info(0x1040, 1, 0, 4, 0, 0, &[code(4, UWOP_ALLOC_SMALL, 2), code(0, UWOP_PUSH_MACHFRAME, 1)], &[]);
     let plain = img.function(0x100, 0x200, 0x1000);
     let with_error_code = img.function(0x200, 0x300, 0x1040);
     let mut ctx = junk_context();
@@ -488,14 +364,7 @@ fn unwind_machine_frame() {
     // The same with an error code below the frame.
     let stack: [u64; 9] = [0, 0, 0, 0xE44, 0x4000_2222, 0x33, 0x246, 0x7FFF_8000, 0x2B];
     ctx.gpr[RSP] = addr(&stack[0]);
-    let u = unwind_one(
-        UNW_FLAG_NHANDLER,
-        &img,
-        with_error_code,
-        0x250,
-        &ctx,
-        null_mut(),
-    );
+    let u = unwind_one(UNW_FLAG_NHANDLER, &img, with_error_code, 0x250, &ctx, null_mut());
     assert_eq!((u.ctx.rip, u.ctx.gpr[RSP]), (0x4000_2222, 0x7FFF_8000));
 }
 
@@ -510,23 +379,11 @@ fn unwind_chained_info_and_handler_lookup() {
         5,
         0,
         0,
-        &[
-            code(5, UWOP_ALLOC_SMALL, 5),
-            code(1, UWOP_PUSH_NONVOL, RDI as u8),
-        ],
+        &[code(5, UWOP_ALLOC_SMALL, 5), code(1, UWOP_PUSH_NONVOL, RDI as u8)],
         &[0x900, 0xDA7A_DA7A],
     );
     // Child fragment: saves rsi at [rsp+0x20], then chains to the parent's entry.
-    img.unwind_info(
-        0x1040,
-        1,
-        UNW_FLAG_CHAININFO,
-        5,
-        0,
-        0,
-        &[code(5, UWOP_SAVE_NONVOL, RSI as u8), 4],
-        &[0x200, 0x280, 0x1000],
-    );
+    img.unwind_info(0x1040, 1, UNW_FLAG_CHAININFO, 5, 0, 0, &[code(5, UWOP_SAVE_NONVOL, RSI as u8), 4], &[0x200, 0x280, 0x1000]);
     let parent = img.function(0x200, 0x280, 0x1000);
     let child = img.function(0x300, 0x340, 0x1040);
     // 0x30 bytes of locals (rsi at +0x20), saved rdi, return address.
@@ -535,17 +392,11 @@ fn unwind_chained_info_and_handler_lookup() {
     ctx.gpr[RSP] = addr(&stack[0]);
 
     let u = unwind_one(UNW_FLAG_EHANDLER, &img, child, 0x320, &ctx, null_mut());
-    assert_eq!(
-        (u.ctx.gpr[RSI], u.ctx.gpr[RDI], u.ctx.rip, u.ctx.gpr[RSP]),
-        (0x5151, 0xD1D1, RET, addr(&stack[8]))
-    );
+    assert_eq!((u.ctx.gpr[RSI], u.ctx.gpr[RDI], u.ctx.rip, u.ctx.gpr[RSP]), (0x5151, 0xD1D1, RET, addr(&stack[8])));
     assert_eq!(u.handler, (img.base() + 0x900) as u64);
     // Handler data starts right after the handler RVA: 4 header bytes + 2 slots + 4.
     assert_eq!(u.handler_data, (img.base() + 0x1000 + 4 + 4 + 4) as u64);
-    assert_eq!(
-        unsafe { (u.handler_data as *const u32).read_unaligned() },
-        0xDA7A_DA7A
-    );
+    assert_eq!(unsafe { (u.handler_data as *const u32).read_unaligned() }, 0xDA7A_DA7A);
 
     // The parent only has an exception handler: asking for an unwind handler finds none.
     let u = unwind_one(UNW_FLAG_UHANDLER, &img, child, 0x320, &ctx, null_mut());
@@ -557,26 +408,14 @@ fn unwind_chained_info_and_handler_lookup() {
     assert_eq!(u.handler, (img.base() + 0x900) as u64);
     let mut in_prologue = ctx;
     in_prologue.gpr[RSP] = addr(&stack[6]);
-    let u = unwind_one(
-        UNW_FLAG_EHANDLER,
-        &img,
-        parent,
-        0x201,
-        &in_prologue,
-        null_mut(),
-    );
+    let u = unwind_one(UNW_FLAG_EHANDLER, &img, parent, 0x201, &in_prologue, null_mut());
     assert_eq!(u.handler, 0);
     assert_eq!((u.ctx.gpr[RDI], u.ctx.rip), (0xD1D1, RET));
 }
 
 #[test]
 fn handler_is_reported_only_for_the_requested_type() {
-    for (flags, wants_e, wants_u) in [
-        (UNW_FLAG_EHANDLER, true, false),
-        (UNW_FLAG_UHANDLER, false, true),
-        (3, true, true),
-        (0, false, false),
-    ] {
+    for (flags, wants_e, wants_u) in [(UNW_FLAG_EHANDLER, true, false), (UNW_FLAG_UHANDLER, false, true), (3, true, true), (0, false, false)] {
         let mut img = Image::new();
         let tail: &[u32] = if flags != 0 { &[0x940, 7] } else { &[] };
         let fe = simple_function(&mut img, flags, tail);
@@ -585,18 +424,9 @@ fn handler_is_reported_only_for_the_requested_type() {
         let mut ctx = junk_context();
         ctx.gpr[RSP] = addr(&stack[0]);
         let handler = (img.base() + 0x940) as u64;
-        assert_eq!(
-            unwind_one(UNW_FLAG_EHANDLER, &img, fe, 0x120, &ctx, null_mut()).handler,
-            if wants_e { handler } else { 0 }
-        );
-        assert_eq!(
-            unwind_one(UNW_FLAG_UHANDLER, &img, fe, 0x120, &ctx, null_mut()).handler,
-            if wants_u { handler } else { 0 }
-        );
-        assert_eq!(
-            unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x120, &ctx, null_mut()).handler,
-            0
-        );
+        assert_eq!(unwind_one(UNW_FLAG_EHANDLER, &img, fe, 0x120, &ctx, null_mut()).handler, if wants_e { handler } else { 0 });
+        assert_eq!(unwind_one(UNW_FLAG_UHANDLER, &img, fe, 0x120, &ctx, null_mut()).handler, if wants_u { handler } else { 0 });
+        assert_eq!(unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x120, &ctx, null_mut()).handler, 0);
     }
 }
 
@@ -624,10 +454,7 @@ fn epilogue_is_detected_and_emulated_version_1() {
         }
         let u = unwind_one(UNW_FLAG_EHANDLER, &img, fe, rva, &c, null_mut());
         assert_eq!(state(&u), done, "epilogue at {rva:#x}");
-        assert_eq!(
-            u.handler, 0,
-            "no handler is reported from inside an epilogue"
-        );
+        assert_eq!(u.handler, 0, "no handler is reported from inside an epilogue");
     }
 
     // `add rsp` not followed by pops and a return is ordinary body code.
@@ -638,13 +465,7 @@ fn epilogue_is_detected_and_emulated_version_1() {
     assert_eq!(u.handler, (img.base() + 0x940) as u64);
 
     // Other terminators: ret imm16, rep ret, pops of r8-r15 (rex.b), indirect tail jumps.
-    for tail in [
-        &[0xC2u8, 0x10, 0x00][..],
-        &[0xF3, 0xC3],
-        &[0xFF, 0x25, 0, 0, 0, 0],
-        &[0x48, 0xFF, 0x20],
-        &[0x48, 0xFF, 0xE0],
-    ] {
+    for tail in [&[0xC2u8, 0x10, 0x00][..], &[0xF3, 0xC3], &[0xFF, 0x25, 0, 0, 0, 0], &[0x48, 0xFF, 0x20], &[0x48, 0xFF, 0xE0]] {
         img.bytes(0x160, &[0x5E, 0x5B]);
         img.bytes(0x162, tail);
         let mut c = ctx;
@@ -656,10 +477,7 @@ fn epilogue_is_detected_and_emulated_version_1() {
     // An indirect jump without rex.w is not an epilogue terminator.
     img.bytes(0x160, &[0xFF, 0x20, 0x90]);
     ctx.gpr[RSP] = addr(&stack[0]);
-    assert_ne!(
-        unwind_one(UNW_FLAG_EHANDLER, &img, fe, 0x160, &ctx, null_mut()).handler,
-        0
-    );
+    assert_ne!(unwind_one(UNW_FLAG_EHANDLER, &img, fe, 0x160, &ctx, null_mut()).handler, 0);
 
     // jmp rel32 leaving the function is a tail call; staying inside it is a branch.
     lookup::add_function_table(img.base(), 0x2000, img.table(), img.entries);
@@ -672,10 +490,7 @@ fn epilogue_is_detected_and_emulated_version_1() {
     let mut c = ctx;
     c.gpr[RSP] = addr(&stack[7]);
     let u = unwind_one(UNW_FLAG_EHANDLER, &img, fe, 0x170, &c, null_mut());
-    assert_eq!(
-        (u.ctx.rip, u.ctx.gpr[RSP], u.handler),
-        (RET, addr(&stack[8]), 0)
-    );
+    assert_eq!((u.ctx.rip, u.ctx.gpr[RSP], u.handler), (RET, addr(&stack[8]), 0));
     img.bytes(0x170, &jmp(0x170, 0x1C0));
     ctx.gpr[RSP] = addr(&stack[0]);
     let u = unwind_one(UNW_FLAG_EHANDLER, &img, fe, 0x170, &ctx, null_mut());
@@ -683,10 +498,7 @@ fn epilogue_is_detected_and_emulated_version_1() {
     assert_ne!(u.handler, 0);
     // jmp rel8 back to the function's own first instruction (self tail call).
     img.bytes(0x170, &[0xEB, (0x100i32 - 0x172) as u8]);
-    assert_eq!(
-        unwind_one(UNW_FLAG_EHANDLER, &img, fe, 0x170, &c, null_mut()).handler,
-        0
-    );
+    assert_eq!(unwind_one(UNW_FLAG_EHANDLER, &img, fe, 0x170, &c, null_mut()).handler, 0);
     assert!(lookup::remove_function_table(img.table()));
 
     // pop r12 ; ret — in a function that pushed r12.
@@ -697,10 +509,7 @@ fn epilogue_is_detected_and_emulated_version_1() {
     let stack: [u64; 3] = [0xC12C, RET, 0];
     ctx.gpr[RSP] = addr(&stack[0]);
     let u = unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x180, &ctx, null_mut());
-    assert_eq!(
-        (u.ctx.gpr[12], u.ctx.rip, u.ctx.gpr[RSP]),
-        (0xC12C, RET, addr(&stack[2]))
-    );
+    assert_eq!((u.ctx.gpr[12], u.ctx.rip, u.ctx.gpr[RSP]), (0xC12C, RET, addr(&stack[2])));
 }
 
 #[test]
@@ -717,10 +526,7 @@ fn epilogue_with_frame_pointer_deallocation() {
     ctx.gpr[RBP] = addr(&stack[0]) + 0x20;
     for rva in [0x1F0, 0x1E0] {
         let u = unwind_one(UNW_FLAG_NHANDLER, &img, fe, rva, &ctx, null_mut());
-        assert_eq!(
-            (u.ctx.gpr[RBP], u.ctx.rip, u.ctx.gpr[RSP]),
-            (0xB9B9, RET, addr(&stack[10]))
-        );
+        assert_eq!((u.ctx.gpr[RBP], u.ctx.rip, u.ctx.gpr[RSP]), (0xB9B9, RET, addr(&stack[10])));
         // rbx was restored by the body before the epilogue; the epilogue does not touch it.
         assert_eq!(u.ctx.gpr[RBX], 0xAAAA_0003);
     }
@@ -743,22 +549,11 @@ fn version_2_epilogues_come_from_the_unwind_codes() {
         2,
         0,
         0,
-        &[
-            code(3, UWOP_EPILOG, 1),
-            code(0, UWOP_EPILOG, 0),
-            code(2, UWOP_PUSH_NONVOL, RDI as u8),
-            code(1, UWOP_PUSH_NONVOL, RSI as u8),
-        ],
+        &[code(3, UWOP_EPILOG, 1), code(0, UWOP_EPILOG, 0), code(2, UWOP_PUSH_NONVOL, RDI as u8), code(1, UWOP_PUSH_NONVOL, RSI as u8)],
         &[],
     );
     let fe = img.function(0x400, 0x410, 0x1000);
-    img.bytes(
-        0x400,
-        &[
-            0x56, 0x57, 0x90, 0x90, 0x90, 0xC3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x5F,
-            0x5E, 0xC3,
-        ],
-    );
+    img.bytes(0x400, &[0x56, 0x57, 0x90, 0x90, 0x90, 0xC3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x5F, 0x5E, 0xC3]);
     let stack: [u64; 4] = [0xD1D1, 0x5151, RET, 0];
     let done = (0xD1D1, 0x5151, RET, addr(&stack[3]));
     let state = |u: &Unwound| (u.ctx.gpr[RDI], u.ctx.gpr[RSI], u.ctx.rip, u.ctx.gpr[RSP]);
@@ -767,73 +562,20 @@ fn version_2_epilogues_come_from_the_unwind_codes() {
     // Body. The byte at 0x405 is a `ret` opcode, which the version 1 scan would
     // take for an epilogue; version 2 says the only epilogue is the last 3 bytes.
     ctx.gpr[RSP] = addr(&stack[0]);
-    assert_eq!(
-        state(&unwind_one(
-            UNW_FLAG_NHANDLER,
-            &img,
-            fe,
-            0x405,
-            &ctx,
-            null_mut()
-        )),
-        done
-    );
+    assert_eq!(state(&unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x405, &ctx, null_mut())), done);
     // In the epilogue: before `pop rdi`, before `pop rsi`, at `ret`.
-    assert_eq!(
-        state(&unwind_one(
-            UNW_FLAG_NHANDLER,
-            &img,
-            fe,
-            0x40D,
-            &ctx,
-            null_mut()
-        )),
-        done
-    );
+    assert_eq!(state(&unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x40D, &ctx, null_mut())), done);
     let mut c = ctx;
     c.gpr[RSP] = addr(&stack[1]);
     c.gpr[RDI] = 0xD1D1;
-    assert_eq!(
-        state(&unwind_one(
-            UNW_FLAG_NHANDLER,
-            &img,
-            fe,
-            0x40E,
-            &c,
-            null_mut()
-        )),
-        done
-    );
+    assert_eq!(state(&unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x40E, &c, null_mut())), done);
     c.gpr[RSP] = addr(&stack[2]);
     c.gpr[RSI] = 0x5151;
-    assert_eq!(
-        state(&unwind_one(
-            UNW_FLAG_NHANDLER,
-            &img,
-            fe,
-            0x40F,
-            &c,
-            null_mut()
-        )),
-        done
-    );
+    assert_eq!(state(&unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x40F, &c, null_mut())), done);
 
     // An epilogue that is not at the end: size 2 (`pop rdi; ret`), starting 10 bytes before the end.
     let mut img = Image::new();
-    img.unwind_info(
-        0x1000,
-        2,
-        0,
-        1,
-        0,
-        0,
-        &[
-            code(2, UWOP_EPILOG, 0),
-            code(10, UWOP_EPILOG, 0),
-            code(1, UWOP_PUSH_NONVOL, RDI as u8),
-        ],
-        &[],
-    );
+    img.unwind_info(0x1000, 2, 0, 1, 0, 0, &[code(2, UWOP_EPILOG, 0), code(10, UWOP_EPILOG, 0), code(1, UWOP_PUSH_NONVOL, RDI as u8)], &[]);
     let fe = img.function(0x400, 0x420, 0x1000);
     img.bytes(0x416, &[0x5F, 0xC3]);
     let stack: [u64; 3] = [0xD1D1, RET, 0];
@@ -841,19 +583,13 @@ fn version_2_epilogues_come_from_the_unwind_codes() {
     c.gpr[RSP] = addr(&stack[1]);
     c.gpr[RDI] = 0xD1D1;
     let u = unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x417, &c, null_mut());
-    assert_eq!(
-        (u.ctx.gpr[RDI], u.ctx.rip, u.ctx.gpr[RSP]),
-        (0xD1D1, RET, addr(&stack[2]))
-    );
+    assert_eq!((u.ctx.gpr[RDI], u.ctx.rip, u.ctx.gpr[RSP]), (0xD1D1, RET, addr(&stack[2])));
     // One byte past that epilogue the function is in its body again.
     c.gpr[RSP] = addr(&stack[0]);
     c.gpr[RDI] = 0xAAAA_0007;
     img.bytes(0x418, &[0xC3]);
     let u = unwind_one(UNW_FLAG_NHANDLER, &img, fe, 0x418, &c, null_mut());
-    assert_eq!(
-        (u.ctx.gpr[RDI], u.ctx.rip, u.ctx.gpr[RSP]),
-        (0xD1D1, RET, addr(&stack[2]))
-    );
+    assert_eq!((u.ctx.gpr[RDI], u.ctx.rip, u.ctx.gpr[RSP]), (0xD1D1, RET, addr(&stack[2])));
 }
 
 #[test]
@@ -877,11 +613,7 @@ fn function_table_lookup() {
     assert_eq!(find(0x17F), (a, base));
     assert_eq!(find(0x240), (b, base));
     assert_eq!(find(0x47F), (d, base));
-    assert_eq!(
-        find(0x340),
-        (b, base),
-        "indirect entries resolve to their target"
-    );
+    assert_eq!(find(0x340), (b, base), "indirect entries resolve to their target");
     // Between functions, before the first, after the last: no entry, image base untouched.
     for rva in [0x180, 0x0FF, 0x480, 0x1FFF] {
         assert_eq!(find(rva), (std::ptr::null(), 0xDEAD));
@@ -892,12 +624,7 @@ fn function_table_lookup() {
     assert_eq!(unsafe { RtlPcToFileHeader(base + 0x1234, &mut out) }, base);
     assert_eq!(out, base);
     // Host code, and anything else outside the registered range, belongs to no image.
-    for pc in [
-        function_table_lookup as *const () as usize,
-        base + 0x2000,
-        0,
-        8,
-    ] {
+    for pc in [function_table_lookup as *const () as usize, base + 0x2000, 0, 8] {
         out = 1;
         assert_eq!(unsafe { RtlPcToFileHeader(pc, &mut out) }, 0);
         assert_eq!(out, 0);
@@ -919,61 +646,19 @@ fn rtl_virtual_unwind_guest_entry_point() {
     let mut ctx = junk_context();
     ctx.gpr[RSP] = addr(&stack[0]);
     let (mut data, mut frame) = (0u64, 0u64);
-    let handler = unsafe {
-        RtlVirtualUnwind(
-            UNW_FLAG_EHANDLER,
-            img.base(),
-            img.base() + 0x120,
-            fe,
-            &mut ctx,
-            &mut data,
-            &mut frame,
-            null_mut(),
-        )
-    };
+    let handler = unsafe { RtlVirtualUnwind(UNW_FLAG_EHANDLER, img.base(), img.base() + 0x120, fe, &mut ctx, &mut data, &mut frame, null_mut()) };
     assert_eq!(handler, (img.base() + 0x940) as u64);
-    assert_eq!(
-        unsafe { (data as *const u32).read_unaligned() },
-        0x1234_5678
-    );
+    assert_eq!(unsafe { (data as *const u32).read_unaligned() }, 0x1234_5678);
     assert_eq!(frame, addr(&stack[0]));
-    assert_eq!(
-        (ctx.rip, ctx.gpr[RSP], ctx.gpr[RBX]),
-        (RET, addr(&stack[8]), 0xB0B0)
-    );
+    assert_eq!((ctx.rip, ctx.gpr[RSP], ctx.gpr[RBX]), (RET, addr(&stack[8]), 0xB0B0));
     // No handler of the requested type: the handler-data out-parameter is left alone.
     let mut ctx = junk_context();
     ctx.gpr[RSP] = addr(&stack[0]);
     data = 0x5555;
-    let handler = unsafe {
-        RtlVirtualUnwind(
-            UNW_FLAG_UHANDLER,
-            img.base(),
-            img.base() + 0x120,
-            fe,
-            &mut ctx,
-            &mut data,
-            &mut frame,
-            null_mut(),
-        )
-    };
+    let handler = unsafe { RtlVirtualUnwind(UNW_FLAG_UHANDLER, img.base(), img.base() + 0x120, fe, &mut ctx, &mut data, &mut frame, null_mut()) };
     assert_eq!((handler, data), (0, 0x5555));
     // Null entry or context: nothing to do.
-    assert_eq!(
-        unsafe {
-            RtlVirtualUnwind(
-                0,
-                img.base(),
-                img.base() + 0x120,
-                std::ptr::null(),
-                &mut ctx,
-                &mut data,
-                &mut frame,
-                null_mut(),
-            )
-        },
-        0
-    );
+    assert_eq!(unsafe { RtlVirtualUnwind(0, img.base(), img.base() + 0x120, std::ptr::null(), &mut ctx, &mut data, &mut frame, null_mut()) }, 0);
 }
 
 #[test]
@@ -1006,11 +691,7 @@ fn vectored_handler_registration() {
         let b = AddVectoredExceptionHandler(1, quiet_vectored_handler as *const () as usize);
         assert!(a != 0 && b != 0 && a != b);
         assert_eq!(RemoveVectoredExceptionHandler(a), 1);
-        assert_eq!(
-            RemoveVectoredExceptionHandler(a),
-            0,
-            "a handle can be removed once"
-        );
+        assert_eq!(RemoveVectoredExceptionHandler(a), 0, "a handle can be removed once");
         assert_eq!(RemoveVectoredExceptionHandler(0x1234), 0);
         assert_eq!(RemoveVectoredExceptionHandler(b), 1);
     }
@@ -1579,26 +1260,13 @@ struct Request {
 
 impl Request {
     fn plain(action: u64) -> Request {
-        Request {
-            action,
-            ..Default::default()
-        }
+        Request { action, ..Default::default() }
     }
     fn unwind(target_ip: u64, retval: u64) -> Request {
-        Request {
-            action: ACT_UNWIND,
-            target_ip,
-            retval,
-            ..Default::default()
-        }
+        Request { action: ACT_UNWIND, target_ip, retval, ..Default::default() }
     }
     fn raise(code: u32, flags: u32) -> Request {
-        Request {
-            action: ACT_RAISE,
-            code: code as u64,
-            flags: flags as u64,
-            ..Default::default()
-        }
+        Request { action: ACT_RAISE, code: code as u64, flags: flags as u64, ..Default::default() }
     }
 }
 
@@ -1637,9 +1305,7 @@ fn answer(call: &Call) -> u64 {
         e.borrow_mut().push(call.event);
         e.borrow().len() - 1
     });
-    let script = SCRIPT
-        .get()
-        .expect("a handler ran on a thread with no script");
+    let script = SCRIPT.get().expect("a handler ran on a thread with no script");
     REQUEST.set(script(call, index));
     REQUEST.with(|r| r.as_ptr() as u64)
 }
@@ -1682,11 +1348,7 @@ const UNW: u32 = EXCEPTION_UNWINDING;
 const TARGET: u32 = EXCEPTION_TARGET_UNWIND;
 
 fn ev(marker: u32, code: u32, flags: u32) -> Event {
-    Event {
-        marker,
-        code,
-        flags,
-    }
+    Event { marker, code, flags }
 }
 
 #[test]
@@ -1697,21 +1359,12 @@ fn rtl_capture_context_reports_the_callers_state() {
     ctx.0.dr[0] = 0x2D2D;
     ctx.0.vector_control = 0x3D3D;
     let mut sp = 0u64;
-    unsafe {
-        cpu::call2(
-            label(Label::Capture) as usize,
-            &raw mut ctx.0 as u64,
-            &raw mut sp as u64,
-        )
-    };
+    unsafe { cpu::call2(label(Label::Capture) as usize, &raw mut ctx.0 as u64, &raw mut sp as u64) };
     let c = &ctx.0;
     assert_eq!(c.context_flags, 0x0010_000F);
     assert_eq!(c.context_flags, CONTEXT_CAPTURED);
     assert_eq!(c.rip, label(Label::CaptureRet), "Rip is the return address");
-    assert_eq!(
-        c.gpr[RSP], sp,
-        "Rsp is the caller's stack pointer after the return"
-    );
+    assert_eq!(c.gpr[RSP], sp, "Rsp is the caller's stack pointer after the return");
     assert_eq!(c.gpr[RAX], 0x10D);
     assert_eq!(c.gpr[RCX], &raw const ctx.0 as u64);
     assert_eq!(c.gpr[RDX], &raw const sp as u64);
@@ -1719,10 +1372,7 @@ fn rtl_capture_context_reports_the_callers_state() {
     assert_eq!(c.gpr[RBP], 0x108);
     assert_eq!(c.gpr[RSI], 0x102);
     assert_eq!(c.gpr[RDI], 0x103);
-    assert_eq!(
-        c.gpr[8..16],
-        [0x109, 0x10A, 0x10B, 0x10C, 0x104, 0x105, 0x106, 0x107]
-    );
+    assert_eq!(c.gpr[8..16], [0x109, 0x10A, 0x10B, 0x10C, 0x104, 0x105, 0x106, 0x107]);
     assert_eq!(c.flt_save.xmm[0], [0x10E, 0]);
     assert_eq!(c.flt_save.xmm[15], [0x10F, 0]);
     assert_eq!(c.eflags & 1, 1, "carry flag was set by the caller");
@@ -1732,15 +1382,8 @@ fn rtl_capture_context_reports_the_callers_state() {
     unsafe { std::arch::asm!("stmxcsr [{}]", in(reg) &raw mut mxcsr, options(nostack)) };
     assert_eq!(c.mx_csr, mxcsr);
     assert_eq!(c.flt_save.mx_csr, mxcsr);
-    assert_eq!(
-        c.flt_save.control_word & 0x3F,
-        0x3F,
-        "x87 exceptions masked in the captured control word"
-    );
-    assert_eq!(
-        (c.p_home[0], c.dr[0], c.vector_control),
-        (0x1D1D, 0x2D2D, 0x3D3D)
-    );
+    assert_eq!(c.flt_save.control_word & 0x3F, 0x3F, "x87 exceptions masked in the captured control word");
+    assert_eq!((c.p_home[0], c.dr[0], c.vector_control), (0x1D1D, 0x2D2D, 0x3D3D));
 
     // Called from host code it still describes its caller, which is just not a guest frame.
     let mut here = AlignedContext::zeroed();
@@ -1753,11 +1396,7 @@ fn rtl_capture_context_reports_the_callers_state() {
 
 #[test]
 fn first_handler_can_continue_execution() {
-    let (r, events) = run_outer(
-        |_, _| Request::plain(ACT_CONTINUE_EXECUTION),
-        0xE000_0010,
-        0,
-    );
+    let (r, events) = run_outer(|_, _| Request::plain(ACT_CONTINUE_EXECUTION), 0xE000_0010, 0);
     assert_eq!(r, 0x1055);
     // Search order is innermost first; the first handler asked ends the search.
     assert_eq!(events, [ev(MIDDLE, 0xE000_0010, 0)]);
@@ -1769,10 +1408,7 @@ fn continuable_exception_resumes_after_raise() {
         if call.event.marker == OUTER {
             // The record's address is RaiseException itself; the context is the raiser's.
             unsafe {
-                assert_eq!(
-                    (*call.rec).address,
-                    context::RaiseException as *const () as u64
-                );
+                assert_eq!((*call.rec).address, context::RaiseException as *const () as u64);
                 assert_eq!((*call.ctx).rip, label(Label::InnerAfterRaise));
                 assert_eq!((*call.rec).nparams, 0);
                 assert_eq!((*call.disp).control_pc, label(Label::OuterAfterCall));
@@ -1789,14 +1425,8 @@ fn continuable_exception_resumes_after_raise() {
         Request::plain(ACT_CONTINUE_SEARCH)
     }
     let (r, events) = run_outer(script, 0xE000_0011, 0);
-    assert_eq!(
-        r, 0x1055,
-        "execution continued after the RaiseException call"
-    );
-    assert_eq!(
-        events,
-        [ev(MIDDLE, 0xE000_0011, 0), ev(OUTER, 0xE000_0011, 0)]
-    );
+    assert_eq!(r, 0x1055, "execution continued after the RaiseException call");
+    assert_eq!(events, [ev(MIDDLE, 0xE000_0011, 0), ev(OUTER, 0xE000_0011, 0)]);
 }
 
 #[test]
@@ -1826,10 +1456,7 @@ fn catch_unwinds_to_the_target_frame_and_restores_registers() {
                 // its context record is the context *inside* it, and carries the target.
                 assert_eq!((*call.disp).target_ip, label(Label::OuterLanding));
                 assert_eq!((*call.disp).control_pc, label(Label::OuterAfterCall));
-                assert_eq!(
-                    (*(*call.disp).context_record).rip,
-                    label(Label::OuterAfterCall)
-                );
+                assert_eq!((*(*call.disp).context_record).rip, label(Label::OuterAfterCall));
                 assert_eq!((*(*call.disp).context_record).gpr[RAX], 0x4242);
                 assert_eq!((*call.disp).context_record, call.ctx);
                 note(call.frame);
@@ -1847,10 +1474,7 @@ fn catch_unwinds_to_the_target_frame_and_restores_registers() {
         }
     }
     let (r, events) = run_outer(script, 0xE000_0020, NC);
-    assert_eq!(
-        r, 0x4242,
-        "landed with the unwind's return value and every nonvolatile register intact"
-    );
+    assert_eq!(r, 0x4242, "landed with the unwind's return value and every nonvolatile register intact");
     assert_eq!(
         events,
         [
@@ -1917,8 +1541,7 @@ guest_fn! {
 
 #[test]
 fn vectored_handlers_run_before_frame_handlers() {
-    let handle =
-        unsafe { AddVectoredExceptionHandler(1, test_vectored_handler as *const () as usize) };
+    let handle = unsafe { AddVectoredExceptionHandler(1, test_vectored_handler as *const () as usize) };
     VECTORED_ACTIVE.set(true);
     // Taken by the vectored handler: no frame handler is consulted.
     let (r, events) = run_outer(|_, _| Request::plain(ACT_CONTINUE_SEARCH), 0xE000_0040, 0);
@@ -1928,13 +1551,7 @@ fn vectored_handlers_run_before_frame_handlers() {
     assert_eq!(seen, [0xE000_0040]);
     // Passed on by the vectored handler: the frame handlers see it afterwards.
     let (r, events) = run_outer(
-        |call, _| {
-            if call.event.marker == OUTER {
-                Request::plain(ACT_CONTINUE_EXECUTION)
-            } else {
-                Request::plain(ACT_CONTINUE_SEARCH)
-            }
-        },
+        |call, _| if call.event.marker == OUTER { Request::plain(ACT_CONTINUE_EXECUTION) } else { Request::plain(ACT_CONTINUE_SEARCH) },
         0xE000_0041,
         0,
     );
@@ -1945,11 +1562,7 @@ fn vectored_handlers_run_before_frame_handlers() {
     assert_eq!(unsafe { RemoveVectoredExceptionHandler(handle) }, 1);
     // Removed: not called any more.
     VECTORED_ACTIVE.set(true);
-    let (_, events) = run_outer(
-        |_, _| Request::plain(ACT_CONTINUE_EXECUTION),
-        0xE000_0040,
-        0,
-    );
+    let (_, events) = run_outer(|_, _| Request::plain(ACT_CONTINUE_EXECUTION), 0xE000_0040, 0);
     VECTORED_ACTIVE.set(false);
     assert_eq!(events.len(), 1);
     assert_eq!(notes(), []);
@@ -1959,24 +1572,14 @@ fn vectored_handlers_run_before_frame_handlers() {
 fn consolidation_runs_the_callback_before_the_frames_are_popped() {
     fn script(call: &Call, _: usize) -> Request {
         match (call.event.marker, call.event.flags & UNW != 0) {
-            (OUTER, false) => Request {
-                action: ACT_CONSOLIDATE,
-                target_ip: 0xDEAD,
-                retval: 0x6161,
-                callback: label(Label::Callback),
-                ..Default::default()
-            },
+            (OUTER, false) => Request { action: ACT_CONSOLIDATE, target_ip: 0xDEAD, retval: 0x6161, callback: label(Label::Callback), ..Default::default() },
             (CALLBACK, _) => unsafe {
                 // Called with the consolidation record, on the stack of the unwinding
                 // code: the frames being unwound are still below the target frame.
                 assert_eq!((*call.rec).info[0], label(Label::Callback));
                 let here = 0u8;
                 note(&raw const here as u64);
-                Request {
-                    action: 0,
-                    target_ip: label(Label::OuterLanding),
-                    ..Default::default()
-                }
+                Request { action: 0, target_ip: label(Label::OuterLanding), ..Default::default() }
             },
             (OUTER, true) => {
                 note(call.frame);
@@ -2001,10 +1604,7 @@ fn consolidation_runs_the_callback_before_the_frames_are_popped() {
         ]
     );
     let n = notes();
-    assert!(
-        n[1] < n[0],
-        "the callback ran deeper in the stack than the target frame"
-    );
+    assert!(n[1] < n[0], "the callback ran deeper in the stack than the target frame");
 }
 
 #[test]
@@ -2013,17 +1613,8 @@ fn exception_from_a_consolidation_callback_continues_in_the_target_frame() {
     // the search must go from the callback straight to the frame that owns the
     // catch (outer), skipping the dead frames (middle, inner) in between.
     fn script(call: &Call, _: usize) -> Request {
-        match (
-            call.event.marker,
-            call.event.code,
-            call.event.flags & UNW != 0,
-        ) {
-            (OUTER, 0xE000_0060, false) => Request {
-                action: ACT_CONSOLIDATE,
-                retval: 1,
-                callback: label(Label::Callback),
-                ..Default::default()
-            },
+        match (call.event.marker, call.event.code, call.event.flags & UNW != 0) {
+            (OUTER, 0xE000_0060, false) => Request { action: ACT_CONSOLIDATE, retval: 1, callback: label(Label::Callback), ..Default::default() },
             (CALLBACK, _, _) => Request::raise(0xE000_0061, NC),
             (OUTER, 0xE000_0061, false) => unsafe {
                 assert_eq!((*call.ctx).rip, label(Label::CallbackAfterRaise));
@@ -2055,11 +1646,7 @@ fn exception_from_a_consolidation_callback_continues_in_the_target_frame() {
 #[test]
 fn exception_inside_a_search_handler_is_a_nested_exception() {
     fn script(call: &Call, index: usize) -> Request {
-        match (
-            call.event.marker,
-            call.event.code,
-            call.event.flags & UNW != 0,
-        ) {
+        match (call.event.marker, call.event.code, call.event.flags & UNW != 0) {
             // While searching for the first exception, outer's handler raises a second one.
             (OUTER, 0xE000_0070, false) => Request::raise(0xE000_0071, 0),
             // The second search starts in the handler, passes the dispatcher and walks
@@ -2142,10 +1729,7 @@ fn exception_inside_an_unwind_handler_is_a_collided_unwind() {
         }
     }
     let (r, events) = run_outer(script, 0xE000_0080, NC);
-    assert_eq!(
-        r, 0x8181,
-        "the second unwind completed and the registers of the target frame were intact"
-    );
+    assert_eq!(r, 0x8181, "the second unwind completed and the registers of the target frame were intact");
     assert_eq!(
         events,
         [
@@ -2161,23 +1745,14 @@ fn exception_inside_an_unwind_handler_is_a_collided_unwind() {
         ]
     );
     let n = notes();
-    assert_eq!(
-        n[0], n[1],
-        "both passes of the second exception name middle's frame"
-    );
+    assert_eq!(n[0], n[1], "both passes of the second exception name middle's frame");
 }
 
 #[test]
 fn stack_back_trace_lists_guest_return_addresses() {
     let mut trace = [0u64; 8];
     let mut hash = 0u32;
-    let n = unsafe {
-        cpu::call2(
-            label(Label::BtOuter) as usize,
-            trace.as_mut_ptr() as u64,
-            &raw mut hash as u64,
-        )
-    };
+    let n = unsafe { cpu::call2(label(Label::BtOuter) as usize, trace.as_mut_ptr() as u64, &raw mut hash as u64) };
     // Two guest frames, then the host caller, where the trace ends.
     assert_eq!(n, 2);
     assert_eq!(trace[0], label(Label::BtInnerRet));
@@ -2204,12 +1779,7 @@ extern "C" fn fault_signal(sig: libc::c_int, info: *mut libc::siginfo_t, uc: *mu
             dispatch_signal(sig, info, uc)
         } else {
             let mc = (*uc).uc_mcontext;
-            dispatch_fault(
-                signal_code(sig, (*info).si_code),
-                (*info).si_addr as usize,
-                &mut (*mc).__ss,
-                &mut (*mc).__fs,
-            )
+            dispatch_fault(signal_code(sig, (*info).si_code), (*info).si_addr as usize, &mut (*mc).__ss, &mut (*mc).__fs)
         };
         if !handled {
             // Not a guest fault: put the default action back and let it happen again.
@@ -2241,29 +1811,11 @@ fn run_fault(script: Script, kind: u64, pointer: u64) -> (u64, Vec<Event>) {
 }
 
 fn unmapped_page() -> u64 {
-    unsafe {
-        libc::mmap(
-            null_mut(),
-            4096,
-            libc::PROT_NONE,
-            libc::MAP_PRIVATE | libc::MAP_ANON,
-            -1,
-            0,
-        ) as u64
-    }
+    unsafe { libc::mmap(null_mut(), 4096, libc::PROT_NONE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) as u64 }
 }
 
 fn read_only_page() -> u64 {
-    unsafe {
-        libc::mmap(
-            null_mut(),
-            4096,
-            libc::PROT_READ,
-            libc::MAP_PRIVATE | libc::MAP_ANON,
-            -1,
-            0,
-        ) as u64
-    }
+    unsafe { libc::mmap(null_mut(), 4096, libc::PROT_READ, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) as u64 }
 }
 
 static GOOD_VALUE: u32 = 0x0000_0321;
@@ -2318,18 +1870,8 @@ fn access_violation_write_can_be_caught() {
         PASS_ACCESS.set(pass_access);
         for page in [read_only_page(), unmapped_page(), read_only_page()] {
             let (r, events) = run_fault(script, 1, page + 0x20);
-            assert_eq!(
-                r,
-                0x7777_0000 + 0x0A0A,
-                "caught, rbx restored (pass_access {pass_access})"
-            );
-            assert_eq!(
-                events,
-                [
-                    ev(FAULT, EXCEPTION_ACCESS_VIOLATION, 0),
-                    ev(FAULT, EXCEPTION_ACCESS_VIOLATION, UNW | TARGET)
-                ]
-            );
+            assert_eq!(r, 0x7777_0000 + 0x0A0A, "caught, rbx restored (pass_access {pass_access})");
+            assert_eq!(events, [ev(FAULT, EXCEPTION_ACCESS_VIOLATION, 0), ev(FAULT, EXCEPTION_ACCESS_VIOLATION, UNW | TARGET)]);
         }
     }
     PASS_ACCESS.set(true);
@@ -2342,11 +1884,7 @@ fn breakpoint_reports_the_int3_address() {
             let (rec, ctx) = (&*call.rec, &mut *call.ctx);
             assert_eq!(rec.code, EXCEPTION_BREAKPOINT);
             assert_eq!(rec.address, label(Label::FaultBp));
-            assert_eq!(
-                ctx.rip,
-                label(Label::FaultBp),
-                "Rip points at the int3, as on Windows"
-            );
+            assert_eq!(ctx.rip, label(Label::FaultBp), "Rip points at the int3, as on Windows");
             assert_eq!(rec.nparams, 1);
             ctx.rip += 1;
         }
@@ -2363,11 +1901,7 @@ fn integer_divide_by_zero_is_dispatched() {
         unsafe {
             let (rec, ctx) = (&*call.rec, &mut *call.ctx);
             assert_eq!(rec.code, EXCEPTION_INT_DIVIDE_BY_ZERO);
-            assert_eq!(
-                ctx.rip,
-                label(Label::FaultIdiv),
-                "Rip is the idiv instruction"
-            );
+            assert_eq!(ctx.rip, label(Label::FaultIdiv), "Rip is the idiv instruction");
             assert_eq!(rec.address, label(Label::FaultIdiv));
             assert_eq!(ctx.gpr[RAX], 100);
             ctx.gpr[R8] = 5;
@@ -2407,21 +1941,12 @@ fn top_level_filter_is_stored_and_called() {
     // Other tests never reach the unhandled path, so the process-wide filter is free.
     unsafe {
         let mut rec = ExceptionRecord::new(41, 0, 0);
-        let mut pointers = ExceptionPointers {
-            record: &mut rec,
-            context: null_mut(),
-        };
+        let mut pointers = ExceptionPointers { record: &mut rec, context: null_mut() };
         assert_eq!(SetUnhandledExceptionFilter(0), 0);
-        assert_eq!(
-            UnhandledExceptionFilter(&mut pointers),
-            EXCEPTION_CONTINUE_SEARCH
-        );
+        assert_eq!(UnhandledExceptionFilter(&mut pointers), EXCEPTION_CONTINUE_SEARCH);
         assert_eq!(SetUnhandledExceptionFilter(filter as *const () as usize), 0);
         assert_eq!(UnhandledExceptionFilter(&mut pointers), 42);
         assert_eq!(SetUnhandledExceptionFilter(0), filter as *const () as usize);
-        assert_eq!(
-            UnhandledExceptionFilter(&mut pointers),
-            EXCEPTION_CONTINUE_SEARCH
-        );
+        assert_eq!(UnhandledExceptionFilter(&mut pointers), EXCEPTION_CONTINUE_SEARCH);
     }
 }

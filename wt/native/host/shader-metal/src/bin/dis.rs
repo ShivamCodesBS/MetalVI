@@ -7,23 +7,10 @@ fn main() {
     let data = std::fs::read(&path).expect("read");
     let container = Container::parse(&data).expect("container");
     // (as `translate`: the program sits in the DXIL part, else in ACCC)
-    let part = container
-        .part(FourCC::DXIL)
-        .or(container.part(FourCC::ACCC))
-        .expect("no DXIL or ACCC part");
-    for (n, program) in native_programs(part.data)
-        .expect("native programs")
-        .iter()
-        .enumerate()
-    {
+    let part = container.part(FourCC::DXIL).or(container.part(FourCC::ACCC)).expect("no DXIL or ACCC part");
+    for (n, program) in native_programs(part.data).expect("native programs").iter().enumerate() {
         let code = program.patched_code();
-        println!(
-            "; program {n}: {:?} wave64={} code={} bytes vgprs={}",
-            program.stage,
-            program.wave64,
-            code.len(),
-            program.vgprs
-        );
+        println!("; program {n}: {:?} wave64={} code={} bytes vgprs={}", program.stage, program.wave64, code.len(), program.vgprs);
         println!(";   io {:?}", program.io);
         for p in &program.layout {
             println!(";   root {p:?}");

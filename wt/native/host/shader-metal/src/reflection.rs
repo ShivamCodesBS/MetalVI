@@ -71,9 +71,7 @@ pub enum StageInfo {
     Vertex(VertexInfo),
     Fragment(FragmentInfo),
     /// Threads per threadgroup.
-    Compute {
-        threads: [u32; 3],
-    },
+    Compute { threads: [u32; 3] },
     Mesh(MeshInfo),
     Amplification(AmplificationInfo),
     /// A shader type this crate does not read (its name).
@@ -102,11 +100,7 @@ impl Reflection {
         let b = |v: &Value, key: &str| v.get(key).and_then(Value::as_bool).unwrap_or(false);
         let three = |v: &Value, key: &str| {
             let a = v.get(key).and_then(Value::as_array);
-            std::array::from_fn(|i| {
-                a.and_then(|a| a.get(i))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as u32
-            })
+            std::array::from_fn(|i| a.and_then(|a| a.get(i)).and_then(Value::as_u64).unwrap_or(0) as u32)
         };
         let attributes = |v: &Value, key: &str| -> Vec<Attribute> {
             v.get(key)
@@ -130,14 +124,8 @@ impl Reflection {
         let state = v.get("state").cloned().unwrap_or(Value::Null);
         let stage = match shader_type.as_str() {
             "Vertex" => StageInfo::Vertex(VertexInfo {
-                vertex_id_index: state
-                    .get("vertex_id_index")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(-1),
-                instance_id_index: state
-                    .get("instance_id_index")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(-1),
+                vertex_id_index: state.get("vertex_id_index").and_then(Value::as_i64).unwrap_or(-1),
+                instance_id_index: state.get("instance_id_index").and_then(Value::as_i64).unwrap_or(-1),
                 needs_draw_params: b(&state, "needs_draw_params"),
                 output_size_in_bytes: u(&state, "vertex_output_size_in_bytes"),
                 inputs: attributes(&state, "vertex_inputs"),
@@ -148,9 +136,7 @@ impl Reflection {
                 rt_index_int: u(&state, "rt_index_int"),
                 discards: b(&state, "discards"),
             }),
-            "Compute" => StageInfo::Compute {
-                threads: three(&state, "tg_size"),
-            },
+            "Compute" => StageInfo::Compute { threads: three(&state, "tg_size") },
             "Mesh" => StageInfo::Mesh(MeshInfo {
                 max_vertex_output_count: u(&state, "max_vertex_output_count"),
                 max_primitive_output_count: u(&state, "max_primitive_output_count"),
@@ -208,77 +194,28 @@ mod tests {
             "vertex_inputs":[{"columnCount":4,"elementType":"Float","index":0,"name":"color0"},{"columnCount":2,"elementType":"Float","index":1,"name":"position0"}],
             "vertex_output_size_in_bytes":96,"vertex_outputs":[{"columnCount":4,"elementType":"Float","index":7,"name":"sv_position0"}]}}"#;
         let r = Reflection::parse(json).unwrap();
-        assert_eq!(
-            (r.shader_type.as_str(), r.entry_point.as_str()),
-            ("Vertex", "main")
-        );
+        assert_eq!((r.shader_type.as_str(), r.entry_point.as_str()), ("Vertex", "main"));
         assert_eq!(r.top_level.len(), 2);
-        assert_eq!(
-            (
-                r.top_level[1].offset,
-                r.top_level[1].slot,
-                r.top_level[1].kind.as_str()
-            ),
-            (48, u32::MAX, "Table")
-        );
-        let StageInfo::Vertex(vs) = &r.stage else {
-            panic!("not a vertex stage")
-        };
-        assert_eq!(
-            (
-                vs.vertex_id_index,
-                vs.instance_id_index,
-                vs.output_size_in_bytes
-            ),
-            (2, 3, 96)
-        );
-        assert_eq!(
-            vs.inputs[1],
-            Attribute {
-                name: "position0".into(),
-                index: 1,
-                element_type: "Float".into(),
-                columns: 2
-            }
-        );
+        assert_eq!((r.top_level[1].offset, r.top_level[1].slot, r.top_level[1].kind.as_str()), (48, u32::MAX, "Table"));
+        let StageInfo::Vertex(vs) = &r.stage else { panic!("not a vertex stage") };
+        assert_eq!((vs.vertex_id_index, vs.instance_id_index, vs.output_size_in_bytes), (2, 3, 96));
+        assert_eq!(vs.inputs[1], Attribute { name: "position0".into(), index: 1, element_type: "Float".into(), columns: 2 });
         assert_eq!(vs.outputs[0].name, "sv_position0");
     }
 
     #[test]
     fn other_stages_read() {
-        let r =
-            Reflection::parse(r#"{"ShaderType":"Compute","state":{"tg_size":[64,1,1]}}"#).unwrap();
-        assert_eq!(
-            r.stage,
-            StageInfo::Compute {
-                threads: [64, 1, 1]
-            }
-        );
+        let r = Reflection::parse(r#"{"ShaderType":"Compute","state":{"tg_size":[64,1,1]}}"#).unwrap();
+        assert_eq!(r.stage, StageInfo::Compute { threads: [64, 1, 1] });
         let r = Reflection::parse(
             r#"{"ShaderType":"Mesh","state":{"max_payload_size_in_bytes":0,"max_primitive_output_count":128,"max_vertex_output_count":64,"num_threads":[128,1,1],"primitive_topology":"Triangle"}}"#,
         )
         .unwrap();
-        let StageInfo::Mesh(ms) = &r.stage else {
-            panic!("not a mesh stage")
-        };
-        assert_eq!(
-            (
-                ms.max_vertex_output_count,
-                ms.max_primitive_output_count,
-                ms.num_threads
-            ),
-            (64, 128, [128, 1, 1])
-        );
+        let StageInfo::Mesh(ms) = &r.stage else { panic!("not a mesh stage") };
+        assert_eq!((ms.max_vertex_output_count, ms.max_primitive_output_count, ms.num_threads), (64, 128, [128, 1, 1]));
         let r = Reflection::parse(r#"{"ShaderType":"Fragment","state":{"discards":true,"num_render_targets":2,"rt_index_int":1}}"#)
             .unwrap();
-        assert_eq!(
-            r.stage,
-            StageInfo::Fragment(FragmentInfo {
-                num_render_targets: 2,
-                rt_index_int: 1,
-                discards: true
-            })
-        );
+        assert_eq!(r.stage, StageInfo::Fragment(FragmentInfo { num_render_targets: 2, rt_index_int: 1, discards: true }));
         assert!(Reflection::parse("{}").is_err());
         assert!(Reflection::parse("not json").is_err());
     }

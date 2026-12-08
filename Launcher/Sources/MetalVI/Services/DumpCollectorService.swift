@@ -196,7 +196,7 @@ enum DumpCollectorService {
             text = text.replacingOccurrences(of: "\(user)@", with: "user@", options: .caseInsensitive)
         }
         // Redact any GitHub owner handle configured in local git remotes
-        let gitCfgPath = URL(fileURLWithPath: rootPath).appendingPathComponent("MetalVI/.git/config").path
+        let gitCfgPath = URL(fileURLWithPath: rootPath).appendingPathComponent("xenora/.git/config").path
         if let gitCfg = try? String(contentsOfFile: gitCfgPath, encoding: .utf8),
            let rx = try? NSRegularExpression(pattern: "github\\.com[:/]([A-Za-z0-9_.-]+)", options: [.caseInsensitive]) {
             let ns = gitCfg as NSString

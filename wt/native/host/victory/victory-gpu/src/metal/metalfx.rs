@@ -16,15 +16,14 @@ use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{class, msg_send};
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLLibrary, MTLLoadAction, MTLPixelFormat,
-    MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLSamplerDescriptor,
-    MTLSamplerMinMagFilter, MTLSamplerState, MTLStoreAction, MTLTexture, MTLTextureUsage,
+    MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
+    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLSamplerDescriptor, MTLSamplerMinMagFilter,
+    MTLSamplerState, MTLStoreAction, MTLTexture, MTLTextureUsage,
 };
 
 use super::Host;
-use super::Texture;
 use super::record::Upscale;
+use super::Texture;
 
 #[link(name = "MetalFX", kind = "framework")]
 unsafe extern "C" {}
@@ -96,16 +95,8 @@ fn copier(host: &Host, format: MTLPixelFormat) -> Option<Copier> {
         .map_err(|e| tracing::error!(error = %e.localizedDescription(), "XH_GPU_UPSCALER=native: the copy's shaders do not compile"))
         .ok()?;
     let descriptor = MTLRenderPipelineDescriptor::new();
-    descriptor.setVertexFunction(
-        library
-            .newFunctionWithName(&NSString::from_str("xh_native_vertex"))
-            .as_deref(),
-    );
-    descriptor.setFragmentFunction(
-        library
-            .newFunctionWithName(&NSString::from_str("xh_native_copy"))
-            .as_deref(),
-    );
+    descriptor.setVertexFunction(library.newFunctionWithName(&NSString::from_str("xh_native_vertex")).as_deref());
+    descriptor.setFragmentFunction(library.newFunctionWithName(&NSString::from_str("xh_native_copy")).as_deref());
     // SAFETY: attachment 0 exists.
     unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(format);
     let pipeline = host
@@ -116,25 +107,14 @@ fn copier(host: &Host, format: MTLPixelFormat) -> Option<Copier> {
     let sampler = MTLSamplerDescriptor::new();
     sampler.setMinFilter(MTLSamplerMinMagFilter::Linear);
     sampler.setMagFilter(MTLSamplerMinMagFilter::Linear);
-    Some(Copier {
-        format,
-        pipeline,
-        sampler: host.device.newSamplerStateWithDescriptor(&sampler)?,
-    })
+    Some(Copier { format, pipeline, sampler: host.device.newSamplerStateWithDescriptor(&sampler)? })
 }
 
 /// `XH_GPU_UPSCALER=native`: `color` copied into `output` by one pass that
 /// draws a triangle over it, in `commands` (no encoder open). Where the
 /// output cannot be drawn into, a MetalFX spatial scaler at the same sizes
 /// stands in (said once). False if nothing was encoded.
-pub(crate) fn copy(
-    host: &Host,
-    commands: &ProtocolObject<dyn MTLCommandBuffer>,
-    up: &Upscale,
-    color: &Texture,
-    output: &Texture,
-    frame: u32,
-) -> bool {
+pub(crate) fn copy(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>, up: &Upscale, color: &Texture, output: &Texture, frame: u32) -> bool {
     static SAID: std::sync::Once = std::sync::Once::new();
     let size = |t: &Texture| (t.0.pixelFormat(), t.0.width(), t.0.height());
     let drawable = output.0.usage().contains(MTLTextureUsage::RenderTarget);
@@ -156,9 +136,7 @@ pub(crate) fn copy(
     attachment.setTexture(Some(&output.0));
     attachment.setLoadAction(MTLLoadAction::DontCare);
     attachment.setStoreAction(MTLStoreAction::Store);
-    let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else {
-        return false;
-    };
+    let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return false };
     encoder.setRenderPipelineState(&c.pipeline);
     // SAFETY: a live texture and sampler at the slots the shader names; three vertices made from their ids.
     unsafe {
@@ -194,18 +172,7 @@ pub(crate) fn parameters(up: &Upscale) -> ([f32; 2], [f32; 2]) {
         }
         s
     });
-    let scale = [
-        if up.motion_scale[0] == 0.0 {
-            1.0
-        } else {
-            up.motion_scale[0]
-        },
-        if up.motion_scale[1] == 0.0 {
-            1.0
-        } else {
-            up.motion_scale[1]
-        },
-    ];
+    let scale = [if up.motion_scale[0] == 0.0 { 1.0 } else { up.motion_scale[0] }, if up.motion_scale[1] == 0.0 { 1.0 } else { up.motion_scale[1] }];
     ([up.jitter[0] * sign[0], up.jitter[1] * sign[1]], scale)
 }
 
@@ -233,61 +200,22 @@ static SCALER: Mutex<Option<Scaler>> = Mutex::new(None);
 /// MetalFX from `color` (and `depth`, `motion` for the temporal scaler)
 /// into `output`, in `commands` (no encoder open). False if nothing was encoded.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn upscale(
-    host: &Host,
-    commands: &ProtocolObject<dyn MTLCommandBuffer>,
-    up: &Upscale,
-    color: &Texture,
-    depth: Option<&Texture>,
-    motion: Option<&Texture>,
-    output: &Texture,
-    frame: u32,
-) -> bool {
+pub(crate) fn upscale(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>, up: &Upscale, color: &Texture, depth: Option<&Texture>, motion: Option<&Texture>, output: &Texture, frame: u32) -> bool {
     let t = |h: &Texture| (h.0.pixelFormat(), h.0.width(), h.0.height());
     let (cw, ch) = (color.0.width(), color.0.height());
-    let content = (
-        if up.render[0] == 0 {
-            cw
-        } else {
-            (up.render[0] as usize).min(cw)
-        },
-        if up.render[1] == 0 {
-            ch
-        } else {
-            (up.render[1] as usize).min(ch)
-        },
-    );
-    let key = Key {
-        color: t(color),
-        depth: depth.map(|d| d.0.pixelFormat()),
-        motion: motion.map(|m| m.0.pixelFormat()),
-        output: t(output),
-        content,
-        auto_exposure: up.exposure == 0 && up.context_flags & (1 << 5) != 0,
-    };
+    let content = (if up.render[0] == 0 { cw } else { (up.render[0] as usize).min(cw) }, if up.render[1] == 0 { ch } else { (up.render[1] as usize).min(ch) });
+    let key = Key { color: t(color), depth: depth.map(|d| d.0.pixelFormat()), motion: motion.map(|m| m.0.pixelFormat()), output: t(output), content, auto_exposure: up.exposure == 0 && up.context_flags & (1 << 5) != 0 };
     let mut scaler = SCALER.lock().unwrap_or_else(|e| e.into_inner());
     if scaler.as_ref().is_none_or(|s| s.key != key) {
-        let temporal = (depth.is_some() && motion.is_some())
-            .then(|| make_temporal(host, &key))
-            .flatten();
+        let temporal = (depth.is_some() && motion.is_some()).then(|| make_temporal(host, &key)).flatten();
         let made = match temporal {
-            Some(object) => Some(Scaler {
-                key,
-                temporal: true,
-                object,
-            }),
-            None => make_spatial(host, &key).map(|object| Scaler {
-                key,
-                temporal: false,
-                object,
-            }),
+            Some(object) => Some(Scaler { key, temporal: true, object }),
+            None => make_spatial(host, &key).map(|object| Scaler { key, temporal: false, object }),
         };
         tracing::warn!(frame, ?key, temporal = made.as_ref().map(|s| s.temporal), depth = ?depth.map(t), motion = ?motion.map(t), jitter = ?up.jitter, motion_scale = ?up.motion_scale, render = ?up.render, upscale = ?up.upscale, pre_exposure = up.pre_exposure, context_flags = format_args!("{:#x}", up.context_flags), "XH_GPU_UPSCALER=metalfx: a MetalFX scaler for the title's upscale (temporal: Some(true); spatial fallback: Some(false); none: None)");
         *scaler = made;
     }
-    let Some(s) = scaler.as_ref() else {
-        return false;
-    };
+    let Some(s) = scaler.as_ref() else { return false };
     let object = &*s.object;
     let (jitter, motion_scale) = parameters(up);
     // SAFETY: a scaler made for these formats and sizes; live textures; no encoder open.
@@ -297,9 +225,7 @@ pub(crate) fn upscale(
         let _: () = msg_send![object, setInputContentWidth: content.0];
         let _: () = msg_send![object, setInputContentHeight: content.1];
         if s.temporal {
-            let (Some(depth), Some(motion)) = (depth, motion) else {
-                return false;
-            };
+            let (Some(depth), Some(motion)) = (depth, motion) else { return false };
             let _: () = msg_send![object, setDepthTexture: &*depth.0];
             let _: () = msg_send![object, setMotionTexture: &*motion.0];
             let _: () = msg_send![object, setJitterOffsetX: jitter[0]];
@@ -307,8 +233,7 @@ pub(crate) fn upscale(
             let _: () = msg_send![object, setMotionVectorScaleX: motion_scale[0]];
             let _: () = msg_send![object, setMotionVectorScaleY: motion_scale[1]];
             let _: () = msg_send![object, setReset: Bool::new(up.reset)];
-            let _: () =
-                msg_send![object, setDepthReversed: Bool::new(up.context_flags & (1 << 3) != 0)];
+            let _: () = msg_send![object, setDepthReversed: Bool::new(up.context_flags & (1 << 3) != 0)];
             if up.pre_exposure > 0.0 {
                 let _: () = msg_send![object, setPreExposure: up.pre_exposure];
             }
@@ -322,8 +247,7 @@ fn make_temporal(host: &Host, key: &Key) -> Option<Retained<AnyObject>> {
     // SAFETY: MetalFX's documented class and selectors; a live device.
     unsafe {
         let device: &ProtocolObject<dyn objc2_metal::MTLDevice> = &host.device;
-        let supported: bool =
-            msg_send![class!(MTLFXTemporalScalerDescriptor), supportsDevice: device];
+        let supported: bool = msg_send![class!(MTLFXTemporalScalerDescriptor), supportsDevice: device];
         if !supported {
             return None;
         }
@@ -340,8 +264,7 @@ fn make_temporal(host: &Host, key: &Key) -> Option<Retained<AnyObject>> {
         if key.content != (key.color.1, key.color.2) {
             // (Dynamic resolution: the content may be smaller than the input texture.)
             let _: () = msg_send![&*d, setInputContentPropertiesEnabled: Bool::YES];
-            let _: () =
-                msg_send![&*d, setInputContentMinScale: key.output.1 as f32 / key.color.1 as f32];
+            let _: () = msg_send![&*d, setInputContentMinScale: key.output.1 as f32 / key.color.1 as f32];
             let _: () = msg_send![&*d, setInputContentMaxScale: 3.0f32];
         }
         msg_send![&*d, newTemporalScalerWithDevice: device]
@@ -352,8 +275,7 @@ fn make_spatial(host: &Host, key: &Key) -> Option<Retained<AnyObject>> {
     // SAFETY: as above.
     unsafe {
         let device: &ProtocolObject<dyn objc2_metal::MTLDevice> = &host.device;
-        let supported: bool =
-            msg_send![class!(MTLFXSpatialScalerDescriptor), supportsDevice: device];
+        let supported: bool = msg_send![class!(MTLFXSpatialScalerDescriptor), supportsDevice: device];
         if !supported {
             return None;
         }
@@ -373,67 +295,34 @@ fn make_spatial(host: &Host, key: &Key) -> Option<Retained<AnyObject>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use objc2_metal::{
-        MTLCommandQueue, MTLDevice, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage,
-    };
+    use objc2_metal::{MTLCommandQueue, MTLDevice, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage};
 
     fn texture(host: &Host, format: MTLPixelFormat, w: usize, h: usize) -> Texture {
         // SAFETY: a plain 2D texture.
-        let d = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                format, w, h, false,
-            )
-        };
-        d.setUsage(
-            MTLTextureUsage::ShaderRead
-                | MTLTextureUsage::ShaderWrite
-                | MTLTextureUsage::RenderTarget,
-        );
+        let d = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, false) };
+        d.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite | MTLTextureUsage::RenderTarget);
         d.setStorageMode(MTLStorageMode::Private);
         super::super::Shared(host.device.newTextureWithDescriptor(&d).unwrap())
     }
 
     fn run(host: &Host, up: &Upscale, depth: Option<&Texture>, motion: Option<&Texture>) -> bool {
-        let (color, output) = (
-            texture(host, MTLPixelFormat::RGBA16Float, 64, 36),
-            texture(host, MTLPixelFormat::RGBA16Float, 128, 72),
-        );
+        let (color, output) = (texture(host, MTLPixelFormat::RGBA16Float, 64, 36), texture(host, MTLPixelFormat::RGBA16Float, 128, 72));
         let commands = host.queue.commandBuffer().unwrap();
         let made = upscale(host, &commands, up, &color, depth, motion, &output, 0);
         commands.commit();
         commands.waitUntilCompleted();
-        assert_eq!(
-            commands.status(),
-            objc2_metal::MTLCommandBufferStatus::Completed
-        );
+        assert_eq!(commands.status(), objc2_metal::MTLCommandBufferStatus::Completed);
         made
     }
 
     #[test]
     fn the_temporal_and_spatial_scalers_run_on_this_gpu() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
-        let up = Upscale {
-            jitter: [0.25, -0.25],
-            motion_scale: [64.0, 36.0],
-            render: [64, 36],
-            upscale: [128, 72],
-            pre_exposure: 1.0,
-            reset: true,
-            context_flags: 1 << 3,
-            ..Default::default()
-        };
+        let Some(host) = crate::metal::test_host() else { return };
+        let up = Upscale { jitter: [0.25, -0.25], motion_scale: [64.0, 36.0], render: [64, 36], upscale: [128, 72], pre_exposure: 1.0, reset: true, context_flags: 1 << 3, ..Default::default() };
         let depth = texture(host, MTLPixelFormat::Depth32Float, 64, 36);
         let motion = texture(host, MTLPixelFormat::RG16Float, 64, 36);
-        assert!(
-            run(host, &up, Some(&depth), Some(&motion)),
-            "no temporal scaler"
-        );
-        assert!(
-            SCALER.lock().unwrap().as_ref().is_some_and(|s| s.temporal),
-            "the temporal one, given depth and motion"
-        );
+        assert!(run(host, &up, Some(&depth), Some(&motion)), "no temporal scaler");
+        assert!(SCALER.lock().unwrap().as_ref().is_some_and(|s| s.temporal), "the temporal one, given depth and motion");
         assert!(run(host, &up, None, None), "no spatial scaler");
         assert!(SCALER.lock().unwrap().as_ref().is_some_and(|s| !s.temporal));
     }
@@ -443,99 +332,44 @@ mod tests {
     #[test]
     fn the_native_copy_keeps_the_texels() {
         use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         let (w, h) = (8usize, 4usize);
         let shared = |format| {
             // SAFETY: a plain 2D texture.
-            let d = unsafe {
-                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                    format, w, h, false,
-                )
-            };
+            let d = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, false) };
             d.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget);
             d.setStorageMode(MTLStorageMode::Shared);
             super::super::Shared(host.device.newTextureWithDescriptor(&d).unwrap())
         };
-        let (color, output) = (
-            shared(MTLPixelFormat::RGBA32Float),
-            shared(MTLPixelFormat::RGBA16Float),
-        );
-        let texels: Vec<f32> = (0..w * h)
-            .flat_map(|i| [i as f32 * 0.25, 1.0 + i as f32, 0.5, 1.0])
-            .collect();
-        let region = MTLRegion {
-            origin: MTLOrigin { x: 0, y: 0, z: 0 },
-            size: MTLSize {
-                width: w,
-                height: h,
-                depth: 1,
-            },
-        };
+        let (color, output) = (shared(MTLPixelFormat::RGBA32Float), shared(MTLPixelFormat::RGBA16Float));
+        let texels: Vec<f32> = (0..w * h).flat_map(|i| [i as f32 * 0.25, 1.0 + i as f32, 0.5, 1.0]).collect();
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
         // SAFETY: w*h texels of 16 bytes for the whole of level 0.
-        unsafe {
-            color.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                region,
-                0,
-                std::ptr::NonNull::new(texels.as_ptr().cast_mut().cast()).unwrap(),
-                w * 16,
-            )
-        };
+        unsafe { color.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(texels.as_ptr().cast_mut().cast()).unwrap(), w * 16) };
         let commands = host.queue.commandBuffer().unwrap();
-        let up = Upscale {
-            render: [w as u32, h as u32],
-            upscale: [w as u32, h as u32],
-            ..Default::default()
-        };
+        let up = Upscale { render: [w as u32, h as u32], upscale: [w as u32, h as u32], ..Default::default() };
         assert!(copy(host, &commands, &up, &color, &output, 0));
         let blit = commands.blitCommandEncoder().unwrap();
         blit.synchronizeResource(output.0.as_ref());
         blit.endEncoding();
         commands.commit();
         commands.waitUntilCompleted();
-        assert_eq!(
-            commands.status(),
-            objc2_metal::MTLCommandBufferStatus::Completed
-        );
+        assert_eq!(commands.status(), objc2_metal::MTLCommandBufferStatus::Completed);
         let mut read = vec![0u16; w * h * 4];
         // SAFETY: w*h texels of 8 bytes of level 0 into the buffer.
-        unsafe {
-            output.0.getBytes_bytesPerRow_fromRegion_mipmapLevel(
-                std::ptr::NonNull::new(read.as_mut_ptr().cast()).unwrap(),
-                w * 8,
-                region,
-                0,
-            )
-        };
+        unsafe { output.0.getBytes_bytesPerRow_fromRegion_mipmapLevel(std::ptr::NonNull::new(read.as_mut_ptr().cast()).unwrap(), w * 8, region, 0) };
         // (Half floats of 0.25 steps and small integers are exact: 5.0 is 0x4500, 1.25 is 0x3D00.)
-        assert_eq!(
-            &read[4 * 5..4 * 5 + 4],
-            &[0x3D00, 0x4600, 0x3800, 0x3C00],
-            "texel 5: 1.25, 6.0, 0.5, 1.0"
-        );
-        assert_eq!(
-            &read[..4],
-            &[0x0000, 0x3C00, 0x3800, 0x3C00],
-            "texel 0: 0.0, 1.0, 0.5, 1.0"
-        );
+        assert_eq!(&read[4 * 5..4 * 5 + 4], &[0x3D00, 0x4600, 0x3800, 0x3C00], "texel 5: 1.25, 6.0, 0.5, 1.0");
+        assert_eq!(&read[..4], &[0x0000, 0x3C00, 0x3800, 0x3C00], "texel 0: 0.0, 1.0, 0.5, 1.0");
     }
 
     #[test]
     fn jitter_and_motion_scale_carry_over_from_fsr() {
         // UV-space motion vectors (FSR: scale = render size) stay so; pixel
         // ones (scale 1, or 0 unset) are 1; the jitter is the same pixels.
-        let up = Upscale {
-            jitter: [0.3, -0.2],
-            motion_scale: [1280.0, 720.0],
-            ..Default::default()
-        };
+        let up = Upscale { jitter: [0.3, -0.2], motion_scale: [1280.0, 720.0], ..Default::default() };
         assert_eq!(parameters(&up), ([0.3, -0.2], [1280.0, 720.0]));
-        let up = Upscale {
-            jitter: [0.0, 0.5],
-            motion_scale: [0.0, 0.0],
-            ..Default::default()
-        };
+        let up = Upscale { jitter: [0.0, 0.5], motion_scale: [0.0, 0.0], ..Default::default() };
         assert_eq!(parameters(&up), ([0.0, 0.5], [1.0, 1.0]));
     }
 }

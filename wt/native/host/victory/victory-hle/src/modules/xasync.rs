@@ -82,14 +82,7 @@ impl Task {
 
     fn run(self, canceled: bool) {
         // SAFETY: built from a `Callback` in `new`.
-        unsafe {
-            xh_guest::call!(
-                self.callback,
-                fn(*mut c_void, bool),
-                self.context as *mut c_void,
-                canceled
-            )
-        };
+        unsafe { xh_guest::call!(self.callback, fn(*mut c_void, bool), self.context as *mut c_void, canceled) };
     }
 }
 
@@ -263,15 +256,7 @@ impl Queue {
         let monitors = lock(&self.monitors).clone();
         for (_, context, callback) in monitors {
             // SAFETY: stored from a `MonitorCallback` in `register_monitor`.
-            unsafe {
-                xh_guest::call!(
-                    callback,
-                    fn(*mut c_void, *const Queue, u32),
-                    context as *mut c_void,
-                    Arc::as_ptr(self),
-                    port
-                )
-            };
+            unsafe { xh_guest::call!(callback, fn(*mut c_void, *const Queue, u32), context as *mut c_void, Arc::as_ptr(self), port) };
         }
     }
 }
@@ -534,14 +519,7 @@ impl Call {
             context: self.context as *mut c_void,
         };
         // SAFETY: a provider of this signature (the title's or ours).
-        unsafe {
-            xh_guest::call!(
-                self.provider.addr(),
-                fn(u32, *const ProviderData) -> HRESULT,
-                op,
-                &data
-            )
-        }
+        unsafe { xh_guest::call!(self.provider.addr(), fn(u32, *const ProviderData) -> HRESULT, op, &data) }
     }
 }
 
@@ -670,11 +648,7 @@ pub fn XAsyncSchedule(block: *mut AsyncBlock, delay_ms: u32) -> HRESULT {
         return E_INVALIDARG;
     };
     let context = Box::into_raw(Box::new(Scheduled { call, block }));
-    let hr = queue.submit(
-        WORK,
-        delay_ms,
-        Task::new(context.cast(), host_callback!(Callback, run_scheduled)),
-    );
+    let hr = queue.submit(WORK, delay_ms, Task::new(context.cast(), host_callback!(Callback, run_scheduled)));
     if hr < 0 {
         // Refused, so the task never runs.
         // SAFETY: still ours.
@@ -879,10 +853,7 @@ pub fn finished_with(
 /// Like [`finished_with`], but the result comes from `work`, run on a
 /// thread of ours; the call stays pending until it returns (a dialog, say).
 // xhost: `pending_with`'s provider, at module level (see `run_scheduled`).
-type PendingData = Mutex<(
-    Option<Box<dyn FnOnce() -> Result<Vec<u8>, HRESULT> + Send>>,
-    Vec<u8>,
-)>;
+type PendingData = Mutex<(Option<Box<dyn FnOnce() -> Result<Vec<u8>, HRESULT> + Send>>, Vec<u8>)>;
 #[xh_guest::guest]
 extern "win64" fn pending_provider(op: u32, data: *const ProviderData) -> HRESULT {
     // SAFETY: the runtime passes valid provider data; the context is the
@@ -894,11 +865,7 @@ extern "win64" fn pending_provider(op: u32, data: *const ProviderData) -> HRESUL
         OP_CLEANUP => drop(unsafe { Box::from_raw(state) }),
         OP_BEGIN => {
             // SAFETY: as above; cleanup waits for completion.
-            let work = unsafe { &*state }
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .0
-                .take();
+            let work = unsafe { &*state }.lock().unwrap_or_else(|e| e.into_inner()).0.take();
             let (block, state) = (data.block as usize, state as usize);
             std::thread::spawn(move || {
                 crate::title_thread();
@@ -934,13 +901,7 @@ pub fn pending_with(
 ) -> HRESULT {
     let state: Box<PendingData> = Box::new(Mutex::new((Some(Box::new(work)), Vec::new())));
     let context = Box::into_raw(state);
-    let hr = XAsyncBegin(
-        block,
-        context.cast(),
-        identity,
-        std::ptr::null(),
-        Some(host_callback!(Provider, pending_provider)),
-    );
+    let hr = XAsyncBegin(block, context.cast(), identity, std::ptr::null(), Some(host_callback!(Provider, pending_provider)));
     if hr < 0 {
         // SAFETY: refused before the call existed; still ours.
         drop(unsafe { Box::from_raw(context) });
@@ -977,13 +938,7 @@ extern "win64" fn run_provider(op: u32, data: *const ProviderData) -> HRESULT {
         OP_BEGIN => XAsyncSchedule(data.block, 0),
         OP_DO_WORK => {
             // SAFETY: the context is the `Work` given to `XAsyncRun`.
-            unsafe {
-                xh_guest::call!(
-                    data.context as usize,
-                    fn(*mut AsyncBlock) -> HRESULT,
-                    data.block
-                )
-            }
+            unsafe { xh_guest::call!(data.context as usize, fn(*mut AsyncBlock) -> HRESULT, data.block) }
         }
         _ => S_OK,
     }
@@ -1061,7 +1016,12 @@ extern "win64" fn m_get_result(
     XAsyncGetResult(b, identity, size, buffer, used)
 }
 #[xh_guest::guest]
-extern "win64" fn m_create(_: This, work: u32, completion: u32, out: *mut *const Queue) -> HRESULT {
+extern "win64" fn m_create(
+    _: This,
+    work: u32,
+    completion: u32,
+    out: *mut *const Queue,
+) -> HRESULT {
     XTaskQueueCreate(work, completion, out)
 }
 #[xh_guest::guest]
@@ -1153,7 +1113,7 @@ extern "win64" fn m_set_process_queue(_: This, q: *const Queue) {
 extern "win64" fn m_check_thread(_: This) {}
 
 static VTABLE: Methods<31> = Methods([
-    crate::missing_slot!(0),               // 0x00 QueryInterface
+    crate::missing_slot!(0),         // 0x00 QueryInterface
     xh_guest::slot!(add_ref),              // 0x08 AddRef
     xh_guest::slot!(add_ref),              // 0x10 Release: the object is static
     xh_guest::slot!(m_get_status),         // 0x18
@@ -1161,7 +1121,7 @@ static VTABLE: Methods<31> = Methods([
     xh_guest::slot!(m_cancel),             // 0x28
     xh_guest::slot!(m_run),                // 0x30
     xh_guest::slot!(m_begin),              // 0x38
-    crate::missing_slot!(8),               // 0x40
+    crate::missing_slot!(8),         // 0x40
     xh_guest::slot!(m_schedule),           // 0x48
     xh_guest::slot!(m_complete),           // 0x50
     xh_guest::slot!(m_get_result),         // 0x58
@@ -1173,17 +1133,17 @@ static VTABLE: Methods<31> = Methods([
     xh_guest::slot!(m_close),              // 0x88
     xh_guest::slot!(m_submit),             // 0x90
     xh_guest::slot!(m_submit_delayed),     // 0x98
-    crate::missing_slot!(20),              // 0xa0 register a wait handle
-    crate::missing_slot!(21),              // 0xa8 unregister it
+    crate::missing_slot!(20),        // 0xa0 register a wait handle
+    crate::missing_slot!(21),        // 0xa8 unregister it
     xh_guest::slot!(m_terminate),          // 0xb0
     xh_guest::slot!(m_register_monitor),   // 0xb8
     xh_guest::slot!(m_unregister_monitor), // 0xc0
     xh_guest::slot!(m_get_process_queue),  // 0xc8
     xh_guest::slot!(m_set_process_queue),  // 0xd0
-    crate::missing_slot!(27),              // 0xd8 thread time-sensitivity
-    crate::missing_slot!(28),              // 0xe0
+    crate::missing_slot!(27),        // 0xd8 thread time-sensitivity
+    crate::missing_slot!(28),        // 0xe0
     xh_guest::slot!(m_check_thread),       // 0xe8
-    crate::missing_slot!(30),              // 0xf0
+    crate::missing_slot!(30),        // 0xf0
 ]);
 
 // xhost: the tests hand the runtime callbacks nested in them, which have no record where the
@@ -1494,13 +1454,7 @@ mod tests {
         };
         let identity = 0x77 as *const c_void;
         assert_eq!(
-            XAsyncBegin(
-                &mut block,
-                std::ptr::null_mut(),
-                identity,
-                std::ptr::null(),
-                Some(provider)
-            ),
+            XAsyncBegin(&mut block, std::ptr::null_mut(), identity, std::ptr::null(), Some(provider)),
             S_OK
         );
         assert!(XTaskQueueDispatch(q, WORK, 0));
@@ -1511,20 +1465,11 @@ mod tests {
         let mut value = 0u64;
         let mut used = 0;
         assert_eq!(
-            XAsyncGetResult(
-                &mut block,
-                identity,
-                8,
-                (&mut value as *mut u64).cast(),
-                &mut used
-            ),
+            XAsyncGetResult(&mut block, identity, 8, (&mut value as *mut u64).cast(), &mut used),
             S_OK
         );
         assert_eq!((value, used), (0x1234, 8));
-        assert!(
-            call(&raw mut block).is_none(),
-            "the call ends with its result"
-        );
+        assert!(call(&raw mut block).is_none(), "the call ends with its result");
         XTaskQueueCloseHandle(q);
     }
 

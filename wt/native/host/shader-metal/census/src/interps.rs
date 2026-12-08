@@ -38,9 +38,7 @@ impl Defs<'_> {
     fn expr(&self, v: Value, depth: u32) -> String {
         if let Some((_, input)) = self.io.inputs.iter().find(|i| i.0 == v) {
             return match input {
-                Input::Barycentric { kind, index } => {
-                    format!("{}{kind:?}", ["i", "j", "w"][usize::from(*index)])
-                }
+                Input::Barycentric { kind, index } => format!("{}{kind:?}", ["i", "j", "w"][usize::from(*index)]),
                 other => format!("{other:?}"),
             };
         }
@@ -51,17 +49,11 @@ impl Defs<'_> {
             return "..".into();
         }
         if let Some(&(b, i)) = self.phis.get(&v) {
-            let args: BTreeSet<String> = self.p.blocks[b].phis[i]
-                .args
-                .iter()
-                .filter(|a| **a != v)
-                .map(|a| self.expr(*a, depth - 1))
-                .collect();
+            let args: BTreeSet<String> =
+                self.p.blocks[b].phis[i].args.iter().filter(|a| **a != v).map(|a| self.expr(*a, depth - 1)).collect();
             return format!("phi({})", args.into_iter().collect::<Vec<_>>().join("|"));
         }
-        let Some(&(b, i)) = self.defs.get(&v) else {
-            return "?".into();
-        };
+        let Some(&(b, i)) = self.defs.get(&v) else { return "?".into() };
         let inst = &self.p.blocks[b].insts[i];
         let name = inst.name();
         let operands: Vec<Operand> = match &inst.fields {
@@ -82,20 +74,13 @@ impl Defs<'_> {
                 Operand::Attr { index, chan, .. } => format!("a{index}.{chan}"),
             });
         }
-        format!(
-            "{}({})",
-            name.trim_start_matches("v_").trim_end_matches("_f32"),
-            parts.join(",")
-        )
+        format!("{}({})", name.trim_start_matches("v_").trim_end_matches("_f32"), parts.join(","))
     }
 }
 
 fn main() {
     let mut it = std::env::args().skip(1);
-    let capture = PathBuf::from(
-        it.next()
-            .expect("usage: xsm-interps <capture dir> [--depth n] [--only prefix]"),
-    );
+    let capture = PathBuf::from(it.next().expect("usage: xsm-interps <capture dir> [--depth n] [--only prefix]"));
     let (mut depth, mut only, mut dump, mut plain) = (6u32, None, false, false);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -109,11 +94,7 @@ fn main() {
     let mut files: Vec<PathBuf> = std::fs::read_dir(capture.join("shaders"))
         .expect("the capture's shaders directory")
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.ends_with(".pixel.dxbc"))
-        })
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".pixel.dxbc")))
         .collect();
     files.sort();
     let mut classes: BTreeMap<String, u32> = BTreeMap::new();
@@ -124,57 +105,27 @@ fn main() {
             continue;
         }
         let bytes = std::fs::read(&path).unwrap();
-        let Ok(c) = Container::parse(&bytes) else {
-            continue;
-        };
-        let Some(part) = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) else {
-            continue;
-        };
-        let Ok(programs) = victory_shader::native_programs(part.data) else {
-            continue;
-        };
-        let Some(native) = programs.into_iter().find(|p| p.stage == HwStage::Ps) else {
-            continue;
-        };
-        let Ok(p) = spill::build(&native) else {
-            continue;
-        };
+        let Ok(c) = Container::parse(&bytes) else { continue };
+        let Some(part) = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) else { continue };
+        let Ok(programs) = victory_shader::native_programs(part.data) else { continue };
+        let Some(native) = programs.into_iter().find(|p| p.stage == HwStage::Ps) else { continue };
+        let Ok(p) = spill::build(&native) else { continue };
         // As `emit::translate` raises it: by lane where the program structures.
         let st = victory_shader::structure::structure(&p);
-        let raised = if plain {
-            io::raise(&p, &native)
-        } else {
-            io::raise_lanes(&p, &native, st.as_ref().ok())
-        };
+        let raised = if plain { io::raise(&p, &native) } else { io::raise_lanes(&p, &native, st.as_ref().ok()) };
         let Ok(io) = raised else { continue };
-        let StageIo::Ps { inputs, .. } = &native.io else {
-            continue;
-        };
+        let StageIo::Ps { inputs, .. } = &native.io else { continue };
         if dump {
             println!("{hash}: {inputs:?}");
             for (b, block) in p.blocks.iter().enumerate() {
-                println!(
-                    "block {b} (preds {:?}, exit {:?}), {} phis",
-                    block.preds,
-                    block.exit,
-                    block.phis.len()
-                );
+                println!("block {b} (preds {:?}, exit {:?}), {} phis", block.preds, block.exit, block.phis.len());
                 for (i, inst) in block.insts.iter().enumerate() {
-                    let mark = io.interps.iter().find(|x| x.0 == (b, i)).map_or(
-                        String::new(),
-                        |x| match &x.1 {
-                            Interp::Interpolated { barycentric, .. } => {
-                                format!("   ; {barycentric:?}")
-                            }
-                            Interp::Vertex { vertex, .. } => format!("   ; vertex {vertex}"),
-                            Interp::Weighted { .. } => "   ; WEIGHTED".into(),
-                        },
-                    );
-                    println!(
-                        "  {:#06x} {}{mark}",
-                        inst.machine.offset,
-                        inst.machine.text(native.wave64)
-                    );
+                    let mark = io.interps.iter().find(|x| x.0 == (b, i)).map_or(String::new(), |x| match &x.1 {
+                        Interp::Interpolated { barycentric, .. } => format!("   ; {barycentric:?}"),
+                        Interp::Vertex { vertex, .. } => format!("   ; vertex {vertex}"),
+                        Interp::Weighted { .. } => "   ; WEIGHTED".into(),
+                    });
+                    println!("  {:#06x} {}{mark}", inst.machine.offset, inst.machine.text(native.wave64));
                 }
             }
         }
@@ -186,29 +137,19 @@ fn main() {
                 .iter()
                 .enumerate()
                 .flat_map(|(b, k)| {
-                    k.insts
-                        .iter()
-                        .enumerate()
-                        .flat_map(move |(i, inst)| inst.writes.iter().map(move |w| (w.1, (b, i))))
+                    k.insts.iter().enumerate().flat_map(move |(i, inst)| inst.writes.iter().map(move |w| (w.1, (b, i))))
                 })
                 .collect(),
             phis: p
                 .blocks
                 .iter()
                 .enumerate()
-                .flat_map(|(b, k)| {
-                    k.phis
-                        .iter()
-                        .enumerate()
-                        .map(move |(i, f)| (f.value, (b, i)))
-                })
+                .flat_map(|(b, k)| k.phis.iter().enumerate().map(move |(i, f)| (f.value, (b, i))))
                 .collect(),
         };
         let interpolated = |row: u8| {
             io.interps.iter().any(|(_, i)| match i {
-                Interp::Interpolated { attribute, .. } | Interp::Weighted { attribute } => {
-                    attribute.row == row
-                }
+                Interp::Interpolated { attribute, .. } | Interp::Weighted { attribute } => attribute.row == row,
                 Interp::Vertex { .. } => false,
             })
         };
@@ -226,31 +167,19 @@ fn main() {
                         _ => None,
                     };
                     let w = match src {
-                        Some(Operand::Vector { reg, .. }) => {
-                            inst.read(Reg::V(reg)).map(|v| d.expr(v, depth))
-                        }
+                        Some(Operand::Vector { reg, .. }) => inst.read(Reg::V(reg)).map(|v| d.expr(v, depth)),
                         other => Some(format!("{other:?}")),
                     };
-                    let half = if inst.name().starts_with("v_interp_p1") {
-                        "p1"
-                    } else {
-                        "p2"
-                    };
+                    let half = if inst.name().starts_with("v_interp_p1") { "p1" } else { "p2" };
                     let form = format!("{half}[{}]", w.unwrap_or_default());
                     *forms.entry(form.clone()).or_default() += 1;
+                    rows.entry(attribute.row).or_default().push(format!("c{}:{form}", attribute.channel));
+                }
+                Interp::Vertex { attribute, vertex } if *vertex != 2 && interpolated(attribute.row) => {
+                    diffs = true;
                     rows.entry(attribute.row)
                         .or_default()
-                        .push(format!("c{}:{form}", attribute.channel));
-                }
-                Interp::Vertex { attribute, vertex }
-                    if *vertex != 2 && interpolated(attribute.row) =>
-                {
-                    diffs = true;
-                    rows.entry(attribute.row).or_default().push(format!(
-                        "c{}:{}",
-                        attribute.channel,
-                        ["p10", "p20"][usize::from(*vertex)]
-                    ));
+                        .push(format!("c{}:{}", attribute.channel, ["p10", "p20"][usize::from(*vertex)]));
                 }
                 _ => {}
             }
@@ -261,22 +190,11 @@ fn main() {
         // What else reads those rows.
         for (_, interp) in &io.interps {
             match interp {
-                Interp::Interpolated {
-                    attribute,
-                    barycentric,
-                    ..
-                } if rows.contains_key(&attribute.row) => {
-                    rows.get_mut(&attribute.row)
-                        .unwrap()
-                        .push(format!("c{}:{barycentric:?}", attribute.channel));
+                Interp::Interpolated { attribute, barycentric, .. } if rows.contains_key(&attribute.row) => {
+                    rows.get_mut(&attribute.row).unwrap().push(format!("c{}:{barycentric:?}", attribute.channel));
                 }
-                Interp::Vertex {
-                    attribute,
-                    vertex: 2,
-                } if rows.contains_key(&attribute.row) => {
-                    rows.get_mut(&attribute.row)
-                        .unwrap()
-                        .push(format!("c{}:p0", attribute.channel));
+                Interp::Vertex { attribute, vertex: 2 } if rows.contains_key(&attribute.row) => {
+                    rows.get_mut(&attribute.row).unwrap().push(format!("c{}:p0", attribute.channel));
                 }
                 _ => {}
             }
@@ -292,12 +210,7 @@ fn main() {
             .map(|(row, reads)| {
                 let i = inputs.iter().find(|i| i.row == *row);
                 let kind = i.map_or(String::new(), |i| {
-                    format!(
-                        "{:?}{}{}",
-                        i.usage,
-                        if i.flat { ",flat" } else { "" },
-                        if i.fp16 { ",fp16" } else { "" }
-                    )
+                    format!("{:?}{}{}", i.usage, if i.flat { ",flat" } else { "" }, if i.fp16 { ",fp16" } else { "" })
                 });
                 let mut reads = reads.clone();
                 reads.sort();

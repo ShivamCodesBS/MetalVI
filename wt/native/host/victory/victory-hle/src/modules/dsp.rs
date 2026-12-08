@@ -164,13 +164,7 @@ impl Convolver {
     }
 
     /// One block in, one block out (`input` and `output` are B frames of this channel).
-    fn block(
-        &mut self,
-        fft: &Fft,
-        scratch: &mut [C],
-        input: impl Fn(usize) -> f32,
-        mut output: impl FnMut(usize, f32),
-    ) {
+    fn block(&mut self, fft: &Fft, scratch: &mut [C], input: impl Fn(usize) -> f32, mut output: impl FnMut(usize, f32)) {
         let b = fft.len() / 2;
         let count = self.segments.len();
         if count == 0 {
@@ -241,10 +235,7 @@ fn response_from_segments(floats: &[f32], b: usize, fft: &Fft, scratch: &mut [C]
         previous.copy_from_slice(&run);
         runs.push(run);
     }
-    while runs
-        .last()
-        .is_some_and(|r| r.iter().all(|v| v.abs() < 1e-9))
-    {
+    while runs.last().is_some_and(|r| r.iter().all(|v| v.abs() < 1e-9)) {
         runs.pop();
     }
     runs
@@ -351,14 +342,7 @@ pub extern "win64" fn XDspActivate(
         *active += 1;
     }
     let ir = desc.ir;
-    let engine = engine(
-        kind,
-        options,
-        frames as usize,
-        channels as usize,
-        ir,
-        desc.ir_floats as usize,
-    );
+    let engine = engine(kind, options, frames as usize, channels as usize, ir, desc.ir_floats as usize);
     let new = Box::new(Stream {
         dsp,
         frames: desc.frames,
@@ -399,14 +383,7 @@ pub static BLOCKS: AtomicU64 = AtomicU64::new(0);
 
 /// The stream's engine, with the response (if any) read from title memory now:
 /// the hardware takes its copy at activation, and titles may free theirs.
-fn engine(
-    kind: u32,
-    options: u32,
-    frames: usize,
-    channels: usize,
-    ir: *const f32,
-    ir_floats: usize,
-) -> Engine {
+fn engine(kind: u32, options: u32, frames: usize, channels: usize, ir: *const f32, ir_floats: usize) -> Engine {
     match kind {
         CONVOLUTION => {
             let fft = Fft::new(2 * frames);
@@ -417,14 +394,8 @@ fn engine(
                     return Vec::new();
                 }
                 // SAFETY: the title's response: `ir_floats` floats per channel it holds.
-                let floats =
-                    unsafe { std::slice::from_raw_parts(ir.add(c * ir_floats), ir_floats) };
-                response_from_segments(
-                    floats,
-                    frames,
-                    &Fft::new(2 * frames),
-                    &mut vec![C::ZERO; 2 * frames],
-                )
+                let floats = unsafe { std::slice::from_raw_parts(ir.add(c * ir_floats), ir_floats) };
+                response_from_segments(floats, frames, &Fft::new(2 * frames), &mut vec![C::ZERO; 2 * frames])
             };
             let first = read(0);
             let second = if stereo_response { Some(read(1)) } else { None };
@@ -443,11 +414,7 @@ fn engine(
             );
             let mut list = vec![Convolver::new(&first, &fft, &mut scratch)];
             if channels == 2 {
-                list.push(Convolver::new(
-                    second.as_ref().unwrap_or(&first),
-                    &fft,
-                    &mut scratch,
-                ));
+                list.push(Convolver::new(second.as_ref().unwrap_or(&first), &fft, &mut scratch));
             }
             Engine::Convolve {
                 fft,
@@ -468,11 +435,7 @@ fn engine(
 
 /// Computes one block of `stream` into the command's output.
 fn compute(stream: &mut Stream, command: &Command) -> bool {
-    let (frames, channels, options) = (
-        stream.frames as usize,
-        stream.channels as usize,
-        stream.options,
-    );
+    let (frames, channels, options) = (stream.frames as usize, stream.channels as usize, stream.options);
     if command.input.is_null() || command.output.is_null() {
         return false;
     }
@@ -495,20 +458,9 @@ fn compute(stream: &mut Stream, command: &Command) -> bool {
                 return false;
             }
             let deinterleaved = options & DEINTERLEAVED != 0 || channels == 1;
-            let at = |c: usize, i: usize| {
-                if deinterleaved {
-                    c * frames + i
-                } else {
-                    i * channels + c
-                }
-            };
+            let at = |c: usize, i: usize| if deinterleaved { c * frames + i } else { i * channels + c };
             for (c, conv) in list.iter_mut().enumerate() {
-                conv.block(
-                    fft,
-                    scratch,
-                    |i| input[at(c, i)],
-                    |i, v| output[at(c, i)] = v,
-                );
+                conv.block(fft, scratch, |i| input[at(c, i)], |i, v| output[at(c, i)] = v);
             }
             let (begin, end) = (command.gains[0], command.gains[1]);
             if begin != 1.0 || end != 1.0 {
@@ -701,9 +653,7 @@ mod tests {
         let n = 2 * b;
         let mut out = Vec::with_capacity(runs * n);
         for p in 0..runs as isize {
-            let window: Vec<f64> = (0..n)
-                .map(|m| if m < b { run(p - 1, m) } else { run(p, m - b) })
-                .collect();
+            let window: Vec<f64> = (0..n).map(|m| if m < b { run(p - 1, m) } else { run(p, m - b) }).collect();
             for k in 0..b {
                 let (mut re, mut im) = (0f64, 0f64);
                 for (m, &v) in window.iter().enumerate() {
@@ -723,11 +673,7 @@ mod tests {
 
     fn direct(x: &[f32], h: &[f32]) -> Vec<f32> {
         (0..x.len())
-            .map(|i| {
-                (0..h.len().min(i + 1))
-                    .map(|j| x[i - j] as f64 * h[j] as f64)
-                    .sum::<f64>() as f32
-            })
+            .map(|i| (0..h.len().min(i + 1)).map(|j| x[i - j] as f64 * h[j] as f64).sum::<f64>() as f32)
             .collect()
     }
 
@@ -747,29 +693,14 @@ mod tests {
         let mut base = vec![0u8; 0x10_0000];
         let mut dsp = std::ptr::null_mut();
         assert_eq!(
-            XDspConnectWithMaximumStreamLimit(
-                base.as_mut_ptr().cast(),
-                0x10_0000,
-                24,
-                8,
-                2,
-                &mut dsp
-            ),
+            XDspConnectWithMaximumStreamLimit(base.as_mut_ptr().cast(), 0x10_0000, 24, 8, 2, &mut dsp),
             S_OK
         );
         // A decaying stereo response of 2.5 runs, with the hardware's
         // bin-skipping table after each channel (which must be ignored).
         let len = b * 5 / 2;
-        let left: Vec<f32> = noise(len, 1)
-            .iter()
-            .enumerate()
-            .map(|(i, v)| v * (-(i as f32) / 300.0).exp())
-            .collect();
-        let right: Vec<f32> = noise(len, 2)
-            .iter()
-            .enumerate()
-            .map(|(i, v)| v * (-(i as f32) / 200.0).exp())
-            .collect();
+        let left: Vec<f32> = noise(len, 1).iter().enumerate().map(|(i, v)| v * (-(i as f32) / 300.0).exp()).collect();
+        let right: Vec<f32> = noise(len, 2).iter().enumerate().map(|(i, v)| v * (-(i as f32) / 200.0).exp()).collect();
         let table = |segs: &mut Vec<f32>| {
             let mut block = vec![0f32; 2 * b];
             block[0] = f32::from_bits(REDUCTION_SIGNATURE);
@@ -813,16 +744,9 @@ mod tests {
             yr.extend_from_slice(&output[b..]);
         }
         for (got, want) in [(yl, direct(&xl, &left)), (yr, direct(&xr, &right))] {
-            let worst = got
-                .iter()
-                .zip(&want)
-                .map(|(a, b)| (a - b).abs())
-                .fold(0f32, f32::max);
+            let worst = got.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
             let level = want.iter().map(|v| v.abs()).fold(0f32, f32::max);
-            assert!(
-                worst < 1e-4 * level.max(1.0),
-                "worst error {worst} at level {level}"
-            );
+            assert!(worst < 1e-4 * level.max(1.0), "worst error {worst} at level {level}");
         }
 
         // Gains ramp the output from the first gain to the second.
@@ -834,14 +758,8 @@ mod tests {
             output: output.as_mut_ptr(),
             multiplier: std::ptr::null(),
         };
-        assert_eq!(
-            XDspSubmitCommand(stream, &command, std::ptr::null_mut()),
-            S_OK
-        );
-        assert!(
-            output.iter().all(|&v| v == 0.0),
-            "a zero gain leaves silence"
-        );
+        assert_eq!(XDspSubmitCommand(stream, &command, std::ptr::null_mut()), S_OK);
+        assert!(output.iter().all(|&v| v == 0.0), "a zero gain leaves silence");
         assert_eq!(XDspDeactivate(stream), S_OK);
         assert_eq!(XDspDisconnect(dsp), S_OK);
     }
@@ -852,14 +770,7 @@ mod tests {
         let mut base = vec![0u8; 0x10_0000];
         let mut dsp = std::ptr::null_mut();
         assert_eq!(
-            XDspConnectWithMaximumStreamLimit(
-                base.as_mut_ptr().cast(),
-                0x10_0000,
-                0,
-                8,
-                1,
-                &mut dsp
-            ),
+            XDspConnectWithMaximumStreamLimit(base.as_mut_ptr().cast(), 0x10_0000, 0, 8, 1, &mut dsp),
             S_OK
         );
         let activate = |kind| {
@@ -877,9 +788,7 @@ mod tests {
         };
         let (forward, inverse) = (activate(FORWARD_FFT), activate(INVERSE_FFT));
         let x = noise(b, 5);
-        let window: Vec<f32> = (0..b)
-            .map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / b as f32).cos())
-            .collect();
+        let window: Vec<f32> = (0..b).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / b as f32).cos()).collect();
         let mut spectrum = vec![0f32; b];
         let command = Command {
             gains: [1.0, 1.0],
@@ -887,10 +796,7 @@ mod tests {
             output: spectrum.as_mut_ptr(),
             multiplier: window.as_ptr(),
         };
-        assert_eq!(
-            XDspSubmitCommand(forward, &command, std::ptr::null_mut()),
-            S_OK
-        );
+        assert_eq!(XDspSubmitCommand(forward, &command, std::ptr::null_mut()), S_OK);
         for k in [0usize, 1, 7, 100, b / 2 - 1] {
             let (mut re, mut im) = (0f64, 0f64);
             for i in 0..b {
@@ -899,11 +805,7 @@ mod tests {
                 re += v * a.cos();
                 im += v * a.sin();
             }
-            assert!(
-                (spectrum[2 * k] as f64 - re).abs() < 1e-3
-                    && (spectrum[2 * k + 1] as f64 - im).abs() < 1e-3,
-                "bin {k}"
-            );
+            assert!((spectrum[2 * k] as f64 - re).abs() < 1e-3 && (spectrum[2 * k + 1] as f64 - im).abs() < 1e-3, "bin {k}");
         }
         // Back again: the windowed block, less its (dropped) Nyquist bin.
         let mut back = vec![0f32; b];
@@ -913,20 +815,11 @@ mod tests {
             output: back.as_mut_ptr(),
             multiplier: std::ptr::null(),
         };
-        assert_eq!(
-            XDspSubmitCommand(inverse, &command, std::ptr::null_mut()),
-            S_OK
-        );
-        let nyquist: f32 = (0..b)
-            .map(|i| x[i] * window[i] * if i % 2 == 0 { 1.0 } else { -1.0 })
-            .sum::<f32>()
-            / b as f32;
+        assert_eq!(XDspSubmitCommand(inverse, &command, std::ptr::null_mut()), S_OK);
+        let nyquist: f32 = (0..b).map(|i| x[i] * window[i] * if i % 2 == 0 { 1.0 } else { -1.0 }).sum::<f32>() / b as f32;
         for i in 0..b {
             let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
-            assert!(
-                (back[i] - (x[i] * window[i] - nyquist * sign)).abs() < 1e-4,
-                "sample {i}"
-            );
+            assert!((back[i] - (x[i] * window[i] - nyquist * sign)).abs() < 1e-4, "sample {i}");
         }
         assert_eq!(XDspDeactivate(forward), S_OK);
         assert_eq!(XDspDeactivate(inverse), S_OK);

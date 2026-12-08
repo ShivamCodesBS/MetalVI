@@ -16,8 +16,8 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBuffer, MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice,
-    MTLLanguageVersion, MTLLibrary, MTLResourceOptions, MTLResourceUsage, MTLTexture,
+    MTLBuffer, MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLanguageVersion,
+    MTLLibrary, MTLResourceOptions, MTLResourceUsage, MTLTexture,
 };
 
 use super::draw::table;
@@ -30,10 +30,7 @@ use super::{Buffer, Host, Shared, Texture};
 
 pub(super) const HASH: &str = "0873f80dd84a3c5c";
 
-const SOURCE: &str = concat!(
-    include_str!("rt_common.metal"),
-    include_str!("rt_reflection_shadows.metal")
-);
+const SOURCE: &str = concat!(include_str!("rt_common.metal"), include_str!("rt_reflection_shadows.metal"));
 
 /// The kernel's group: the console's wave of 32 along x.
 const GROUP: [u32; 3] = [32, 1, 1];
@@ -54,16 +51,10 @@ fn compile(host: &Host) -> Option<Retained<ProtocolObject<dyn MTLComputePipeline
     // (`XH_GPU_RT_FASTMATH=1`: fast math and the text `rt_common::fast_source` makes; off: as here.)
     let (mode, source) = super::rt_common::prepare(SOURCE);
     opts.setMathMode(mode);
-    let lib: Retained<ProtocolObject<dyn MTLLibrary>> = match host
-        .device
-        .newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&opts))
-    {
+    let lib: Retained<ProtocolObject<dyn MTLLibrary>> = match host.device.newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&opts)) {
         Ok(lib) => lib,
         Err(e) => {
-            eprintln!(
-                "[xhost] rt-metal: the reflection shadow kernel does not compile: {}",
-                e.localizedDescription()
-            );
+            eprintln!("[xhost] rt-metal: the reflection shadow kernel does not compile: {}", e.localizedDescription());
             return None;
         }
     };
@@ -71,10 +62,7 @@ fn compile(host: &Host) -> Option<Retained<ProtocolObject<dyn MTLComputePipeline
     match host.device.newComputePipelineStateWithFunction_error(&func) {
         Ok(p) => Some(p),
         Err(e) => {
-            eprintln!(
-                "[xhost] rt-metal: no pipeline of the reflection shadow kernel: {}",
-                e.localizedDescription()
-            );
+            eprintln!("[xhost] rt-metal: no pipeline of the reflection shadow kernel: {}", e.localizedDescription());
             None
         }
     }
@@ -84,14 +72,8 @@ fn kernel(host: &Host) -> Option<&'static Kernel> {
     static CACHE: OnceLock<Option<Kernel>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let stats = Shared(
-                host.device
-                    .newBufferWithLength_options(64, MTLResourceOptions::StorageModeShared)?,
-            );
-            Some(Kernel {
-                pipeline: compile(host)?,
-                stats,
-            })
+            let stats = Shared(host.device.newBufferWithLength_options(64, MTLResourceOptions::StorageModeShared)?);
+            Some(Kernel { pipeline: compile(host)?, stats })
         })
         .as_ref()
 }
@@ -110,27 +92,11 @@ pub(crate) static DISPATCHES: AtomicU64 = AtomicU64::new(0);
 
 /// For the `[xhost] rt-metal` line: the kernel's own counters since the start.
 pub(super) fn stats_line() -> String {
-    let Some(host) = super::host() else {
-        return String::new();
-    };
-    let Some(k) = kernel(host) else {
-        return "no kernel".to_owned();
-    };
+    let Some(host) = super::host() else { return String::new() };
+    let Some(k) = kernel(host) else { return "no kernel".to_owned() };
     // SAFETY: the buffer holds 16 words; the GPU may be adding to them.
-    let w: [u32; 3] = unsafe {
-        k.stats
-            .contents()
-            .as_ptr()
-            .cast::<[u32; 3]>()
-            .read_volatile()
-    };
-    format!(
-        "dispatches={} pixels_listed={} rays={} stopped={}",
-        DISPATCHES.load(Ordering::Relaxed),
-        w[0],
-        w[1],
-        w[2]
-    )
+    let w: [u32; 3] = unsafe { k.stats.contents().as_ptr().cast::<[u32; 3]>().read_volatile() };
+    format!("dispatches={} pixels_listed={} rays={} stopped={}", DISPATCHES.load(Ordering::Relaxed), w[0], w[1], w[2])
 }
 
 /// What the kernel is given, in the order of its arguments.
@@ -148,14 +114,8 @@ struct Bound<'a> {
 
 /// Sets the kernel and everything it reads and writes on `encoder`. False (nothing set) when
 /// neither top level is built: no ray would be stopped and the program stores nothing.
-fn encode(
-    encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
-    kernel: &Kernel,
-    bound: &Bound<'_>,
-) -> bool {
-    let Some(any) = bound.scene_a.or(bound.scene_b) else {
-        return false;
-    };
+fn encode(encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, kernel: &Kernel, bound: &Bound<'_>) -> bool {
+    let Some(any) = bound.scene_a.or(bound.scene_b) else { return false };
     let args = Args {
         constants: bound.constants,
         has_a: u32::from(bound.scene_a.is_some() && !super::rt_tracers::rt_test("refl_lit")),
@@ -166,10 +126,7 @@ fn encode(
     encoder.setComputePipelineState(&kernel.pipeline);
     // SAFETY: every buffer is bound at an offset inside it; the arguments are copied.
     unsafe {
-        for (index, scene) in [bound.scene_a.unwrap_or(any), bound.scene_b.unwrap_or(any)]
-            .into_iter()
-            .enumerate()
-        {
+        for (index, scene) in [bound.scene_a.unwrap_or(any), bound.scene_b.unwrap_or(any)].into_iter().enumerate() {
             encoder.setAccelerationStructure_atBufferIndex(Some(&scene.accel), index);
             scene.use_blases(encoder);
         }
@@ -214,8 +171,7 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
     }
     macro_rules! buf {
         ($handle:expr, $least:expr, $writes:expr, $what:literal) => {
-            buffer(run, $handle, $least, $writes)
-                .ok_or(concat!("reflection shadows: no buffer ", $what))?
+            buffer(run, $handle, $least, $writes).ok_or(concat!("reflection shadows: no buffer ", $what))?
         };
     }
     let t405 = buf!(h1(16), 4, false, "t405 (list entries)");
@@ -256,16 +212,11 @@ mod tests {
     use super::*;
     use crate::metal::buffers::Views;
     use crate::metal::rt_accel::{RtBuild, RtGeometrySpec};
-    use objc2_metal::{
-        MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLOrigin, MTLPixelFormat, MTLRegion,
-        MTLSize, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage,
-    };
+    use objc2_metal::{MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage};
 
     #[test]
     fn rt_reflection_shadows_kernel_compiles() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         assert!(compile(host).is_some(), "the kernel does not compile");
     }
 
@@ -273,126 +224,55 @@ mod tests {
 
     fn tex(host: &Host, format: MTLPixelFormat, texel: &[u8]) -> Texture {
         // SAFETY: a plain 2D texture.
-        let d = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                format, SIDE, SIDE, false,
-            )
-        };
+        let d = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, SIDE, SIDE, false) };
         d.setUsage(MTLTextureUsage::ShaderRead);
         d.setStorageMode(MTLStorageMode::Shared);
         let t = host.device.newTextureWithDescriptor(&d).expect("a texture");
-        let bytes: Vec<u8> = texel
-            .iter()
-            .copied()
-            .cycle()
-            .take(texel.len() * SIDE * SIDE)
-            .collect();
-        let all = MTLRegion {
-            origin: MTLOrigin { x: 0, y: 0, z: 0 },
-            size: MTLSize {
-                width: SIDE,
-                height: SIDE,
-                depth: 1,
-            },
-        };
+        let bytes: Vec<u8> = texel.iter().copied().cycle().take(texel.len() * SIDE * SIDE).collect();
+        let all = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: SIDE, height: SIDE, depth: 1 } };
         // SAFETY: whole rows of the texel's size.
-        unsafe {
-            t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                all,
-                0,
-                NonNull::new(bytes.as_ptr().cast_mut().cast()).unwrap(),
-                texel.len() * SIDE,
-            )
-        };
+        unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(all, 0, NonNull::new(bytes.as_ptr().cast_mut().cast()).unwrap(), texel.len() * SIDE) };
         Shared(t)
     }
 
     fn buf(host: &Host, bytes: usize, set: &[(usize, u32)]) -> (Buffer, usize) {
-        let b = host
-            .device
-            .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
-            .expect("a buffer");
+        let b = host.device.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared).expect("a buffer");
         for &(at, word) in set {
             // SAFETY: inside the buffer.
-            unsafe {
-                b.contents()
-                    .as_ptr()
-                    .cast::<u8>()
-                    .add(at)
-                    .cast::<u32>()
-                    .write_unaligned(word)
-            };
+            unsafe { b.contents().as_ptr().cast::<u8>().add(at).cast::<u32>().write_unaligned(word) };
         }
         (Shared(b), 0)
     }
 
     /// A square at z = 5 over x from `x0` to `x1` (y from -4 to 4), wound clockwise seen from
     /// below it (x right, y up, looking along +z), as one instance of mask `mask`: its top level.
-    fn square(
-        host: &Host,
-        mem: &mut (Vec<u8>, Vec<u8>, Vec<[f32; 3]>, Vec<u32>, Vec<u8>),
-        x0: f32,
-        x1: f32,
-        mask: u32,
-    ) -> std::sync::Arc<RtTlasEntry> {
-        mem.2 = vec![
-            [x0, -4.0, 5.0],
-            [x0, 4.0, 5.0],
-            [x1, 4.0, 5.0],
-            [x1, -4.0, 5.0],
-        ];
+    fn square(host: &Host, mem: &mut (Vec<u8>, Vec<u8>, Vec<[f32; 3]>, Vec<u32>, Vec<u8>), x0: f32, x1: f32, mask: u32) -> std::sync::Arc<RtTlasEntry> {
+        mem.2 = vec![[x0, -4.0, 5.0], [x0, 4.0, 5.0], [x1, 4.0, 5.0], [x1, -4.0, 5.0]];
         mem.3 = vec![0, 1, 2, 0, 2, 3];
         let (blas_va, tlas_va) = (mem.0.as_mut_ptr() as u64, mem.1.as_mut_ptr() as u64);
         let blas = RtBuild {
-            dest_va: blas_va,
-            source_va: 0,
-            kind: 1,
-            flags: 0,
-            num_descs: 1,
-            descs_layout: 0,
-            instance_descs_va: 0,
+            dest_va: blas_va, source_va: 0, kind: 1, flags: 0, num_descs: 1, descs_layout: 0, instance_descs_va: 0,
             instance_ptrs: Vec::new(),
             geometries: vec![RtGeometrySpec {
-                kind: 0,
-                flags: 1,
-                transform_va: 0,
-                index_format: 42,
-                vertex_format: 6,
-                index_count: 6,
-                vertex_count: 4,
-                index_va: mem.3.as_ptr() as u64,
-                vertex_va: mem.2.as_ptr() as u64,
-                vertex_stride: 12,
+                kind: 0, flags: 1, transform_va: 0, index_format: 42, vertex_format: 6, index_count: 6, vertex_count: 4,
+                index_va: mem.3.as_ptr() as u64, vertex_va: mem.2.as_ptr() as u64, vertex_stride: 12,
             }],
             postbuild: Vec::new(),
         };
         mem.4 = vec![0u8; 64];
-        for (i, f) in [1.0f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.]
-            .iter()
-            .enumerate()
-        {
+        for (i, f) in [1.0f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.].iter().enumerate() {
             mem.4[i * 4..i * 4 + 4].copy_from_slice(&f.to_le_bytes());
         }
         mem.4[48..52].copy_from_slice(&(mask << 24 | 1).to_le_bytes());
         mem.4[56..64].copy_from_slice(&blas_va.to_le_bytes());
         let top = RtBuild {
-            dest_va: tlas_va,
-            source_va: 0,
-            kind: 0,
-            flags: 0,
-            num_descs: 1,
-            descs_layout: 0,
-            instance_descs_va: mem.4.as_ptr() as u64,
-            instance_ptrs: Vec::new(),
-            geometries: Vec::new(),
-            postbuild: Vec::new(),
+            dest_va: tlas_va, source_va: 0, kind: 0, flags: 0, num_descs: 1, descs_layout: 0,
+            instance_descs_va: mem.4.as_ptr() as u64, instance_ptrs: Vec::new(), geometries: Vec::new(), postbuild: Vec::new(),
         };
         let cmd = host.queue.commandBuffer().unwrap();
         let mut views = Views::default();
         let mut scratch = Vec::new();
-        assert!(
-            rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &blas, 1).is_some()
-        );
+        assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &blas, 1).is_some());
         assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &top, 1).is_some());
         cmd.commit();
         cmd.waitUntilCompleted();
@@ -411,20 +291,8 @@ mod tests {
     fn run(dw3: u32, mask_b: u32) -> (u32, u32) {
         let host = crate::metal::test_host().expect("a Metal device");
         let kernel = kernel(host).expect("the kernel");
-        let mut mem_a = (
-            vec![0u8; 65536],
-            vec![0u8; 65536],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        );
-        let mut mem_b = (
-            vec![0u8; 65536],
-            vec![0u8; 65536],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        );
+        let mut mem_a = (vec![0u8; 65536], vec![0u8; 65536], Vec::new(), Vec::new(), Vec::new());
+        let mut mem_b = (vec![0u8; 65536], vec![0u8; 65536], Vec::new(), Vec::new(), Vec::new());
         let scene_a = square(host, &mut mem_a, 0.0, 4.0, 0x80);
         let scene_b = square(host, &mut mem_b, -4.0, 0.0, mask_b);
         let f = |x: f32| x.to_bits();
@@ -433,25 +301,11 @@ mod tests {
         let t331 = tex(host, MTLPixelFormat::R32Float, &1.0f32.to_le_bytes());
         let t405 = buf(host, 16, &[(0, 2 << 27)]);
         let t408 = buf(host, 16, &[(0, 2 | 3 << 16), (4, 5 | 3 << 16)]);
-        let u40 = buf(
-            host,
-            4 * 192,
-            &[(4 * 78, 0x0005_4000), (4 * 87, 0x0005_4000)],
-        );
+        let u40 = buf(host, 4 * 192, &[(4 * 78, 0x0005_4000), (4 * 87, 0x0005_4000)]);
         // b17: row 0 and row 3 begin with the same number (no random offset); row 0's is the pitch 8.
         let b17 = buf(host, 560, &[(0, f(8.0)), (0x30, f(8.0))]);
         let b20 = buf(host, 656, &[]);
-        let t16 = buf(
-            host,
-            288,
-            &[
-                (0x10, f(1.0)),
-                (0x20, f(1.0)),
-                (0x30, f(1.0)),
-                (0x4c, f(0.125)),
-                (0x50, f(0.125)),
-            ],
-        );
+        let t16 = buf(host, 288, &[(0x10, f(1.0)), (0x20, f(1.0)), (0x30, f(1.0)), (0x4c, f(0.125)), (0x50, f(0.125))]);
         let t10 = buf(host, 340, &[(0x118, f(-1.0))]);
         let bound = Bound {
             scene_a: Some(&scene_a),
@@ -465,31 +319,13 @@ mod tests {
         let cmd = host.queue.commandBuffer().unwrap();
         let encoder = cmd.computeCommandEncoder().unwrap();
         assert!(encode(&encoder, kernel, &bound));
-        encoder.dispatchThreadgroups_threadsPerThreadgroup(
-            MTLSize {
-                width: 1,
-                height: 1,
-                depth: 1,
-            },
-            MTLSize {
-                width: 32,
-                height: 1,
-                depth: 1,
-            },
-        );
+        encoder.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 32, height: 1, depth: 1 });
         encoder.endEncoding();
         cmd.commit();
         cmd.waitUntilCompleted();
         assert_eq!(cmd.status(), objc2_metal::MTLCommandBufferStatus::Completed);
         // SAFETY: inside the buffer.
-        let word = |i: usize| unsafe {
-            u40.0
-                .contents()
-                .as_ptr()
-                .cast::<u32>()
-                .add(i)
-                .read_unaligned()
-        };
+        let word = |i: usize| unsafe { u40.0.contents().as_ptr().cast::<u32>().add(i).read_unaligned() };
         let out = (word(78), word(87));
         for m in [&mem_a, &mem_b] {
             rt_accel::mapping_replaced(m.1.as_ptr() as usize, 64);

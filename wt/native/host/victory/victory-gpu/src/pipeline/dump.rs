@@ -46,17 +46,11 @@ fn dump() -> Option<&'static Mutex<Dump>> {
         let dir = PathBuf::from(std::env::var_os("XH_DUMP_SHADERS").filter(|d| !d.is_empty())?);
         for sub in ["shaders", "roots", "pipelines"] {
             if let Err(e) = std::fs::create_dir_all(dir.join(sub)) {
-                eprintln!(
-                    "[xhost] XH_DUMP_SHADERS: cannot create {}: {e}",
-                    dir.join(sub).display()
-                );
+                eprintln!("[xhost] XH_DUMP_SHADERS: cannot create {}: {e}", dir.join(sub).display());
                 return None;
             }
         }
-        eprintln!(
-            "[xhost] XH_DUMP_SHADERS: dumping pipeline creation to {}",
-            dir.display()
-        );
+        eprintln!("[xhost] XH_DUMP_SHADERS: dumping pipeline creation to {}", dir.display());
         Some(Mutex::new(Dump {
             dir,
             written: HashSet::new(),
@@ -94,10 +88,7 @@ impl Dump {
         let bytes = unsafe { std::slice::from_raw_parts(code.code, code.size) };
         let hash = hash16(bytes);
         self.file("shaders", format!("{hash}.{stage}.dxbc"), bytes);
-        Some(format!(
-            "{{\"stage\":\"{stage}\",\"hash\":\"{hash}\",\"size\":{}}}",
-            bytes.len()
-        ))
+        Some(format!("{{\"stage\":\"{stage}\",\"hash\":\"{hash}\",\"size\":{}}}", bytes.len()))
     }
 
     fn root(&self, root: This) -> String {
@@ -141,11 +132,8 @@ pub(crate) fn root_created(object: usize, blob: &[u8]) {
 pub(super) fn graphics(desc: &GraphicsHead) {
     let Some(d) = dump() else { return };
     let mut d = d.lock().unwrap_or_else(|e| e.into_inner());
-    let shaders: Vec<String> = GRAPHICS_STAGES
-        .iter()
-        .zip(&desc.stages)
-        .filter_map(|(s, c)| d.shader(s, c))
-        .collect();
+    let shaders: Vec<String> =
+        GRAPHICS_STAGES.iter().zip(&desc.stages).filter_map(|(s, c)| d.shader(s, c)).collect();
     // The rest of the description at its PC offsets, read through the kernel:
     // nothing here has checked that the title's description is that long.
     let mut raw = [0u8; PC_GRAPHICS_DESC];
@@ -219,12 +207,7 @@ pub(super) fn stream(desc: &StreamDesc) {
             12 => state.inputs = inputs(u64_at(sub, 8) as usize, u32_at(sub, 16)),
             13 => state.strip_cut = Some(u32_at(sub, 4)),
             14 => state.topology = Some(u32_at(sub, 4)),
-            15 => {
-                state.targets = Some((
-                    u32_at(sub, 36),
-                    std::array::from_fn(|i| u32_at(sub, 4 + 4 * i)),
-                ))
-            }
+            15 => state.targets = Some((u32_at(sub, 36), std::array::from_fn(|i| u32_at(sub, 4 + 4 * i)))),
             16 => state.depth_format = Some(u32_at(sub, 4)),
             17 => state.samples = Some((u32_at(sub, 4), u32_at(sub, 8))),
             20 => state.flags = Some(u32_at(sub, 4)),
@@ -234,10 +217,7 @@ pub(super) fn stream(desc: &StreamDesc) {
     }
     let mut text = format!(",\"stream_size\":{},\"subobjects\":{kinds:?}", desc.size);
     if let Some((kind, at)) = unknown {
-        let _ = write!(
-            text,
-            ",\"unknown_subobject\":{{\"kind\":{kind},\"at\":{at}}}"
-        );
+        let _ = write!(text, ",\"unknown_subobject\":{{\"kind\":{kind},\"at\":{at}}}");
     }
     text.push_str(&state.json());
     d.pipeline("stream", root, &shaders, &text);
@@ -273,10 +253,8 @@ impl State {
         }
         if let Some((count, formats)) = self.targets {
             let n = count.min(8) as usize;
-            let host: Vec<u32> = formats[..n]
-                .iter()
-                .map(|&f| crate::resource::target_format(crate::resource::pc_format(f)))
-                .collect();
+            let host: Vec<u32> =
+                formats[..n].iter().map(|&f| crate::resource::target_format(crate::resource::pc_format(f))).collect();
             let _ = write!(
                 s,
                 ",\"num_render_targets\":{count},\"rt_formats\":{:?},\"rt_formats_host\":{host:?}",
@@ -284,11 +262,7 @@ impl State {
             );
         }
         if let Some(f) = self.depth_format {
-            let _ = write!(
-                s,
-                ",\"depth_format\":{f},\"depth_format_host\":{}",
-                crate::resource::pc_format(f)
-            );
+            let _ = write!(s, ",\"depth_format\":{f},\"depth_format_host\":{}", crate::resource::pc_format(f));
         }
         if let Some((count, quality)) = self.samples {
             let _ = write!(s, ",\"sample_count\":{count},\"sample_quality\":{quality}");
@@ -380,11 +354,7 @@ impl State {
 /// A float as JSON (not a number: null).
 fn float(bits: u32) -> String {
     let f = f32::from_bits(bits);
-    if f.is_finite() {
-        format!("{f}")
-    } else {
-        "null".to_owned()
-    }
+    if f.is_finite() { format!("{f}") } else { "null".to_owned() }
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
@@ -483,11 +453,7 @@ mod tests {
             ..Default::default()
         };
         let json = state.json();
-        assert!(
-            json.starts_with(
-                ",\"topology_type\":3,\"num_render_targets\":2,\"rt_formats\":[28, 86]"
-            )
-        );
+        assert!(json.starts_with(",\"topology_type\":3,\"num_render_targets\":2,\"rt_formats\":[28, 86]"));
         assert!(json.contains("\"depth_format\":118,\"depth_format_host\":45"));
         assert!(json.contains("\"targets\":[{\"enable\":true,"));
         assert!(json.contains("\"write_mask\":15}"));

@@ -24,23 +24,14 @@ pub(crate) fn enabled() -> bool {
 
 pub(crate) fn exposure() -> f32 {
     static E: OnceLock<f32> = OnceLock::new();
-    *E.get_or_init(|| {
-        std::env::var("XH_GPU_LIT_EXPOSURE")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(if auto() { 1.0 } else { 24.0 })
-    })
+    *E.get_or_init(|| std::env::var("XH_GPU_LIT_EXPOSURE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(if auto() { 1.0 } else { 24.0 }))
 }
 
 /// Whether `hash` is a program that leaves the lit scene.
 pub(crate) fn program(hash: &str) -> bool {
     static LIST: OnceLock<Vec<String>> = OnceLock::new();
     LIST.get_or_init(|| match std::env::var("XH_GPU_LIT_PROGRAMS") {
-        Ok(list) => list
-            .split(',')
-            .map(|h| h.trim().to_owned())
-            .filter(|h| !h.is_empty())
-            .collect(),
+        Ok(list) => list.split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect(),
         // CS_ApplyCombinedDeferred, CS_ApplyCombinedDeferredAddFogMod.
         Err(_) => vec!["577248728544d74b".to_owned(), "e9f044cc2135ac16".to_owned()],
     })
@@ -56,13 +47,7 @@ pub(crate) fn program(hash: &str) -> bool {
 /// the lit pass's `source.x`, which that pass did not read.
 pub(crate) fn destipple() -> f32 {
     static D: OnceLock<f32> = OnceLock::new();
-    *D.get_or_init(|| {
-        std::env::var("XH_GPU_LIT_DESTIPPLE")
-            .ok()
-            .and_then(|v| v.trim().parse::<f32>().ok())
-            .unwrap_or(0.0)
-            .clamp(0.0, 2.0)
-    })
+    *D.get_or_init(|| std::env::var("XH_GPU_LIT_DESTIPPLE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0).clamp(0.0, 2.0))
 }
 
 /// `XH_GPU_LIT_SKIP_UPSCALER` (on with the lit view; `0`: off): the title's
@@ -71,10 +56,7 @@ pub(crate) fn destipple() -> f32 {
 /// of GPU time (run pc2, `gpu-times.txt`: FSR 4's model passes 12, 10 and 4).
 pub(crate) fn skips_upscaler() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    enabled()
-        && *ON.get_or_init(|| {
-            std::env::var("XH_GPU_LIT_SKIP_UPSCALER").map_or(true, |v| v.trim() != "0")
-        })
+    enabled() && *ON.get_or_init(|| std::env::var("XH_GPU_LIT_SKIP_UPSCALER").map_or(true, |v| v.trim() != "0"))
 }
 
 /// `XH_GPU_LIT_AUTO=0` turns the backend's auto-exposure off (then
@@ -88,12 +70,7 @@ pub(crate) fn auto() -> bool {
 /// brought to before the tone curve.
 pub(crate) fn key() -> f32 {
     static K: OnceLock<f32> = OnceLock::new();
-    *K.get_or_init(|| {
-        std::env::var("XH_GPU_LIT_KEY")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(0.25)
-    })
+    *K.get_or_init(|| std::env::var("XH_GPU_LIT_KEY").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0.25))
 }
 
 /// The scene's mean (auto-exposure): `scene` copied into a texture of its
@@ -104,31 +81,16 @@ pub(crate) fn average(
     commands: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
     scene: &Texture,
 ) -> Option<Texture> {
-    use objc2_metal::{
-        MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLOrigin, MTLSize,
-        MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage,
-    };
+    use objc2_metal::{MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLOrigin, MTLSize, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage};
     static MEAN: Mutex<Option<Texture>> = Mutex::new(None);
     let (w, h) = (scene.0.width(), scene.0.height());
     let mut mean = MEAN.lock().unwrap_or_else(|e| e.into_inner());
-    if mean
-        .as_ref()
-        .is_none_or(|m| m.0.width() != w || m.0.height() != h)
-    {
+    if mean.as_ref().is_none_or(|m| m.0.width() != w || m.0.height() != h) {
         // SAFETY: a plain 2D texture of the scene's size, with its levels.
-        let descriptor = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                MTLPixelFormat::RGBA16Float,
-                w,
-                h,
-                true,
-            )
-        };
+        let descriptor = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::RGBA16Float, w, h, true) };
         descriptor.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget);
         descriptor.setStorageMode(MTLStorageMode::Private);
-        *mean = Some(super::Shared(
-            host.device.newTextureWithDescriptor(&descriptor)?,
-        ));
+        *mean = Some(super::Shared(host.device.newTextureWithDescriptor(&descriptor)?));
     }
     let texture = mean.clone()?;
     let blit = commands.blitCommandEncoder()?;
@@ -164,15 +126,7 @@ pub(crate) fn ambient() -> f32 {
         std::env::var("XH_GPU_LIT_AMBIENT")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(
-                if super::ambient::on()
-                    || (super::rt_accel::on() && super::ambient::rt_resolve_enabled())
-                {
-                    0.0
-                } else {
-                    0.35
-                },
-            )
+            .unwrap_or(if super::ambient::on() || (super::rt_accel::on() && super::ambient::rt_resolve_enabled()) { 0.0 } else { 0.35 })
     })
 }
 
@@ -190,9 +144,7 @@ const MAIN_GONE: u64 = 30;
 
 /// Whether a texture of this size is the main view's (and notes it drawn).
 fn main_view(size: (usize, usize)) -> bool {
-    let frame = super::stats::C
-        .frames
-        .load(std::sync::atomic::Ordering::Relaxed);
+    let frame = super::stats::C.frames.load(std::sync::atomic::Ordering::Relaxed);
     let mut main = MAIN.lock().unwrap_or_else(|e| e.into_inner());
     match *main {
         Some((s, _)) if s == size => {
@@ -257,21 +209,9 @@ pub(crate) fn shadow_fill() -> Option<u32> {
 /// Whether `hash` is one of the title's shadow-mask programs.
 pub(crate) fn shadow_program(hash: &str) -> bool {
     const ALL: [&str; 15] = [
-        "04e36794ef6fdf63",
-        "0a5ecfee6b79e13b",
-        "0ea6fac38d096770",
-        "12b0005a30bc18a9",
-        "1963cfb471a3cf19",
-        "208e39fafbdf639d",
-        "2889c21328c69e58",
-        "47608b6c13152cd1",
-        "5cf00dc39042edaf",
-        "888af37a584acf98",
-        "a7ea75e2653e54d1",
-        "b1eb5db361c10621",
-        "b53dd5baea7ac7da",
-        "bc76c37f9fa3672b",
-        "c07823591d4c66c0",
+        "04e36794ef6fdf63", "0a5ecfee6b79e13b", "0ea6fac38d096770", "12b0005a30bc18a9", "1963cfb471a3cf19",
+        "208e39fafbdf639d", "2889c21328c69e58", "47608b6c13152cd1", "5cf00dc39042edaf", "888af37a584acf98",
+        "a7ea75e2653e54d1", "b1eb5db361c10621", "b53dd5baea7ac7da", "bc76c37f9fa3672b", "c07823591d4c66c0",
     ];
     ALL.contains(&hash)
 }
@@ -329,22 +269,12 @@ pub(crate) fn fill_skipped(hash: &str) -> Option<f64> {
 
 /// Clears every 2D colour texture among `written` that can be a render
 /// target to `value` in all channels, as [`fill`].
-pub(crate) fn fill_any(
-    commands: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
-    written: &[Texture],
-    value: f64,
-) {
-    use objc2_metal::{
-        MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLLoadAction, MTLRenderPassDescriptor,
-        MTLStoreAction, MTLTextureType, MTLTextureUsage,
-    };
+pub(crate) fn fill_any(commands: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandBuffer>, written: &[Texture], value: f64) {
+    use objc2_metal::{MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLLoadAction, MTLRenderPassDescriptor, MTLStoreAction, MTLTextureType, MTLTextureUsage};
     let mut done: Vec<*const std::ffi::c_void> = Vec::new();
     for t in written {
         let key = objc2::rc::Retained::as_ptr(&t.0).cast();
-        if done.contains(&key)
-            || t.0.textureType() != MTLTextureType::Type2D
-            || !t.0.usage().contains(MTLTextureUsage::RenderTarget)
-        {
+        if done.contains(&key) || t.0.textureType() != MTLTextureType::Type2D || !t.0.usage().contains(MTLTextureUsage::RenderTarget) {
             continue;
         }
         done.push(key);
@@ -354,12 +284,7 @@ pub(crate) fn fill_any(
         a.setTexture(Some(&t.0));
         a.setLoadAction(MTLLoadAction::Clear);
         a.setStoreAction(MTLStoreAction::Store);
-        a.setClearColor(MTLClearColor {
-            red: value,
-            green: value,
-            blue: value,
-            alpha: value,
-        });
+        a.setClearColor(MTLClearColor { red: value, green: value, blue: value, alpha: value });
         if let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) {
             encoder.endEncoding();
         }
@@ -368,25 +293,11 @@ pub(crate) fn fill_any(
 
 /// Clears the single-channel 8-bit and float textures among `written` to
 /// `value`, as [`fill`].
-pub(crate) fn fill_float(
-    commands: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
-    written: &[Texture],
-    value: f32,
-) {
-    use objc2_metal::{
-        MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLLoadAction, MTLRenderPassDescriptor,
-        MTLStoreAction, MTLTextureUsage,
-    };
+pub(crate) fn fill_float(commands: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandBuffer>, written: &[Texture], value: f32) {
+    use objc2_metal::{MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLLoadAction, MTLRenderPassDescriptor, MTLStoreAction, MTLTextureUsage};
     for t in written {
         let format = t.0.pixelFormat();
-        if !matches!(
-            format,
-            MTLPixelFormat::R8Unorm
-                | MTLPixelFormat::R16Float
-                | MTLPixelFormat::R32Float
-                | MTLPixelFormat::R16Unorm
-        ) || !t.0.usage().contains(MTLTextureUsage::RenderTarget)
-        {
+        if !matches!(format, MTLPixelFormat::R8Unorm | MTLPixelFormat::R16Float | MTLPixelFormat::R32Float | MTLPixelFormat::R16Unorm) || !t.0.usage().contains(MTLTextureUsage::RenderTarget) {
             continue;
         }
         let pass = MTLRenderPassDescriptor::new();
@@ -396,12 +307,7 @@ pub(crate) fn fill_float(
         a.setLoadAction(MTLLoadAction::Clear);
         a.setStoreAction(MTLStoreAction::Store);
         let v = f64::from(value);
-        a.setClearColor(MTLClearColor {
-            red: v,
-            green: v,
-            blue: v,
-            alpha: v,
-        });
+        a.setClearColor(MTLClearColor { red: v, green: v, blue: v, alpha: v });
         if let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) {
             encoder.endEncoding();
         }
@@ -410,22 +316,11 @@ pub(crate) fn fill_float(
 
 /// Clears the 32-bit integer textures among `written` to `value` (a render
 /// pass that only clears), in `commands`.
-pub(crate) fn fill(
-    commands: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
-    written: &[Texture],
-    value: u32,
-) {
-    use objc2_metal::{
-        MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLLoadAction, MTLRenderPassDescriptor,
-        MTLStoreAction, MTLTextureUsage,
-    };
+pub(crate) fn fill(commands: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandBuffer>, written: &[Texture], value: u32) {
+    use objc2_metal::{MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLLoadAction, MTLRenderPassDescriptor, MTLStoreAction, MTLTextureUsage};
     for t in written {
         let format = t.0.pixelFormat();
-        if !matches!(
-            format,
-            MTLPixelFormat::R32Uint | MTLPixelFormat::RG32Uint | MTLPixelFormat::RGBA32Uint
-        ) || !t.0.usage().contains(MTLTextureUsage::RenderTarget)
-        {
+        if !matches!(format, MTLPixelFormat::R32Uint | MTLPixelFormat::RG32Uint | MTLPixelFormat::RGBA32Uint) || !t.0.usage().contains(MTLTextureUsage::RenderTarget) {
             continue;
         }
         let pass = MTLRenderPassDescriptor::new();
@@ -435,12 +330,7 @@ pub(crate) fn fill(
         a.setLoadAction(MTLLoadAction::Clear);
         a.setStoreAction(MTLStoreAction::Store);
         let v = f64::from(value);
-        a.setClearColor(MTLClearColor {
-            red: v,
-            green: v,
-            blue: v,
-            alpha: v,
-        });
+        a.setClearColor(MTLClearColor { red: v, green: v, blue: v, alpha: v });
         if let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) {
             encoder.endEncoding();
         }

@@ -46,9 +46,7 @@ const CHUNK_BYTES: usize = 0x1475DF160 - PREFERRED_BASE;
 /// `None` if the image is too small to hold them (not this title).
 pub(crate) fn addresses(base: usize, size: usize) -> Option<[usize; 4]> {
     let at = [RESERVATION, PERSISTENT_BYTES, CHUNKS, CHUNK_BYTES];
-    at.iter()
-        .all(|rva| rva + 8 <= size)
-        .then(|| at.map(|rva| base + rva))
+    at.iter().all(|rva| rva + 8 <= size).then(|| at.map(|rva| base + rva))
 }
 
 /// [`addresses`] in the title's image as the loader placed it.
@@ -64,25 +62,12 @@ const SLOT: u64 = 32;
 /// the title's four words; `None` unless they describe exactly that heap
 /// (another title, another build, words not set yet): the caller then
 /// looks at every slot, as before.
-pub(crate) fn split(
-    reservation: u64,
-    persistent: u64,
-    chunks: u64,
-    chunk: u64,
-    start: u64,
-    count: u32,
-) -> Option<u32> {
+pub(crate) fn split(reservation: u64, persistent: u64, chunks: u64, chunk: u64, start: u64, count: u32) -> Option<u32> {
     let transient = chunks.checked_mul(chunk)?;
-    if reservation != start
-        || persistent == 0
-        || transient == 0
-        || !persistent.is_multiple_of(SLOT)
-        || !transient.is_multiple_of(SLOT)
-    {
+    if reservation != start || persistent == 0 || transient == 0 || !persistent.is_multiple_of(SLOT) || !transient.is_multiple_of(SLOT) {
         return None;
     }
-    (persistent.checked_add(transient)? == u64::from(count) * SLOT)
-        .then_some((persistent / SLOT) as u32)
+    (persistent.checked_add(transient)? == u64::from(count) * SLOT).then_some((persistent / SLOT) as u32)
 }
 
 /// The four words as they are now (reservation, persistent bytes, chunks,
@@ -118,15 +103,7 @@ pub(crate) fn first_transient(start: u64, count: u32) -> Result<u32, Refused> {
 }
 
 fn first_transient_from(words: [Option<u64>; 4], start: u64, count: u32) -> Result<u32, Refused> {
-    let [
-        Some(reservation),
-        Some(persistent),
-        Some(chunks),
-        Some(chunk),
-    ] = words
-    else {
-        return Err(Refused(words));
-    };
+    let [Some(reservation), Some(persistent), Some(chunks), Some(chunk)] = words else { return Err(Refused(words)) };
     split(reservation, persistent, chunks, chunk, start, count).ok_or(Refused(words))
 }
 
@@ -140,26 +117,14 @@ mod tests {
         // 256 KiB are transient.
         let (start, count) = (0x80_0000_0000u64, 1_245_184u32);
         let persistent = (u64::from(count) - 262_144) * 32;
-        assert_eq!(
-            split(start, persistent, 32, 0x40000, start, count),
-            Some(983_040)
-        );
+        assert_eq!(split(start, persistent, 32, 0x40000, start, count), Some(983_040));
         // Another heap (the sampler heap, a heap of another size), words
         // not set, sizes that are no whole slots: no split.
-        assert_eq!(
-            split(start, persistent, 32, 0x40000, start + 32, count),
-            None
-        );
-        assert_eq!(
-            split(start, persistent, 32, 0x40000, start, count - 1),
-            None
-        );
+        assert_eq!(split(start, persistent, 32, 0x40000, start + 32, count), None);
+        assert_eq!(split(start, persistent, 32, 0x40000, start, count - 1), None);
         assert_eq!(split(start, persistent, 0, 0x40000, start, count), None);
         assert_eq!(split(start, 0, 32, 0x40000, start, 262_144), None);
-        assert_eq!(
-            split(start, persistent + 8, 32, 0x40000, start, count),
-            None
-        );
+        assert_eq!(split(start, persistent + 8, 32, 0x40000, start, count), None);
         assert_eq!(split(start, persistent, u64::MAX, 2, start, count), None);
     }
 
@@ -169,21 +134,9 @@ mod tests {
     /// own: the words written at their offsets are the words read.
     #[test]
     fn the_words_follow_the_image_to_wherever_it_is_loaded() {
-        assert_eq!(
-            super::addresses(0x1_4000_0000, 0x8000_0000),
-            Some([0x1475DF188, 0x1475DF190, 0x1475DF158, 0x1475DF160]),
-            "at the preferred base: the decoded addresses"
-        );
-        assert_eq!(
-            super::addresses(0x1_43e0_4000, 0x8000_0000),
-            Some([0x14B3E3188, 0x14B3E3190, 0x14B3E3158, 0x14B3E3160]),
-            "moved by 0x3e04000, as in an earlier run's log"
-        );
-        assert_eq!(
-            super::addresses(0x1_4000_0000, 0x1000),
-            None,
-            "an image too small to be the title's"
-        );
+        assert_eq!(super::addresses(0x1_4000_0000, 0x8000_0000), Some([0x1475DF188, 0x1475DF190, 0x1475DF158, 0x1475DF160]), "at the preferred base: the decoded addresses");
+        assert_eq!(super::addresses(0x1_43e0_4000, 0x8000_0000), Some([0x14B3E3188, 0x14B3E3190, 0x14B3E3158, 0x14B3E3160]), "moved by 0x3e04000, as in an earlier run's log");
+        assert_eq!(super::addresses(0x1_4000_0000, 0x1000), None, "an image too small to be the title's");
         // A stand-in image: only the page of the words needs to exist.
         let (start, count) = (0x71_f981_0000u64, 1_245_184u32);
         let image = vec![0u64; 64];
@@ -196,11 +149,7 @@ mod tests {
         put(at[2], 108);
         put(at[3], 0x40000);
         let read = super::words_at(at);
-        assert_eq!(
-            super::first_transient_from(read, start, count),
-            Ok(360_448),
-            "wp2's split: 884,736 transient slots"
-        );
+        assert_eq!(super::first_transient_from(read, start, count), Ok(360_448), "wp2's split: 884,736 transient slots");
         drop(image);
     }
 
@@ -215,24 +164,15 @@ mod tests {
         let (start, count) = (0x72_024a_0000u64, 1_245_184u32);
         let words: [u64; 4] = [start, (u64::from(count) - 262_144) * 32, 32, 0x40000];
         let at = std::array::from_fn(|i| &words[i] as *const u64 as usize);
-        assert!(
-            !xenora_host::services::memory::vm::readable(at[0], 8),
-            "the service does not manage this memory: the reader before this refused here"
-        );
+        assert!(!xenora_host::services::memory::vm::readable(at[0], 8), "the service does not manage this memory: the reader before this refused here");
         let read = super::words_at(at);
         assert_eq!(read, words.map(Some));
         assert_eq!(super::first_transient_from(read, start, count), Ok(983_040));
         // Words that are there and do not fit are handed back for the log;
         // so are words that cannot be read.
-        assert_eq!(
-            super::first_transient_from(read, start + 0x10000, count),
-            Err(super::Refused(read))
-        );
+        assert_eq!(super::first_transient_from(read, start + 0x10000, count), Err(super::Refused(read)));
         let gone = super::words_at([8, at[1], at[2], at[3]]);
         assert_eq!(gone[0], None);
-        assert_eq!(
-            super::first_transient_from(gone, start, count),
-            Err(super::Refused(gone))
-        );
+        assert_eq!(super::first_transient_from(gone, start, count), Err(super::Refused(gone)));
     }
 }

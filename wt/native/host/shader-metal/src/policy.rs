@@ -35,9 +35,7 @@ type Spec = (bool, Vec<String>, Vec<String>);
 fn spec() -> &'static Option<Spec> {
     static SPEC: OnceLock<Option<Spec>> = OnceLock::new();
     SPEC.get_or_init(|| {
-        let spec = std::env::var("XH_SHADER_CLAMP_LOADS")
-            .ok()
-            .filter(|s| !s.trim().is_empty())?;
+        let spec = std::env::var("XH_SHADER_CLAMP_LOADS").ok().filter(|s| !s.trim().is_empty())?;
         let (mut all, mut only, mut not) = (false, Vec::new(), Vec::new());
         for part in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
             if part == "all" {
@@ -54,9 +52,7 @@ fn spec() -> &'static Option<Spec> {
 
 /// The policy as read, for a log line: `None` when `XH_SHADER_CLAMP_LOADS` is unset.
 pub fn describe() -> Option<String> {
-    spec()
-        .as_ref()
-        .map(|(all, only, not)| format!("all={all} only={only:?} excluded={not:?}"))
+    spec().as_ref().map(|(all, only, not)| format!("all={all} only={only:?} excluded={not:?}"))
 }
 
 fn square_plain_draws() -> bool {
@@ -67,13 +63,8 @@ fn square_plain_draws() -> bool {
 /// The program's debug name (`CS_RaytracingResolve_ae7b7f3c`: the text before `_Wrapped`
 /// in its container), or empty.
 pub fn program_name(container: &[u8]) -> String {
-    let Some(end) = container.windows(8).position(|w| w == b"_Wrapped") else {
-        return String::new();
-    };
-    let start = container[..end]
-        .iter()
-        .rposition(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
-        .map_or(0, |i| i + 1);
+    let Some(end) = container.windows(8).position(|w| w == b"_Wrapped") else { return String::new() };
+    let start = container[..end].iter().rposition(|b| !(b.is_ascii_alphanumeric() || *b == b'_')).map_or(0, |i| i + 1);
     String::from_utf8_lossy(&container[start..end]).into_owned()
 }
 
@@ -92,24 +83,14 @@ fn names(p: &str, hash: &str, name: &str) -> bool {
 /// The form to ask for (`victory_shader::emit::with_load_form`) and why.
 pub fn load_form(hash: &str, container: &[u8], stage: Stage) -> (Option<(u8, bool)>, Choice) {
     if stage != Stage::Compute {
-        return if square_plain_draws() {
-            (Some((0, true)), Choice::SquarePlain)
-        } else {
-            (None, Choice::None)
-        };
+        return if square_plain_draws() { (Some((0, true)), Choice::SquarePlain) } else { (None, Choice::None) };
     }
-    let Some((all, only, not)) = spec() else {
-        return (None, Choice::None);
-    };
+    let Some((all, only, not)) = spec() else { return (None, Choice::None) };
     let name = program_name(container);
     if not.iter().any(|p| names(p, hash, &name)) {
         return (None, Choice::Excluded);
     }
-    if *all || only.iter().any(|p| names(p, hash, &name)) {
-        (Some((2, true)), Choice::Clamped)
-    } else {
-        (None, Choice::None)
-    }
+    if *all || only.iter().any(|p| names(p, hash, &name)) { (Some((2, true)), Choice::Clamped) } else { (None, Choice::None) }
 }
 
 #[cfg(test)]
@@ -118,27 +99,11 @@ mod tests {
 
     #[test]
     fn names_by_prefix_or_hash() {
-        assert!(names(
-            "CS_RaytracingResolve",
-            "d84c0ca92452e526",
-            "CS_RaytracingResolve_ae7b7f3c"
-        ));
-        assert!(!names(
-            "CS_RaytracingResolveX",
-            "d84c0ca92452e526",
-            "CS_RaytracingResolve_ae7b7f3c"
-        ));
+        assert!(names("CS_RaytracingResolve", "d84c0ca92452e526", "CS_RaytracingResolve_ae7b7f3c"));
+        assert!(!names("CS_RaytracingResolveX", "d84c0ca92452e526", "CS_RaytracingResolve_ae7b7f3c"));
         assert!(names("d84c0ca92452e526", "d84c0ca92452e526", ""));
-        assert!(!names(
-            "CS_Primary",
-            "2fe078146e7045ff",
-            "CS_IrradianceCache_Shade_823aad37"
-        ));
+        assert!(!names("CS_Primary", "2fe078146e7045ff", "CS_IrradianceCache_Shade_823aad37"));
         // (the suffix is not part of the name a prefix is matched against)
-        assert!(!names(
-            "CS_Primary_Shade_e18",
-            "2fe078146e7045ff",
-            "CS_Primary_Shade_e186f854"
-        ));
+        assert!(!names("CS_Primary_Shade_e18", "2fe078146e7045ff", "CS_Primary_Shade_e186f854"));
     }
 }

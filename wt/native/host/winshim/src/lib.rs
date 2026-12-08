@@ -35,14 +35,7 @@ pub mod Win32 {
                 initial_state: BOOL,
                 name: *const u16,
             ) -> HANDLE {
-                unsafe {
-                    xenora_host::services::sync::CreateEventW(
-                        attributes as u64,
-                        manual_reset,
-                        initial_state,
-                        name,
-                    ) as HANDLE
-                }
+                unsafe { xenora_host::services::sync::CreateEventW(attributes as u64, manual_reset, initial_state, name) as HANDLE }
             }
 
             pub unsafe fn SetEvent(event: HANDLE) -> BOOL {
@@ -54,9 +47,7 @@ pub mod Win32 {
             }
 
             pub unsafe fn WaitForSingleObject(handle: HANDLE, milliseconds: u32) -> u32 {
-                unsafe {
-                    xenora_host::services::sync::WaitForSingleObject(handle as u64, milliseconds)
-                }
+                unsafe { xenora_host::services::sync::WaitForSingleObject(handle as u64, milliseconds) }
             }
         }
     }

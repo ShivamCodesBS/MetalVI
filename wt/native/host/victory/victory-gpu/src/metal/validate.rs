@@ -44,12 +44,7 @@ const NODES_MAX: u64 = 1 << 20;
 /// The structure at `base` (a top level when `top`), read through `read`
 /// (address, bytes: false when unreadable); `mapped` says whether the
 /// directory has a page mapped; `bottom_ok` caches bottom-level walks.
-pub fn walk(
-    base: u64,
-    top: bool,
-    read: &dyn Fn(u64, &mut [u8]) -> bool,
-    mapped: &dyn Fn(u64) -> bool,
-) -> Report {
+pub fn walk(base: u64, top: bool, read: &dyn Fn(u64, &mut [u8]) -> bool, mapped: &dyn Fn(u64) -> bool) -> Report {
     let mut r = Report::default();
     let mut pages = std::collections::HashSet::new();
     let mut note_page = |r: &mut Report, at: u64| {
@@ -140,16 +135,7 @@ pub fn walk(
         if sub.header_ok && sub.first_failure.is_none() {
             r.bottoms_ok += 1;
         } else if r.first_failure.is_none() {
-            r.first_failure = sub.first_failure.map(|(a, k)| {
-                (
-                    a,
-                    if k == "header not sane" {
-                        "a bottom level's header not sane"
-                    } else {
-                        k
-                    },
-                )
-            });
+            r.first_failure = sub.first_failure.map(|(a, k)| (a, if k == "header not sane" { "a bottom level's header not sane" } else { k }));
         }
     }
     r
@@ -159,13 +145,7 @@ pub fn walk(
 /// `page-<address>.bin` with a `manifest.txt` (the top level's address, the
 /// frame, the walk's findings): the title memory an offline check (or a
 /// harness that replays the tracers) needs, taken from one run.
-pub fn snapshot(
-    dir: &std::path::Path,
-    top: u64,
-    frame: u32,
-    report: &Report,
-    read: &dyn Fn(u64, &mut [u8]) -> bool,
-) -> std::io::Result<usize> {
+pub fn snapshot(dir: &std::path::Path, top: u64, frame: u32, report: &Report, read: &dyn Fn(u64, &mut [u8]) -> bool) -> std::io::Result<usize> {
     std::fs::create_dir_all(dir)?;
     let mut written = 0;
     let mut manifest = format!("top {top:#x}\nframe {frame}\nreport {report:?}\n");
@@ -176,10 +156,7 @@ pub fn snapshot(
         }
         let mut bytes = vec![0u8; PAGE as usize];
         let ok = read(page, &mut bytes);
-        manifest += &format!(
-            "page {page:#x} {}\n",
-            if ok { "read" } else { "unreadable" }
-        );
+        manifest += &format!("page {page:#x} {}\n", if ok { "read" } else { "unreadable" });
         if ok {
             std::fs::write(dir.join(format!("page-{page:x}.bin")), &bytes)?;
             written += 1;
@@ -191,23 +168,13 @@ pub fn snapshot(
 
 /// A snapshot read back: its pages as a reader (`walk` over a snapshot gives
 /// the run's findings again, offline).
-pub fn load(
-    dir: &std::path::Path,
-) -> std::io::Result<(u64, std::collections::BTreeMap<u64, Vec<u8>>)> {
+pub fn load(dir: &std::path::Path) -> std::io::Result<(u64, std::collections::BTreeMap<u64, Vec<u8>>)> {
     let manifest = std::fs::read_to_string(dir.join("manifest.txt"))?;
-    let top = manifest
-        .lines()
-        .find_map(|l| l.strip_prefix("top 0x"))
-        .and_then(|h| u64::from_str_radix(h, 16).ok())
-        .unwrap_or(0);
+    let top = manifest.lines().find_map(|l| l.strip_prefix("top 0x")).and_then(|h| u64::from_str_radix(h, 16).ok()).unwrap_or(0);
     let mut pages = std::collections::BTreeMap::new();
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
-        if let Some(hex) = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_prefix("page-"))
-            .and_then(|n| n.strip_suffix(".bin"))
+        if let Some(hex) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix("page-")).and_then(|n| n.strip_suffix(".bin"))
             && let Ok(at) = u64::from_str_radix(hex, 16)
         {
             pages.insert(at, std::fs::read(&path)?);
@@ -217,9 +184,7 @@ pub fn load(
 }
 
 /// A reader over loaded pages.
-pub fn reader(
-    pages: &std::collections::BTreeMap<u64, Vec<u8>>,
-) -> impl Fn(u64, &mut [u8]) -> bool + '_ {
+pub fn reader(pages: &std::collections::BTreeMap<u64, Vec<u8>>) -> impl Fn(u64, &mut [u8]) -> bool + '_ {
     move |at, out| {
         for (i, o) in out.iter_mut().enumerate() {
             let a = at + i as u64;
@@ -290,11 +255,7 @@ mod tests {
         m.put(bottom + 64, &bb);
         let mut tri = [0u8; 64];
         for i in 0..12 {
-            let v = if bad_vertex && i == 4 {
-                f32::NAN
-            } else {
-                i as f32
-            };
+            let v = if bad_vertex && i == 4 { f32::NAN } else { i as f32 };
             tri[i * 4..i * 4 + 4].copy_from_slice(&v.to_bits().to_le_bytes());
         }
         m.put(bottom + 128, &tri);
@@ -306,17 +267,7 @@ mod tests {
         let m = world(false);
         let r = walk(0x7000_0000, true, &|a, o| m.read(a, o), &|_| true);
         assert!(r.header_ok);
-        assert_eq!(
-            (
-                r.boxes,
-                r.instances,
-                r.bottoms,
-                r.bottoms_ok,
-                r.triangles,
-                r.bad_triangles
-            ),
-            (1, 1, 1, 1, 0, 0)
-        );
+        assert_eq!((r.boxes, r.instances, r.bottoms, r.bottoms_ok, r.triangles, r.bad_triangles), (1, 1, 1, 1, 0, 0));
         assert_eq!(r.first_failure, None);
         assert_eq!(r.pages, r.pages_mapped);
     }
@@ -324,18 +275,10 @@ mod tests {
     #[test]
     fn failures_are_named_where_they_are() {
         let m = world(true);
-        let r = walk(0x7000_0000, true, &|a, o| m.read(a, o), &|p| {
-            p < 0x7001_0000
-        });
+        let r = walk(0x7000_0000, true, &|a, o| m.read(a, o), &|p| p < 0x7001_0000);
         assert_eq!(r.bottoms_ok, 0);
-        assert_eq!(
-            r.first_failure.map(|f| f.1),
-            Some("triangle with a vertex not finite")
-        );
-        assert!(
-            r.pages_mapped < r.pages,
-            "the bottom level's page is not mapped"
-        );
+        assert_eq!(r.first_failure.map(|f| f.1), Some("triangle with a vertex not finite"));
+        assert!(r.pages_mapped < r.pages, "the bottom level's page is not mapped");
         // Garbage in the header (wa25: num_elements a float's bits).
         let mut g = world(false);
         g.put(0x7000_0000 + 12, &1_117_885_096u32.to_le_bytes());
@@ -360,10 +303,7 @@ mod tests {
         assert_eq!(snapshot(&dir, 0x7000_0000, 1, &r, &full).unwrap(), 2);
         let (top, pages) = load(&dir).unwrap();
         let again = walk(top, true, &reader(&pages), &|_| true);
-        assert_eq!(
-            (again.boxes, again.instances, again.bottoms_ok),
-            (r.boxes, r.instances, r.bottoms_ok)
-        );
+        assert_eq!((again.boxes, again.instances, again.bottoms_ok), (r.boxes, r.instances, r.bottoms_ok));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

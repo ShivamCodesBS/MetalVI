@@ -63,11 +63,7 @@ struct List {
 /// - unset, empty, or `"1" | "on" | "true"` -> `<XH_SHADER_METAL_CACHE>/drawn-pipelines.list`
 ///   (falling back to `<XH_STATE_DIR>/drawn-pipelines.list`)
 /// - any other value -> used as an explicit file path.
-fn resolve_list_path(
-    raw: Option<&str>,
-    cache_dir: Option<&std::path::Path>,
-    state_dir: &std::path::Path,
-) -> Option<std::path::PathBuf> {
+fn resolve_list_path(raw: Option<&str>, cache_dir: Option<&std::path::Path>, state_dir: &std::path::Path) -> Option<std::path::PathBuf> {
     match raw.map(str::trim) {
         Some("0" | "off" | "false") => None,
         None | Some("" | "1" | "on" | "true") => {
@@ -97,15 +93,13 @@ fn list() -> Option<&'static List> {
         })
         .as_ref()?;
     WRITER.call_once(|| {
-        let _ = std::thread::Builder::new()
-            .name("xh-drawn".to_owned())
-            .spawn(move || {
-                xenora_host::services::thread::qos::helper_thread("xh-drawn");
-                loop {
-                    std::thread::sleep(std::time::Duration::from_secs(2));
-                    flush(list);
-                }
-            });
+        let _ = std::thread::Builder::new().name("xh-drawn".to_owned()).spawn(move || {
+            xenora_host::services::thread::qos::helper_thread("xh-drawn");
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                flush(list);
+            }
+        });
     });
     Some(list)
 }
@@ -124,19 +118,13 @@ fn flush(list: &List) {
     if let Some(dir) = list.path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    match std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&list.path)
-    {
+    match std::fs::OpenOptions::new().create(true).append(true).open(&list.path) {
         Ok(mut file) => {
             if let Err(e) = file.write_all(text.as_bytes()) {
                 tracing::warn!(error = %e, path = %list.path.display(), "XH_GPU_DRAWN_LIST: entries not written");
             }
         }
-        Err(e) => {
-            tracing::warn!(error = %e, path = %list.path.display(), "XH_GPU_DRAWN_LIST: the file cannot be opened for appending")
-        }
+        Err(e) => tracing::warn!(error = %e, path = %list.path.display(), "XH_GPU_DRAWN_LIST: the file cannot be opened for appending"),
     }
 }
 
@@ -170,12 +158,7 @@ fn parse(text: &str) -> HashMap<u64, Vec<Entry>> {
     let mut known: HashMap<u64, Vec<Entry>> = HashMap::new();
     for l in text.lines() {
         let mut words = l.split_ascii_whitespace();
-        let (Some(tag), Some(key)) = (
-            words.next(),
-            words.next().and_then(|k| u64::from_str_radix(k, 16).ok()),
-        ) else {
-            continue;
-        };
+        let (Some(tag), Some(key)) = (words.next(), words.next().and_then(|k| u64::from_str_radix(k, 16).ok())) else { continue };
         let entry = match tag {
             "c" => Entry::Compute,
             "r" => {
@@ -205,10 +188,7 @@ fn parse(text: &str) -> HashMap<u64, Vec<Entry>> {
 
 /// A pipeline's name in the list: its stages (kind and hash, in the
 /// description's order) and its graphics state.
-pub(crate) fn key<'a>(
-    description: &Description,
-    stages: impl Iterator<Item = (&'a str, &'a str)>,
-) -> u64 {
+pub(crate) fn key<'a>(description: &Description, stages: impl Iterator<Item = (&'a str, &'a str)>) -> u64 {
     let mut h = Fx::default();
     for (stage, hash) in stages {
         h.write(stage.as_bytes());
@@ -238,36 +218,20 @@ pub(crate) fn note(key: u64, entry: Entry) {
         entries.push(entry);
     }
     NOTED.fetch_add(1, Relaxed);
-    list.fresh
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push((key, entry));
+    list.fresh.lock().unwrap_or_else(|e| e.into_inner()).push((key, entry));
 }
 
 /// What the file of the earlier runs lists for the pipeline `key`, less the
 /// states past this run's cap.
 pub(crate) fn listed(key: u64) -> Vec<Entry> {
-    let Some(list) = list() else {
-        return Vec::new();
-    };
-    let entries = list
-        .known
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&key)
-        .cloned()
-        .unwrap_or_default();
+    let Some(list) = list() else { return Vec::new() };
+    let entries = list.known.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned().unwrap_or_default();
     if entries.is_empty() {
         return entries;
     }
     static CAP: OnceLock<u64> = OnceLock::new();
     static TAKEN: AtomicU64 = AtomicU64::new(0);
-    let cap = *CAP.get_or_init(|| {
-        std::env::var("XH_GPU_DRAWN_PREBUILD_MAX")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(10_000)
-    });
+    let cap = *CAP.get_or_init(|| std::env::var("XH_GPU_DRAWN_PREBUILD_MAX").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(10_000));
     let before = TAKEN.fetch_add(entries.len() as u64, Relaxed);
     if before >= cap {
         PREBUILD_CAPPED.fetch_add(entries.len() as u64, Relaxed);
@@ -283,12 +247,7 @@ pub(crate) fn stats_line() {
     let handed = super::pipeline::FIRST_DRAW_HANDED.load(Relaxed);
     let boosted = super::pipeline::URGENT_BOOSTED.load(Relaxed);
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !on()
-        && handed == 0
-        && boosted == 0
-        && !std::env::var("XH_GPU_FIRST_DRAW_STATS").is_ok_and(|v| v.trim() == "1")
-        && !SAID.load(Relaxed)
-    {
+    if !on() && handed == 0 && boosted == 0 && !std::env::var("XH_GPU_FIRST_DRAW_STATS").is_ok_and(|v| v.trim() == "1") && !SAID.load(Relaxed) {
         return;
     }
     SAID.store(true, Relaxed);
@@ -306,8 +265,7 @@ pub(crate) fn stats_line() {
         first_draw_made_on_the_replay = super::pipeline::LAZY_MADE_AT_DRAW.load(Relaxed),
         first_draw_made_on_the_replay_ms = lazy / 1000,
         first_draw_handed_to_a_worker = handed,
-        first_draw_handed_ready_in_the_frame =
-            super::pipeline::FIRST_DRAW_HANDED_READY.load(Relaxed),
+        first_draw_handed_ready_in_the_frame = super::pipeline::FIRST_DRAW_HANDED_READY.load(Relaxed),
         first_draw_wait_ms = super::pipeline::FIRST_DRAW_WAIT_MICROS.load(Relaxed) / 1000,
         urgent_jobs_boosted = boosted,
         urgent_jobs_boosted_ms = super::pipeline::URGENT_BOOSTED_MICROS.load(Relaxed) / 1000,
@@ -320,25 +278,12 @@ mod tests {
     use super::*;
 
     fn variant() -> Variant {
-        Variant {
-            color: [80, 0, 70, 0, 0, 0, 0, 0],
-            title_targets: 3,
-            depth: 260,
-            stencil: 260,
-            samples: 4,
-            wireframe: false,
-            continuation: true,
-        }
+        Variant { color: [80, 0, 70, 0, 0, 0, 0, 0], title_targets: 3, depth: 260, stencil: 260, samples: 4, wireframe: false, continuation: true }
     }
 
     #[test]
     fn lines_read_back_as_written() {
-        let text = format!(
-            "{}{}{}garbage\nr zz 1\nr 00000000000000aa 1 2 3\n",
-            line(0xdead_beef, &Entry::Render(variant())),
-            line(7, &Entry::Compute),
-            line(0xdead_beef, &Entry::Render(variant()))
-        );
+        let text = format!("{}{}{}garbage\nr zz 1\nr 00000000000000aa 1 2 3\n", line(0xdead_beef, &Entry::Render(variant())), line(7, &Entry::Compute), line(0xdead_beef, &Entry::Render(variant())));
         let known = parse(&text);
         assert_eq!(known.len(), 2);
         assert_eq!(known[&0xdead_beef], vec![Entry::Render(variant())]);
@@ -347,74 +292,27 @@ mod tests {
 
     #[test]
     fn key_follows_stages_and_state() {
-        let d = |graphics| Description {
-            kind: super::super::pipeline::Kind::Mesh,
-            stages: vec!["mesh", "pixel"],
-            root: None,
-            graphics,
-        };
+        let d = |graphics| Description { kind: super::super::pipeline::Kind::Mesh, stages: vec!["mesh", "pixel"], root: None, graphics };
         let g = super::super::pipeline::Graphics::default();
         let mut other = g.clone();
         other.blend[0].enable = true;
-        let a = key(
-            &d(Some(g.clone())),
-            [("mesh", "aa"), ("pixel", "bb")].into_iter(),
-        );
-        assert_eq!(
-            a,
-            key(
-                &d(Some(g.clone())),
-                [("mesh", "aa"), ("pixel", "bb")].into_iter()
-            )
-        );
-        assert_ne!(
-            a,
-            key(
-                &d(Some(g.clone())),
-                [("mesh", "aa"), ("pixel", "bc")].into_iter()
-            )
-        );
-        assert_ne!(
-            a,
-            key(
-                &d(Some(g.clone())),
-                [("mesh", "aab"), ("pixel", "b")].into_iter()
-            )
-        );
-        assert_ne!(
-            a,
-            key(
-                &d(Some(other)),
-                [("mesh", "aa"), ("pixel", "bb")].into_iter()
-            )
-        );
-        assert_ne!(
-            a,
-            key(&d(None), [("mesh", "aa"), ("pixel", "bb")].into_iter())
-        );
+        let a = key(&d(Some(g.clone())), [("mesh", "aa"), ("pixel", "bb")].into_iter());
+        assert_eq!(a, key(&d(Some(g.clone())), [("mesh", "aa"), ("pixel", "bb")].into_iter()));
+        assert_ne!(a, key(&d(Some(g.clone())), [("mesh", "aa"), ("pixel", "bc")].into_iter()));
+        assert_ne!(a, key(&d(Some(g.clone())), [("mesh", "aab"), ("pixel", "b")].into_iter()));
+        assert_ne!(a, key(&d(Some(other)), [("mesh", "aa"), ("pixel", "bb")].into_iter()));
+        assert_ne!(a, key(&d(None), [("mesh", "aa"), ("pixel", "bb")].into_iter()));
     }
 
     #[test]
     fn resolves_drawn_list_path_defaults_and_overrides() {
         let cache = std::path::Path::new("/tmp/cache");
         let state = std::path::Path::new("/tmp/state");
-        assert_eq!(
-            resolve_list_path(None, Some(cache), state),
-            Some(cache.join("drawn-pipelines.list"))
-        );
-        assert_eq!(
-            resolve_list_path(Some("1"), Some(cache), state),
-            Some(cache.join("drawn-pipelines.list"))
-        );
-        assert_eq!(
-            resolve_list_path(Some("1"), None, state),
-            Some(state.join("drawn-pipelines.list"))
-        );
+        assert_eq!(resolve_list_path(None, Some(cache), state), Some(cache.join("drawn-pipelines.list")));
+        assert_eq!(resolve_list_path(Some("1"), Some(cache), state), Some(cache.join("drawn-pipelines.list")));
+        assert_eq!(resolve_list_path(Some("1"), None, state), Some(state.join("drawn-pipelines.list")));
         assert_eq!(resolve_list_path(Some("0"), Some(cache), state), None);
         assert_eq!(resolve_list_path(Some("off"), Some(cache), state), None);
-        assert_eq!(
-            resolve_list_path(Some("/custom/play.list"), Some(cache), state),
-            Some(std::path::PathBuf::from("/custom/play.list"))
-        );
+        assert_eq!(resolve_list_path(Some("/custom/play.list"), Some(cache), state), Some(std::path::PathBuf::from("/custom/play.list")));
     }
 }

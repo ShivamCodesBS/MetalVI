@@ -306,35 +306,35 @@ static VTABLE: Methods<40> = Methods([
     xh_guest::slot!(create_monitor),        // 0x28
     xh_guest::slot!(close_monitor),         // 0x30
     xh_guest::slot!(progress),              // 0x38
-    crate::missing_slot!(8),                // 0x40 update a monitor
+    crate::missing_slot!(8),          // 0x40 update a monitor
     xh_guest::slot!(register_progress),     // 0x48
     xh_guest::slot!(unregister_progress),   // 0x50
-    crate::missing_slot!(11),               // 0x58 user locale
+    crate::missing_slot!(11),         // 0x58 user locale
     xh_guest::slot!(find_availability),     // 0x60
-    crate::missing_slot!(13),               // 0x68 enumerate chunk availability
+    crate::missing_slot!(13),         // 0x68 enumerate chunk availability
     xh_guest::slot!(change_order),          // 0x70
-    crate::missing_slot!(15),               // 0x78 install chunks
+    crate::missing_slot!(15),         // 0x78 install chunks
     xh_guest::slot!(install_chunks_async),  // 0x80
     xh_guest::slot!(install_chunks_result), // 0x88
     xh_guest::slot!(estimate_download),     // 0x90
     xh_guest::slot!(uninstall_chunks),      // 0x98
-    crate::missing_slot!(20),               // 0xa0
-    crate::missing_slot!(21),               // 0xa8
-    crate::missing_slot!(22),               // 0xb0
-    crate::missing_slot!(23),               // 0xb8 mount (deprecated)
-    crate::missing_slot!(24),               // 0xc0 mount path size
+    crate::missing_slot!(20),         // 0xa0
+    crate::missing_slot!(21),         // 0xa8
+    crate::missing_slot!(22),         // 0xb0
+    crate::missing_slot!(23),         // 0xb8 mount (deprecated)
+    crate::missing_slot!(24),         // 0xc0 mount path size
     xh_guest::slot!(mount_path),            // 0xc8
     xh_guest::slot!(close_mount),           // 0xd0
-    crate::missing_slot!(27),               // 0xd8
-    crate::missing_slot!(28),               // 0xe0 enumerate packages (older)
-    crate::missing_slot!(29),               // 0xe8
-    crate::missing_slot!(30),               // 0xf0
-    crate::missing_slot!(31),               // 0xf8
-    crate::missing_slot!(32),               // 0x100
-    crate::missing_slot!(33),               // 0x108
+    crate::missing_slot!(27),         // 0xd8
+    crate::missing_slot!(28),         // 0xe0 enumerate packages (older)
+    crate::missing_slot!(29),         // 0xe8
+    crate::missing_slot!(30),         // 0xf0
+    crate::missing_slot!(31),         // 0xf8
+    crate::missing_slot!(32),         // 0x100
+    crate::missing_slot!(33),         // 0x108
     xh_guest::slot!(uninstall_package),     // 0x110
-    crate::missing_slot!(35),               // 0x118
-    crate::missing_slot!(36),               // 0x120
+    crate::missing_slot!(35),         // 0x118
+    crate::missing_slot!(36),         // 0x120
     xh_guest::slot!(mount_async),           // 0x128
     xh_guest::slot!(mount_result),          // 0x130
     xh_guest::slot!(enumerate),             // 0x138
@@ -383,9 +383,12 @@ mod tests {
         assert_eq!(method::<Id>(&OBJECT, 0x18)(this, 33, id.as_mut_ptr()), S_OK);
         let len = id.iter().position(|&b| b == 0).unwrap();
         assert_eq!(std::str::from_utf8(&id[..len]).unwrap(), identifier());
-        assert!(method::<test_fn!(fn(This) -> bool)>(&OBJECT, 0x20)(this));
+        assert!(method::<test_fn!(fn(This) -> bool)>(&OBJECT, 0x20)(
+            this
+        ));
 
-        type Find = test_fn!(fn(This, *const c_char, u32, *const c_void, *mut u32) -> HRESULT);
+        type Find =
+            test_fn!(fn(This, *const c_char, u32, *const c_void, *mut u32) -> HRESULT);
         let mut availability = 9;
         let ours = format!("{}\0", identifier());
         let find = method::<Find>(&OBJECT, 0x60);

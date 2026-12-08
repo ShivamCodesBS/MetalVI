@@ -55,13 +55,7 @@ pub(crate) fn widened(p: P) -> Option<P> {
 /// may change it atomically (it has unordered access).
 pub(crate) fn format(format: Format, unordered: bool) -> Format {
     match widened(format.metal) {
-        Some(metal) if on() && unordered && format.class == Class::Color && !format.typeless => {
-            Format {
-                metal,
-                exact: false,
-                ..format
-            }
-        }
+        Some(metal) if on() && unordered && format.class == Class::Color && !format.typeless => Format { metal, exact: false, ..format },
         _ => format,
     }
 }
@@ -79,19 +73,8 @@ pub(crate) fn same(view: P, texture: P) -> bool {
 pub(crate) fn usage(p: P, kind: MTLTextureType, samples: u32) -> MTLTextureUsage {
     let atomic = matches!(p, P::R32Uint | P::R32Sint | P::RG32Uint)
         && samples <= 1
-        && matches!(
-            kind,
-            MTLTextureType::Type1D
-                | MTLTextureType::Type1DArray
-                | MTLTextureType::Type2D
-                | MTLTextureType::Type2DArray
-                | MTLTextureType::Type3D
-        );
-    if on() && atomic {
-        MTLTextureUsage::ShaderAtomic
-    } else {
-        MTLTextureUsage::empty()
-    }
+        && matches!(kind, MTLTextureType::Type1D | MTLTextureType::Type1DArray | MTLTextureType::Type2D | MTLTextureType::Type2DArray | MTLTextureType::Type3D);
+    if on() && atomic { MTLTextureUsage::ShaderAtomic } else { MTLTextureUsage::empty() }
 }
 
 /// One image atomic of a console program: where in its tables the image's
@@ -107,28 +90,13 @@ pub(crate) struct Site {
 /// The image atomics of the console program in `container`, each once.
 pub(crate) fn sites(container: &[u8]) -> Vec<Site> {
     use victory_shader::{Container, FourCC, gfx10, native_programs};
-    let Ok(c) = Container::parse(container) else {
-        return Vec::new();
-    };
-    let Some(part) = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) else {
-        return Vec::new();
-    };
-    let Ok(programs) = native_programs(part.data) else {
-        return Vec::new();
-    };
+    let Ok(c) = Container::parse(container) else { return Vec::new() };
+    let Some(part) = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) else { return Vec::new() };
+    let Ok(programs) = native_programs(part.data) else { return Vec::new() };
     let mut found = Vec::new();
     for p in &programs {
-        let Ok(code) = gfx10::decode(&p.patched_code()) else {
-            continue;
-        };
-        let lines: Vec<String> = code
-            .iter()
-            .filter(|i| {
-                i.name()
-                    .is_some_and(|n| n == "s_load_dwordx8" || n.starts_with("image_atomic_"))
-            })
-            .map(|i| i.text(p.wave64))
-            .collect();
+        let Ok(code) = gfx10::decode(&p.patched_code()) else { continue };
+        let lines: Vec<String> = code.iter().filter(|i| i.name().is_some_and(|n| n == "s_load_dwordx8" || n.starts_with("image_atomic_"))).map(|i| i.text(p.wave64)).collect();
         for site in sites_of(lines.iter().map(String::as_str)) {
             if !found.contains(&site) {
                 found.push(site);
@@ -146,11 +114,7 @@ pub(crate) fn sites(container: &[u8]) -> Vec<Site> {
 /// programs load a descriptor right before its use.
 fn sites_of<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Site> {
     let registers = |text: &str| -> Option<(u32, u32)> {
-        let inner = text
-            .trim()
-            .trim_end_matches(',')
-            .strip_prefix("s[")?
-            .strip_suffix(']')?;
+        let inner = text.trim().trim_end_matches(',').strip_prefix("s[")?.strip_suffix(']')?;
         let (a, b) = inner.split_once(':')?;
         Some((a.parse().ok()?, b.parse().ok()?))
     };
@@ -161,37 +125,15 @@ fn sites_of<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Site> {
         let Some(name) = words.next() else { continue };
         let operands: Vec<&str> = words.collect();
         if name == "s_load_dwordx8" {
-            let (Some(to), Some(offset)) = (
-                operands.first().and_then(|o| registers(o)),
-                operands
-                    .get(2)
-                    .and_then(|o| u32::from_str_radix(o.trim_start_matches("0x"), 16).ok()),
-            ) else {
-                continue;
-            };
+            let (Some(to), Some(offset)) = (operands.first().and_then(|o| registers(o)), operands.get(2).and_then(|o| u32::from_str_radix(o.trim_start_matches("0x"), 16).ok())) else { continue };
             loaded.retain(|(r, _)| *r != to);
             loaded.push((to, offset / 4));
         } else if let Some(op) = name.strip_prefix("image_atomic_") {
-            let mask = operands
-                .iter()
-                .find_map(|o| o.strip_prefix("dmask:0x"))
-                .and_then(|m| u32::from_str_radix(m, 16).ok())
-                .unwrap_or(1);
-            let wide = if op.contains("cmpswap") {
-                mask == 0xf
-            } else {
-                mask == 3
-            };
-            let image = operands
-                .iter()
-                .filter_map(|o| registers(o))
-                .find(|(a, b)| b - a == 7);
-            let offset_dwords =
-                image.and_then(|r| loaded.iter().rev().find(|(l, _)| *l == r).map(|(_, o)| *o));
-            let site = Site {
-                offset_dwords,
-                bytes: if wide { 8 } else { 4 },
-            };
+            let mask = operands.iter().find_map(|o| o.strip_prefix("dmask:0x")).and_then(|m| u32::from_str_radix(m, 16).ok()).unwrap_or(1);
+            let wide = if op.contains("cmpswap") { mask == 0xf } else { mask == 3 };
+            let image = operands.iter().filter_map(|o| registers(o)).find(|(a, b)| b - a == 7);
+            let offset_dwords = image.and_then(|r| loaded.iter().rev().find(|(l, _)| *l == r).map(|(_, o)| *o));
+            let site = Site { offset_dwords, bytes: if wide { 8 } else { 4 } };
             if !found.contains(&site) {
                 found.push(site);
             }
@@ -232,92 +174,43 @@ mod tests {
     }
 
     fn run(host: &crate::metal::Host, texture: &ProtocolObject<dyn MTLTexture>) {
-        let library = host
-            .device
-            .newLibraryWithSource_options_error(&NSString::from_str(KERNEL), None)
-            .expect("the kernel compiles");
-        let function = library
-            .newFunctionWithName(&NSString::from_str("xh_or"))
-            .unwrap();
-        let state = host
-            .device
-            .newComputePipelineStateWithFunction_error(&function)
-            .expect("a pipeline");
+        let library = host.device.newLibraryWithSource_options_error(&NSString::from_str(KERNEL), None).expect("the kernel compiles");
+        let function = library.newFunctionWithName(&NSString::from_str("xh_or")).unwrap();
+        let state = host.device.newComputePipelineStateWithFunction_error(&function).expect("a pipeline");
         let commands = host.queue.commandBuffer().unwrap();
         let encoder = commands.computeCommandEncoder().unwrap();
         encoder.setComputePipelineState(&state);
         // SAFETY: texture slot 0 of the kernel.
         unsafe { encoder.setTexture_atIndex(Some(texture), 0) };
-        encoder.dispatchThreads_threadsPerThreadgroup(
-            MTLSize {
-                width: W,
-                height: H,
-                depth: 1,
-            },
-            MTLSize {
-                width: 16,
-                height: 4,
-                depth: 1,
-            },
-        );
+        encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: W, height: H, depth: 1 }, MTLSize { width: 16, height: 4, depth: 1 });
         encoder.endEncoding();
         commands.commit();
         commands.waitUntilCompleted();
-        assert_eq!(
-            commands.status(),
-            MTLCommandBufferStatus::Completed,
-            "{:?}",
-            commands.error()
-        );
+        assert_eq!(commands.status(), MTLCommandBufferStatus::Completed, "{:?}", commands.error());
     }
 
     const BEHIND: usize = 4 << 20;
 
     /// A texture at the start of a heap and a zeroed buffer right behind
     /// it: what a store past the texture's memory lands in.
-    fn placed(
-        host: &crate::metal::Host,
-        pixel: MTLPixelFormat,
-        usage: MTLTextureUsage,
-    ) -> (
-        Retained<ProtocolObject<dyn MTLTexture>>,
-        Retained<ProtocolObject<dyn MTLBuffer>>,
-    ) {
+    fn placed(host: &crate::metal::Host, pixel: MTLPixelFormat, usage: MTLTextureUsage) -> (Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLBuffer>>) {
         // SAFETY: a plain 2D texture.
-        let descriptor = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                pixel, W, H, false,
-            )
-        };
+        let descriptor = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(pixel, W, H, false) };
         descriptor.setUsage(usage);
         descriptor.setStorageMode(MTLStorageMode::Shared);
-        let size = host
-            .device
-            .heapTextureSizeAndAlignWithDescriptor(&descriptor);
+        let size = host.device.heapTextureSizeAndAlignWithDescriptor(&descriptor);
         let at = size.size.next_multiple_of(16384);
         let heap_descriptor = MTLHeapDescriptor::new();
         heap_descriptor.setType(MTLHeapType::Placement);
         heap_descriptor.setStorageMode(MTLStorageMode::Shared);
         heap_descriptor.setSize(at + BEHIND);
-        let heap = host
-            .device
-            .newHeapWithDescriptor(&heap_descriptor)
-            .expect("a heap");
+        let heap = host.device.newHeapWithDescriptor(&heap_descriptor).expect("a heap");
         // SAFETY: offsets inside the heap, on its alignment.
-        let texture =
-            unsafe { heap.newTextureWithDescriptor_offset(&descriptor, 0) }.expect("a texture");
+        let texture = unsafe { heap.newTextureWithDescriptor_offset(&descriptor, 0) }.expect("a texture");
         // SAFETY: as above.
-        let buffer = unsafe {
-            heap.newBufferWithLength_options_offset(
-                BEHIND,
-                MTLResourceOptions::StorageModeShared,
-                at,
-            )
-        }
-        .expect("a buffer");
+        let buffer = unsafe { heap.newBufferWithLength_options_offset(BEHIND, MTLResourceOptions::StorageModeShared, at) }.expect("a buffer");
         // SAFETY: a shared buffer of `BEHIND` bytes.
-        unsafe { std::slice::from_raw_parts_mut(buffer.contents().as_ptr().cast::<u8>(), BEHIND) }
-            .fill(0);
+        unsafe { std::slice::from_raw_parts_mut(buffer.contents().as_ptr().cast::<u8>(), BEHIND) }.fill(0);
         (texture, buffer)
     }
 
@@ -327,19 +220,7 @@ mod tests {
     }
 
     fn desc(format: u32, flags: u32) -> ResourceDesc {
-        ResourceDesc {
-            dimension: 3,
-            alignment: 0,
-            width: W as u64,
-            height: H as u32,
-            depth_or_array_size: 1,
-            mip_levels: 1,
-            format,
-            sample_count: 1,
-            sample_quality: 0,
-            layout: 0,
-            flags,
-        }
+        ResourceDesc { dimension: 3, alignment: 0, width: W as u64, height: H as u32, depth_or_array_size: 1, mip_levels: 1, format, sample_count: 1, sample_quality: 0, layout: 0, flags }
     }
     const R8_UINT: u32 = 62;
     const R16_UINT: u32 = 57;
@@ -348,19 +229,10 @@ mod tests {
     #[test]
     fn narrow_integer_formats_with_unordered_access_are_widened_and_views_follow() {
         use crate::metal::format;
-        for (dxgi, wide) in [
-            (R8_UINT, P::R32Uint),
-            (R16_UINT, P::R32Uint),
-            (64, P::R32Sint),
-            (59, P::R32Sint),
-        ] {
+        for (dxgi, wide) in [(R8_UINT, P::R32Uint), (R16_UINT, P::R32Uint), (64, P::R32Sint), (59, P::R32Sint)] {
             let title = format::of(dxgi, false).unwrap();
             let host = super::format(title, true);
-            assert_eq!(
-                (host.metal, host.exact, host.class),
-                (wide, false, Class::Color),
-                "dxgi {dxgi}"
-            );
+            assert_eq!((host.metal, host.exact, host.class), (wide, false, Class::Color), "dxgi {dxgi}");
             // Without unordered access no program can change it atomically.
             assert_eq!(super::format(title, false), title);
             // The title's views name its own format: they are the texture.
@@ -373,10 +245,7 @@ mod tests {
             assert_eq!(super::format(title, true), title, "dxgi {dxgi}");
         }
         // A real R32_UINT texture keeps its other views.
-        assert_eq!(
-            format::of_view(41, format::of(39, false).unwrap(), false),
-            P::R32Float
-        );
+        assert_eq!(format::of_view(41, format::of(39, false).unwrap(), false), P::R32Float);
     }
 
     #[test]
@@ -398,33 +267,14 @@ mod tests {
         assert_eq!(
             sites_of(text.into_iter()),
             vec![
-                Site {
-                    offset_dwords: Some(0x1e20 / 4),
-                    bytes: 4
-                },
-                Site {
-                    offset_dwords: Some(0x100 / 4),
-                    bytes: 8
-                },
-                Site {
-                    offset_dwords: Some(0x40 / 4),
-                    bytes: 4
-                },
-                Site {
-                    offset_dwords: None,
-                    bytes: 4
-                },
+                Site { offset_dwords: Some(0x1e20 / 4), bytes: 4 },
+                Site { offset_dwords: Some(0x100 / 4), bytes: 8 },
+                Site { offset_dwords: Some(0x40 / 4), bytes: 4 },
+                Site { offset_dwords: None, bytes: 4 },
             ]
         );
-        assert!(
-            too_narrow(P::R8Uint, 4) && too_narrow(P::R16Unorm, 4) && too_narrow(P::R32Uint, 8)
-        );
-        assert!(
-            !too_narrow(P::R32Uint, 4)
-                && !too_narrow(P::RG32Uint, 8)
-                && !too_narrow(P::RGBA16Float, 4)
-                && !too_narrow(P::Depth32Float, 4)
-        );
+        assert!(too_narrow(P::R8Uint, 4) && too_narrow(P::R16Unorm, 4) && too_narrow(P::R32Uint, 8));
+        assert!(!too_narrow(P::R32Uint, 4) && !too_narrow(P::RG32Uint, 8) && !too_narrow(P::RGBA16Float, 4) && !too_narrow(P::Depth32Float, 4));
     }
 
     /// The real container of an alpha pre-pass program, when the captured
@@ -433,30 +283,11 @@ mod tests {
     /// through u4).
     #[test]
     fn the_alpha_prepass_container_has_its_site() {
-        let path =
-            "/path/to/GTA/analysis/shaders/captured-world/shaders/001159bb19434797.pixel.dxbc";
-        let Ok(container) = std::fs::read(path) else {
-            return;
-        };
+        let path = "/path/to/GTA/analysis/shaders/captured-world/shaders/001159bb19434797.pixel.dxbc";
+        let Ok(container) = std::fs::read(path) else { return };
         let mut found = sites(&container);
         found.sort_by_key(|s| s.offset_dwords);
-        assert_eq!(
-            found,
-            vec![
-                Site {
-                    offset_dwords: Some(1928),
-                    bytes: 4
-                },
-                Site {
-                    offset_dwords: Some(1968),
-                    bytes: 8
-                },
-                Site {
-                    offset_dwords: Some(1976),
-                    bytes: 4
-                }
-            ]
-        );
+        assert_eq!(found, vec![Site { offset_dwords: Some(1928), bytes: 4 }, Site { offset_dwords: Some(1968), bytes: 8 }, Site { offset_dwords: Some(1976), bytes: 4 }]);
     }
 
     /// The proof of what the fault was, on this machine's GPU: the mask as
@@ -468,27 +299,11 @@ mod tests {
     #[test]
     fn an_atomic_on_an_8_bit_texture_stores_behind_it() {
         let Some(host) = test_host() else { return };
-        let (texture, buffer) = placed(
-            host,
-            P::R8Uint,
-            MTLTextureUsage::ShaderRead
-                | MTLTextureUsage::ShaderWrite
-                | MTLTextureUsage::RenderTarget,
-        );
+        let (texture, buffer) = placed(host, P::R8Uint, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite | MTLTextureUsage::RenderTarget);
         run(host, &texture);
-        let hit: Vec<usize> = words(&buffer)
-            .iter()
-            .enumerate()
-            .filter(|(_, w)| **w != 0)
-            .map(|(i, _)| i)
-            .collect();
-        let values: std::collections::BTreeSet<u32> =
-            hit.iter().map(|&i| words(&buffer)[i]).collect();
-        eprintln!(
-            "R8Uint {W}x{H}: {} words changed behind the texture, the last {} bytes behind it, values {values:?}",
-            hit.len(),
-            hit.last().map_or(0, |i| i * 4)
-        );
+        let hit: Vec<usize> = words(&buffer).iter().enumerate().filter(|(_, w)| **w != 0).map(|(i, _)| i).collect();
+        let values: std::collections::BTreeSet<u32> = hit.iter().map(|&i| words(&buffer)[i]).collect();
+        eprintln!("R8Uint {W}x{H}: {} words changed behind the texture, the last {} bytes behind it, values {values:?}", hit.len(), hit.last().map_or(0, |i| i * 4));
     }
 
     #[test]
@@ -498,54 +313,20 @@ mod tests {
         // R16_UINT) target with unordered access gets.
         for dxgi in [R8_UINT, R16_UINT] {
             let format = super::format(crate::metal::format::of(dxgi, false).unwrap(), true);
-            let usage = MTLTextureUsage::ShaderRead
-                | MTLTextureUsage::ShaderWrite
-                | MTLTextureUsage::RenderTarget
-                | super::usage(format.metal, MTLTextureType::Type2D, 1);
+            let usage = MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite | MTLTextureUsage::RenderTarget | super::usage(format.metal, MTLTextureType::Type2D, 1);
             assert!(usage.contains(MTLTextureUsage::ShaderAtomic));
             let (texture, buffer) = placed(host, format.metal, usage);
             let zero = vec![0u8; W * H * 4];
-            let all = MTLRegion {
-                origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                size: MTLSize {
-                    width: W,
-                    height: H,
-                    depth: 1,
-                },
-            };
+            let all = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: W, height: H, depth: 1 } };
             // SAFETY: rows of four bytes a texel for the whole level.
-            unsafe {
-                texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                    all,
-                    0,
-                    std::ptr::NonNull::new(zero.as_ptr().cast_mut().cast()).unwrap(),
-                    W * 4,
-                )
-            };
+            unsafe { texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(all, 0, std::ptr::NonNull::new(zero.as_ptr().cast_mut().cast()).unwrap(), W * 4) };
             run(host, &texture);
-            assert_eq!(
-                words(&buffer).iter().filter(|w| **w != 0).count(),
-                0,
-                "dxgi {dxgi}: stores behind the texture"
-            );
+            assert_eq!(words(&buffer).iter().filter(|w| **w != 0).count(), 0, "dxgi {dxgi}: stores behind the texture");
             let mut texels = vec![0u32; W * H];
             // SAFETY: as above.
-            unsafe {
-                texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(
-                    std::ptr::NonNull::new(texels.as_mut_ptr().cast()).unwrap(),
-                    W * 4,
-                    all,
-                    0,
-                )
-            };
+            unsafe { texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(std::ptr::NonNull::new(texels.as_mut_ptr().cast()).unwrap(), W * 4, all, 0) };
             for (i, t) in texels.iter().enumerate() {
-                assert_eq!(
-                    *t,
-                    mask(i % W),
-                    "dxgi {dxgi}: texel {} of row {}",
-                    i % W,
-                    i / W
-                );
+                assert_eq!(*t, mask(i % W), "dxgi {dxgi}: texel {} of row {}", i % W, i / W);
             }
         }
     }
@@ -553,36 +334,18 @@ mod tests {
     #[test]
     fn the_host_texture_of_the_mask_is_made_for_atomics() {
         let Some(host) = test_host() else { return };
-        let texture =
-            HostTexture::make(host, &desc(R8_UINT, TARGET_AND_UNORDERED), 0x7000).unwrap();
-        assert_eq!(
-            (texture.format.metal, texture.format.exact),
-            (P::R32Uint, false)
-        );
+        let texture = HostTexture::make(host, &desc(R8_UINT, TARGET_AND_UNORDERED), 0x7000).unwrap();
+        assert_eq!((texture.format.metal, texture.format.exact), (P::R32Uint, false));
         let metal = texture.texture();
         assert_eq!(metal.pixelFormat(), P::R32Uint);
         // (Metal does not say back that a texture has the atomic right.)
-        assert!(
-            metal
-                .usage()
-                .contains(MTLTextureUsage::ShaderWrite | MTLTextureUsage::RenderTarget),
-            "{:?}",
-            metal.usage()
-        );
+        assert!(metal.usage().contains(MTLTextureUsage::ShaderWrite | MTLTextureUsage::RenderTarget), "{:?}", metal.usage());
         // (Made as a target, so zeroed.) The pre-pass over it, and every
         // texel read back.
         run(host, metal);
-        let texels =
-            crate::metal::textures::read_texels(host, metal, 0, 0, (0, 0), (W as u32, H as u32), 4)
-                .unwrap();
+        let texels = crate::metal::textures::read_texels(host, metal, 0, 0, (0, 0), (W as u32, H as u32), 4).unwrap();
         for (i, t) in texels.chunks_exact(4).enumerate() {
-            assert_eq!(
-                u32::from_le_bytes([t[0], t[1], t[2], t[3]]),
-                mask(i % W),
-                "texel {} of row {}",
-                i % W,
-                i / W
-            );
+            assert_eq!(u32::from_le_bytes([t[0], t[1], t[2], t[3]]), mask(i % W), "texel {} of row {}", i % W, i / W);
         }
         // One the title only reads stays as it is.
         let read = HostTexture::make(host, &desc(R8_UINT, 0), 0).map(|t| t.format.metal);
@@ -595,24 +358,16 @@ mod tests {
     fn metal_makes_every_texture_the_atomic_right_is_given_to() {
         let Some(host) = test_host() else { return };
         for pixel in [P::R32Uint, P::R32Sint, P::RG32Uint] {
-            for (kind, target) in [
-                (MTLTextureType::Type1D, false),
-                (MTLTextureType::Type1DArray, false),
-                (MTLTextureType::Type2D, true),
-                (MTLTextureType::Type2DArray, true),
-                (MTLTextureType::Type3D, true),
-            ] {
+            for (kind, target) in [(MTLTextureType::Type1D, false), (MTLTextureType::Type1DArray, false), (MTLTextureType::Type2D, true), (MTLTextureType::Type2DArray, true), (MTLTextureType::Type3D, true)] {
                 for (mips, viewed) in [(1usize, false), (4, false), (1, true), (4, true)] {
-                    let one_d =
-                        matches!(kind, MTLTextureType::Type1D | MTLTextureType::Type1DArray);
+                    let one_d = matches!(kind, MTLTextureType::Type1D | MTLTextureType::Type1DArray);
                     // (Metal has one level for one-dimensional textures.)
                     if one_d && mips > 1 {
                         continue;
                     }
                     let atomic = super::usage(pixel, kind, 1);
                     assert!(atomic.contains(MTLTextureUsage::ShaderAtomic));
-                    let mut usage =
-                        MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite | atomic;
+                    let mut usage = MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite | atomic;
                     if target {
                         usage |= MTLTextureUsage::RenderTarget;
                     }
@@ -628,23 +383,11 @@ mod tests {
                         descriptor.setHeight(if one_d { 1 } else { 32 });
                         descriptor.setDepth(if kind == MTLTextureType::Type3D { 8 } else { 1 });
                         descriptor.setMipmapLevelCount(mips);
-                        descriptor.setArrayLength(
-                            if matches!(
-                                kind,
-                                MTLTextureType::Type1DArray | MTLTextureType::Type2DArray
-                            ) {
-                                3
-                            } else {
-                                1
-                            },
-                        );
+                        descriptor.setArrayLength(if matches!(kind, MTLTextureType::Type1DArray | MTLTextureType::Type2DArray) { 3 } else { 1 });
                     }
                     descriptor.setUsage(usage);
                     descriptor.setStorageMode(MTLStorageMode::Private);
-                    assert!(
-                        host.device.newTextureWithDescriptor(&descriptor).is_some(),
-                        "{pixel:?} {kind:?} mips {mips} viewed {viewed}"
-                    );
+                    assert!(host.device.newTextureWithDescriptor(&descriptor).is_some(), "{pixel:?} {kind:?} mips {mips} viewed {viewed}");
                 }
             }
         }

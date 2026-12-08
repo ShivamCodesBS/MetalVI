@@ -189,20 +189,12 @@ pub(crate) fn call(kind: Kind, call: &Call, outcome: Outcome<'_>) -> bool {
         Outcome::Skipped(why) => {
             SKIPPED.fetch_add(1, Relaxed);
             let first = seen(|s| {
-                let n = s
-                    .skipped
-                    .entry((kind, call.name(), why.to_owned()))
-                    .or_insert(0);
+                let n = s.skipped.entry((kind, call.name(), why.to_owned())).or_insert(0);
                 *n += 1;
                 *n == 1
             });
             if first {
-                tracing::warn!(
-                    pipeline = kind.name(),
-                    call = call.name(),
-                    why,
-                    "a draw or dispatch is skipped (first of its kind for this reason)"
-                );
+                tracing::warn!(pipeline = kind.name(), call = call.name(), why, "a draw or dispatch is skipped (first of its kind for this reason)");
             }
             first
         }
@@ -321,10 +313,7 @@ pub(crate) fn progress() {
     super::drawn::stats_line();
     // The system and bandwidth switches' own counts (`XH_GPU_DONT_CARE_STORE`,
     // `XH_GPU_OPTIMIZE_TEX`, `XH_WORKGROUP`): a line of its own, only with one of them on.
-    if super::draw::dont_care_store_on()
-        || super::detile::optimize_tex_on()
-        || xenora_host::services::thread::workgroup::on()
-    {
+    if super::draw::dont_care_store_on() || super::detile::optimize_tex_on() || xenora_host::services::thread::workgroup::on() {
         tracing::info!(
             frame = C.frames.load(Relaxed),
             dont_care_color = C.dont_care_color.load(Relaxed),
@@ -480,10 +469,7 @@ struct Seen {
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 
 fn seen<T>(f: impl FnOnce(&mut Seen) -> T) -> T {
-    f(SEEN
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(Seen::default))
+    f(SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Seen::default))
 }
 
 /// `XH_GPU_CALL_MEMO=0`: the per-call bookkeeping looks everything up
@@ -523,14 +509,8 @@ pub(crate) fn pipeline_made(kind: Kind, why_not: Option<String>) {
 pub(crate) fn layout_used(layout: impl FnOnce() -> String, key: u64) {
     // The key (a hash of the layout) is checked first: the string is only
     // built for a layout not seen before.
-    static KEYS: Mutex<Option<std::collections::HashSet<u64, super::pipeline::FxBuild>>> =
-        Mutex::new(None);
-    if !KEYS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(Default::default)
-        .insert(key)
-    {
+    static KEYS: Mutex<Option<std::collections::HashSet<u64, super::pipeline::FxBuild>>> = Mutex::new(None);
+    if !KEYS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(key) {
         return;
     }
     let text = layout();
@@ -551,10 +531,7 @@ pub(crate) fn unsupported(what: &'static str) {
         *n == 1
     });
     if first {
-        tracing::warn!(
-            what,
-            "recorded but not run by the Metal backend (first time)"
-        );
+        tracing::warn!(what, "recorded but not run by the Metal backend (first time)");
     }
 }
 
@@ -578,18 +555,12 @@ fn ran_now() -> [[u64; 6]; 6] {
 fn by_kind(calls: &[[u64; 6]; 6], before: &[[u64; 6]; 6]) -> String {
     let mut out = Vec::new();
     for kind in Kind::ALL {
-        let n: u64 = (0..6)
-            .map(|c| calls[kind.index()][c] - before[kind.index()][c])
-            .sum();
+        let n: u64 = (0..6).map(|c| calls[kind.index()][c] - before[kind.index()][c]).sum();
         if n > 0 {
             out.push(format!("{} {n}", kind.name()));
         }
     }
-    if out.is_empty() {
-        "none".to_owned()
-    } else {
-        out.join(", ")
-    }
+    if out.is_empty() { "none".to_owned() } else { out.join(", ") }
 }
 
 fn by_call(calls: &[[u64; 6]; 6], before: &[[u64; 6]; 6]) -> String {
@@ -600,18 +571,13 @@ fn by_call(calls: &[[u64; 6]; 6], before: &[[u64; 6]; 6]) -> String {
             out.push(format!("{name} {n}"));
         }
     }
-    if out.is_empty() {
-        "none".to_owned()
-    } else {
-        out.join(", ")
-    }
+    if out.is_empty() { "none".to_owned() } else { out.join(", ") }
 }
 
 /// Present-to-present times in tenths of a millisecond: of the front-end
 /// (menus, videos, loading) and of the world; and the longest since the
 /// last summary line.
-static FRAME_TIMES: Mutex<(Vec<u32>, Vec<u32>, Option<Instant>, u32)> =
-    Mutex::new((Vec::new(), Vec::new(), None, 0));
+static FRAME_TIMES: Mutex<(Vec<u32>, Vec<u32>, Option<Instant>, u32)> = Mutex::new((Vec::new(), Vec::new(), None, 0));
 
 /// Latest present-to-present interval in microseconds (lock-free read for HUD).
 static LAST_FRAME_US: AtomicU64 = AtomicU64::new(0);
@@ -653,10 +619,7 @@ fn frame_time() {
     let mut times = FRAME_TIMES.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
     if let Some(before) = times.2.replace(now) {
-        let us = now
-            .duration_since(before)
-            .as_micros()
-            .min(u128::from(u64::MAX)) as u64;
+        let us = now.duration_since(before).as_micros().min(u128::from(u64::MAX)) as u64;
         LAST_FRAME_US.store(us, Relaxed);
         let tenths = (us / 100).min(u64::from(u32::MAX)) as u32;
         times.3 = times.3.max(tenths);
@@ -680,21 +643,9 @@ fn frame_times() -> String {
         let mut sorted = all.clone();
         sorted.sort_unstable();
         let at = |q: f64| f64::from(sorted[((sorted.len() - 1) as f64 * q) as usize]) / 10.0;
-        format!(
-            "n={} median={:.1} p99={:.1} max={:.1} over_50ms={}",
-            sorted.len(),
-            at(0.5),
-            at(0.99),
-            at(1.0),
-            sorted.iter().filter(|&&t| t > 500).count()
-        )
+        format!("n={} median={:.1} p99={:.1} max={:.1} over_50ms={}", sorted.len(), at(0.5), at(0.99), at(1.0), sorted.iter().filter(|&&t| t > 500).count())
     };
-    format!(
-        "longest_since_last_line={:.1} front_end[{}] world[{}]",
-        f64::from(longest) / 10.0,
-        of(&times.0),
-        of(&times.1)
-    )
+    format!("longest_since_last_line={:.1} front_end[{}] world[{}]", f64::from(longest) / 10.0, of(&times.0), of(&times.1))
 }
 
 static WORLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -718,8 +669,7 @@ pub(crate) fn frame() -> bool {
         if n == 1 {
             tracing::info!(
                 allocated_mb = objc2_metal::MTLDevice::currentAllocatedSize(&*host.device) >> 20,
-                recommended_working_set_mb =
-                    objc2_metal::MTLDevice::recommendedMaxWorkingSetSize(&*host.device) >> 20,
+                recommended_working_set_mb = objc2_metal::MTLDevice::recommendedMaxWorkingSetSize(&*host.device) >> 20,
                 card_budget_mb = figs.map_or(0, |f| f.budget >> 20),
                 card_target_mb = figs.map_or(0, |f| f.target() >> 20),
                 bound_percent = super::budget::percent(),
@@ -727,11 +677,7 @@ pub(crate) fn frame() -> bool {
                 "the device's memory (XH_GPU_WORKING_SET_PERCENT / XH_GPU_CARD_BUDGET_MB)"
             );
         }
-        let sweep_every = if pressure == super::budget::Pressure::Critical {
-            10
-        } else {
-            30
-        };
+        let sweep_every = if pressure == super::budget::Pressure::Critical { 10 } else { 30 };
         if n % sweep_every == 0 {
             super::heaps::trim_pieces(host, n as u32);
             super::heaps::purge_idle_host_textures(n as u32, pressure);
@@ -762,37 +708,21 @@ pub(crate) fn frame() -> bool {
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
     let Some(before) = last.as_ref() else {
-        *last = Some(Last {
-            at: now,
-            counters: vec![0; NAMES.len()],
-            calls: [[0; 6]; 6],
-            ran: [[0; 6]; 6],
-            skipped: 0,
-        });
+        *last = Some(Last { at: now, counters: vec![0; NAMES.len()], calls: [[0; 6]; 6], ran: [[0; 6]; 6], skipped: 0 });
         return true;
     };
     let seconds = now.duration_since(before.at).as_secs_f64();
     if seconds < 1.0 {
         return false;
     }
-    let (counters, calls, ran, skipped) =
-        (snapshot(), calls_now(), ran_now(), SKIPPED.load(Relaxed));
+    let (counters, calls, ran, skipped) = (snapshot(), calls_now(), ran_now(), SKIPPED.load(Relaxed));
     let d = |name: &str| {
         let i = NAMES.iter().position(|&n| n == name).unwrap_or(0);
         counters[i] - before.counters[i]
     };
     let frames = d("frames");
-    let per_frame = |n: u64| {
-        if frames > 0 {
-            n as f64 / frames as f64
-        } else {
-            0.0
-        }
-    };
-    let total: u64 = (0..6)
-        .flat_map(|k| (0..6).map(move |c| (k, c)))
-        .map(|(k, c)| calls[k][c] - before.calls[k][c])
-        .sum();
+    let per_frame = |n: u64| if frames > 0 { n as f64 / frames as f64 } else { 0.0 };
+    let total: u64 = (0..6).flat_map(|k| (0..6).map(move |c| (k, c))).map(|(k, c)| calls[k][c] - before.calls[k][c]).sum();
     let (pipelines_lately, pipelines_ever) = seen(|s| {
         let lately = s.lately.len();
         s.lately.clear();
@@ -951,8 +881,7 @@ pub(crate) fn frame() -> bool {
             placed_views_of_host_written_textures = textures::ALIASES.load(Relaxed),
             uploads_put_off_to_a_later_frame = textures::UPLOADS_PUT_OFF.load(Relaxed),
             title_memory_read_for_uploads_mb = textures::UPLOAD_READ.load(Relaxed) >> 20,
-            title_memory_of_left_out_levels_not_read_mb =
-                textures::UPLOAD_NOT_READ.load(Relaxed) >> 20,
+            title_memory_of_left_out_levels_not_read_mb = textures::UPLOAD_NOT_READ.load(Relaxed) >> 20,
             made_with_levels_left_out_for_the_budget = textures::DEGRADED.load(Relaxed),
             made_again_for_the_cap_once_there_was_room = textures::UPGRADED.load(Relaxed),
             "Metal textures (census, estimated from the title's layout, texel bytes only; of the title-filled textures alive)"
@@ -963,13 +892,7 @@ pub(crate) fn frame() -> bool {
             tracing::info!(most = %textures::most_uploaded(), "Metal texture uploads since the last such line (most bytes first)");
         }
     }
-    *last = Some(Last {
-        at: now,
-        counters,
-        calls,
-        ran,
-        skipped,
-    });
+    *last = Some(Last { at: now, counters, calls, ran, skipped });
     true
 }
 
@@ -984,14 +907,7 @@ pub(crate) fn final_line() {
         for kind in s.pipelines.values() {
             *by_kind.entry(*kind).or_insert(0) += 1;
         }
-        (
-            by_kind,
-            s.layouts.len(),
-            s.unsupported.clone(),
-            s.skipped.clone(),
-            s.made.clone(),
-            s.not_made.clone(),
-        )
+        (by_kind, s.layouts.len(), s.unsupported.clone(), s.skipped.clone(), s.made.clone(), s.not_made.clone())
     });
     let total = |m: &[[u64; 6]; 6]| -> (u64, u64) {
         let of = |c: usize| (0..6).map(|k| m[k][c]).sum::<u64>();
@@ -1060,23 +976,14 @@ pub(crate) fn final_line() {
             .iter()
             .enumerate()
             .map(|(stage, name)| {
-                let counts: Vec<String> = NEED_NAMES
-                    .iter()
-                    .enumerate()
-                    .map(|(i, need)| format!("{} {need}", NEEDS[stage][i].load(Relaxed)))
-                    .collect();
+                let counts: Vec<String> = NEED_NAMES.iter().enumerate().map(|(i, need)| format!("{} {need}", NEEDS[stage][i].load(Relaxed))).collect();
                 format!("{name}: {}", counts.join(", "))
             })
             .collect();
-        tracing::info!(
-            ?needs,
-            "what the title's translated shaders need of the backend, by stage"
-        );
+        tracing::info!(?needs, "what the title's translated shaders need of the backend, by stage");
     }
-    let formats: Vec<String> = super::textures::formats_seen()
-        .iter()
-        .map(|&(f, role, n)| format!("{} ({f}) {role} x{n}", super::format::name(f)))
-        .collect();
+    let formats: Vec<String> =
+        super::textures::formats_seen().iter().map(|&(f, role, n)| format!("{} ({f}) {role} x{n}", super::format::name(f))).collect();
     tracing::info!(formats = ?formats, "texture formats the title created, by role");
 }
 
@@ -1086,8 +993,8 @@ pub(crate) fn final_line() {
 /// already counted there; given so it is not counted twice) and what Metal
 /// says the device has allocated. Cheap: atomics and one small map.
 pub fn memory_census() -> String {
-    use super::textures;
     use std::fmt::Write as _;
+    use super::textures;
     let mb = |b: u64| b >> 20;
     let role = |i: usize| mb(textures::ROLE_LIVE[i].load(Relaxed));
     let mut out = format!(
@@ -1098,12 +1005,8 @@ pub fn memory_census() -> String {
         role(2),
         role(3)
     );
-    let mut formats: Vec<((u8, u64), (u64, u64))> = textures::ROLE_FORMAT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .map(|(k, v)| (*k, *v))
-        .collect();
+    let mut formats: Vec<((u8, u64), (u64, u64))> =
+        textures::ROLE_FORMAT.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, v)| (*k, *v)).collect();
     formats.sort_by(|a, b| b.1.1.cmp(&a.1.1));
     let _ = write!(out, " (largest:");
     for ((r, f), (n, bytes)) in formats.iter().take(6) {
@@ -1114,12 +1017,8 @@ pub fn memory_census() -> String {
         out,
         "); heap mirror pieces {} MB (no-copy title memory); metal allocated {} MB of a recommended working set of {} MB (bound {}%: {} times over, {} pieces let go, {} MB) = {}; {}",
         super::heaps::pieces_mb(),
-        super::host().map_or(0, |h| objc2_metal::MTLDevice::currentAllocatedSize(
-            &*h.device
-        ) >> 20),
-        super::host().map_or(0, |h| objc2_metal::MTLDevice::recommendedMaxWorkingSetSize(
-            &*h.device
-        ) >> 20),
+        super::host().map_or(0, |h| objc2_metal::MTLDevice::currentAllocatedSize(&*h.device) >> 20),
+        super::host().map_or(0, |h| objc2_metal::MTLDevice::recommendedMaxWorkingSetSize(&*h.device) >> 20),
         super::budget::percent(),
         super::budget::OVER.load(Relaxed),
         super::budget::RELEASED.load(Relaxed),
@@ -1142,16 +1041,8 @@ pub fn memory_census_ranges() -> Vec<(u8, usize, usize)> {
 /// tables, of the title's buffer resources, and under the no-copy buffers.
 pub fn memory_owner_ranges() -> Vec<(u8, usize, usize)> {
     let mut out = super::textures::owner_ranges();
-    out.extend(
-        super::arena::slab_ranges()
-            .into_iter()
-            .map(|(resident, s, e)| (if resident { 14 } else { 15 }, s, e)),
-    );
-    out.extend(
-        super::buffers::kept_ranges()
-            .into_iter()
-            .map(|(s, e)| (13, s, e)),
-    );
+    out.extend(super::arena::slab_ranges().into_iter().map(|(resident, s, e)| (if resident { 14 } else { 15 }, s, e)));
+    out.extend(super::buffers::kept_ranges().into_iter().map(|(s, e)| (13, s, e)));
     out
 }
 
@@ -1161,9 +1052,7 @@ pub fn memory_owner_ranges() -> Vec<(u8, usize, usize)> {
 /// argument and per-submission buffers, pipelines, the driver's own). No-copy buffers over
 /// the same title memory are counted once per buffer, as Metal counts them.
 fn allocated_parts() -> String {
-    let Some(host) = super::host() else {
-        return String::new();
-    };
+    let Some(host) = super::host() else { return String::new() };
     let mb = |b: u64| b >> 20;
     let all = objc2_metal::MTLDevice::currentAllocatedSize(&*host.device) as u64;
     let pieces = super::heaps::pieces_mb() << 20;
@@ -1176,10 +1065,7 @@ fn allocated_parts() -> String {
     let (heap_members, heap_members_mb) = super::heaps::residency_members();
     let (arena_members, arena_members_mb) = super::arena::residency_members();
     let (tex_heap_members, tex_heap_members_mb) = super::textures::heap_residency_members();
-    let (members, members_mb) = (
-        heap_members + arena_members + tex_heap_members,
-        heap_members_mb + arena_members_mb + tex_heap_members_mb,
-    );
+    let (members, members_mb) = (heap_members + arena_members + tex_heap_members, heap_members_mb + arena_members_mb + tex_heap_members_mb);
     format!(
         "pieces {} + mirror buffers {} + kept buffers {} + ray directory {} + rt accel {} + host textures {} + rest {} MB (the residency sets hold {members} allocations of {members_mb} MB, gone through at a commit {} times)",
         mb(pieces),

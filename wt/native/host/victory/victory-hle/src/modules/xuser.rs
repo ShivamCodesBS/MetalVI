@@ -128,10 +128,7 @@ extern "win64" fn add_async(_: This, options: u32, block: *mut AsyncBlock) -> HR
         std::ptr::null_mut(),
         (&raw const ADD).cast(),
         std::ptr::null(),
-        Some(crate::callback::host_callback!(
-            xasync::Provider,
-            add_provider
-        )),
+        Some(crate::callback::host_callback!(xasync::Provider, add_provider)),
     )
 }
 #[xh_guest::guest]
@@ -296,13 +293,13 @@ extern "win64" fn find_for_device(_: This, _device: *const c_void, _: *mut Handl
 // Unset slots (no title seen calls them): maximum users, gamer pictures,
 // the UTF-16 token calls, issue resolution.
 static VTABLE: Methods<35> = Methods([
-    crate::missing_slot!(0),                   // 0x00 QueryInterface
+    crate::missing_slot!(0),             // 0x00 QueryInterface
     xh_guest::slot!(add_ref),                  // 0x08 AddRef
     xh_guest::slot!(add_ref),                  // 0x10 Release: the object is static
     xh_guest::slot!(duplicate),                // 0x18
     xh_guest::slot!(close),                    // 0x20
     xh_guest::slot!(compare),                  // 0x28
-    crate::missing_slot!(6),                   // 0x30 maximum users
+    crate::missing_slot!(6),             // 0x30 maximum users
     xh_guest::slot!(add_async),                // 0x38
     xh_guest::slot!(add_result),               // 0x40
     xh_guest::slot!(get_local_id),             // 0x48
@@ -312,9 +309,9 @@ static VTABLE: Methods<35> = Methods([
     xh_guest::slot!(get_is_guest),             // 0x68
     xh_guest::slot!(get_state),                // 0x70
     xh_guest::slot!(get_gamertag),             // 0x78 older gamertag slot
-    crate::missing_slot!(16),                  // 0x80 gamer picture: begin
-    crate::missing_slot!(17),                  // 0x88 result size
-    crate::missing_slot!(18),                  // 0x90 result
+    crate::missing_slot!(16),            // 0x80 gamer picture: begin
+    crate::missing_slot!(17),            // 0x88 result size
+    crate::missing_slot!(18),            // 0x90 result
     xh_guest::slot!(get_age_group),            // 0x98
     xh_guest::slot!(check_privilege),          // 0xa0
     xh_guest::slot!(resolve_privilege_async),  // 0xa8 with UI
@@ -322,13 +319,13 @@ static VTABLE: Methods<35> = Methods([
     xh_guest::slot!(token_async),              // 0xb8 token and signature
     xh_guest::slot!(token_size),               // 0xc0
     xh_guest::slot!(token_result),             // 0xc8
-    crate::missing_slot!(26),                  // 0xd0 the same, UTF-16: begin
-    crate::missing_slot!(27),                  // 0xd8 result size
-    crate::missing_slot!(28),                  // 0xe0 result
-    crate::missing_slot!(29),                  // 0xe8 resolve issue with UI: begin
-    crate::missing_slot!(30),                  // 0xf0 result
-    crate::missing_slot!(31),                  // 0xf8 the same, UTF-16: begin
-    crate::missing_slot!(32),                  // 0x100 result
+    crate::missing_slot!(26),            // 0xd0 the same, UTF-16: begin
+    crate::missing_slot!(27),            // 0xd8 result size
+    crate::missing_slot!(28),            // 0xe0 result
+    crate::missing_slot!(29),            // 0xe8 resolve issue with UI: begin
+    crate::missing_slot!(30),            // 0xf0 result
+    crate::missing_slot!(31),            // 0xf8 the same, UTF-16: begin
+    crate::missing_slot!(32),            // 0x100 result
     xh_guest::slot!(register),                 // 0x108 change event
     xh_guest::slot!(unregister),               // 0x110
 ]);
@@ -357,7 +354,8 @@ mod tests {
 
     #[test]
     fn a_gamertag_without_a_suffix_has_an_empty_modern_suffix() {
-        type Gamertag = test_fn!(fn(This, Handle, u32, usize, *mut u8, *mut usize) -> HRESULT);
+        type Gamertag =
+            test_fn!(fn(This, Handle, u32, usize, *mut u8, *mut usize) -> HRESULT);
         let this: This = &OBJECT;
         let user = std::ptr::null();
         // Classic, modern, modern suffix, unique modern; through both slots.
@@ -378,7 +376,8 @@ mod tests {
         type Add = test_fn!(fn(This, u32, *mut AsyncBlock) -> HRESULT);
         type AddResult = test_fn!(fn(This, *mut AsyncBlock, *mut Handle) -> HRESULT);
         type GetId = test_fn!(fn(This, Handle, *mut u64) -> HRESULT);
-        type Gamertag = test_fn!(fn(This, Handle, u32, usize, *mut u8, *mut usize) -> HRESULT);
+        type Gamertag =
+            test_fn!(fn(This, Handle, u32, usize, *mut u8, *mut usize) -> HRESULT);
         let this: This = &OBJECT;
         let mut block = AsyncBlock {
             queue: std::ptr::null(),
@@ -412,20 +411,18 @@ mod tests {
         let mut age = 0;
         assert_eq!(slot::<Age>(&OBJECT, 0x98)(this, handle, &mut age), S_OK);
         assert_eq!(age, 3, "adult");
-        type Token = test_fn!(
-            fn(
-                This,
-                Handle,
-                u32,
-                *const c_char,
-                *const c_char,
-                usize,
-                *const c_void,
-                usize,
-                *const c_void,
-                *mut AsyncBlock,
-            ) -> HRESULT
-        );
+        type Token = test_fn!(fn(
+            This,
+            Handle,
+            u32,
+            *const c_char,
+            *const c_char,
+            usize,
+            *const c_void,
+            usize,
+            *const c_void,
+            *mut AsyncBlock,
+        ) -> HRESULT);
         let (null, url) = (std::ptr::null(), c"https://example.invalid/");
         let token = slot::<Token>(&OBJECT, 0xb8);
         assert_eq!(

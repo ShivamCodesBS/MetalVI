@@ -24,8 +24,8 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice,
-    MTLLanguageVersion, MTLLibrary, MTLMathMode, MTLResourceUsage, MTLTexture,
+    MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLanguageVersion, MTLLibrary,
+    MTLMathMode, MTLResourceUsage, MTLTexture,
 };
 
 use super::draw::table;
@@ -38,10 +38,7 @@ use super::{Buffer, Host, Texture};
 
 pub(super) const HASH: &str = "6d7fe7745ab9c6d8";
 
-const SOURCE: &str = concat!(
-    include_str!("rt_common.metal"),
-    include_str!("rt_vbuffer.metal")
-);
+const SOURCE: &str = concat!(include_str!("rt_common.metal"), include_str!("rt_vbuffer.metal"));
 
 /// The kernel's group: the console's wave of 32, one dimension (v0 is the thread index).
 const GROUP: [u32; 3] = [32, 1, 1];
@@ -83,16 +80,10 @@ fn compile(host: &Host, variant: u32) -> Option<Pipeline> {
         }
     }
     source.push_str(&super::direct::kernel_source(&text));
-    let lib: Retained<ProtocolObject<dyn MTLLibrary>> = match host
-        .device
-        .newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&opts))
-    {
+    let lib: Retained<ProtocolObject<dyn MTLLibrary>> = match host.device.newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&opts)) {
         Ok(lib) => lib,
         Err(e) => {
-            eprintln!(
-                "[xhost] rt-metal: the vbuffer kernel does not compile: {}",
-                e.localizedDescription()
-            );
+            eprintln!("[xhost] rt-metal: the vbuffer kernel does not compile: {}", e.localizedDescription());
             return None;
         }
     };
@@ -100,10 +91,7 @@ fn compile(host: &Host, variant: u32) -> Option<Pipeline> {
     match host.device.newComputePipelineStateWithFunction_error(&func) {
         Ok(p) => Some(p),
         Err(e) => {
-            eprintln!(
-                "[xhost] rt-metal: no pipeline of the vbuffer kernel: {}",
-                e.localizedDescription()
-            );
+            eprintln!("[xhost] rt-metal: no pipeline of the vbuffer kernel: {}", e.localizedDescription());
             None
         }
     }
@@ -113,57 +101,27 @@ fn kernels(host: &Host) -> Option<&'static Kernels> {
     static CACHE: OnceLock<Option<Kernels>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let stats = super::Shared(host.device.newBufferWithLength_options(
-                STATS * 4,
-                objc2_metal::MTLResourceOptions::StorageModeShared,
-            )?);
+            let stats = super::Shared(host.device.newBufferWithLength_options(STATS * 4, objc2_metal::MTLResourceOptions::StorageModeShared)?);
             // SAFETY: a plain 2D texture of one texel, filled from four bytes.
             let blank = unsafe {
-                use objc2_metal::{
-                    MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize, MTLStorageMode,
-                    MTLTextureDescriptor, MTLTextureUsage,
-                };
-                let d =
-                    MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                        MTLPixelFormat::RGBA8Unorm,
-                        1,
-                        1,
-                        false,
-                    );
+                use objc2_metal::{MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage};
+                let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::RGBA8Unorm, 1, 1, false);
                 d.setUsage(MTLTextureUsage::ShaderRead);
                 d.setStorageMode(MTLStorageMode::Shared);
                 let t = host.device.newTextureWithDescriptor(&d)?;
-                let one = MTLRegion {
-                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                    size: MTLSize {
-                        width: 1,
-                        height: 1,
-                        depth: 1,
-                    },
-                };
+                let one = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: 1, height: 1, depth: 1 } };
                 let zero = [0u8; 4];
-                t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                    one,
-                    0,
-                    NonNull::new(zero.as_ptr().cast_mut().cast())?,
-                    4,
-                );
+                t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(one, 0, NonNull::new(zero.as_ptr().cast_mut().cast())?, 4);
                 super::Shared(t)
             };
-            Some(Kernels {
-                pipelines: Mutex::new(HashMap::new()),
-                stats,
-                blank,
-            })
+            Some(Kernels { pipelines: Mutex::new(HashMap::new()), stats, blank })
         })
         .as_ref()
 }
 
 fn pipeline(host: &Host, k: &Kernels, variant: u32) -> Option<Pipeline> {
     let mut map = k.pipelines.lock().unwrap_or_else(|e| e.into_inner());
-    map.entry(variant)
-        .or_insert_with(|| compile(host, variant))
-        .clone()
+    map.entry(variant).or_insert_with(|| compile(host, variant)).clone()
 }
 
 /// The kernel's `Args` (`rt_vbuffer.metal`).
@@ -261,43 +219,19 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
     let h4 = |dword: u64| t4 + dword * 4;
     let h5 = |dword: u64| t5 + dword * 4;
 
-    let tlas = |handle: u64,
-                none: &'static str,
-                unbuilt: &'static str|
-     -> Result<std::sync::Arc<rt_accel::RtTlasEntry>, &'static str> {
+    let tlas = |handle: u64, none: &'static str, unbuilt: &'static str| -> Result<std::sync::Arc<rt_accel::RtTlasEntry>, &'static str> {
         let va = rt_accel::tlas_va_from_handle(handle).ok_or(none)?;
         rt_accel::get_tlas(va).ok_or(unbuilt)
     };
-    let t355 = tlas(
-        h5(8),
-        "vbuffer: no address of t355 (far)",
-        "vbuffer: t355 (far) is not built yet",
-    )?;
-    let t354 = tlas(
-        h5(32),
-        "vbuffer: no address of t354 (near)",
-        "vbuffer: t354 (near) is not built yet",
-    )?;
-    let t356 = tlas(
-        h5(56),
-        "vbuffer: no address of t356",
-        "vbuffer: t356 is not built yet",
-    )?;
-    let meta355 = t355
-        .instance_meta
-        .clone()
-        .ok_or("vbuffer: t355 has no instance records")?;
-    let meta354 = t354
-        .instance_meta
-        .clone()
-        .ok_or("vbuffer: t354 has no instance records")?;
+    let t355 = tlas(h5(8), "vbuffer: no address of t355 (far)", "vbuffer: t355 (far) is not built yet")?;
+    let t354 = tlas(h5(32), "vbuffer: no address of t354 (near)", "vbuffer: t354 (near) is not built yet")?;
+    let t356 = tlas(h5(56), "vbuffer: no address of t356", "vbuffer: t356 is not built yet")?;
+    let meta355 = t355.instance_meta.clone().ok_or("vbuffer: t355 has no instance records")?;
+    let meta354 = t354.instance_meta.clone().ok_or("vbuffer: t354 has no instance records")?;
 
     // Views read and written by whole dwords at an element (structured), atomics on words.
     for (handle, what) in [
-        (
-            h4(144),
-            "vbuffer: t339 (materials) is not a structured view",
-        ),
+        (h4(144), "vbuffer: t339 (materials) is not a structured view"),
         (h5(40), "vbuffer: t340 is not a structured view"),
         (h5(0), "vbuffer: t341 is not a structured view"),
         (h4(8), "vbuffer: t346 is not a structured view"),
@@ -317,26 +251,11 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
         }
     }
     let ty = |handle: u64, what: &'static str| typed(handle).ok_or(what);
-    let f405 = ty(
-        h5(16),
-        "vbuffer: t405 is a typed view of a format the kernel has no load for",
-    )?;
-    let f408 = ty(
-        h5(24),
-        "vbuffer: t408 is a typed view of a format the kernel has no load for",
-    )?;
-    let f10 = ty(
-        h5(96),
-        "vbuffer: u10 is a typed view of a format the kernel has no store for",
-    )?;
-    let f41 = ty(
-        h5(128),
-        "vbuffer: u41 is a typed view of a format the kernel has no store for",
-    )?;
-    let f43 = ty(
-        h5(112),
-        "vbuffer: u43 is a typed view of a format the kernel has no store for",
-    )?;
+    let f405 = ty(h5(16), "vbuffer: t405 is a typed view of a format the kernel has no load for")?;
+    let f408 = ty(h5(24), "vbuffer: t408 is a typed view of a format the kernel has no load for")?;
+    let f10 = ty(h5(96), "vbuffer: u10 is a typed view of a format the kernel has no store for")?;
+    let f41 = ty(h5(128), "vbuffer: u41 is a typed view of a format the kernel has no store for")?;
+    let f43 = ty(h5(112), "vbuffer: u43 is a typed view of a format the kernel has no store for")?;
 
     // The textures, all looked up before any is judged, so that one refusal names every one
     // that is missing. The four the screen test alone reads (0x9738-0x9b78, entered only with
@@ -344,69 +263,29 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
     // never reads them then, and gets the blank texel in their place.
     let screen_test = rc[2] != 0;
     let names = [
-        "u37 (VBuffer)",
-        "t331 (linear depth)",
-        "t59 (depth)",
-        "t410 (screen normals)",
-        "t212 (motion)",
-        "t396 (previous depth)",
-        "t101",
-        "t102",
-        "u38 (colour)",
-        "u32 (distance)",
-        "u36 (bins)",
+        "u37 (VBuffer)", "t331 (linear depth)", "t59 (depth)", "t410 (screen normals)", "t212 (motion)",
+        "t396 (previous depth)", "t101", "t102", "u38 (colour)", "u32 (distance)", "u36 (bins)",
     ];
-    let handles = [
-        h5(160),
-        h5(80),
-        h4(752),
-        h5(72),
-        h4(528),
-        h5(64),
-        h4(1000),
-        h4(608),
-        h5(136),
-        h5(144),
-        h5(152),
-    ];
-    let screen_only = [
-        false, false, true, true, true, true, false, false, false, false, false,
-    ];
+    let handles = [h5(160), h5(80), h4(752), h5(72), h4(528), h5(64), h4(1000), h4(608), h5(136), h5(144), h5(152)];
+    let screen_only = [false, false, true, true, true, true, false, false, false, false, false];
     let mut found: Vec<Option<Texture>> = handles.iter().map(|&h| texture(run, heap, h)).collect();
     // A texture the program only reads, at a slot the title has put no view in or a view of
     // no resource (the null view of Direct3D 12, which reads as zero: run gm_native8, t410 =
     // Shader(0, R32_UINT 2D) with the screen test on): the blank texel, said once in the log,
     // never silently. A slot with a view of a resource the host gives no texture for is a
     // refusal, with the view as the title described it.
-    let reads_only = [
-        false, true, true, true, true, true, true, true, false, false, false,
-    ];
-    let null_view = |handle: u64| {
-        matches!(
-            crate::descriptor::view(handle),
-            None | Some(crate::descriptor::View::Shader(0, _))
-        )
-    };
-    let empty_slot: Vec<bool> = (0..names.len())
-        .map(|i| found[i].is_none() && reads_only[i] && null_view(handles[i]))
-        .collect();
+    let reads_only = [false, true, true, true, true, true, true, true, false, false, false];
+    let null_view = |handle: u64| matches!(crate::descriptor::view(handle), None | Some(crate::descriptor::View::Shader(0, _)));
+    let empty_slot: Vec<bool> = (0..names.len()).map(|i| found[i].is_none() && reads_only[i] && null_view(handles[i])).collect();
     let missing: Vec<String> = (0..names.len())
         .filter(|&i| found[i].is_none() && !empty_slot[i] && (screen_test || !screen_only[i]))
         .map(|i| format!("{} = {:x?}", names[i], crate::descriptor::view(handles[i])))
         .collect();
-    let blanks: Vec<&str> = (0..names.len())
-        .filter(|&i| empty_slot[i])
-        .map(|i| names[i])
-        .collect();
+    let blanks: Vec<&str> = (0..names.len()).filter(|&i| empty_slot[i]).map(|i| names[i]).collect();
     if !missing.is_empty() || !blanks.is_empty() {
         static SAID: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-        let line = format!(
-            "no texture for {missing:?}; null views, read as zero: {blanks:?}; b500 = {rc:x?}"
-        );
-        let mut said = SAID
-            .get_or_init(|| Mutex::new(HashSet::new()))
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let line = format!("no texture for {missing:?}; null views, read as zero: {blanks:?}; b500 = {rc:x?}");
+        let mut said = SAID.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap_or_else(|e| e.into_inner());
         if said.insert(line.clone()) {
             eprintln!("[xhost] rt-metal: vbuffer textures: {line}");
         }
@@ -414,23 +293,9 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
     if !missing.is_empty() {
         return Err("vbuffer: a texture the program reads is missing (named in the log)");
     }
-    let mut next = found
-        .iter_mut()
-        .map(|t| t.take().unwrap_or_else(|| kernels.blank.clone()));
+    let mut next = found.iter_mut().map(|t| t.take().unwrap_or_else(|| kernels.blank.clone()));
     let mut tex = || next.next().expect("eleven textures");
-    let (u37, t331, t59, t410, t212, t396, t101, t102, u38, u32t, u36) = (
-        tex(),
-        tex(),
-        tex(),
-        tex(),
-        tex(),
-        tex(),
-        tex(),
-        tex(),
-        tex(),
-        tex(),
-        tex(),
-    );
+    let (u37, t331, t59, t410, t212, t396, t101, t102, u38, u32t, u36) = (tex(), tex(), tex(), tex(), tex(), tex(), tex(), tex(), tex(), tex(), tex());
     let int = |t: &Texture| {
         let f = t.pixelFormat();
         is_uint(f) || is_sint(f) || is_stencil(f)
@@ -438,24 +303,13 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
     if !is_uint(u37.pixelFormat()) || is_stencil(u37.pixelFormat()) {
         return Err("vbuffer: the VBuffer image u37 is no unsigned integer color texture");
     }
-    if !is_uint(u38.pixelFormat())
-        || !is_uint(u36.pixelFormat())
-        || is_stencil(u38.pixelFormat())
-        || is_stencil(u36.pixelFormat())
-    {
-        return Err(
-            "vbuffer: the colour (u38) or bin (u36) image is no unsigned integer color texture",
-        );
+    if !is_uint(u38.pixelFormat()) || !is_uint(u36.pixelFormat()) || is_stencil(u38.pixelFormat()) || is_stencil(u36.pixelFormat()) {
+        return Err("vbuffer: the colour (u38) or bin (u36) image is no unsigned integer color texture");
     }
     if [&t331, &t59, &t396, &t101, &t102].into_iter().any(int) {
-        return Err(
-            "vbuffer: a depth read as float (t331, t59, t396, t101, t102) is an integer texture",
-        );
+        return Err("vbuffer: a depth read as float (t331, t59, t396, t101, t102) is an integer texture");
     }
-    if [&t410, &t212, &u32t]
-        .into_iter()
-        .any(|t| int(t) || is_depth(t.pixelFormat()))
-    {
+    if [&t410, &t212, &u32t].into_iter().any(|t| int(t) || is_depth(t.pixelFormat())) {
         return Err("vbuffer: t410, t212 or u32 is no float color texture");
     }
     let mut variant = 0u32;
@@ -464,8 +318,7 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
             variant |= 1 << bit;
         }
     }
-    let pipeline =
-        pipeline(host, kernels, variant).ok_or("vbuffer: the kernel's variant does not compile")?;
+    let pipeline = pipeline(host, kernels, variant).ok_or("vbuffer: the kernel's variant does not compile")?;
 
     macro_rules! buf {
         ($handle:expr, $least:expr, $writes:expr, $what:literal) => {
@@ -546,14 +399,12 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
         tlases: [&t355, &t354, &t356],
         metas: [&meta355, &meta354],
         buffers: [
-            &b_t405, &b_t408, &b_t16, &b_b17, &b_t12, &b_t339, &b_b0, &b_t347, &b_t340, &b_t341,
-            &b_t346, &b_b12, &b_t13, &b_u10, &b_u50, &b_u41, &b_u43, &b_u42, &b_u40,
+            &b_t405, &b_t408, &b_t16, &b_b17, &b_t12, &b_t339, &b_b0, &b_t347, &b_t340, &b_t341, &b_t346, &b_b12, &b_t13, &b_u10, &b_u50,
+            &b_u41, &b_u43, &b_u42, &b_u40,
         ],
         heap: &mirror.buffer,
         dbg,
-        textures: [
-            &u37, &t331, &t59, &t410, &t212, &t396, &t101, &t102, &u38, &u32t, &u36,
-        ],
+        textures: [&u37, &t331, &t59, &t410, &t212, &t396, &t101, &t102, &u38, &u32t, &u36],
         args,
     };
     encode(&encoder, &pipeline, kernels, &bound);
@@ -569,12 +420,8 @@ static LAST_CALL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new()
 fn note_call(call: &super::draw::NativeCall) {
     use super::draw::NativeCall;
     let text = match call {
-        NativeCall::Groups(list, threads) => {
-            format!("{:?}{}", list, if *threads { " (threads)" } else { "" })
-        }
-        NativeCall::Indirect { commands, .. } => {
-            format!("indirect, bounded on the GPU: {commands} record(s)")
-        }
+        NativeCall::Groups(list, threads) => format!("{:?}{}", list, if *threads { " (threads)" } else { "" }),
+        NativeCall::Indirect { commands, .. } => format!("indirect, bounded on the GPU: {commands} record(s)"),
     };
     *LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()) = text;
 }
@@ -582,54 +429,16 @@ fn note_call(call: &super::draw::NativeCall) {
 /// For the `[xhost] rt-metal` line: the kernel's own counters since the start.
 pub(super) fn stats_line() -> String {
     use objc2_metal::MTLBuffer as _;
-    let Some(host) = super::host() else {
-        return String::new();
-    };
-    let Some(k) = kernels(host) else {
-        return "no kernel".to_owned();
-    };
+    let Some(host) = super::host() else { return String::new() };
+    let Some(k) = kernels(host) else { return "no kernel".to_owned() };
     // SAFETY: the buffer holds STATS words; the GPU may be adding to them (a count read a little early).
-    let w: [u32; STATS] = unsafe {
-        k.stats
-            .contents()
-            .as_ptr()
-            .cast::<[u32; STATS]>()
-            .read_volatile()
-    };
+    let w: [u32; STATS] = unsafe { k.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
     let last = LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()).clone();
     format!(
         "last call {last}; dispatches={} lanes={} traced={} path_a_rays={} path_b_rays={} far={} far_hits={} near={} near_hits={} retries={} retry_hits={} not_finite={} non_opaque={} non_opaque_committed={} alpha_tests={} alpha_accepted={} screen_resolved={} t3_rays={} t3_commits={} t3_flags={} u41_ray_records={} u41_screen_records={} u43_stores={} u32_stores={} u36_stores={} u38_stores={} u10_water_marks={} u10_grid_marks={} u50_marks={} u42_adds={} u40_adds={}",
         DISPATCHES.load(Ordering::Relaxed),
-        w[0],
-        w[1],
-        w[2],
-        w[3],
-        w[4],
-        w[5],
-        w[6],
-        w[7],
-        w[8],
-        w[9],
-        w[10],
-        w[11],
-        w[12],
-        w[13],
-        w[14],
-        w[15],
-        w[16],
-        w[17],
-        w[18],
-        w[19],
-        w[20],
-        w[21],
-        w[22],
-        w[23],
-        w[24],
-        w[25],
-        w[26],
-        w[27],
-        w[28],
-        w[29]
+        w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15], w[16], w[17], w[18], w[19],
+        w[20], w[21], w[22], w[23], w[24], w[25], w[26], w[27], w[28], w[29]
     )
 }
 
@@ -653,12 +462,7 @@ struct Bound<'a> {
 
 /// Sets the kernel and everything it reads and writes on `encoder` (the heap's resources are
 /// named by `Run::native_heap`).
-fn encode(
-    encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
-    pipeline: &Pipeline,
-    kernels: &Kernels,
-    bound: &Bound<'_>,
-) {
+fn encode(encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, pipeline: &Pipeline, kernels: &Kernels, bound: &Bound<'_>) {
     encoder.setComputePipelineState(pipeline);
     // SAFETY: every buffer is bound at an offset inside it; the arguments are copied.
     unsafe {
@@ -692,9 +496,8 @@ mod tests {
     use crate::metal::buffers::Views;
     use crate::metal::rt_accel::{RtBuild, RtGeometrySpec};
     use objc2_metal::{
-        MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLOrigin, MTLPixelFormat,
-        MTLRegion, MTLResource, MTLResourceOptions, MTLSize, MTLStorageMode, MTLTextureDescriptor,
-        MTLTextureUsage,
+        MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLOrigin, MTLPixelFormat, MTLRegion, MTLResource,
+        MTLResourceOptions, MTLSize, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage,
     };
 
     /// Serializes GPU tests that read deltas of the shared `kernels.stats` counter buffer.
@@ -704,21 +507,13 @@ mod tests {
     /// float read a color texture and with every one a depth texture.
     #[test]
     fn rt_vbuffer_kernel_compiles() {
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         assert!(compile(host, 0).is_some(), "the kernel does not compile");
-        assert!(
-            compile(host, 31).is_some(),
-            "the kernel's all-depth variant does not compile"
-        );
+        assert!(compile(host, 31).is_some(), "the kernel's all-depth variant does not compile");
     }
 
     fn buf(host: &Host, bytes: usize, set: &[(usize, u32)], fill: u32) -> (Buffer, usize) {
-        let b = host
-            .device
-            .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
-            .expect("a buffer");
+        let b = host.device.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared).expect("a buffer");
         // SAFETY: inside the buffer (whole words; the callers' offsets are below its length).
         unsafe {
             let p = b.contents().as_ptr().cast::<u32>();
@@ -726,12 +521,7 @@ mod tests {
                 p.add(i).write(fill);
             }
             for &(at, word) in set {
-                b.contents()
-                    .as_ptr()
-                    .cast::<u8>()
-                    .add(at)
-                    .cast::<u32>()
-                    .write_unaligned(word);
+                b.contents().as_ptr().cast::<u8>().add(at).cast::<u32>().write_unaligned(word);
             }
         }
         (Shared(b), 0)
@@ -739,29 +529,14 @@ mod tests {
 
     fn dword(b: &(Buffer, usize), index: usize) -> u32 {
         // SAFETY: inside the buffer.
-        unsafe {
-            b.0.contents()
-                .as_ptr()
-                .cast::<u32>()
-                .add(index)
-                .read_unaligned()
-        }
+        unsafe { b.0.contents().as_ptr().cast::<u32>().add(index).read_unaligned() }
     }
 
     /// An 8 x 8 2D texture of `size`-byte texels, texel (x, y) = `texel(x, y)`, readable and writable.
-    fn tex(
-        host: &Host,
-        format: MTLPixelFormat,
-        size: usize,
-        texel: impl Fn(usize, usize) -> Vec<u8>,
-    ) -> Texture {
+    fn tex(host: &Host, format: MTLPixelFormat, size: usize, texel: impl Fn(usize, usize) -> Vec<u8>) -> Texture {
         let (w, h) = (8usize, 8usize);
         // SAFETY: a plain 2D texture.
-        let d = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                format, w, h, false,
-            )
-        };
+        let d = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, false) };
         d.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
         d.setStorageMode(MTLStorageMode::Shared);
         let t = host.device.newTextureWithDescriptor(&d).expect("a texture");
@@ -773,46 +548,18 @@ mod tests {
                 bytes.extend(b);
             }
         }
-        let all = MTLRegion {
-            origin: MTLOrigin { x: 0, y: 0, z: 0 },
-            size: MTLSize {
-                width: w,
-                height: h,
-                depth: 1,
-            },
-        };
+        let all = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
         // SAFETY: whole rows of the texel's size.
-        unsafe {
-            t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                all,
-                0,
-                NonNull::new(bytes.as_ptr().cast_mut().cast()).unwrap(),
-                size * w,
-            )
-        };
+        unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(all, 0, NonNull::new(bytes.as_ptr().cast_mut().cast()).unwrap(), size * w) };
         Shared(t)
     }
 
     /// The 8 x 8 texels of `t`, `words` 32-bit words each.
     fn texels(t: &Texture, words: usize) -> Vec<u32> {
         let mut out = vec![0u32; 64 * words];
-        let all = MTLRegion {
-            origin: MTLOrigin { x: 0, y: 0, z: 0 },
-            size: MTLSize {
-                width: 8,
-                height: 8,
-                depth: 1,
-            },
-        };
+        let all = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: 8, height: 8, depth: 1 } };
         // SAFETY: the vector holds the whole level.
-        unsafe {
-            t.getBytes_bytesPerRow_fromRegion_mipmapLevel(
-                NonNull::new(out.as_mut_ptr().cast()).unwrap(),
-                8 * 4 * words,
-                all,
-                0,
-            )
-        };
+        unsafe { t.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(out.as_mut_ptr().cast()).unwrap(), 8 * 4 * words, all, 0) };
         out
     }
 
@@ -844,25 +591,13 @@ mod tests {
     /// ray's origin).
     fn square(x0: f32, x1: f32, y0: f32, y1: f32, z: f32, up: bool, opaque: bool) -> Mesh {
         let verts = vec![[x0, y0, z], [x0, y1, z], [x1, y1, z], [x1, y0, z]];
-        let indices = if up {
-            vec![0, 1, 2, 0, 2, 3]
-        } else {
-            vec![0, 3, 2, 0, 2, 1]
-        };
-        Mesh {
-            verts,
-            indices,
-            opaque,
-        }
+        let indices = if up { vec![0, 1, 2, 0, 2, 3] } else { vec![0, 3, 2, 0, 2, 1] };
+        Mesh { verts, indices, opaque }
     }
 
     /// One triangle (BL, TR, TL) = ((-1,-3), (3,1), (-1,1)) at z (normal +z), non-opaque.
     fn tri(z: f32) -> Mesh {
-        Mesh {
-            verts: vec![[-1.0, -3.0, z], [3.0, 1.0, z], [-1.0, 1.0, z]],
-            indices: vec![0, 1, 2],
-            opaque: false,
-        }
+        Mesh { verts: vec![[-1.0, -3.0, z], [3.0, 1.0, z], [-1.0, 1.0, z]], indices: vec![0, 1, 2], opaque: false }
     }
 
     /// An instance node: the 3x4 row-major ObjectToWorld `m`, InstanceID `id`, mask, contribution.
@@ -883,31 +618,15 @@ mod tests {
 
     fn blas_build(va: u64, meshes: &[Mesh]) -> RtBuild {
         RtBuild {
-            dest_va: va,
-            source_va: 0,
-            kind: 1,
-            flags: 0,
-            num_descs: meshes.len() as u32,
-            descs_layout: 0,
-            instance_descs_va: 0,
-            instance_ptrs: Vec::new(),
-            geometries: meshes.iter().map(spec).collect(),
-            postbuild: Vec::new(),
+            dest_va: va, source_va: 0, kind: 1, flags: 0, num_descs: meshes.len() as u32, descs_layout: 0, instance_descs_va: 0,
+            instance_ptrs: Vec::new(), geometries: meshes.iter().map(spec).collect(), postbuild: Vec::new(),
         }
     }
 
     fn tlas_build(va: u64, instances: &[[u8; 64]]) -> RtBuild {
         RtBuild {
-            dest_va: va,
-            source_va: 0,
-            kind: 0,
-            flags: 0,
-            num_descs: instances.len() as u32,
-            descs_layout: 0,
-            instance_descs_va: instances.as_ptr() as u64,
-            instance_ptrs: Vec::new(),
-            geometries: Vec::new(),
-            postbuild: Vec::new(),
+            dest_va: va, source_va: 0, kind: 0, flags: 0, num_descs: instances.len() as u32, descs_layout: 0,
+            instance_descs_va: instances.as_ptr() as u64, instance_ptrs: Vec::new(), geometries: Vec::new(), postbuild: Vec::new(),
         }
     }
 
@@ -985,143 +704,58 @@ mod tests {
     #[test]
     fn rt_vbuffer_far_near_retry_miss_and_rotated_hits() {
         let _guard = STATS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         let kernels = kernels(host).expect("the kernel");
         let pso = pipeline(host, kernels, 0).expect("the kernel's pipeline");
 
         let blas_s = [square(-1.0, 3.0, -3.0, 1.0, 0.0, false, true)];
-        let blas_r = [Mesh {
-            verts: vec![[-1.0, 1.0, 2.0], [3.0, 1.0, -2.0], [-1.0, 1.0, -2.0]],
-            indices: vec![0, 1, 2],
-            opaque: true,
-        }];
+        let blas_r = [Mesh { verts: vec![[-1.0, 1.0, 2.0], [3.0, 1.0, -2.0], [-1.0, 1.0, -2.0]], indices: vec![0, 1, 2], opaque: true }];
         let blas_n = [tri(3.5), tri(3.0), tri(2.5), tri(2.2)];
-        let blas_t = [
-            square(-2.0, 6.0, -2.0, 2.0, 3.0, true, true),
-            square(-2.0, 6.0, -2.0, 2.0, 2.5, false, true),
-        ];
+        let blas_t = [square(-2.0, 6.0, -2.0, 2.0, 3.0, true, true), square(-2.0, 6.0, -2.0, 2.0, 2.5, false, true)];
         let mut mem: Vec<Vec<u8>> = (0..7).map(|_| vec![0u8; 65536]).collect();
         let va: Vec<u64> = mem.iter_mut().map(|m| m.as_mut_ptr() as u64).collect();
-        let (va_s, va_r, va_n, va_t, va_far, va_near, va_356) =
-            (va[0], va[1], va[2], va[3], va[4], va[5], va[6]);
+        let (va_s, va_r, va_n, va_t, va_far, va_near, va_356) = (va[0], va[1], va[2], va[3], va[4], va[5], va[6]);
         let far_inst = [
             instance(moved(40.0), 0x11, 0xff, 5, va_s),
             instance(moved(-20.0), 0x12, 0xff, 7, va_s),
             instance(moved(45.0), 0x13, 0x02, 9, va_s),
-            instance(
-                [1., 0., 0., 0., 0., 0., -1., 0., 0., 2., 0., 13.],
-                0x14,
-                0xff,
-                30,
-                va_r,
-            ),
+            instance([1., 0., 0., 0., 0., 0., -1., 0., 0., 2., 0., 13.], 0x14, 0xff, 30, va_r),
         ];
-        let near_inst = [
-            instance(moved(2.0), 0x21, 0xff, 20, va_s),
-            instance(moved(0.0), 5, 0xff, 10, va_n),
-        ];
+        let near_inst = [instance(moved(2.0), 0x21, 0xff, 20, va_s), instance(moved(0.0), 5, 0xff, 10, va_n)];
         let t356_inst = [instance(moved(0.0), 0x31, 0x01, 0, va_t)];
         let cmd = host.queue.commandBuffer().unwrap();
         let mut views = Views::default();
         let mut scratch = Vec::new();
-        for b in [
-            blas_build(va_s, &blas_s),
-            blas_build(va_r, &blas_r),
-            blas_build(va_n, &blas_n),
-            blas_build(va_t, &blas_t),
-        ] {
-            assert!(
-                rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some()
-            );
+        for b in [blas_build(va_s, &blas_s), blas_build(va_r, &blas_r), blas_build(va_n, &blas_n), blas_build(va_t, &blas_t)] {
+            assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some());
         }
-        for b in [
-            tlas_build(va_far, &far_inst),
-            tlas_build(va_near, &near_inst),
-            tlas_build(va_356, &t356_inst),
-        ] {
-            assert!(
-                rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some()
-            );
+        for b in [tlas_build(va_far, &far_inst), tlas_build(va_near, &near_inst), tlas_build(va_356, &t356_inst)] {
+            assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some());
         }
         cmd.commit();
         cmd.waitUntilCompleted();
         let t355 = rt_accel::get_tlas(va_far).unwrap();
         let t354 = rt_accel::get_tlas(va_near).unwrap();
         let t356 = rt_accel::get_tlas(va_356).unwrap();
-        let (meta355, meta354) = (
-            t355.instance_meta.clone().unwrap(),
-            t354.instance_meta.clone().unwrap(),
-        );
+        let (meta355, meta354) = (t355.instance_meta.clone().unwrap(), t354.instance_meta.clone().unwrap());
 
         let f = |x: f32| x.to_bits();
         let px = |x: u32, y: u32| x | y << 16;
         let t405 = buf(host, 16, &[(0, 7 << 27)], 0);
-        let t408 = buf(
-            host,
-            64,
-            &[
-                (0, px(0, 0)),
-                (4, px(0, 1)),
-                (8, px(0, 2)),
-                (12, px(0, 3)),
-                (16, px(1, 0)),
-                (20, px(2, 0)),
-                (24, px(3, 0)),
-                (28, px(5, 5)),
-            ],
-            0,
-        );
-        let t16 = buf(
-            host,
-            288,
-            &[
-                (0x4c, f(0.25)),
-                (0x50, f(0.125)),
-                (0x10, f(2.0)),
-                (0x18, f(1.5)),
-                (0x30, f(1.0)),
-            ],
-            0,
-        );
-        let b17 = buf(
-            host,
-            1024,
-            &[
-                (0, f(8.0)),
-                (16, f(8.0)),
-                (32, f(8.0)),
-                (48, f(8.0)),
-                (64, f(8.0)),
-                (80, f(8.0)),
-                (156 * 4, 77),
-                (180 * 4, f(0.1)),
-                (181 * 4, f(2.0)),
-                (188 * 4, 88),
-                (194 * 4, 0x777),
-            ],
-            0,
-        );
+        let t408 = buf(host, 64, &[(0, px(0, 0)), (4, px(0, 1)), (8, px(0, 2)), (12, px(0, 3)), (16, px(1, 0)), (20, px(2, 0)), (24, px(3, 0)), (28, px(5, 5))], 0);
+        let t16 = buf(host, 288, &[(0x4c, f(0.25)), (0x50, f(0.125)), (0x10, f(2.0)), (0x18, f(1.5)), (0x30, f(1.0))], 0);
+        let b17 = buf(host, 1024, &[
+            (0, f(8.0)), (16, f(8.0)), (32, f(8.0)), (48, f(8.0)), (64, f(8.0)), (80, f(8.0)),
+            (156 * 4, 77), (180 * 4, f(0.1)), (181 * 4, f(2.0)), (188 * 4, 88), (194 * 4, 0x777),
+        ], 0);
         let t12 = buf(host, 2048, &[(0x7c8, f(10.0))], 0);
         let m = |r: usize, dw: usize| r * 116 + dw * 4;
-        let t339 = buf(
-            host,
-            116 * 32,
-            &[
-                (m(5, 1), 0x208),
-                (m(5, 22), 0xc000_0100),
-                (m(7, 1), 8),
-                (m(30, 1), 8),
-                (m(20, 1), 8),
-                (m(10, 0), 0x200),
-                (m(11, 0), 0x800),
-                (m(12, 0), 0x4000),
-                (m(13, 1), 8),
-                (m(13, 22), 0xc800_0007),
-            ],
-            0,
-        );
+        let t339 = buf(host, 116 * 32, &[
+            (m(5, 1), 0x208), (m(5, 22), 0xc000_0100),
+            (m(7, 1), 8), (m(30, 1), 8), (m(20, 1), 8),
+            (m(10, 0), 0x200), (m(11, 0), 0x800), (m(12, 0), 0x4000),
+            (m(13, 1), 8), (m(13, 22), 0xc800_0007),
+        ], 0);
         let b0 = buf(host, 512, &[], 0);
         let t347 = buf(host, 64, &[(5 * 4, 0x3c00)], 0);
         let t340 = buf(host, 64 * 4, &[], 0);
@@ -1132,30 +766,14 @@ mod tests {
         let heap = buf(host, 24, &[], 0);
         const SENTINEL: u32 = 0xdead_beef;
 
-        let u37 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| {
-            0x80ff_ffffu32.to_le_bytes().to_vec()
-        });
+        let u37 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| 0x80ff_ffffu32.to_le_bytes().to_vec());
         let u37 = {
             // (2, 0): 0xffffffff; (3, 0): bit 29.
             let t = u37;
             let set = |x: usize, w: u32| {
-                let r = MTLRegion {
-                    origin: MTLOrigin { x, y: 0, z: 0 },
-                    size: MTLSize {
-                        width: 1,
-                        height: 1,
-                        depth: 1,
-                    },
-                };
+                let r = MTLRegion { origin: MTLOrigin { x, y: 0, z: 0 }, size: MTLSize { width: 1, height: 1, depth: 1 } };
                 // SAFETY: one texel.
-                unsafe {
-                    t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                        r,
-                        0,
-                        NonNull::new(w.to_le_bytes().as_ptr().cast_mut().cast()).unwrap(),
-                        4,
-                    )
-                };
+                unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(r, 0, NonNull::new(w.to_le_bytes().as_ptr().cast_mut().cast()).unwrap(), 4) };
             };
             set(2, 0xffff_ffff);
             set(3, 0xa0ff_ffff);
@@ -1171,9 +789,7 @@ mod tests {
                 _ => 3.0,
             }
         };
-        let t331 = tex(host, MTLPixelFormat::R32Float, 4, |x, y| {
-            depth(x, y).to_le_bytes().to_vec()
-        });
+        let t331 = tex(host, MTLPixelFormat::R32Float, 4, |x, y| depth(x, y).to_le_bytes().to_vec());
         let zero = || tex(host, MTLPixelFormat::R32Float, 4, |_, _| vec![0; 4]);
         let (t59, t396, t101, t102) = (zero(), zero(), zero(), zero());
         let t410 = tex(host, MTLPixelFormat::RGBA8Unorm, 4, |_, _| vec![0; 4]);
@@ -1182,61 +798,11 @@ mod tests {
         // (p, A, B, C, u43, distance, normal, bin, u38 in mode 0) per traced lane, worked out above.
         type Want = (usize, u32, u32, u32, u32, f32, [f32; 3], u32, Option<u32>);
         let want: [Want; 5] = [
-            (
-                0,
-                0xfbff_48fd,
-                0x0000_0000,
-                0xe000_09ff,
-                0,
-                9.975,
-                [0.0, 0.0, 1.0],
-                5,
-                Some(0xc000_0100),
-            ),
-            (
-                8,
-                0x2bff_4198,
-                0x0002_1803,
-                0xd000_01ff,
-                0x400c,
-                2.7975,
-                [0.0, 0.0, 1.0],
-                13,
-                Some(0x9800_0181),
-            ),
-            (
-                16,
-                0xfbff_4d60,
-                0x0002_0000,
-                0xe000_09ff,
-                0,
-                21.49925,
-                [0.0, 0.0, 1.0],
-                7,
-                Some(0),
-            ),
-            (
-                24,
-                0xf9ff_44fd,
-                0x0006_0000,
-                0xe000_01ff,
-                0,
-                4.99,
-                [0.0, 0.0, 2.0],
-                30,
-                Some(0),
-            ),
-            (
-                1,
-                0xf800_3c00,
-                0xfffe_03ff,
-                0x0fff_f800,
-                0,
-                -1.0,
-                [0.0, 0.0, 0.0],
-                77,
-                None,
-            ),
+            (0, 0xfbff_48fd, 0x0000_0000, 0xe000_09ff, 0, 9.975, [0.0, 0.0, 1.0], 5, Some(0xc000_0100)),
+            (8, 0x2bff_4198, 0x0002_1803, 0xd000_01ff, 0x400c, 2.7975, [0.0, 0.0, 1.0], 13, Some(0x9800_0181)),
+            (16, 0xfbff_4d60, 0x0002_0000, 0xe000_09ff, 0, 21.49925, [0.0, 0.0, 1.0], 7, Some(0)),
+            (24, 0xf9ff_44fd, 0x0006_0000, 0xe000_01ff, 0, 4.99, [0.0, 0.0, 2.0], 30, Some(0)),
+            (1, 0xf800_3c00, 0xfffe_03ff, 0x0fff_f800, 0, -1.0, [0.0, 0.0, 0.0], 77, None),
         ];
 
         let mut failures = Vec::new();
@@ -1248,117 +814,42 @@ mod tests {
             let u42 = buf(host, 4 * 128, &[], 0);
             let u40 = buf(host, 4 * 128, &[], 0);
             let dbg = buf(host, 16 * 64, &[], SENTINEL);
-            let u38 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| {
-                SENTINEL.to_le_bytes().to_vec()
-            });
-            let u36 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| {
-                SENTINEL.to_le_bytes().to_vec()
-            });
-            let u32t = tex(host, MTLPixelFormat::RGBA32Float, 16, |_, _| {
-                [f(-7.0), f(1.0), f(2.0), f(3.0)]
-                    .iter()
-                    .flat_map(|w| w.to_le_bytes())
-                    .collect()
-            });
+            let u38 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| SENTINEL.to_le_bytes().to_vec());
+            let u36 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| SENTINEL.to_le_bytes().to_vec());
+            let u32t = tex(host, MTLPixelFormat::RGBA32Float, 16, |_, _| [f(-7.0), f(1.0), f(2.0), f(3.0)].iter().flat_map(|w| w.to_le_bytes()).collect());
             let args = Args {
-                rc0: mode,
-                rc2: 0,
-                rc3: 0,
-                b405: 16,
-                f405: 0,
-                b408: 64,
-                f408: 0,
-                b16: 288,
-                b17: 1024,
-                b12t: 2048,
-                n339: 32,
-                b0: 512,
-                n347: 16,
-                n340: 4,
-                n341: 4,
-                n346: 4,
-                bb12: 4096,
-                b13: 2048,
-                n10: 16,
-                f10: 0,
-                n50: 8,
-                n41: 3 * 64,
-                f41: 0,
-                n43: 64,
-                f43: 0,
-                n42: 128,
-                n40: 128,
-                nheap: 0,
-                nmeta355: t355.instance_count,
-                nmeta354: t354.instance_count,
-                ndbg: 64,
-                pad: 0,
+                rc0: mode, rc2: 0, rc3: 0, b405: 16, f405: 0, b408: 64, f408: 0, b16: 288, b17: 1024, b12t: 2048, n339: 32, b0: 512,
+                n347: 16, n340: 4, n341: 4, n346: 4, bb12: 4096, b13: 2048, n10: 16, f10: 0, n50: 8, n41: 3 * 64, f41: 0, n43: 64, f43: 0,
+                n42: 128, n40: 128, nheap: 0, nmeta355: t355.instance_count, nmeta354: t354.instance_count, ndbg: 64, pad: 0,
             };
             let bound = Bound {
                 tlases: [&t355, &t354, &t356],
                 metas: [&meta355, &meta354],
-                buffers: [
-                    &t405, &t408, &t16, &b17, &t12, &t339, &b0, &t347, &t340, &t341, &t346, &b12,
-                    &t13, &u10, &u50, &u41, &u43, &u42, &u40,
-                ],
+                buffers: [&t405, &t408, &t16, &b17, &t12, &t339, &b0, &t347, &t340, &t341, &t346, &b12, &t13, &u10, &u50, &u41, &u43, &u42, &u40],
                 heap: &heap.0,
                 dbg: &dbg.0,
-                textures: [
-                    &u37, &t331, &t59, &t410, &t212, &t396, &t101, &t102, &u38, &u32t, &u36,
-                ],
+                textures: [&u37, &t331, &t59, &t410, &t212, &t396, &t101, &t102, &u38, &u32t, &u36],
                 args,
             };
             // SAFETY: the counters' buffer holds STATS words.
-            let before: [u32; STATS] = unsafe {
-                kernels
-                    .stats
-                    .contents()
-                    .as_ptr()
-                    .cast::<[u32; STATS]>()
-                    .read_volatile()
-            };
+            let before: [u32; STATS] = unsafe { kernels.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
             let cmd = host.queue.commandBuffer().unwrap();
             let encoder = cmd.computeCommandEncoder().unwrap();
             encode(&encoder, &pso, kernels, &bound);
-            encoder.dispatchThreadgroups_threadsPerThreadgroup(
-                MTLSize {
-                    width: 1,
-                    height: 1,
-                    depth: 1,
-                },
-                MTLSize {
-                    width: 32,
-                    height: 1,
-                    depth: 1,
-                },
-            );
+            encoder.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 32, height: 1, depth: 1 });
             encoder.endEncoding();
             cmd.commit();
             cmd.waitUntilCompleted();
             assert_eq!(cmd.status(), objc2_metal::MTLCommandBufferStatus::Completed);
             // SAFETY: as above.
-            let after: [u32; STATS] = unsafe {
-                kernels
-                    .stats
-                    .contents()
-                    .as_ptr()
-                    .cast::<[u32; STATS]>()
-                    .read_volatile()
-            };
-            let counted: Vec<u32> = (0..STATS)
-                .map(|i| after[i].wrapping_sub(before[i]))
-                .collect();
+            let after: [u32; STATS] = unsafe { kernels.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
+            let counted: Vec<u32> = (0..STATS).map(|i| after[i].wrapping_sub(before[i])).collect();
 
             let dist = texels(&u32t, 4);
             let bins = texels(&u36, 1);
             let colour = texels(&u38, 1);
             for &(p, ra, rb, rc, r43, d, n, bin, c38) in &want {
-                let got = (
-                    dword(&u41, 3 * p),
-                    dword(&u41, 3 * p + 1),
-                    dword(&u41, 3 * p + 2),
-                    dword(&u43, p),
-                );
+                let got = (dword(&u41, 3 * p), dword(&u41, 3 * p + 1), dword(&u41, 3 * p + 2), dword(&u43, p));
                 if got != (ra, rb, rc, r43) {
                     failures.push(format!(
                         "mode {mode} p{p}: got A {:#010x} B {:#010x} C {:#010x} u43 {:#x}, want A {ra:#010x} B {rb:#010x} C {rc:#010x} u43 {r43:#x}",
@@ -1367,38 +858,19 @@ mod tests {
                 }
                 let texel = (p / 8) * 8 + p % 8;
                 let gd = f32::from_bits(dist[4 * texel]);
-                if (gd - d).abs() > 1e-4 * d.abs().max(1.0)
-                    || dist[4 * texel + 1..4 * texel + 4] != [f(1.0), f(2.0), f(3.0)]
-                {
-                    failures.push(format!(
-                        "mode {mode} p{p}: u32 = {gd} ({:?}), want {d} (1, 2, 3)",
-                        &dist[4 * texel + 1..4 * texel + 4]
-                    ));
+                if (gd - d).abs() > 1e-4 * d.abs().max(1.0) || dist[4 * texel + 1..4 * texel + 4] != [f(1.0), f(2.0), f(3.0)] {
+                    failures.push(format!("mode {mode} p{p}: u32 = {gd} ({:?}), want {d} (1, 2, 3)", &dist[4 * texel + 1..4 * texel + 4]));
                 }
-                let gn = [
-                    f32::from_bits(dword(&dbg, 4 * p)),
-                    f32::from_bits(dword(&dbg, 4 * p + 1)),
-                    f32::from_bits(dword(&dbg, 4 * p + 2)),
-                ];
+                let gn = [f32::from_bits(dword(&dbg, 4 * p)), f32::from_bits(dword(&dbg, 4 * p + 1)), f32::from_bits(dword(&dbg, 4 * p + 2))];
                 if gn.iter().zip(n).any(|(g, w)| (g - w).abs() > 1e-5) {
                     failures.push(format!("mode {mode} p{p}: world normal {gn:?}, want {n:?}"));
                 }
                 if bins[texel] != bin {
-                    failures.push(format!(
-                        "mode {mode} p{p}: u36 = {:#x}, want {bin}",
-                        bins[texel]
-                    ));
+                    failures.push(format!("mode {mode} p{p}: u36 = {:#x}, want {bin}", bins[texel]));
                 }
-                let w38 = if mode == 0 {
-                    c38.unwrap_or(SENTINEL)
-                } else {
-                    SENTINEL
-                };
+                let w38 = if mode == 0 { c38.unwrap_or(SENTINEL) } else { SENTINEL };
                 if colour[texel] != w38 {
-                    failures.push(format!(
-                        "mode {mode} p{p}: u38 = {:#010x}, want {w38:#010x}",
-                        colour[texel]
-                    ));
+                    failures.push(format!("mode {mode} p{p}: u38 = {:#010x}, want {w38:#010x}", colour[texel]));
                 }
             }
             // Nothing else written: the untraced pixels (2,0), (3,0), the records of no lane.
@@ -1406,43 +878,23 @@ mod tests {
                 if want.iter().any(|w| w.0 == p) {
                     continue;
                 }
-                if (0..3).any(|k| dword(&u41, 3 * p + k) != SENTINEL)
-                    || dword(&u43, p) != SENTINEL
-                    || bins[p] != SENTINEL
-                    || colour[p] != SENTINEL
-                    || dist[4 * p] != f(-7.0)
-                {
+                if (0..3).any(|k| dword(&u41, 3 * p + k) != SENTINEL) || dword(&u43, p) != SENTINEL || bins[p] != SENTINEL || colour[p] != SENTINEL || dist[4 * p] != f(-7.0) {
                     failures.push(format!("mode {mode} p{p}: written by no traced lane"));
                 }
             }
             for i in 0..128usize {
                 let want_n = u32::from([5, 13, 7, 30, 77].contains(&i));
                 if dword(&u40, i) != want_n {
-                    failures.push(format!(
-                        "mode {mode}: u40[{i}] = {}, want {want_n}",
-                        dword(&u40, i)
-                    ));
+                    failures.push(format!("mode {mode}: u40[{i}] = {}, want {want_n}", dword(&u40, i)));
                 }
                 if dword(&u42, i) != 0 {
-                    failures.push(format!(
-                        "mode {mode}: u42[{i}] = {}, want 0",
-                        dword(&u42, i)
-                    ));
+                    failures.push(format!("mode {mode}: u42[{i}] = {}, want 0", dword(&u42, i)));
                 }
             }
             for i in 0..16usize {
-                let want_m = if i == 6 {
-                    0xabcd
-                } else if i == 7 {
-                    0x777
-                } else {
-                    SENTINEL
-                };
+                let want_m = if i == 6 { 0xabcd } else if i == 7 { 0x777 } else { SENTINEL };
                 if dword(&u50, i) != want_m {
-                    failures.push(format!(
-                        "mode {mode}: u50 word {i} = {:#x}, want {want_m:#x}",
-                        dword(&u50, i)
-                    ));
+                    failures.push(format!("mode {mode}: u50 word {i} = {:#x}, want {want_m:#x}", dword(&u50, i)));
                 }
                 if dword(&u10, i) != 0 {
                     failures.push(format!("mode {mode}: u10[{i}] written"));
@@ -1454,14 +906,9 @@ mod tests {
             // commits 1, flags 1, ray records 5, screen records 0, u43 5, u32 5, u36 5, u38 4 in
             // mode 0, water marks 0 (p8's water plane, empty grid), grid marks 0, u50 1, u42 0, u40 5.
             let (a, b, c38) = if mode == 2 { (5, 0, 0) } else { (0, 5, 4) };
-            let want_counts = [
-                7, 5, a, b, 2, 2, 3, 1, 2, 1, 0, 4, 1, 0, 0, 0, 1, 1, 1, 5, 0, 5, 5, 5, c38, 0, 0,
-                1, 0, 5,
-            ];
+            let want_counts = [7, 5, a, b, 2, 2, 3, 1, 2, 1, 0, 4, 1, 0, 0, 0, 1, 1, 1, 5, 0, 5, 5, 5, c38, 0, 0, 1, 0, 5];
             if counted != want_counts {
-                failures.push(format!(
-                    "mode {mode}: counters {counted:?}, want {want_counts:?}"
-                ));
+                failures.push(format!("mode {mode}: counters {counted:?}, want {want_counts:?}"));
             }
         }
         eprintln!("rt_vbuffer: {} failure(s)", failures.len());
@@ -1486,9 +933,7 @@ mod tests {
     #[test]
     fn rt_vbuffer_alpha_screen_reuse_vertex_colours_grids_and_list_a() {
         let _guard = STATS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         let kernels = kernels(host).expect("the kernel");
         let pso = pipeline(host, kernels, 0).expect("the kernel's pipeline");
         let f = |x: f32| x.to_bits();
@@ -1626,99 +1071,36 @@ mod tests {
         let cmd = host.queue.commandBuffer().unwrap();
         let mut views = Views::default();
         let mut scratch = Vec::new();
-        assert!(
-            rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b_alpha, 1).is_some()
-        );
-        for (va_b, meshes) in [
-            (va_back, std::slice::from_ref(&back_sq)),
-            (va_sr, &sr_sq[..]),
-            (va_water, &water_tri[..]),
-            (va_far, &blas_far[..]),
-        ] {
-            assert!(
-                rt_accel::encode_build_on(
-                    host,
-                    &cmd,
-                    &mut views,
-                    &mut scratch,
-                    &blas_build(va_b, meshes),
-                    1
-                )
-                .is_some()
-            );
+        assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b_alpha, 1).is_some());
+        for (va_b, meshes) in [(va_back, std::slice::from_ref(&back_sq)), (va_sr, &sr_sq[..]), (va_water, &water_tri[..]), (va_far, &blas_far[..])] {
+            assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &blas_build(va_b, meshes), 1).is_some());
         }
-        assert!(
-            rt_accel::encode_build_on(
-                host,
-                &cmd,
-                &mut views,
-                &mut scratch,
-                &tlas_build(va_near, &near_inst),
-                1
-            )
-            .is_some()
-        );
+        assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &tlas_build(va_near, &near_inst), 1).is_some());
         let far_inst = [instance(move_x(0.0, -50.0), 0x10, 0x01, 10, va_far)];
-        assert!(
-            rt_accel::encode_build_on(
-                host,
-                &cmd,
-                &mut views,
-                &mut scratch,
-                &tlas_build(va_far, &far_inst),
-                1
-            )
-            .is_some()
-        );
-        assert!(
-            rt_accel::encode_build_on(
-                host,
-                &cmd,
-                &mut views,
-                &mut scratch,
-                &tlas_build(
-                    va_356,
-                    &[instance(move_x(0.0, -50.0), 0x11, 0x01, 10, va_far)]
-                ),
-                1
-            )
-            .is_some()
-        );
+        assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &tlas_build(va_far, &far_inst), 1).is_some());
+        assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &tlas_build(va_356, &[instance(move_x(0.0, -50.0), 0x11, 0x01, 10, va_far)]), 1).is_some());
         cmd.commit();
         cmd.waitUntilCompleted();
 
         let t355 = rt_accel::get_tlas(va_far).unwrap();
         let t354 = rt_accel::get_tlas(va_near).unwrap();
         let t356 = rt_accel::get_tlas(va_356).unwrap();
-        let (meta355, meta354) = (
-            t355.instance_meta.clone().unwrap(),
-            t354.instance_meta.clone().unwrap(),
-        );
+        let (meta355, meta354) = (t355.instance_meta.clone().unwrap(), t354.instance_meta.clone().unwrap());
 
         let px = |x: u32, y: u32| x | y << 16;
         // 4 pixels: (0,0), (1,0), (2,0), (0,1).
         let t405 = buf(host, 16, &[(0, 4 << 27)], 0);
-        let t408 = buf(
-            host,
-            64,
-            &[(0, px(0, 0)), (4, px(1, 0)), (8, px(2, 0)), (12, px(0, 1))],
-            0,
-        );
+        let t408 = buf(host, 64, &[(0, px(0, 0)), (4, px(1, 0)), (8, px(2, 0)), (12, px(0, 1))], 0);
         let t16 = buf(
             host,
             288,
             &[
-                (0x08, f(1.0)),
-                (0x0c, f(0.0)), // lin = 1 / (1 - d)
-                (0x10, f(4.0)),
-                (0x18, f(3.5)), // rx = 4*ndcX + 3.5
-                (0x30, f(1.0)), // rz = 1.0
-                (17 * 4, f(8.0)),
-                (18 * 4, f(8.0)), // screen W, H = 8, 8
-                (19 * 4, f(0.0)),
-                (20 * 4, f(0.0)), // motion scale = 0
-                (0x4c, f(0.125)),
-                (0x50, f(0.125)), // 1/W, 1/H = 1/8
+                (0x08, f(1.0)), (0x0c, f(0.0)),             // lin = 1 / (1 - d)
+                (0x10, f(4.0)), (0x18, f(3.5)),             // rx = 4*ndcX + 3.5
+                (0x30, f(1.0)),                             // rz = 1.0
+                (17 * 4, f(8.0)), (18 * 4, f(8.0)),         // screen W, H = 8, 8
+                (19 * 4, f(0.0)), (20 * 4, f(0.0)),         // motion scale = 0
+                (0x4c, f(0.125)), (0x50, f(0.125)),         // 1/W, 1/H = 1/8
             ],
             0,
         );
@@ -1726,23 +1108,17 @@ mod tests {
             host,
             1024,
             &[
-                (0, f(8.0)),
-                (16, f(8.0)),
-                (32, f(8.0)),
-                (48, f(8.0)),
-                (64, f(8.0)),
-                (80, f(8.0)),
-                (43 * 4, f(0.1)),       // kL
-                (154 * 4, 0x7),         // alpha test enabled for modes 0,1,2
-                (156 * 4, 77),          // miss bin
-                (170 * 4, 0),           // enable t212 + t396 check in mode 0
-                (176 * 4, 0),           // list A selected when s2m=false & rc2!=0
-                (177 * 4, 0x3c00_0202), // BW mode 0: lo=2, hi=2, H=1.0
-                (180 * 4, f(0.1)),
-                (181 * 4, f(2.0)),
-                (188 * 4, 55),     // screen-reuse bin 55
-                (191 * 4, f(2.0)), // pick = 2.0 > rnd1 (always true in mode 0)
-                (193 * 4, f(0.0)), // t396 bias = 0
+                (0, f(8.0)), (16, f(8.0)), (32, f(8.0)), (48, f(8.0)), (64, f(8.0)), (80, f(8.0)),
+                (43 * 4, f(0.1)),                           // kL
+                (154 * 4, 0x7),                             // alpha test enabled for modes 0,1,2
+                (156 * 4, 77),                              // miss bin
+                (170 * 4, 0),                               // enable t212 + t396 check in mode 0
+                (176 * 4, 0),                               // list A selected when s2m=false & rc2!=0
+                (177 * 4, 0x3c00_0202),                     // BW mode 0: lo=2, hi=2, H=1.0
+                (180 * 4, f(0.1)), (181 * 4, f(2.0)),
+                (188 * 4, 55),                              // screen-reuse bin 55
+                (191 * 4, f(2.0)),                          // pick = 2.0 > rnd1 (always true in mode 0)
+                (193 * 4, f(0.0)),                          // t396 bias = 0
             ],
             0,
         );
@@ -1751,15 +1127,12 @@ mod tests {
             host,
             2048,
             &[
-                (0x58c, 2), // NXY = 2
-                (0x590, 2), // NZ = 2
-                (0x634, f(0.0)),
-                (0x638, f(0.0)),
-                (0x63c, f(0.0)),
-                (0x640, f(0.05)),  // cx=0.05*x, cy=0.05*y
-                (0x690, f(0.05)),  // cz = 0.05*z
-                (0x730, 1),        // 1 Grid B level
-                (0x7c8, f(100.0)), // Rad = 100 -> near
+                (0x58c, 2),                                 // NXY = 2
+                (0x590, 2),                                 // NZ = 2
+                (0x634, f(0.0)), (0x638, f(0.0)), (0x63c, f(0.0)), (0x640, f(0.05)), // cx=0.05*x, cy=0.05*y
+                (0x690, f(0.05)),                           // cz = 0.05*z
+                (0x730, 1),                                 // 1 Grid B level
+                (0x7c8, f(100.0)),                          // Rad = 100 -> near
             ],
             0,
         );
@@ -1785,30 +1158,17 @@ mod tests {
             let off = 32 + v * 4;
             let sx = ((0.75f32 * 32767.0).round() as i16) as u16;
             let sy = ((0.5f32 * 32767.0).round() as i16) as u16;
-            vb_acc[off..off + 4]
-                .copy_from_slice(&(u32::from(sx) | (u32::from(sy) << 16)).to_le_bytes());
+            vb_acc[off..off + 4].copy_from_slice(&(u32::from(sx) | (u32::from(sy) << 16)).to_le_bytes());
         }
         // DEC encoding helper for (x, y, z) all >= 0, e = 24 (scale 1.0), mag_word = round(val * 1.0) << shift
         let enc_dec_pos = |mx: u32, my: u32, mz: u32| -> u32 {
             (24u32 << 27) | ((mx & 0xff) << 1) | ((my & 0xff) << 10) | ((mz & 0xff) << 19)
         };
         let va_cols: [u32; 16] = [
-            0,
-            enc_dec_pos(4, 0, 0), // v0: stride 2 words, +1 word offset = dw1
-            0,
-            enc_dec_pos(0, 4, 0), // v1
-            0,
-            enc_dec_pos(0, 0, 4), // v2
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
+            0, enc_dec_pos(4, 0, 0), // v0: stride 2 words, +1 word offset = dw1
+            0, enc_dec_pos(0, 4, 0), // v1
+            0, enc_dec_pos(0, 0, 4), // v2
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         ];
         let mut va_bytes = vec![0u8; 64];
         for (i, w) in va_cols.iter().enumerate() {
@@ -1816,20 +1176,8 @@ mod tests {
         }
 
         let make_shared_buf = |bytes: &[u8]| -> Buffer {
-            let b = host
-                .device
-                .newBufferWithLength_options(
-                    bytes.len().max(16),
-                    MTLResourceOptions::StorageModeShared,
-                )
-                .unwrap();
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    bytes.as_ptr(),
-                    b.contents().as_ptr().cast::<u8>(),
-                    bytes.len(),
-                )
-            };
+            let b = host.device.newBufferWithLength_options(bytes.len().max(16), MTLResourceOptions::StorageModeShared).unwrap();
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), b.contents().as_ptr().cast::<u8>(), bytes.len()) };
             Shared(b)
         };
         let hb_cl = make_shared_buf(&ib_cluster);
@@ -1839,38 +1187,18 @@ mod tests {
         let hb_va = make_shared_buf(&va_bytes);
         // 2x1 alpha texture: (0,0) alpha=0.05, (1,0) alpha=0.90
         let alpha_tex = {
-            let d = unsafe {
-                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                    MTLPixelFormat::RGBA16Float,
-                    2,
-                    1,
-                    false,
-                )
-            };
+            let d = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::RGBA16Float, 2, 1, false) };
             d.setUsage(MTLTextureUsage::ShaderRead);
             d.setStorageMode(MTLStorageMode::Shared);
             let t = host.device.newTextureWithDescriptor(&d).unwrap();
             let a_lo = half_bits(0.05f32).to_le_bytes();
             let a_hi = half_bits(0.90f32).to_le_bytes();
             let data: [u8; 16] = [
-                0, 0, 0, 0, 0, 0, a_lo[0], a_lo[1], 0, 0, 0, 0, 0, 0, a_hi[0], a_hi[1],
+                0, 0, 0, 0, 0, 0, a_lo[0], a_lo[1],
+                0, 0, 0, 0, 0, 0, a_hi[0], a_hi[1],
             ];
-            let r = MTLRegion {
-                origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                size: MTLSize {
-                    width: 2,
-                    height: 1,
-                    depth: 1,
-                },
-            };
-            unsafe {
-                t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                    r,
-                    0,
-                    NonNull::new(data.as_ptr().cast_mut().cast()).unwrap(),
-                    16,
-                )
-            };
+            let r = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: 2, height: 1, depth: 1 } };
+            unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(r, 0, NonNull::new(data.as_ptr().cast_mut().cast()).unwrap(), 16) };
             Shared(t)
         };
         let heap_entries: [[u64; 3]; 7] = [
@@ -1883,10 +1211,7 @@ mod tests {
             [0, alpha_tex.gpuResourceID().to_raw(), 0],
         ];
         let heap = make_shared_buf(unsafe {
-            std::slice::from_raw_parts(
-                heap_entries.as_ptr().cast::<u8>(),
-                size_of_val(&heap_entries),
-            )
+            std::slice::from_raw_parts(heap_entries.as_ptr().cast::<u8>(), size_of_val(&heap_entries))
         });
 
         let m = |r: usize, dw: usize| r * 116 + dw * 4;
@@ -1895,30 +1220,13 @@ mod tests {
             116 * 32,
             &[
                 // rec 10: alpha reject (`dw21 = 0.5f > alpha 0.05f`), cluster IB=1, UV=3 (`fmt=2`), tex=6
-                (m(10, 3), 1),
-                (m(10, 4), 3),
-                (m(10, 13), 6),
-                (m(10, 17), f(1.0)),
-                (m(10, 18), f(1.0)),
-                (m(10, 21), f(0.5)),
+                (m(10, 3), 1), (m(10, 4), 3), (m(10, 13), 6),
+                (m(10, 17), f(1.0)), (m(10, 18), f(1.0)), (m(10, 21), f(0.5)),
                 // rec 11: opaque u32-IB vertex colour (`M1 & 8 == 0`, `aIdx = 5`, `ibIdx = 2`, `d6 = 0`, `d7 = 0`, `d8 = 2`)
-                (m(11, 3), 2),
-                (m(11, 5), 5),
-                (m(11, 6), 0),
-                (m(11, 7), 0),
-                (m(11, 8), 2),
+                (m(11, 3), 2), (m(11, 5), 5), (m(11, 6), 0), (m(11, 7), 0), (m(11, 8), 2),
                 // rec 12: alpha accept (`dw21 = 0.5f <= alpha 0.90f`), flip bit (`dw1 = 1 << 6`), SNORM UV=4, ALSO cluster-IB vertex colour (`d6 = -1`)!
-                (m(12, 1), 1 << 6),
-                (m(12, 3), 1),
-                (m(12, 4), 4),
-                (m(12, 5), 5),
-                (m(12, 6), u32::MAX),
-                (m(12, 7), 0),
-                (m(12, 8), 2),
-                (m(12, 13), 6),
-                (m(12, 17), f(1.0)),
-                (m(12, 18), f(1.0)),
-                (m(12, 21), f(0.5)),
+                (m(12, 1), 1 << 6), (m(12, 3), 1), (m(12, 4), 4), (m(12, 5), 5), (m(12, 6), u32::MAX), (m(12, 7), 0), (m(12, 8), 2),
+                (m(12, 13), 6), (m(12, 17), f(1.0)), (m(12, 18), f(1.0)), (m(12, 21), f(0.5)),
                 // rec 13: screen reuse (`M1 = 8` fallback colour K=0)
                 (m(13, 1), 8),
                 // rec 14: list-A + grid/water (`M1 = 8`)
@@ -1944,36 +1252,17 @@ mod tests {
         //   p(0,1): N=(0, 0.6, -0.8) (`u12=3218, v12=4095`) + bit31 -> 0x80ff_fc92
         let oct_sr = 0x8000_0000u32 | (4095u32 << 12) | 3218u32;
         let u37 = tex(host, MTLPixelFormat::R32Uint, 4, |x, y| {
-            let w = if (x, y) == (0, 1) {
-                oct_sr
-            } else {
-                0x88ff_ffff
-            };
+            let w = if (x, y) == (0, 1) { oct_sr } else { 0x88ff_ffff };
             w.to_le_bytes().to_vec()
         });
-        let t331 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| {
-            5.0f32.to_le_bytes().to_vec()
-        });
+        let t331 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| 5.0f32.to_le_bytes().to_vec());
         // t59 = 0.0 -> dmin=0 -> lin = 1 / (0 + 1 - 0) = 1.0 == cwp!
-        let t59 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| {
-            0.0f32.to_le_bytes().to_vec()
-        });
+        let t59 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| 0.0f32.to_le_bytes().to_vec());
         // t396 = 1.0 -> prev depth matches lin=1.0!
-        let t396 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| {
-            1.0f32.to_le_bytes().to_vec()
-        });
-        let (t101, t102) = (
-            tex(host, MTLPixelFormat::R32Float, 4, |_, _| {
-                0.0f32.to_le_bytes().to_vec()
-            }),
-            tex(host, MTLPixelFormat::R32Float, 4, |_, _| {
-                0.0f32.to_le_bytes().to_vec()
-            }),
-        );
+        let t396 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| 1.0f32.to_le_bytes().to_vec());
+        let (t101, t102) = (tex(host, MTLPixelFormat::R32Float, 4, |_, _| 0.0f32.to_le_bytes().to_vec()), tex(host, MTLPixelFormat::R32Float, 4, |_, _| 0.0f32.to_le_bytes().to_vec()));
         // t410 screen normal (0, 0, +1): w = (0x800 << 12) | 0x800 = 0x0080_0800 -> bytes [0x00, 0x08, 0x80, 0xff]
-        let t410 = tex(host, MTLPixelFormat::RGBA8Unorm, 4, |_, _| {
-            vec![0x00, 0x08, 0x80, 0xff]
-        });
+        let t410 = tex(host, MTLPixelFormat::RGBA8Unorm, 4, |_, _| vec![0x00, 0x08, 0x80, 0xff]);
         let t212 = tex(host, MTLPixelFormat::RG32Float, 8, |_, _| vec![0; 8]);
 
         let u10 = buf(host, 64, &[], 0);
@@ -1983,112 +1272,39 @@ mod tests {
         let u42 = buf(host, 4 * 128, &[], 0);
         let u40 = buf(host, 4 * 128, &[], 0);
         let dbg = buf(host, 16 * 64, &[], 0);
-        let u38 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| {
-            SENTINEL.to_le_bytes().to_vec()
-        });
-        let u36 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| {
-            SENTINEL.to_le_bytes().to_vec()
-        });
-        let u32t = tex(host, MTLPixelFormat::RGBA32Float, 16, |_, _| {
-            [f(-7.0); 4].iter().flat_map(|w| w.to_le_bytes()).collect()
-        });
+        let u38 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| SENTINEL.to_le_bytes().to_vec());
+        let u36 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| SENTINEL.to_le_bytes().to_vec());
+        let u32t = tex(host, MTLPixelFormat::RGBA32Float, 16, |_, _| [f(-7.0); 4].iter().flat_map(|w| w.to_le_bytes()).collect());
 
         let args = Args {
-            rc0: 0,
-            rc2: 1,
-            rc3: 1,
-            b405: 16,
-            f405: 0,
-            b408: 64,
-            f408: 0,
-            b16: 288,
-            b17: 1024,
-            b12t: 2048,
-            n339: 32,
-            b0: 512,
-            n347: 17,
-            n340: 4,
-            n341: 4,
-            n346: 4,
-            bb12: 4096,
-            b13: 2048,
-            n10: 16,
-            f10: 0,
-            n50: 8,
-            n41: 3 * 64,
-            f41: 0,
-            n43: 64,
-            f43: 0,
-            n42: 128,
-            n40: 128,
-            nheap: heap_entries.len() as u32,
-            nmeta355: t355.instance_count,
-            nmeta354: t354.instance_count,
-            ndbg: 64,
-            pad: 0,
+            rc0: 0, rc2: 1, rc3: 1, b405: 16, f405: 0, b408: 64, f408: 0, b16: 288, b17: 1024, b12t: 2048, n339: 32, b0: 512,
+            n347: 17, n340: 4, n341: 4, n346: 4, bb12: 4096, b13: 2048, n10: 16, f10: 0, n50: 8, n41: 3 * 64, f41: 0, n43: 64, f43: 0,
+            n42: 128, n40: 128, nheap: heap_entries.len() as u32, nmeta355: t355.instance_count, nmeta354: t354.instance_count, ndbg: 64, pad: 0,
         };
         let bound = Bound {
             tlases: [&t355, &t354, &t356],
             metas: [&meta355, &meta354],
-            buffers: [
-                &t405, &t408, &t16, &b17, &t12, &t339, &b0, &t347, &t340, &t341, &t346, &b12, &t13,
-                &u10, &u50, &u41, &u43, &u42, &u40,
-            ],
+            buffers: [&t405, &t408, &t16, &b17, &t12, &t339, &b0, &t347, &t340, &t341, &t346, &b12, &t13, &u10, &u50, &u41, &u43, &u42, &u40],
             heap: &heap,
             dbg: &dbg.0,
-            textures: [
-                &u37, &t331, &t59, &t410, &t212, &t396, &t101, &t102, &u38, &u32t, &u36,
-            ],
+            textures: [&u37, &t331, &t59, &t410, &t212, &t396, &t101, &t102, &u38, &u32t, &u36],
             args,
         };
-        let before: [u32; STATS] = unsafe {
-            kernels
-                .stats
-                .contents()
-                .as_ptr()
-                .cast::<[u32; STATS]>()
-                .read_volatile()
-        };
+        let before: [u32; STATS] = unsafe { kernels.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
         let cmd = host.queue.commandBuffer().unwrap();
         let encoder = cmd.computeCommandEncoder().unwrap();
         for res in [&hb_cl, &hb_u32, &hb_vbrej, &hb_vbacc, &hb_va] {
-            encoder.useResource_usage(
-                ProtocolObject::from_ref(&*res.0),
-                objc2_metal::MTLResourceUsage::Read,
-            );
+            encoder.useResource_usage(ProtocolObject::from_ref(&*res.0), objc2_metal::MTLResourceUsage::Read);
         }
-        encoder.useResource_usage(
-            ProtocolObject::from_ref(&*alpha_tex.0),
-            objc2_metal::MTLResourceUsage::Read,
-        );
+        encoder.useResource_usage(ProtocolObject::from_ref(&*alpha_tex.0), objc2_metal::MTLResourceUsage::Read);
         encode(&encoder, &pso, kernels, &bound);
-        encoder.dispatchThreadgroups_threadsPerThreadgroup(
-            MTLSize {
-                width: 1,
-                height: 1,
-                depth: 1,
-            },
-            MTLSize {
-                width: 32,
-                height: 1,
-                depth: 1,
-            },
-        );
+        encoder.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 32, height: 1, depth: 1 });
         encoder.endEncoding();
         cmd.commit();
         cmd.waitUntilCompleted();
         assert_eq!(cmd.status(), objc2_metal::MTLCommandBufferStatus::Completed);
-        let after: [u32; STATS] = unsafe {
-            kernels
-                .stats
-                .contents()
-                .as_ptr()
-                .cast::<[u32; STATS]>()
-                .read_volatile()
-        };
-        let counted: Vec<u32> = (0..STATS)
-            .map(|i| after[i].wrapping_sub(before[i]))
-            .collect();
+        let after: [u32; STATS] = unsafe { kernels.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
+        let counted: Vec<u32> = (0..STATS).map(|i| after[i].wrapping_sub(before[i])).collect();
 
         let bins = texels(&u36, 1);
         let colour = texels(&u38, 1);
@@ -2099,23 +1315,11 @@ mod tests {
         assert_eq!(counted[15], 1, "screen_resolved mismatch: {counted:?}");
         assert_eq!(counted[20], 1, "u41_screen_records mismatch: {counted:?}");
         assert_eq!(bins[8], 55, "screen-reuse bin must be 55 without 0x8000");
-        assert_eq!(
-            dword(&u40, 55),
-            1,
-            "screen-reuse u40[55] histogram must increment"
-        );
+        assert_eq!(dword(&u40, 55), 1, "screen-reuse u40[55] histogram must increment");
         // Check list A (`rc2 = 1`, `s2m = false`): `p(0,0)` rec 11, `p(1,0)` rec 12, `p(2,0)` rec 14 -> u36 = bin | 0x8000 and u42[bin] == 1!
         for &(pix, bin) in &[(0usize, 11u32), (1usize, 12), (2usize, 14)] {
-            assert_eq!(
-                bins[pix],
-                bin | 0x8000,
-                "list A pixel {pix} u36 must have 0x8000"
-            );
-            assert_eq!(
-                dword(&u42, bin as usize),
-                1,
-                "list A pixel {pix} u42[{bin}] must be 1"
-            );
+            assert_eq!(bins[pix], bin | 0x8000, "list A pixel {pix} u36 must have 0x8000");
+            assert_eq!(dword(&u42, bin as usize), 1, "list A pixel {pix} u42[{bin}] must be 1");
         }
         // Check mode-0 vertex colours (`u38`): `enc_dec_pos(4,0,0)` places `4` into bits `[8..1]`, so
         // `dec_mag` reads `8.0`: (w=0.25*(8,0,0), bi=0.25*(0,8,0), bj=0.5*(0,0,8)) = (2, 2, 4).
@@ -2129,32 +1333,17 @@ mod tests {
             [ch(0), ch(9), ch(18)]
         };
         for &(pix, label) in &[(0usize, "u32 IB"), (1usize, "cluster IB")] {
-            assert_ne!(
-                colour[pix], 0,
-                "p{pix} mode-0 {label} vertex colour must be non-zero"
-            );
+            assert_ne!(colour[pix], 0, "p{pix} mode-0 {label} vertex colour must be non-zero");
             assert_ne!(colour[pix], SENTINEL);
             let rgb = dec(colour[pix]);
             for (got, want) in rgb.into_iter().zip([2.0f32, 2.0, 4.0]) {
-                assert!(
-                    (got - want).abs() < 0.04,
-                    "p{pix} {label} u38 {rgb:?} want (2, 2, 4)"
-                );
+                assert!((got - want).abs() < 0.04, "p{pix} {label} u38 {rgb:?} want (2, 2, 4)");
             }
         }
         // Check Grid B + Water u10 marks: p2 triggers both S_U10_WATER (25) and S_U10_GRID (26), and writes 64 (0x40) into u10!
-        assert!(
-            counted[25] >= 1,
-            "water mark counter should increment: {counted:?}"
-        );
-        assert!(
-            counted[26] >= 1,
-            "grid mark counter should increment: {counted:?}"
-        );
-        assert!(
-            (0..16).any(|i| dword(&u10, i) == 64),
-            "u10 must receive mark value 64"
-        );
+        assert!(counted[25] >= 1, "water mark counter should increment: {counted:?}");
+        assert!(counted[26] >= 1, "grid mark counter should increment: {counted:?}");
+        assert!((0..16).any(|i| dword(&u10, i) == 64), "u10 must receive mark value 64");
 
         for v in [va_alpha, va_back, va_sr, va_water, va_near, va_far, va_356] {
             rt_accel::mapping_replaced(v as usize, 64);
@@ -2173,9 +1362,7 @@ mod tests {
     #[test]
     fn rt_vbuffer_typed_u16_ib_and_null_t410_screen_reuse() {
         let _guard = STATS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(host) = crate::metal::test_host() else {
-            return;
-        };
+        let Some(host) = crate::metal::test_host() else { return };
         let kernels = kernels(host).expect("the kernel");
         let pso = pipeline(host, kernels, 0).expect("the kernel's pipeline");
 
@@ -2200,28 +1387,17 @@ mod tests {
         let mut views = Views::default();
         let mut scratch = Vec::new();
         for b in [blas_build(va_hit, &blas_hit), blas_build(va_up, &blas_up)] {
-            assert!(
-                rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some()
-            );
+            assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some());
         }
-        for b in [
-            tlas_build(va_near, &near_inst),
-            tlas_build(va_far, &far_inst),
-            tlas_build(va_356, &t356_inst),
-        ] {
-            assert!(
-                rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some()
-            );
+        for b in [tlas_build(va_near, &near_inst), tlas_build(va_far, &far_inst), tlas_build(va_356, &t356_inst)] {
+            assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some());
         }
         cmd.commit();
         cmd.waitUntilCompleted();
         let t354 = rt_accel::get_tlas(va_near).unwrap();
         let t355 = rt_accel::get_tlas(va_far).unwrap();
         let t356 = rt_accel::get_tlas(va_356).unwrap();
-        let (meta354, meta355) = (
-            t354.instance_meta.clone().unwrap(),
-            t355.instance_meta.clone().unwrap(),
-        );
+        let (meta354, meta355) = (t354.instance_meta.clone().unwrap(), t355.instance_meta.clone().unwrap());
 
         let f = |x: f32| x.to_bits();
         let px = |x: u32, y: u32| x | (y << 16);
@@ -2232,15 +1408,8 @@ mod tests {
             host,
             288,
             &[
-                (8, f(1.0)),
-                (12, f(0.0)),
-                (0x10, f(2.0)),
-                (0x18, f(1.5)),
-                (0x30, f(1.0)),
-                (17 * 4, f(4.0)),
-                (18 * 4, f(4.0)),
-                (0x4c, f(0.25)),
-                (0x50, f(0.125)),
+                (8, f(1.0)), (12, f(0.0)), (0x10, f(2.0)), (0x18, f(1.5)), (0x30, f(1.0)),
+                (17 * 4, f(4.0)), (18 * 4, f(4.0)), (0x4c, f(0.25)), (0x50, f(0.125)),
             ],
             0,
         );
@@ -2248,15 +1417,8 @@ mod tests {
             host,
             1024,
             &[
-                (0, f(8.0)),
-                (16, f(8.0)),
-                (32, f(8.0)),
-                (48, f(8.0)),
-                (64, f(8.0)),
-                (80, f(8.0)),
-                (156 * 4, 77),
-                (188 * 4, 55),
-                (191 * 4, f(1.0)),
+                (0, f(8.0)), (16, f(8.0)), (32, f(8.0)), (48, f(8.0)), (64, f(8.0)), (80, f(8.0)),
+                (156 * 4, 77), (188 * 4, 55), (191 * 4, f(1.0)),
             ],
             0,
         );
@@ -2264,31 +1426,16 @@ mod tests {
 
         // R16_UINT typed buffer IB: [0u16, 1u16, 2u16] = 6 bytes, viewed via MTLPixelFormat::R16Uint texture_buffer.
         let make_shared_buf = |bytes: &[u8]| -> Buffer {
-            let align = host
-                .device
-                .minimumTextureBufferAlignmentForPixelFormat(MTLPixelFormat::R16Uint)
-                .max(16);
+            let align = host.device.minimumTextureBufferAlignmentForPixelFormat(MTLPixelFormat::R16Uint).max(16);
             let len = bytes.len().max(align).next_multiple_of(align);
-            let b = host
-                .device
-                .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
-                .unwrap();
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    bytes.as_ptr(),
-                    b.contents().as_ptr().cast::<u8>(),
-                    bytes.len(),
-                )
-            };
+            let b = host.device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared).unwrap();
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), b.contents().as_ptr().cast::<u8>(), bytes.len()) };
             Shared(b)
         };
         let ib_u16_bytes: [u8; 6] = [0, 0, 1, 0, 2, 0];
         let hb_ib16 = make_shared_buf(&ib_u16_bytes);
         let ib16_tbuf = unsafe {
-            let align = host
-                .device
-                .minimumTextureBufferAlignmentForPixelFormat(MTLPixelFormat::R16Uint)
-                .max(1);
+            let align = host.device.minimumTextureBufferAlignmentForPixelFormat(MTLPixelFormat::R16Uint).max(1);
             let bpr = 6usize.next_multiple_of(align);
             let desc = MTLTextureDescriptor::textureBufferDescriptorWithPixelFormat_width_resourceOptions_usage(
                 MTLPixelFormat::R16Uint,
@@ -2296,41 +1443,20 @@ mod tests {
                 hb_ib16.0.resourceOptions(),
                 MTLTextureUsage::ShaderRead,
             );
-            Shared(
-                hb_ib16
-                    .0
-                    .newTextureWithDescriptor_offset_bytesPerRow(&desc, 0, bpr)
-                    .unwrap(),
-            )
+            Shared(hb_ib16.0.newTextureWithDescriptor_offset_bytesPerRow(&desc, 0, bpr).unwrap())
         };
         let enc_dec_pos = |mx: u32, my: u32, mz: u32| -> u32 {
             (24u32 << 27) | ((mx & 0xff) << 1) | ((my & 0xff) << 10) | ((mz & 0xff) << 19)
         };
-        let va_cols: [u32; 8] = [
-            0,
-            enc_dec_pos(4, 0, 0),
-            0,
-            enc_dec_pos(0, 4, 0),
-            0,
-            enc_dec_pos(0, 0, 4),
-            0,
-            0,
-        ];
+        let va_cols: [u32; 8] = [0, enc_dec_pos(4, 0, 0), 0, enc_dec_pos(0, 4, 0), 0, enc_dec_pos(0, 0, 4), 0, 0];
         let hb_va = make_shared_buf(&bytemuck_u32(&va_cols));
         let heap_entries: [[u64; 3]; 3] = [
             [0, 0, 0],
-            [
-                hb_ib16.gpuAddress(),
-                ib16_tbuf.gpuResourceID().to_raw(),
-                6u64 | (1u64 << 63),
-            ],
+            [hb_ib16.gpuAddress(), ib16_tbuf.gpuResourceID().to_raw(), 6u64 | (1u64 << 63)],
             [hb_va.gpuAddress(), 0, (va_cols.len() * 4) as u64],
         ];
         let heap = make_shared_buf(unsafe {
-            std::slice::from_raw_parts(
-                heap_entries.as_ptr().cast::<u8>(),
-                size_of_val(&heap_entries),
-            )
+            std::slice::from_raw_parts(heap_entries.as_ptr().cast::<u8>(), size_of_val(&heap_entries))
         });
 
         let m = |r: usize, dw: usize| r * 116 + dw * 4;
@@ -2339,11 +1465,7 @@ mod tests {
             116 * 16,
             &[
                 // rec 10: non-clustered (`d6 = 0`) R16_UINT IB at heap[1], VA at heap[2] (stride 2)
-                (m(10, 3), 1),
-                (m(10, 5), 2),
-                (m(10, 6), 0),
-                (m(10, 7), 0),
-                (m(10, 8), 2),
+                (m(10, 3), 1), (m(10, 5), 2), (m(10, 6), 0), (m(10, 7), 0), (m(10, 8), 2),
                 // rec 11: M1 = 8 (constant K = 0)
                 (m(11, 1), 8),
             ],
@@ -2365,29 +1487,15 @@ mod tests {
         //   -> R = (0, 0.96, +0.28), rv = -0.28 <= 0 (skips t410) -> ACCEPTED as screen reuse (bin 55).
         let oct_up = 0x8000_0000u32 | (4095u32 << 12) | 2925u32;
         let u37 = tex(host, MTLPixelFormat::R32Uint, 4, |x, y| {
-            let w = if (x, y) == (0, 1) {
-                oct_up
-            } else {
-                0x80ff_ffff
-            };
+            let w = if (x, y) == (0, 1) { oct_up } else { 0x80ff_ffff };
             w.to_le_bytes().to_vec()
         });
-        let t331 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| {
-            5.0f32.to_le_bytes().to_vec()
-        });
-        let t59 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| {
-            0.0f32.to_le_bytes().to_vec()
-        });
-        let t396 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| {
-            1.0f32.to_le_bytes().to_vec()
-        });
+        let t331 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| 5.0f32.to_le_bytes().to_vec());
+        let t59 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| 0.0f32.to_le_bytes().to_vec());
+        let t396 = tex(host, MTLPixelFormat::R32Float, 4, |_, _| 1.0f32.to_le_bytes().to_vec());
         let (t101, t102) = (
-            tex(host, MTLPixelFormat::R32Float, 4, |_, _| {
-                0.0f32.to_le_bytes().to_vec()
-            }),
-            tex(host, MTLPixelFormat::R32Float, 4, |_, _| {
-                0.0f32.to_le_bytes().to_vec()
-            }),
+            tex(host, MTLPixelFormat::R32Float, 4, |_, _| 0.0f32.to_le_bytes().to_vec()),
+            tex(host, MTLPixelFormat::R32Float, 4, |_, _| 0.0f32.to_le_bytes().to_vec()),
         );
         let t212 = tex(host, MTLPixelFormat::RG32Float, 8, |_, _| vec![0; 8]);
         const SENTINEL: u32 = 0xdead_beef;
@@ -2402,120 +1510,39 @@ mod tests {
             let u42 = buf(host, 4 * 128, &[], 0);
             let u40 = buf(host, 4 * 128, &[], 0);
             let dbg = buf(host, 16 * 64, &[], 0);
-            let u38 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| {
-                SENTINEL.to_le_bytes().to_vec()
-            });
-            let u36 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| {
-                SENTINEL.to_le_bytes().to_vec()
-            });
-            let u32t = tex(host, MTLPixelFormat::RGBA32Float, 16, |_, _| {
-                [f(-7.0); 4].iter().flat_map(|w| w.to_le_bytes()).collect()
-            });
+            let u38 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| SENTINEL.to_le_bytes().to_vec());
+            let u36 = tex(host, MTLPixelFormat::R32Uint, 4, |_, _| SENTINEL.to_le_bytes().to_vec());
+            let u32t = tex(host, MTLPixelFormat::RGBA32Float, 16, |_, _| [f(-7.0); 4].iter().flat_map(|w| w.to_le_bytes()).collect());
 
             let args = Args {
-                rc0,
-                rc2: 0,
-                rc3,
-                b405: 16,
-                f405: 0,
-                b408: 64,
-                f408: 0,
-                b16: 288,
-                b17: 1024,
-                b12t: 2048,
-                n339: 16,
-                b0: 512,
-                n347: 16,
-                n340: 4,
-                n341: 4,
-                n346: 4,
-                bb12: 4096,
-                b13: 2048,
-                n10: 16,
-                f10: 0,
-                n50: 8,
-                n41: 3 * 64,
-                f41: 0,
-                n43: 64,
-                f43: 0,
-                n42: 128,
-                n40: 128,
-                nheap: heap_entries.len() as u32,
-                nmeta355: t355.instance_count,
-                nmeta354: t354.instance_count,
-                ndbg: 64,
-                pad: 0,
+                rc0, rc2: 0, rc3, b405: 16, f405: 0, b408: 64, f408: 0, b16: 288, b17: 1024, b12t: 2048, n339: 16, b0: 512,
+                n347: 16, n340: 4, n341: 4, n346: 4, bb12: 4096, b13: 2048, n10: 16, f10: 0, n50: 8, n41: 3 * 64, f41: 0, n43: 64, f43: 0,
+                n42: 128, n40: 128, nheap: heap_entries.len() as u32, nmeta355: t355.instance_count, nmeta354: t354.instance_count, ndbg: 64, pad: 0,
             };
             let bound = Bound {
                 tlases: [&t355, &t354, &t356],
                 metas: [&meta355, &meta354],
-                buffers: [
-                    &t405, &t408, &t16, &b17, &t12, &t339, &b0, &t347, &t340, &t341, &t346, &b12,
-                    &t13, &u10, &u50, &u41, &u43, &u42, &u40,
-                ],
+                buffers: [&t405, &t408, &t16, &b17, &t12, &t339, &b0, &t347, &t340, &t341, &t346, &b12, &t13, &u10, &u50, &u41, &u43, &u42, &u40],
                 heap: &heap,
                 dbg: &dbg.0,
-                textures: [
-                    &u37,
-                    &t331,
-                    &t59,
-                    &kernels.blank,
-                    &t212,
-                    &t396,
-                    &t101,
-                    &t102,
-                    &u38,
-                    &u32t,
-                    &u36,
-                ],
+                textures: [&u37, &t331, &t59, &kernels.blank, &t212, &t396, &t101, &t102, &u38, &u32t, &u36],
                 args,
             };
-            let before: [u32; STATS] = unsafe {
-                kernels
-                    .stats
-                    .contents()
-                    .as_ptr()
-                    .cast::<[u32; STATS]>()
-                    .read_volatile()
-            };
+            let before: [u32; STATS] = unsafe { kernels.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
             let cmd = host.queue.commandBuffer().unwrap();
             let encoder = cmd.computeCommandEncoder().unwrap();
             for res in [&hb_ib16, &hb_va] {
-                encoder
-                    .useResource_usage(ProtocolObject::from_ref(&*res.0), MTLResourceUsage::Read);
+                encoder.useResource_usage(ProtocolObject::from_ref(&*res.0), MTLResourceUsage::Read);
             }
-            encoder.useResource_usage(
-                ProtocolObject::from_ref(&*ib16_tbuf.0),
-                MTLResourceUsage::Read,
-            );
+            encoder.useResource_usage(ProtocolObject::from_ref(&*ib16_tbuf.0), MTLResourceUsage::Read);
             encode(&encoder, &pso, kernels, &bound);
-            encoder.dispatchThreadgroups_threadsPerThreadgroup(
-                MTLSize {
-                    width: 1,
-                    height: 1,
-                    depth: 1,
-                },
-                MTLSize {
-                    width: 32,
-                    height: 1,
-                    depth: 1,
-                },
-            );
+            encoder.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 32, height: 1, depth: 1 });
             encoder.endEncoding();
             cmd.commit();
             cmd.waitUntilCompleted();
             assert_eq!(cmd.status(), objc2_metal::MTLCommandBufferStatus::Completed);
-            let after: [u32; STATS] = unsafe {
-                kernels
-                    .stats
-                    .contents()
-                    .as_ptr()
-                    .cast::<[u32; STATS]>()
-                    .read_volatile()
-            };
-            let counted: Vec<u32> = (0..STATS)
-                .map(|i| after[i].wrapping_sub(before[i]))
-                .collect();
+            let after: [u32; STATS] = unsafe { kernels.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
+            let counted: Vec<u32> = (0..STATS).map(|i| after[i].wrapping_sub(before[i])).collect();
 
             if rc0 == 0 {
                 let colour = texels(&u38, 1);
@@ -2530,23 +1557,14 @@ mod tests {
                 };
                 let rgb = dec(colour[0]);
                 for (got, want) in rgb.into_iter().zip([2.0f32, 2.0, 4.0]) {
-                    assert!(
-                        (got - want).abs() < 0.04,
-                        "R16_UINT IB u38 {rgb:?} want (2, 2, 4)"
-                    );
+                    assert!((got - want).abs() < 0.04, "R16_UINT IB u38 {rgb:?} want (2, 2, 4)");
                 }
             } else {
                 let bins = texels(&u36, 1);
                 // Pixel (0,0) has rv = +1 > 0.01 and null t410 -> sn = (0,0,-1), ff = Rz = -1 < 0 -> rejected (bin 10).
                 // Pixel (0,1) has rv < 0 (skips t410) -> accepted as screen reuse (bin 55).
-                assert_eq!(
-                    counted[15], 1,
-                    "expected 1 screen_resolved with null t410: {counted:?}"
-                );
-                assert_eq!(
-                    bins[0], 10,
-                    "pixel (0,0) must be rejected by null t410 normal check"
-                );
+                assert_eq!(counted[15], 1, "expected 1 screen_resolved with null t410: {counted:?}");
+                assert_eq!(bins[0], 10, "pixel (0,0) must be rejected by null t410 normal check");
                 assert_eq!(bins[8], 55, "pixel (0,1) must be accepted for screen reuse");
             }
         }

@@ -41,26 +41,14 @@ fn the_title_tracers_read_their_structure_through_the_directory() {
         };
         seen += 1;
         let shader = super::translate(&container).unwrap_or_else(|e| panic!("{hash}: {e:?}"));
-        assert!(
-            shader.root_srvs.contains(&SLOT_MEMORY),
-            "{hash}: no memory directory"
-        );
-        assert!(
-            shader.root_uavs.contains(&SLOT_FAULTS),
-            "{hash}: no fault buffer"
-        );
+        assert!(shader.root_srvs.contains(&SLOT_MEMORY), "{hash}: no memory directory");
+        assert!(shader.root_uavs.contains(&SLOT_FAULTS), "{hash}: no fault buffer");
         let kinds: Vec<RootType> = shader.user_data.iter().map(|u| u.root).collect();
-        assert!(
-            kinds.contains(&RootType::Other(USER_MEMORY_BASE)),
-            "{hash}: no memory views' base"
-        );
+        assert!(kinds.contains(&RootType::Other(USER_MEMORY_BASE)), "{hash}: no memory views' base");
         // The structure's own title address, from the host.
         let by_table = kinds.contains(&RootType::Other(USER_VIEW_ADDRESS));
         let by_slot = shader.root_srvs.contains(&SLOT_STRIDES);
-        assert!(
-            by_table || by_slot,
-            "{hash}: the structure's address is not the host's ({kinds:?})"
-        );
+        assert!(by_table || by_slot, "{hash}: the structure's address is not the host's ({kinds:?})");
     }
     if seen == 0 {
         eprintln!("no captured tracers at {CAPTURE}: nothing checked");
@@ -75,42 +63,12 @@ fn the_title_tracers_read_their_structure_through_the_directory() {
 #[test]
 fn the_title_builder_stages_translate() {
     const BUILDER: [&str; 37] = [
-        "4ddd6f9702fab2a7",
-        "caa78b8ca62bc3d6",
-        "28918b7150a7aad5",
-        "5e68767498c57eb6",
-        "190fbf0ebe040169",
-        "35e51bb27a463294",
-        "7bb5b1b91d283a28",
-        "f6e47efa50226beb",
-        "3df629ffc3d0a2a6",
-        "3b90165a77d95cdf",
-        "5c09eb42b7a3c362",
-        "f94e5d8bf4e1cf05",
-        "6f6a359d1166bb27",
-        "c85822de2e41cfaa",
-        "4b5aedc0e96b0770",
-        "198f6dfd2b81bcea",
-        "9205d2655bf8cc88",
-        "cb9647e77864cb3a",
-        "bb55c842c391589f",
-        "14394a322f6dd5c2",
-        "e63d22c4def9ba6a",
-        "e95858837a9aa22d",
-        "f6eb6498409ca974",
-        "f28a33a89eaa2caa",
-        "a197f50cd8481541",
-        "ffd93c8a029ff016",
-        "5552dac6a2b7a1fd",
-        "162216b9cfd91aaf",
-        "b0fc38d36f25b863",
-        "a63e2dfc25ba3155",
-        "894c91654720595f",
-        "3cea4534bbc15632",
-        "5279ae36796c31fc",
-        "5062bc7a48e842f8",
-        "c42a31951201f9a0",
-        "ffd93c8a029ff016",
+        "4ddd6f9702fab2a7", "caa78b8ca62bc3d6", "28918b7150a7aad5", "5e68767498c57eb6", "190fbf0ebe040169", "35e51bb27a463294",
+        "7bb5b1b91d283a28", "f6e47efa50226beb", "3df629ffc3d0a2a6", "3b90165a77d95cdf", "5c09eb42b7a3c362", "f94e5d8bf4e1cf05",
+        "6f6a359d1166bb27", "c85822de2e41cfaa", "4b5aedc0e96b0770", "198f6dfd2b81bcea", "9205d2655bf8cc88", "cb9647e77864cb3a",
+        "bb55c842c391589f", "14394a322f6dd5c2", "e63d22c4def9ba6a", "e95858837a9aa22d", "f6eb6498409ca974", "f28a33a89eaa2caa",
+        "a197f50cd8481541", "ffd93c8a029ff016", "5552dac6a2b7a1fd", "162216b9cfd91aaf", "b0fc38d36f25b863", "a63e2dfc25ba3155",
+        "894c91654720595f", "3cea4534bbc15632", "5279ae36796c31fc", "5062bc7a48e842f8", "c42a31951201f9a0", "ffd93c8a029ff016",
         "5552dac6a2b7a1fd",
     ];
     let mut failed = Vec::new();
@@ -119,10 +77,7 @@ fn the_title_builder_stages_translate() {
             continue;
         };
         match std::panic::catch_unwind(|| super::translate(&container)) {
-            Ok(Ok(shader)) => assert!(
-                shader.root_srvs.contains(&SLOT_MEMORY),
-                "{hash}: no memory directory"
-            ),
+            Ok(Ok(shader)) => assert!(shader.root_srvs.contains(&SLOT_MEMORY), "{hash}: no memory directory"),
             Ok(Err(e)) => failed.push(format!("{hash}: {e:?}")),
             Err(_) => failed.push(format!("{hash}: panicked")),
         }

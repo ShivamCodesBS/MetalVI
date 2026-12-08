@@ -36,10 +36,8 @@ struct Entry {
 
 const SLOTS: usize = 1 << 17;
 /// Guarded 4 KiB pages by title address (0: empty, 1: let through since), and the pool page each shows.
-static GUARDED: [std::sync::atomic::AtomicUsize; SLOTS] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; SLOTS];
-static GUARDED_POOL: [std::sync::atomic::AtomicUsize; SLOTS] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; SLOTS];
+static GUARDED: [std::sync::atomic::AtomicUsize; SLOTS] = [const { std::sync::atomic::AtomicUsize::new(0) }; SLOTS];
+static GUARDED_POOL: [std::sync::atomic::AtomicUsize; SLOTS] = [const { std::sync::atomic::AtomicUsize::new(0) }; SLOTS];
 const NOTES: usize = 1 << 15;
 /// The latest trapped writes: milliseconds, thread, code address, address written, pool address.
 static NOTE: [[AtomicU64; 5]; NOTES] = [const { [const { AtomicU64::new(0) }; 5] }; NOTES];
@@ -47,9 +45,7 @@ static NOTED: AtomicU64 = AtomicU64::new(0);
 
 fn trap() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        budget() != 0 && std::env::var("XH_TRACK_LOADS_TRAP").is_ok_and(|v| v == "1")
-    })
+    *ON.get_or_init(|| budget() != 0 && std::env::var("XH_TRACK_LOADS_TRAP").is_ok_and(|v| v == "1"))
 }
 
 fn slot(page: usize) -> usize {
@@ -91,33 +87,18 @@ pub fn fault(addr: usize, rip: usize) -> bool {
         }
         if k == page {
             // (Once: a fault there that opening does not cure goes on as any other.)
-            if GUARDED[i]
-                .compare_exchange(page, 1, Relaxed, Relaxed)
-                .is_err()
-            {
+            if GUARDED[i].compare_exchange(page, 1, Relaxed, Relaxed).is_err() {
                 return false;
             }
             let pool = GUARDED_POOL[i].load(Relaxed);
             let n = (NOTED.fetch_add(1, Relaxed) as usize) % NOTES;
             let ms = u64::from(super::vm::now_ms());
-            let values = [
-                ms,
-                u64::from(crate::teb::current_thread_id()),
-                rip as u64,
-                addr as u64,
-                (pool + (addr & 0xFFF)) as u64,
-            ];
+            let values = [ms, u64::from(crate::teb::current_thread_id()), rip as u64, addr as u64, (pool + (addr & 0xFFF)) as u64];
             for (cell, v) in NOTE[n].iter().zip(values) {
                 cell.store(v, Relaxed);
             }
             // SAFETY: the page was read-write before it was guarded.
-            unsafe {
-                libc::mprotect(
-                    page as *mut libc::c_void,
-                    4096,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                )
-            };
+            unsafe { libc::mprotect(page as *mut libc::c_void, 4096, libc::PROT_READ | libc::PROT_WRITE) };
             return true;
         }
         i = (i + 1) % SLOTS;
@@ -145,8 +126,7 @@ static TRAPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 /// The trapped writes into pool `[at, at + len)` since `since` ms, by code address.
 fn notes(at: usize, len: usize, since: u32) -> String {
     use std::fmt::Write as _;
-    let mut by: std::collections::BTreeMap<u64, (u32, u64, u64, u64, u64)> =
-        std::collections::BTreeMap::new();
+    let mut by: std::collections::BTreeMap<u64, (u32, u64, u64, u64, u64)> = std::collections::BTreeMap::new();
     for note in NOTE.iter() {
         let [ms, tid, rip, addr, pool] = [0, 1, 2, 3, 4].map(|k| note[k].load(Relaxed));
         if rip == 0 || (pool as usize) < at || pool as usize >= at + len || ms < u64::from(since) {
@@ -155,40 +135,26 @@ fn notes(at: usize, len: usize, since: u32) -> String {
         let e = by.entry(rip).or_insert((0, ms, tid, addr, pool));
         e.0 += 1;
     }
-    let mut out = format!(
-        "[xhost] TRACK   writes trapped in it since {since} ms: {} places\n",
-        by.len()
-    );
+    let mut out = format!("[xhost] TRACK   writes trapped in it since {since} ms: {} places\n", by.len());
     let mut list: Vec<_> = by.into_iter().collect();
     list.sort_by_key(|(_, v)| std::cmp::Reverse(v.0));
     for (rip, (n, ms, tid, addr, pool)) in list.into_iter().take(24) {
-        let _ = writeln!(
-            out,
-            "[xhost] TRACK     {n} pages first written by {} (thread {tid:x}, at {ms} ms, address {addr:#x}, pool offset {:#x})",
-            crate::module::describe(rip as usize),
-            pool as usize - at
-        );
+        let _ = writeln!(out, "[xhost] TRACK     {n} pages first written by {} (thread {tid:x}, at {ms} ms, address {addr:#x}, pool offset {:#x})", crate::module::describe(rip as usize), pool as usize - at);
     }
     out
 }
+
 
 static ENTRIES: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
 static EVENTS: AtomicU64 = AtomicU64::new(0);
 
 fn budget() -> usize {
     static MB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *MB.get_or_init(|| {
-        std::env::var("XH_TRACK_LOADS")
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(0)
-    }) << 20
+    *MB.get_or_init(|| std::env::var("XH_TRACK_LOADS").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0)) << 20
 }
 
 fn words(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
-    bytes
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+    bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
 }
 
 /// The longest run of odd words.
@@ -265,8 +231,7 @@ pub fn loaded(at: usize, len: usize, options: u64) {
         if n < 40 && plain >= 64 {
             let mut where_ = String::new();
             if let (true, Some(dir)) = (n < 12, std::env::var_os("XH_GPU_SCREENSHOT")) {
-                let path =
-                    std::path::PathBuf::from(dir).join(format!("track-odd-{n:02}-{at:x}.bin"));
+                let path = std::path::PathBuf::from(dir).join(format!("track-odd-{n:02}-{at:x}.bin"));
                 let _ = std::fs::write(&path, &was);
                 where_ = format!(", written to {}", path.display());
             }
@@ -280,14 +245,7 @@ pub fn loaded(at: usize, len: usize, options: u64) {
     // What lay there before has new bytes now.
     entries.retain(|e| e.at + e.was.len() <= at || e.at >= at + len);
     SEEN[4].fetch_add(1, Relaxed);
-    entries.push_back(Entry {
-        at,
-        ms: super::vm::now_ms(),
-        was,
-        reported: false,
-        guarded: 0,
-        clean: 0,
-    });
+    entries.push_back(Entry { at, ms: super::vm::now_ms(), was, reported: false, guarded: 0, clean: 0 });
     let mut total: usize = entries.iter().map(|e| e.was.len()).sum();
     while total > budget {
         match entries.pop_front() {
@@ -348,13 +306,7 @@ pub fn heads(what: &dyn Fn() -> String) -> u32 {
         // storage service: not looked at again.)
         // SAFETY: the pool's own mapping.
         let whole = unsafe { std::slice::from_raw_parts(e.at as *const u8, e.was.len()) };
-        let other = words(&e.was)
-            .zip(words(whole))
-            .filter(|(was, now)| {
-                let d = was ^ now;
-                d != 0 && !(d & !3 == 0 && now & d == d)
-            })
-            .count();
+        let other = words(&e.was).zip(words(whole)).filter(|(was, now)| { let d = was ^ now; d != 0 && !(d & !3 == 0 && now & d == d) }).count();
         e.reported = true;
         if other > e.was.len() / 64 {
             continue;
@@ -365,12 +317,7 @@ pub fn heads(what: &dyn Fn() -> String) -> u32 {
             continue;
         }
         let text = said.get_or_insert_with(what);
-        let hex = |b: &[u8]| {
-            words(&b[..b.len().min(64)])
-                .map(|w| format!("{w:08x}"))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
+        let hex = |b: &[u8]| words(&b[..b.len().min(64)]).map(|w| format!("{w:08x}")).collect::<Vec<_>>().join(" ");
         let mut out = format!(
             "[xhost] TRACK HEAD: a loaded chunk's head has {marked} words with bit 0 or 1 set since it was last looked at: pool {:#x} +{:#x}, loaded at {} ms, now {} ms, shown at {:x?}\n[xhost] TRACK HEAD   was {}\n[xhost] TRACK HEAD   now {}\n[xhost] TRACK HEAD   {text}\n",
             e.at,
@@ -387,10 +334,7 @@ pub fn heads(what: &dyn Fn() -> String) -> u32 {
             let all = unsafe { std::slice::from_raw_parts(e.at as *const u8, e.was.len()) };
             let _ = std::fs::write(base.with_extension("was"), &e.was);
             let _ = std::fs::write(base.with_extension("now"), all);
-            out.push_str(&format!(
-                "[xhost] TRACK HEAD   written to {}.was and .now\n",
-                base.display()
-            ));
+            out.push_str(&format!("[xhost] TRACK HEAD   written to {}.was and .now\n", base.display()));
         }
         eprint!("{out}");
     }
@@ -414,10 +358,7 @@ pub fn at_fault(addresses: &[u64]) -> String {
             Ok(entries) => break entries,
             Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
             Err(_) if started.elapsed() > std::time::Duration::from_millis(500) => {
-                let _ = writeln!(
-                    out,
-                    "[xhost] TRACK: the list of loaded chunks is in use: not looked at for this fault"
-                );
+                let _ = writeln!(out, "[xhost] TRACK: the list of loaded chunks is in use: not looked at for this fault");
                 return out;
             }
             Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
@@ -434,12 +375,8 @@ pub fn at_fault(addresses: &[u64]) -> String {
     );
     let mut said: Vec<usize> = Vec::new();
     for &a in addresses {
-        let Some(pool) = super::vm::pool_of(a as usize) else {
-            continue;
-        };
-        for e in entries.iter().filter(|e| {
-            pool >= (e.at & !0xFFFF) && pool < ((e.at + e.was.len() + 0xFFFF) & !0xFFFF)
-        }) {
+        let Some(pool) = super::vm::pool_of(a as usize) else { continue };
+        for e in entries.iter().filter(|e| pool >= (e.at & !0xFFFF) && pool < ((e.at + e.was.len() + 0xFFFF) & !0xFFFF)) {
             if said.contains(&e.at) {
                 continue;
             }
@@ -455,12 +392,7 @@ pub fn at_fault(addresses: &[u64]) -> String {
                     other += 1;
                 }
             }
-            let bits: Vec<String> = set
-                .iter()
-                .enumerate()
-                .filter(|(_, n)| **n != 0)
-                .map(|(b, n)| format!("bit {b}: {n}"))
-                .collect();
+            let bits: Vec<String> = set.iter().enumerate().filter(|(_, n)| **n != 0).map(|(b, n)| format!("bit {b}: {n}")).collect();
             let _ = writeln!(
                 out,
                 "[xhost] TRACK: {a:#x} is in the block of a chunk loaded at {} ms: pool {:#x} +{:#x} (the address is pool {pool:#x}); against what was loaded: words with one more bit set [{}], other changed words {other}, odd words in a row as loaded {}, now {}",
@@ -472,8 +404,7 @@ pub fn at_fault(addresses: &[u64]) -> String {
                 odd_run(now),
             );
             if let Some(dir) = std::env::var_os("XH_GPU_SCREENSHOT") {
-                let path =
-                    std::path::PathBuf::from(dir).join(format!("track-fault-{:x}.was", e.at));
+                let path = std::path::PathBuf::from(dir).join(format!("track-fault-{:x}.was", e.at));
                 if std::fs::write(&path, &e.was).is_ok() {
                     let _ = writeln!(out, "[xhost] TRACK   as loaded: {}", path.display());
                 }
@@ -481,11 +412,7 @@ pub fn at_fault(addresses: &[u64]) -> String {
         }
     }
     if said.is_empty() {
-        let _ = writeln!(
-            out,
-            "[xhost] TRACK: no loaded chunk kept for what the registers point at ({} kept)",
-            entries.len()
-        );
+        let _ = writeln!(out, "[xhost] TRACK: no loaded chunk kept for what the registers point at ({} kept)", entries.len());
     }
     out
 }
@@ -535,9 +462,7 @@ fn look() {
                 // eighth time all of them are made read-only whatever the notes say.)
                 let again = passes % 40 < 5;
                 for view in super::vm::shown_at(first) {
-                    if super::vm::pool_of(view) != Some(first)
-                        || super::vm::pool_of(view + (end - first) - 4096) != Some(end - 4096)
-                    {
+                    if super::vm::pool_of(view) != Some(first) || super::vm::pool_of(view + (end - first) - 4096) != Some(end - 4096) {
                         continue;
                     }
                     for off in (0..end - first).step_by(4096) {
@@ -594,12 +519,7 @@ fn look() {
             if n >= 200 {
                 continue;
             }
-            let bits: Vec<String> = set
-                .iter()
-                .enumerate()
-                .filter(|(_, n)| **n != 0)
-                .map(|(b, n)| format!("bit {b}: {n}"))
-                .collect();
+            let bits: Vec<String> = set.iter().enumerate().filter(|(_, n)| **n != 0).map(|(b, n)| format!("bit {b}: {n}")).collect();
             let views = super::vm::shown_at(e.at);
             let frame = crate::dbg::FRAME_HOOK.get().map_or(0, |f| f());
             let mut out = format!(
@@ -615,10 +535,7 @@ fn look() {
                 let base = std::path::PathBuf::from(dir).join(format!("track-{n:02}-{:x}", e.at));
                 let _ = std::fs::write(base.with_extension("was"), &e.was);
                 let _ = std::fs::write(base.with_extension("now"), now);
-                out.push_str(&format!(
-                    "[xhost] TRACK   written to {}.was and .now\n",
-                    base.display()
-                ));
+                out.push_str(&format!("[xhost] TRACK   written to {}.was and .now\n", base.display()));
             }
             out.push_str(&format!("[xhost] TRACK   last found without it at {} ms, its views last made read-only at {} ms\n", e.clean, e.guarded));
             out.push_str(&notes(e.at, e.was.len(), e.clean.saturating_sub(1500)));
@@ -632,11 +549,7 @@ fn look() {
         }
         drop(entries);
         if all && passes % 150 == 1 {
-            eprintln!(
-                "[xhost] TRACK: {live} chunks kept, {} MB, events {}",
-                bytes >> 20,
-                EVENTS.load(Relaxed)
-            );
+            eprintln!("[xhost] TRACK: {live} chunks kept, {} MB, events {}", bytes >> 20, EVENTS.load(Relaxed));
         }
     }
 }
@@ -664,13 +577,7 @@ struct Watch {
 
 use std::sync::atomic::AtomicUsize;
 
-static WATCH: [Watch; WATCHES] = [const {
-    Watch {
-        start: AtomicUsize::new(0),
-        pages: AtomicUsize::new(0),
-        dirty: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
-    }
-}; WATCHES];
+static WATCH: [Watch; WATCHES] = [const { Watch { start: AtomicUsize::new(0), pages: AtomicUsize::new(0), dirty: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) } }; WATCHES];
 /// Faults taken in watched ranges, and pages handed out dirty.
 pub static WATCH_FAULTS: AtomicU64 = AtomicU64::new(0);
 pub static WATCH_TAKEN: AtomicU64 = AtomicU64::new(0);
@@ -713,13 +620,7 @@ pub fn unwatch(id: usize) {
     let (start, pages) = (w.start.load(Relaxed), w.pages.swap(0, Relaxed));
     if pages != 0 {
         // SAFETY: pages of a range this module made read-only.
-        unsafe {
-            libc::mprotect(
-                start as *mut libc::c_void,
-                pages * host_page(),
-                libc::PROT_READ | libc::PROT_WRITE,
-            )
-        };
+        unsafe { libc::mprotect(start as *mut libc::c_void, pages * host_page(), libc::PROT_READ | libc::PROT_WRITE) };
     }
 }
 
@@ -737,13 +638,7 @@ pub fn watch_fault(addr: usize) -> bool {
         // Writable first, then marked: a `take_dirty` between the two leaves
         // the page writable and marked, taken next time.
         // SAFETY: a page of a range this module made read-only.
-        unsafe {
-            libc::mprotect(
-                (start + p * page) as *mut libc::c_void,
-                page,
-                libc::PROT_READ | libc::PROT_WRITE,
-            )
-        };
+        unsafe { libc::mprotect((start + p * page) as *mut libc::c_void, page, libc::PROT_READ | libc::PROT_WRITE) };
         let bits = w.dirty.load(Relaxed);
         if !bits.is_null() {
             // SAFETY: `pages` bits were allocated for this watch.
@@ -787,13 +682,7 @@ pub fn take_dirty(id: usize, out: &mut Vec<u32>) -> Option<usize> {
             j += 1;
         }
         // SAFETY: pages of the watched range (mapped by its owner).
-        unsafe {
-            libc::mprotect(
-                (start + out[i] as usize * page) as *mut libc::c_void,
-                (j - i) * page,
-                libc::PROT_READ,
-            )
-        };
+        unsafe { libc::mprotect((start + out[i] as usize * page) as *mut libc::c_void, (j - i) * page, libc::PROT_READ) };
         i = j;
     }
     WATCH_TAKEN.fetch_add(out.len() as u64, Relaxed);
@@ -866,11 +755,7 @@ pub fn watch_said(taken: bool, sig: i32, addr: usize, pc: u64) {
     let _ = writeln!(
         b,
         "[xhost] WATCH fault {} sig={sig} addr={addr:#x} pc={pc:#x} faults={} taken={}",
-        if taken {
-            "taken"
-        } else {
-            "NOT taken (near a watched range)"
-        },
+        if taken { "taken" } else { "NOT taken (near a watched range)" },
         WATCH_FAULTS.load(Relaxed),
         TAKEN.load(Relaxed)
     );

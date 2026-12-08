@@ -27,8 +27,7 @@ const R11: usize = 11;
 const EFLAGS_RESTORED: u32 = 0x0CD5;
 
 fn exceptions() -> &'static guest::Exceptions {
-    guest::exceptions()
-        .expect("no exception backend: the binary that links the translator sets one")
+    guest::exceptions().expect("no exception backend: the binary that links the translator sets one")
 }
 
 /// The Windows context of a guest state.
@@ -97,14 +96,7 @@ pub mod RtlCaptureContext {
             let c = &full.0;
             (*out).context_flags = c.context_flags;
             (*out).mx_csr = c.mx_csr;
-            (
-                (*out).seg_cs,
-                (*out).seg_ds,
-                (*out).seg_es,
-                (*out).seg_fs,
-                (*out).seg_gs,
-                (*out).seg_ss,
-            ) = (c.seg_cs, c.seg_ds, c.seg_es, c.seg_fs, c.seg_gs, c.seg_ss);
+            ((*out).seg_cs, (*out).seg_ds, (*out).seg_es, (*out).seg_fs, (*out).seg_gs, (*out).seg_ss) = (c.seg_cs, c.seg_ds, c.seg_es, c.seg_fs, c.seg_gs, c.seg_ss);
             (*out).eflags = c.eflags;
             (*out).gpr = c.gpr;
             (*out).rip = c.rip;
@@ -159,18 +151,14 @@ pub unsafe fn restore_context(ctx: &Context) -> ! {
             (ex.resume)(&state_from_context(ctx));
         }
     }
-    eprintln!(
-        "[xhost] a guest context was to be resumed outside every host service: cannot be done"
-    );
+    eprintln!("[xhost] a guest context was to be resumed outside every host service: cannot be done");
     crate::crash::end(EXIT_UNHANDLED_EXCEPTION);
 }
 
 /// The segment selectors a 64-bit Windows thread has (what the x86-64 build reads from the
 /// processor under Rosetta is the host's; the guest only compares them with these).
 pub fn capture_segments(ctx: &mut Context) {
-    (
-        ctx.seg_cs, ctx.seg_ds, ctx.seg_es, ctx.seg_fs, ctx.seg_gs, ctx.seg_ss,
-    ) = (0x33, 0x2b, 0x2b, 0x53, 0x2b, 0x2b);
+    (ctx.seg_cs, ctx.seg_ds, ctx.seg_es, ctx.seg_fs, ctx.seg_gs, ctx.seg_ss) = (0x33, 0x2b, 0x2b, 0x53, 0x2b, 0x2b);
 }
 
 /// The guest stack pointer at which a walk out of the outermost frame of the next guest call

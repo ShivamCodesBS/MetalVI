@@ -68,11 +68,7 @@ impl UnwindInfo {
     }
     unsafe fn code(self, i: usize) -> Code {
         let p = self.0.add(4 + i * 2);
-        Code {
-            offset: *p,
-            op: *p.add(1) & 0xF,
-            info: *p.add(1) >> 4,
-        }
+        Code { offset: *p, op: *p.add(1) & 0xF, info: *p.add(1) >> 4 }
     }
     unsafe fn slot_u16(self, i: usize) -> u64 {
         (self.0.add(4 + i * 2) as *const u16).read_unaligned() as u64
@@ -135,10 +131,7 @@ unsafe fn restore_xmm(ctx: &mut Context, ptrs: *mut ContextPointers, reg: usize,
 }
 
 /// Follow CHAININFO links to the entry that describes the start of the function.
-unsafe fn primary_entry(
-    image_base: usize,
-    mut fe: *const RuntimeFunction,
-) -> *const RuntimeFunction {
+unsafe fn primary_entry(image_base: usize, mut fe: *const RuntimeFunction) -> *const RuntimeFunction {
     for _ in 0..MAX_CHAIN {
         let info = UnwindInfo((image_base + fe.read_unaligned().unwind as usize) as *const u8);
         if info.flags() & UNW_FLAG_CHAININFO == 0 {
@@ -166,11 +159,7 @@ unsafe fn establisher_frame(info: UnwindInfo, prolog_offset: u32, ctx: &Context)
     while i < count {
         let c = info.code(i);
         if c.op == UWOP_SET_FPREG {
-            return if prolog_offset >= c.offset as u32 {
-                via_frame_register
-            } else {
-                ctx.gpr[RSP]
-            };
+            return if prolog_offset >= c.offset as u32 { via_frame_register } else { ctx.gpr[RSP] };
         }
         i += info.slots(i);
     }
@@ -247,12 +236,7 @@ unsafe fn pop_at(p: *const u8) -> (usize, usize) {
 /// The instruction scan Windows uses for version 1 unwind info: control is in
 /// an epilogue when the code at `pc` is an optional stack deallocation, any
 /// number of register pops, and then a return or a jump out of the function.
-unsafe fn scan_epilogue(
-    image_base: usize,
-    pc: usize,
-    fe: *const RuntimeFunction,
-    info: UnwindInfo,
-) -> bool {
+unsafe fn scan_epilogue(image_base: usize, pc: usize, fe: *const RuntimeFunction, info: UnwindInfo) -> bool {
     let func = fe.read_unaligned();
     let mut p = pc as *const u8;
     p = p.add(epilogue_dealloc_len(p, info.frame_register()));
@@ -306,18 +290,12 @@ unsafe fn run_epilogue(pc: usize, info: UnwindInfo, ctx: &mut Context, ptrs: *mu
     let mut p = pc as *const u8;
     let frame_register = info.frame_register();
     match epilogue_dealloc_len(p, frame_register) {
-        4 if *p.add(1) == 0x83 => {
-            ctx.gpr[RSP] = ctx.gpr[RSP].wrapping_add(*p.add(3) as i8 as i64 as u64)
-        }
+        4 if *p.add(1) == 0x83 => ctx.gpr[RSP] = ctx.gpr[RSP].wrapping_add(*p.add(3) as i8 as i64 as u64),
         7 if *p.add(1) == 0x81 => {
-            ctx.gpr[RSP] =
-                ctx.gpr[RSP].wrapping_add((p.add(3) as *const i32).read_unaligned() as i64 as u64)
+            ctx.gpr[RSP] = ctx.gpr[RSP].wrapping_add((p.add(3) as *const i32).read_unaligned() as i64 as u64)
         }
         4 => ctx.gpr[RSP] = ctx.gpr[frame_register].wrapping_add(*p.add(3) as i8 as i64 as u64),
-        7 => {
-            ctx.gpr[RSP] = ctx.gpr[frame_register]
-                .wrapping_add((p.add(3) as *const i32).read_unaligned() as i64 as u64)
-        }
+        7 => ctx.gpr[RSP] = ctx.gpr[frame_register].wrapping_add((p.add(3) as *const i32).read_unaligned() as i64 as u64),
         _ => {}
     }
     p = p.add(epilogue_dealloc_len(p, frame_register));
@@ -364,44 +342,25 @@ unsafe fn unwind_prologue(
                         ctx.gpr[RSP] = sp.wrapping_add(8);
                     }
                     UWOP_ALLOC_LARGE => {
-                        let size = if c.info == 0 {
-                            info.slot_u16(i + 1) * 8
-                        } else {
-                            info.slot_u32(i + 1)
-                        };
+                        let size = if c.info == 0 { info.slot_u16(i + 1) * 8 } else { info.slot_u32(i + 1) };
                         ctx.gpr[RSP] = ctx.gpr[RSP].wrapping_add(size);
                     }
-                    UWOP_ALLOC_SMALL => {
-                        ctx.gpr[RSP] = ctx.gpr[RSP].wrapping_add(c.info as u64 * 8 + 8)
-                    }
+                    UWOP_ALLOC_SMALL => ctx.gpr[RSP] = ctx.gpr[RSP].wrapping_add(c.info as u64 * 8 + 8),
                     UWOP_SET_FPREG => {
-                        ctx.gpr[RSP] =
-                            ctx.gpr[info.frame_register()].wrapping_sub(info.frame_offset());
+                        ctx.gpr[RSP] = ctx.gpr[info.frame_register()].wrapping_sub(info.frame_offset());
                     }
-                    UWOP_SAVE_NONVOL => restore_integer(
-                        ctx,
-                        ptrs,
-                        c.info as usize,
-                        frame_base.wrapping_add(info.slot_u16(i + 1) * 8),
-                    ),
-                    UWOP_SAVE_NONVOL_FAR => restore_integer(
-                        ctx,
-                        ptrs,
-                        c.info as usize,
-                        frame_base.wrapping_add(info.slot_u32(i + 1)),
-                    ),
-                    UWOP_SAVE_XMM128 => restore_xmm(
-                        ctx,
-                        ptrs,
-                        c.info as usize,
-                        frame_base.wrapping_add(info.slot_u16(i + 1) * 16),
-                    ),
-                    UWOP_SAVE_XMM128_FAR => restore_xmm(
-                        ctx,
-                        ptrs,
-                        c.info as usize,
-                        frame_base.wrapping_add(info.slot_u32(i + 1)),
-                    ),
+                    UWOP_SAVE_NONVOL => {
+                        restore_integer(ctx, ptrs, c.info as usize, frame_base.wrapping_add(info.slot_u16(i + 1) * 8))
+                    }
+                    UWOP_SAVE_NONVOL_FAR => {
+                        restore_integer(ctx, ptrs, c.info as usize, frame_base.wrapping_add(info.slot_u32(i + 1)))
+                    }
+                    UWOP_SAVE_XMM128 => {
+                        restore_xmm(ctx, ptrs, c.info as usize, frame_base.wrapping_add(info.slot_u16(i + 1) * 16))
+                    }
+                    UWOP_SAVE_XMM128_FAR => {
+                        restore_xmm(ctx, ptrs, c.info as usize, frame_base.wrapping_add(info.slot_u32(i + 1)))
+                    }
                     UWOP_PUSH_MACHFRAME => {
                         // Interrupt frame: [error code], Rip, Cs, EFlags, Rsp, Ss.
                         let base = ctx.gpr[RSP].wrapping_add(if c.info != 0 { 8 } else { 0 });
@@ -476,9 +435,7 @@ pub unsafe fn virtual_unwind(
     let func = primary.read_unaligned();
     let info = UnwindInfo((image_base + func.unwind as usize) as *const u8);
     let prolog_offset = control_pc.wrapping_sub(image_base + func.begin as usize) as u32;
-    if prolog_offset >= info.prolog_size()
-        && info.flags() & handler_type & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER) != 0
-    {
+    if prolog_offset >= info.prolog_size() && info.flags() & handler_type & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER) != 0 {
         let tail = info.tail();
         *handler_data = tail.add(4) as u64;
         return (image_base + (tail as *const u32).read_unaligned() as usize) as u64;

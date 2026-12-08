@@ -14,9 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::*
 use std::sync::{Arc, Once, OnceLock};
 use std::time::Duration;
 
-use crate::handles::{
-    self, CURRENT_PROCESS, CURRENT_THREAD, ERROR_INVALID_HANDLE, INFINITE, KObject, WAIT_FAILED,
-};
+use crate::handles::{self, CURRENT_PROCESS, CURRENT_THREAD, ERROR_INVALID_HANDLE, INFINITE, KObject, WAIT_FAILED};
 use crate::registry::Registry;
 use crate::teb;
 
@@ -59,19 +57,7 @@ impl KObject for Event {
         true
     }
     fn debug_state(&self) -> String {
-        format!(
-            "{} {}",
-            if self.manual {
-                "manual-reset"
-            } else {
-                "auto-reset"
-            },
-            if self.state.load(Relaxed) {
-                "set"
-            } else {
-                "clear"
-            }
-        )
+        format!("{} {}", if self.manual { "manual-reset" } else { "auto-reset" }, if self.state.load(Relaxed) { "set" } else { "clear" })
     }
 }
 
@@ -96,11 +82,7 @@ impl KObject for Mutex {
         self.count.fetch_add(1, Relaxed);
     }
     fn debug_state(&self) -> String {
-        format!(
-            "owner {:x} depth {}",
-            self.owner.load(Relaxed),
-            self.count.load(Relaxed)
-        )
+        format!("owner {:x} depth {}", self.owner.load(Relaxed), self.count.load(Relaxed))
     }
 }
 
@@ -149,10 +131,7 @@ fn log_named(api: &str, named: bool) {
 
 fn create_event(manual: bool, initial: bool) -> u64 {
     teb::set_last_error(0);
-    handles::insert(Arc::new(Event {
-        manual,
-        state: AtomicBool::new(initial),
-    }))
+    handles::insert(Arc::new(Event { manual, state: AtomicBool::new(initial) }))
 }
 
 guest_fn! {
@@ -222,15 +201,9 @@ guest_fn! {
 fn create_mutex(initial_owner: bool) -> u64 {
     let tid = teb::current_thread_id();
     let m = if initial_owner {
-        Mutex {
-            owner: AtomicU32::new(tid),
-            count: AtomicU32::new(1),
-        }
+        Mutex { owner: AtomicU32::new(tid), count: AtomicU32::new(1) }
     } else {
-        Mutex {
-            owner: AtomicU32::new(0),
-            count: AtomicU32::new(0),
-        }
+        Mutex { owner: AtomicU32::new(0), count: AtomicU32::new(0) }
     };
     teb::set_last_error(0);
     handles::insert(Arc::new(m))
@@ -290,10 +263,7 @@ fn create_semaphore(initial: i32, max: i32) -> u64 {
         return 0;
     }
     teb::set_last_error(0);
-    handles::insert(Arc::new(Semaphore {
-        count: AtomicI32::new(initial),
-        max,
-    }))
+    handles::insert(Arc::new(Semaphore { count: AtomicI32::new(initial), max }))
 }
 
 guest_fn! {
@@ -406,8 +376,7 @@ fn wait_multiple(count: u32, hs: *const u64, all: bool, ms: u32) -> u32 {
             }
         }
     }
-    let _note =
-        crate::dbg::WaitNote::new(unsafe { std::slice::from_raw_parts(hs, count.min(3) as usize) });
+    let _note = crate::dbg::WaitNote::new(unsafe { std::slice::from_raw_parts(hs, count.min(3) as usize) });
     handles::wait(&objs, all, ms)
 }
 

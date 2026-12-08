@@ -1,10 +1,7 @@
 //! Filesystem calls of the UCRT `filesystem` API set: `_wstat64`, `remove`, `_wremove`,
 //! `_wrename`, `_wrmdir`, `_wchdir`. Writes inside the game folder (outside `xhost-state`) are refused.
 
-use super::{
-    EACCES, EEXIST, EINVAL, ENOENT, cpath, deny_write, host_errno, is_protected, resolve,
-    set_errno, set_guest_cwd,
-};
+use super::{cpath, deny_write, host_errno, is_protected, resolve, set_errno, set_guest_cwd, EACCES, EEXIST, EINVAL, ENOENT};
 use crate::registry::Registry;
 use crate::util;
 use std::path::Path;
@@ -53,10 +50,7 @@ pub fn stat_host(p: &Path, drive: u8) -> Result<Stat64, i32> {
     if st.st_mode & libc::S_IWUSR != 0 {
         perm |= S_IWRITE;
     }
-    let ext = p
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
+    let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if kind == libc::S_IFDIR || matches!(ext.as_str(), "exe" | "com" | "bat" | "cmd") {
         perm |= S_IEXEC;
     }
@@ -79,11 +73,7 @@ pub fn stat_host(p: &Path, drive: u8) -> Result<Stat64, i32> {
 
 fn drive_of(guest: &str) -> u8 {
     let b = guest.as_bytes();
-    if b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic() {
-        b[0]
-    } else {
-        b'G'
-    }
+    if b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic() { b[0] } else { b'G' }
 }
 
 pub(super) fn wstat64_impl(path: &str, out: *mut Stat64) -> i32 {

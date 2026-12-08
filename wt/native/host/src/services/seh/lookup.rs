@@ -23,12 +23,7 @@ static DYNAMIC: RwLock<Vec<Image>> = RwLock::new(Vec::new());
 /// Register a function table for code outside any loaded module. `table` must
 /// stay valid and sorted by begin address for as long as it is registered.
 pub fn add_function_table(base: usize, size: usize, table: *const RuntimeFunction, count: usize) {
-    DYNAMIC.write().unwrap().push(Image {
-        base,
-        size,
-        pdata: table as usize,
-        count,
-    });
+    DYNAMIC.write().unwrap().push(Image { base, size, pdata: table as usize, count });
 }
 
 pub fn remove_function_table(table: *const RuntimeFunction) -> bool {
@@ -41,19 +36,9 @@ pub fn remove_function_table(table: *const RuntimeFunction) -> bool {
 /// The guest image containing `pc`, if any. Host code is never inside one.
 pub fn image_for(pc: usize) -> Option<Image> {
     if let Some(m) = module::find_by_addr(pc) {
-        return Some(Image {
-            base: m.base,
-            size: m.size,
-            pdata: m.pdata,
-            count: m.pdata_count,
-        });
+        return Some(Image { base: m.base, size: m.size, pdata: m.pdata, count: m.pdata_count });
     }
-    DYNAMIC
-        .read()
-        .unwrap()
-        .iter()
-        .find(|i| pc >= i.base && pc < i.base + i.size)
-        .copied()
+    DYNAMIC.read().unwrap().iter().find(|i| pc >= i.base && pc < i.base + i.size).copied()
 }
 
 /// Binary search of an image's function table. Entries whose unwind-data

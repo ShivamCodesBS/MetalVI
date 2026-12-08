@@ -76,10 +76,7 @@ extern "win64" fn launch_new_game(
     args: *const c_char,
     _user: *const c_void,
 ) {
-    let (exe, args) = (
-        text(exe).unwrap_or_default(),
-        text(args).unwrap_or_default(),
-    );
+    let (exe, args) = (text(exe).unwrap_or_default(), text(args).unwrap_or_default());
     tracing::info!(exe, args, "XLaunchNewGame");
     let current = runtime::main_image()
         .and_then(runtime::image_path)
@@ -100,10 +97,7 @@ extern "win64" fn launch_new_game(
     // returns on the console, so the process ends, and says why.
     #[cfg(not(windows))]
     {
-        tracing::error!(
-            ?command,
-            "XLaunchNewGame: relaunch is not implemented on this host; the title ends here"
-        );
+        tracing::error!(?command, "XLaunchNewGame: relaunch is not implemented on this host; the title ends here");
         std::process::exit(3);
     }
 }
@@ -255,32 +249,15 @@ mod tests {
 
     #[test]
     fn a_relaunch_keeps_our_options() {
-        let ours: Vec<std::ffi::OsString> = [
-            "run",
-            "G:/game.exe",
-            "--execute",
-            "--console",
-            "series-s",
-            "--",
-            "-old",
-        ]
-        .map(Into::into)
-        .into();
+        let ours: Vec<std::ffi::OsString> =
+            ["run", "G:/game.exe", "--execute", "--console", "series-s", "--", "-old"]
+                .map(Into::into)
+                .into();
         let current = std::ffi::OsStr::new("G:/game.exe");
         let again = relaunch_args(ours.clone(), current, "G:/game.exe", " -config=x  -y ");
-        let expected = [
-            "run",
-            "G:/game.exe",
-            "--execute",
-            "--console",
-            "series-s",
-            "--",
-        ];
+        let expected = ["run", "G:/game.exe", "--execute", "--console", "series-s", "--"];
         assert_eq!(again[..6], expected.map(std::ffi::OsString::from));
-        assert_eq!(
-            again[6..],
-            ["-config=x", "-y"].map(std::ffi::OsString::from)
-        );
+        assert_eq!(again[6..], ["-config=x", "-y"].map(std::ffi::OsString::from));
         let other = relaunch_args(ours, current, "G:/other.exe", "");
         assert_eq!(other.len(), 5);
         assert_eq!(other[1], "G:/other.exe");
@@ -290,17 +267,10 @@ mod tests {
     fn a_relaunch_replaces_a_relative_startup_executable() {
         // `runtime::set_image_path` makes this absolute before the launch.
         let current = std::path::absolute("game.exe").unwrap();
-        let ours: Vec<std::ffi::OsString> = [
-            "run",
-            "game.exe",
-            "--execute",
-            "--console",
-            "series-s",
-            "--",
-            "-old",
-        ]
-        .map(Into::into)
-        .into();
+        let ours: Vec<std::ffi::OsString> =
+            ["run", "game.exe", "--execute", "--console", "series-s", "--", "-old"]
+                .map(Into::into)
+                .into();
         let again = relaunch_args(
             ours,
             current.as_os_str(),
@@ -331,8 +301,13 @@ mod tests {
         assert!(check(&FEATURES_OBJECT, 18), "users");
         assert!(!check(&FEATURES_OBJECT, 21), "game streaming");
 
-        type Register =
-            test_fn!(fn(This, *const c_void, *mut c_void, *const c_void, *mut u64) -> HRESULT);
+        type Register = test_fn!(fn(
+            This,
+            *const c_void,
+            *mut c_void,
+            *const c_void,
+            *mut u64,
+        ) -> HRESULT);
         type Unregister = test_fn!(fn(This, u64, bool) -> bool);
         let null = std::ptr::null();
         let mut token = 0;

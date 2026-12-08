@@ -10,11 +10,7 @@ fn zeroed_blocks_are_not_touched_and_blocks_keep_their_contents() {
     let before = footprint();
     let big = vec![0u8; 256 << 20];
     let grown = footprint().saturating_sub(before);
-    assert!(
-        grown < 16 << 20,
-        "a zeroed 256 MB block took {} MB",
-        grown >> 20
-    );
+    assert!(grown < 16 << 20, "a zeroed 256 MB block took {} MB", grown >> 20);
     assert!(big.iter().step_by(4096).all(|&b| b == 0));
     let mut v: Vec<u64> = (0..1000).collect();
     v.reserve(1 << 20);

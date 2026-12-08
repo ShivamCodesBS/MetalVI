@@ -59,9 +59,7 @@ impl Frame {
             1 => gregs[RDX],
             2 => gregs[R8],
             3 => gregs[R9],
-            _ => unsafe {
-                ((gregs[RSP] + 0x28 + (slot as u64 - 4) * 8) as *const u64).read_unaligned()
-            },
+            _ => unsafe { ((gregs[RSP] + 0x28 + (slot as u64 - 4) * 8) as *const u64).read_unaligned() },
         }
     }
 
@@ -220,11 +218,7 @@ impl Entry {
     pub const CODE: [u8; 8] = [0x4c, 0x8b, 0xd1, 0x0f, 0x05, 0xc3, b'X', b'G'];
 
     pub const fn new(marshal: Marshal, native: *const ()) -> Entry {
-        Entry {
-            code: Entry::CODE,
-            marshal,
-            native,
-        }
+        Entry { code: Entry::CODE, marshal, native }
     }
 }
 
@@ -234,9 +228,7 @@ impl Entry {
 /// id. In a static's initialiser `&special(id)` is a constant address.
 pub const fn special(id: u32) -> [u8; 12] {
     let b = id.to_le_bytes();
-    [
-        0x4c, 0x8b, 0xd1, 0xb8, b[0], b[1], b[2], b[3], 0x0f, 0x05, 0xc3, 0xcc,
-    ]
+    [0x4c, 0x8b, 0xd1, 0xb8, b[0], b[1], b[2], b[3], 0x0f, 0x05, 0xc3, 0xcc]
 }
 /// Where in a special stub its `syscall` is.
 const SPECIAL_SYSCALL_AT: usize = 8;
@@ -269,36 +261,18 @@ fn pool() -> &'static Mutex<Stubs> {
     POOL.get_or_init(|| {
         let bytes = STUBS * STUB.len();
         // SAFETY: a fresh anonymous mapping, filled below.
-        let base = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                bytes,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANON,
-                -1,
-                0,
-            )
-        };
+        let base = unsafe { libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) };
         assert!(base != libc::MAP_FAILED, "the stub pool does not map");
         for i in 0..STUBS {
             // SAFETY: inside the mapping.
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    STUB.as_ptr(),
-                    (base as usize + i * STUB.len()) as *mut u8,
-                    STUB.len(),
-                )
-            };
+            unsafe { std::ptr::copy_nonoverlapping(STUB.as_ptr(), (base as usize + i * STUB.len()) as *mut u8, STUB.len()) };
         }
         // (Read-only from here: the translator reads the stubs as code and must never see
         // them change.)
         // SAFETY: the mapping made above.
         unsafe { libc::mprotect(base, bytes, libc::PROT_READ) };
         POOL_BASE.store(base as usize, std::sync::atomic::Ordering::Release);
-        Mutex::new(Stubs {
-            base: base as usize,
-            marshals: Vec::new(),
-        })
+        Mutex::new(Stubs { base: base as usize, marshals: Vec::new() })
     })
 }
 
@@ -306,10 +280,7 @@ fn pool() -> &'static Mutex<Stubs> {
 /// many stubs and tells them apart by [`Frame::stub`] (the unimplemented imports).
 pub fn stub_unique(marshal: Marshal) -> usize {
     let mut pool = pool().lock().unwrap_or_else(|e| e.into_inner());
-    assert!(
-        pool.marshals.len() < STUBS,
-        "more host functions than stubs"
-    );
+    assert!(pool.marshals.len() < STUBS, "more host functions than stubs");
     let at = pool.base + pool.marshals.len() * STUB.len();
     pool.marshals.push((marshal, 0));
     at
@@ -335,26 +306,11 @@ fn entry_at(address: usize) -> Option<&'static Entry> {
 unsafe fn readable(address: usize, out: &mut [u8]) -> bool {
     unsafe extern "C" {
         static mach_task_self_: u32;
-        fn mach_vm_read_overwrite(
-            task: u32,
-            address: u64,
-            size: u64,
-            data: u64,
-            out_size: *mut u64,
-        ) -> i32;
+        fn mach_vm_read_overwrite(task: u32, address: u64, size: u64, data: u64, out_size: *mut u64) -> i32;
     }
     let mut got = 0u64;
     // SAFETY: the kernel copies into `out` or reports failure.
-    unsafe {
-        mach_vm_read_overwrite(
-            mach_task_self_,
-            address as u64,
-            out.len() as u64,
-            out.as_mut_ptr() as u64,
-            &mut got,
-        ) == 0
-            && got == out.len() as u64
-    }
+    unsafe { mach_vm_read_overwrite(mach_task_self_, address as u64, out.len() as u64, out.as_mut_ptr() as u64, &mut got) == 0 && got == out.len() as u64 }
 }
 
 /// The marshaller of a stub made at run time ([`stub_unique`]).
@@ -405,9 +361,7 @@ pub fn native_of(address: usize) -> Option<usize> {
     if pooled(address).is_some() {
         return None;
     }
-    entry_at(address)
-        .map(|e| e.native as usize)
-        .filter(|&native| native != 0)
+    entry_at(address).map(|e| e.native as usize).filter(|&native| native != 0)
 }
 
 /// The translator's handler: the guest executed the `syscall` at `at`. False if the address
@@ -417,9 +371,7 @@ pub fn native_of(address: usize) -> Option<usize> {
 /// `frame` holds the calling guest thread's registers.
 pub unsafe fn dispatch(at: usize, frame: &mut Frame) -> bool {
     let stub = at.wrapping_sub(SYSCALL_AT);
-    if let Some(marshal) =
-        pooled(stub).or_else(|| unsafe { entry_at_live(stub) }.map(|e| e.marshal))
-    {
+    if let Some(marshal) = pooled(stub).or_else(|| unsafe { entry_at_live(stub) }.map(|e| e.marshal)) {
         frame.stub = stub;
         unsafe { marshal(frame) };
         return true;
@@ -433,9 +385,7 @@ pub unsafe fn dispatch(at: usize, frame: &mut Frame) -> bool {
         let mut buf = [0u8; 8];
         unsafe { readable(start, &mut buf) }.then_some(buf)
     };
-    if let Some(head) = head
-        && head[..4] == [0x4c, 0x8b, 0xd1, 0xb8]
-    {
+    if let Some(head) = head && head[..4] == [0x4c, 0x8b, 0xd1, 0xb8] {
         let id = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
         if let Some(handler) = SPECIAL[(id >> 24) as usize].get() {
             frame.stub = start;
@@ -462,16 +412,12 @@ pub struct Backend {
 static BACKEND: OnceLock<Backend> = OnceLock::new();
 
 pub fn set_backend(backend: Backend) {
-    assert!(
-        BACKEND.set(backend).is_ok(),
-        "the guest backend is set once"
-    );
+    assert!(BACKEND.set(backend).is_ok(), "the guest backend is set once");
 }
 
 /// The guest images' address ranges (start, end), in the order they were loaded. Slots are
 /// filled once and never change; `IMAGE_COUNT` is raised after a slot is whole.
-static IMAGES: [[std::sync::atomic::AtomicUsize; 2]; 64] =
-    [const { [const { std::sync::atomic::AtomicUsize::new(0) }; 2] }; 64];
+static IMAGES: [[std::sync::atomic::AtomicUsize; 2]; 64] = [const { [const { std::sync::atomic::AtomicUsize::new(0) }; 2] }; 64];
 static IMAGE_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static IMAGE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -492,9 +438,7 @@ pub fn note_image(base: usize, size: usize) {
 pub fn in_image(address: usize) -> bool {
     use std::sync::atomic::Ordering::{Acquire, Relaxed};
     let n = IMAGE_COUNT.load(Acquire);
-    IMAGES[..n]
-        .iter()
-        .any(|r| r[0].load(Relaxed) <= address && address < r[1].load(Relaxed))
+    IMAGES[..n].iter().any(|r| r[0].load(Relaxed) <= address && address < r[1].load(Relaxed))
 }
 
 /// `XH_CPU_OLD=<list>`, read once: the old, slower paths named in the comma-separated list
@@ -502,19 +446,9 @@ pub fn in_image(address: usize) -> bool {
 pub fn cpu_old(what: &str) -> bool {
     static OLD: OnceLock<Vec<String>> = OnceLock::new();
     OLD.get_or_init(|| {
-        let list: Vec<String> = std::env::var("XH_CPU_OLD")
-            .map(|v| {
-                v.split(',')
-                    .map(|w| w.trim().to_string())
-                    .filter(|w| !w.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let list: Vec<String> = std::env::var("XH_CPU_OLD").map(|v| v.split(',').map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect()).unwrap_or_default();
         if !list.is_empty() {
-            eprintln!(
-                "[xhost] XH_CPU_OLD={}: these old paths are back, for measuring only",
-                list.join(",")
-            );
+            eprintln!("[xhost] XH_CPU_OLD={}: these old paths are back, for measuring only", list.join(","));
         }
         list
     })
@@ -537,9 +471,7 @@ pub unsafe fn call(address: usize, args: &[u64]) -> u64 {
     // `dispatch` hands to the same host function: slower, not wrong.
     // (`XH_CPU_OLD=stub`: the stub test for every address again.)
     if in_image(address) && !cpu_old("stub") {
-        let backend = BACKEND
-            .get()
-            .expect("no guest backend: the binary that links the translator sets one");
+        let backend = BACKEND.get().expect("no guest backend: the binary that links the translator sets one");
         return unsafe { (backend.call)(address, args) };
     }
     // A stub of the host's own (a marshaller shared by many stubs, an interface's unwritten
@@ -548,9 +480,7 @@ pub unsafe fn call(address: usize, args: &[u64]) -> u64 {
     if let Some(result) = unsafe { call_stub(address, args) } {
         return result;
     }
-    let backend = BACKEND
-        .get()
-        .expect("no guest backend: the binary that links the translator sets one");
+    let backend = BACKEND.get().expect("no guest backend: the binary that links the translator sets one");
     unsafe { (backend.call)(address, args) }
 }
 
@@ -580,11 +510,7 @@ pub unsafe fn call_stub(address: usize, args: &[u64]) -> Option<u64> {
     }
     gregs[RSP] = stack.as_ptr() as u64;
     let mut xmm = [[0u64; 2]; 16];
-    let mut frame = Frame {
-        gregs: &mut gregs,
-        xmm: &mut xmm,
-        stub: 0,
-    };
+    let mut frame = Frame { gregs: &mut gregs, xmm: &mut xmm, stub: 0 };
     unsafe { dispatch(at, &mut frame) }.then_some(gregs[RAX])
 }
 
@@ -776,10 +702,7 @@ pub struct Exceptions {
 static EXCEPTIONS: OnceLock<Exceptions> = OnceLock::new();
 
 pub fn set_exceptions(exceptions: Exceptions) {
-    assert!(
-        EXCEPTIONS.set(exceptions).is_ok(),
-        "the exception backend is set once"
-    );
+    assert!(EXCEPTIONS.set(exceptions).is_ok(), "the exception backend is set once");
 }
 
 /// The exception backend, if the binary set one.
@@ -798,14 +721,7 @@ mod tests {
     unsafe fn sample_marshal(frame: &mut Frame) {
         let mut slot = 0;
         let r = unsafe {
-            sample(
-                Arg::take(frame, &mut slot),
-                Arg::take(frame, &mut slot),
-                Arg::take(frame, &mut slot),
-                Arg::take(frame, &mut slot),
-                Arg::take(frame, &mut slot),
-                Arg::take(frame, &mut slot),
-            )
+            sample(Arg::take(frame, &mut slot), Arg::take(frame, &mut slot), Arg::take(frame, &mut slot), Arg::take(frame, &mut slot), Arg::take(frame, &mut slot), Arg::take(frame, &mut slot))
         };
         r.put(frame);
     }
@@ -822,65 +738,25 @@ mod tests {
         gregs[RSP] = stack.as_ptr() as u64;
         let mut xmm = [[0u64; 2]; 16];
         xmm[1][0] = u64::from(2.0f32.to_bits());
-        let mut frame = Frame {
-            gregs: &mut gregs,
-            xmm: &mut xmm,
-            stub: 0,
-        };
+        let mut frame = Frame { gregs: &mut gregs, xmm: &mut xmm, stub: 0 };
         static ENTRY: Entry = Entry::new(sample_marshal, sample as *const ());
         let at = &raw const ENTRY as usize;
         assert_eq!(native_of(at), Some(sample as *const () as usize));
         assert!(unsafe { dispatch(at + SYSCALL_AT, &mut frame) });
         assert_eq!(gregs[RAX] as i32, 1 + 2 + 4 - 8 + 16 + 32);
-        assert!(!unsafe {
-            dispatch(
-                at + 1,
-                &mut Frame {
-                    gregs: &mut gregs,
-                    xmm: &mut xmm,
-                    stub: 0,
-                },
-            )
-        });
+        assert!(!unsafe { dispatch(at + 1, &mut Frame { gregs: &mut gregs, xmm: &mut xmm, stub: 0 }) });
 
         // A stub made at run time, and a special one.
         let unique = stub_unique(sample_marshal);
         assert_ne!(stub_unique(sample_marshal), unique);
         gregs[RAX] = 0;
-        assert!(unsafe {
-            dispatch(
-                unique + SYSCALL_AT,
-                &mut Frame {
-                    gregs: &mut gregs,
-                    xmm: &mut xmm,
-                    stub: 0,
-                },
-            )
-        });
+        assert!(unsafe { dispatch(unique + SYSCALL_AT, &mut Frame { gregs: &mut gregs, xmm: &mut xmm, stub: 0 }) });
         assert_eq!(gregs[RAX] as i32, 1 + 2 + 4 - 8 + 16 + 32);
         // (And the same stub called by the host itself, seven arguments.)
-        assert_eq!(
-            unsafe {
-                call_stub(
-                    unique,
-                    &[1, 0, 4, 8u64.wrapping_neg(), 16, 32.0f64.to_bits(), 0],
-                )
-            }
-            .map(|r| r as i32),
-            Some(1 + 0 + 4 - 8 + 16 + 32)
-        );
+        assert_eq!(unsafe { call_stub(unique, &[1, 0, 4, 8u64.wrapping_neg(), 16, 32.0f64.to_bits(), 0]) }.map(|r| r as i32), Some(1 + 0 + 4 - 8 + 16 + 32));
         static SPECIAL_STUB: [u8; 12] = special(0xfe00_1234);
         set_special(0xfe, |id, frame| frame.set_rax(u64::from(id)));
-        assert!(unsafe {
-            dispatch(
-                &raw const SPECIAL_STUB as usize + SPECIAL_SYSCALL_AT,
-                &mut Frame {
-                    gregs: &mut gregs,
-                    xmm: &mut xmm,
-                    stub: 0,
-                },
-            )
-        });
+        assert!(unsafe { dispatch(&raw const SPECIAL_STUB as usize + SPECIAL_SYSCALL_AT, &mut Frame { gregs: &mut gregs, xmm: &mut xmm, stub: 0 }) });
         assert_eq!(gregs[RAX], 0xfe00_1234);
     }
 

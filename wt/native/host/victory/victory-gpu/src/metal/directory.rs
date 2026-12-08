@@ -80,23 +80,8 @@ use super::{Buffer, Host, Shared};
 /// stages of unknown name). Stages of one family feed each other through
 /// memory (`crate::pipeline`: a family runs whole or not at all).
 pub(crate) const FAMILIES: &[(&str, &[(&str, &str)])] = &[
-    (
-        "rehydrate",
-        &[
-            ("4ddd6f9702fab2a7", "DecompressHeader"),
-            ("caa78b8ca62bc3d6", "Box16Rehydration"),
-            ("28918b7150a7aad5", "Box32Rehydration"),
-            ("5e68767498c57eb6", "LeafRehydration"),
-        ],
-    ),
-    (
-        "instances",
-        &[
-            ("190fbf0ebe040169", "LoadInstances"),
-            ("35e51bb27a463294", "SplitInstances"),
-            ("7bb5b1b91d283a28", "RearrangeBVHs"),
-        ],
-    ),
+    ("rehydrate", &[("4ddd6f9702fab2a7", "DecompressHeader"), ("caa78b8ca62bc3d6", "Box16Rehydration"), ("28918b7150a7aad5", "Box32Rehydration"), ("5e68767498c57eb6", "LeafRehydration")]),
+    ("instances", &[("190fbf0ebe040169", "LoadInstances"), ("35e51bb27a463294", "SplitInstances"), ("7bb5b1b91d283a28", "RearrangeBVHs")]),
     (
         "build",
         &[
@@ -135,44 +120,21 @@ pub(crate) const FAMILIES: &[(&str, &[(&str, &str)])] = &[
             ("b0fc38d36f25b863", "CopyAndCompactBVH"),
         ],
     ),
-    (
-        "refit",
-        &[
-            ("5279ae36796c31fc", "RefitBVH4"),
-            ("5062bc7a48e842f8", "ReloadTriangles"),
-            ("c42a31951201f9a0", "CopyForBVHUpdate"),
-        ],
-    ),
+    ("refit", &[("5279ae36796c31fc", "RefitBVH4"), ("5062bc7a48e842f8", "ReloadTriangles"), ("c42a31951201f9a0", "CopyForBVHUpdate")]),
 ];
 
 /// The family of builder stage `hash` and its name; `None` for one not in
 /// [`FAMILIES`].
 pub(crate) fn family_of(hash: &str) -> Option<(&'static str, &'static str)> {
-    FAMILIES.iter().find_map(|(f, stages)| {
-        stages
-            .iter()
-            .find(|(h, _)| *h == hash)
-            .map(|(_, n)| (*f, *n))
-    })
+    FAMILIES.iter().find_map(|(f, stages)| stages.iter().find(|(h, _)| *h == hash).map(|(_, n)| (*f, *n)))
 }
 
 /// Whether builder stage `hash` may run (`XH_GPU_BVH_BUILD`, only with the
 /// directory on).
 pub(crate) fn builder_allowed(hash: &str) -> bool {
     static ON: OnceLock<Vec<String>> = OnceLock::new();
-    let on = ON.get_or_init(|| {
-        std::env::var("XH_GPU_BVH_BUILD")
-            .map(|v| {
-                v.split(',')
-                    .map(|f| f.trim().to_ascii_lowercase())
-                    .filter(|f| !f.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default()
-    });
-    enabled()
-        && (on.iter().any(|f| f == "all")
-            || family_of(hash).is_some_and(|(f, _)| on.iter().any(|o| o == f)))
+    let on = ON.get_or_init(|| std::env::var("XH_GPU_BVH_BUILD").map(|v| v.split(',').map(|f| f.trim().to_ascii_lowercase()).filter(|f| !f.is_empty()).collect()).unwrap_or_default());
+    enabled() && (on.iter().any(|f| f == "all") || family_of(hash).is_some_and(|(f, _)| on.iter().any(|o| o == f)))
 }
 
 /// The first extent of a builder destination outside every known title
@@ -181,13 +143,7 @@ pub(crate) fn builder_allowed(hash: &str) -> bool {
 /// goes to that buffer's end, at most [`DEST_GROW_MAX`].
 pub(crate) fn dest_max() -> usize {
     static MB: OnceLock<usize> = OnceLock::new();
-    *MB.get_or_init(|| {
-        std::env::var("XH_GPU_BVH_DEST_MB")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(4usize)
-            .max(1)
-    }) << 20
+    *MB.get_or_init(|| std::env::var("XH_GPU_BVH_DEST_MB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4usize).max(1)) << 20
 }
 
 /// The most a destination is grown to (256 MiB were given to every one in
@@ -198,14 +154,9 @@ const DEST_GROW_MAX: usize = 256 << 20;
 /// wired for ray programs at once.
 fn wired_max() -> usize {
     static MB: OnceLock<usize> = OnceLock::new();
-    *MB.get_or_init(|| {
-        std::env::var("XH_GPU_BVH_WIRED_MB")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(1024usize)
-            .max(16)
-    }) << 20
+    *MB.get_or_init(|| std::env::var("XH_GPU_BVH_WIRED_MB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1024usize).max(16)) << 20
 }
+
 
 /// `XH_GPU_BVH_LOG=1`.
 pub(crate) fn log_on() -> bool {
@@ -220,9 +171,7 @@ const PIECE: usize = 2 << 20;
 /// over this directory.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("XH_GPU_EMPTY_BVH").is_ok_and(|v| v.trim().eq_ignore_ascii_case("real"))
-    })
+    *ON.get_or_init(|| std::env::var("XH_GPU_EMPTY_BVH").is_ok_and(|v| v.trim().eq_ignore_ascii_case("real")))
 }
 
 /// Tail slots of a view heap's mirror: the null entry and one per piece.
@@ -232,24 +181,12 @@ pub(crate) fn tail_slots() -> u32 {
 
 fn pieces_max() -> u32 {
     static MAX: OnceLock<u32> = OnceLock::new();
-    *MAX.get_or_init(|| {
-        std::env::var("XH_GPU_BVH_PIECES")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(4096)
-            .clamp(1, 1 << 16)
-    })
+    *MAX.get_or_init(|| std::env::var("XH_GPU_BVH_PIECES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4096).clamp(1, 1 << 16))
 }
 
 fn remap_frames() -> u32 {
     static N: OnceLock<u32> = OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("XH_GPU_BVH_REMAP")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(600)
-            .max(1)
-    })
+    *N.get_or_init(|| std::env::var("XH_GPU_BVH_REMAP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(600).max(1))
 }
 
 /// A piece of title memory wired for ray programs.
@@ -315,18 +252,7 @@ pub(crate) struct Room {
 
 impl<B> Ledger<B> {
     pub(crate) fn new(slots_max: u32, budget: usize) -> Self {
-        Self {
-            pieces: Vec::new(),
-            free: Vec::new(),
-            by_start: BTreeMap::new(),
-            slots_max,
-            budget,
-            wired: 0,
-            generation: 1,
-            log: Default::default(),
-            nothing_to_evict: Default::default(),
-            searches_saved: Default::default(),
-        }
+        Self { pieces: Vec::new(), free: Vec::new(), by_start: BTreeMap::new(), slots_max, budget, wired: 0, generation: 1, log: Default::default(), nothing_to_evict: Default::default(), searches_saved: Default::default() }
     }
 
     pub(crate) fn live(&self) -> usize {
@@ -338,17 +264,12 @@ impl<B> Ledger<B> {
     }
 
     fn slots(&self) -> impl Iterator<Item = (u32, &Piece<B>)> {
-        self.pieces
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| p.as_ref().map(|p| (i as u32 + 1, p)))
+        self.pieces.iter().enumerate().filter_map(|(i, p)| p.as_ref().map(|p| (i as u32 + 1, p)))
     }
 
     /// The pieces `held` says may not go, and their bytes.
     pub(crate) fn held(&self, held: &dyn Fn(&Piece<B>) -> bool) -> (usize, usize) {
-        self.slots()
-            .filter(|(_, p)| held(p))
-            .fold((0, 0), |(n, b), (_, p)| (n + 1, b + p.len))
+        self.slots().filter(|(_, p)| held(p)).fold((0, 0), |(n, b), (_, p)| (n + 1, b + p.len))
     }
 
     fn changed(&mut self, n: u32) {
@@ -367,37 +288,17 @@ impl<B> Ledger<B> {
     /// lost); otherwise refused.
     /// `done`: the command buffers completed (a search that found nothing
     /// to evict is not made again until it or the pieces change).
-    pub(crate) fn room(
-        &self,
-        len: usize,
-        must: bool,
-        done: u64,
-        held: &dyn Fn(&Piece<B>) -> bool,
-    ) -> Result<Room, Refused> {
+    pub(crate) fn room(&self, len: usize, must: bool, done: u64, held: &dyn Fn(&Piece<B>) -> bool) -> Result<Room, Refused> {
         let need_slot = self.free.is_empty() && self.pieces.len() as u32 >= self.slots_max;
         if !need_slot && self.wired + len <= self.budget {
-            return Ok(Room {
-                victims: Vec::new(),
-                over: false,
-            });
+            return Ok(Room { victims: Vec::new(), over: false });
         }
         if !need_slot && self.nothing_to_evict.get() == Some((done, self.generation)) {
             self.searches_saved.set(self.searches_saved.get() + 1);
-            return if must {
-                Ok(Room {
-                    victims: Vec::new(),
-                    over: true,
-                })
-            } else {
-                Err(Refused::Budget)
-            };
+            return if must { Ok(Room { victims: Vec::new(), over: true }) } else { Err(Refused::Budget) };
         }
         let target = self.budget - self.budget / 8;
-        let mut old: Vec<(u32, u32, usize)> = self
-            .slots()
-            .filter(|(_, p)| !held(p))
-            .map(|(n, p)| (p.used, n, p.len))
-            .collect();
+        let mut old: Vec<(u32, u32, usize)> = self.slots().filter(|(_, p)| !held(p)).map(|(n, p)| (p.used, n, p.len)).collect();
         old.sort_unstable();
         let (mut victims, mut wired) = (Vec::new(), self.wired);
         for (_, n, l) in old {
@@ -422,27 +323,12 @@ impl<B> Ledger<B> {
 
     /// A piece over `[at, at + len)` in a slot (after [`Ledger::room`]'s
     /// victims were removed): its slot.
-    pub(crate) fn insert(
-        &mut self,
-        at: usize,
-        len: usize,
-        buffer: B,
-        key: usize,
-        serial: u64,
-        frame: u32,
-    ) -> u32 {
+    pub(crate) fn insert(&mut self, at: usize, len: usize, buffer: B, key: usize, serial: u64, frame: u32) -> u32 {
         let n = self.free.pop().unwrap_or_else(|| {
             self.pieces.push(None);
             self.pieces.len() as u32
         });
-        self.pieces[n as usize - 1] = Some(Piece {
-            at,
-            len,
-            buffer,
-            key,
-            serial,
-            used: frame,
-        });
+        self.pieces[n as usize - 1] = Some(Piece { at, len, buffer, key, serial, used: frame });
         self.by_start.insert(at, n);
         self.wired += len;
         self.changed(n);
@@ -462,11 +348,7 @@ impl<B> Ledger<B> {
     pub(crate) fn overlapping(&self, at: usize, end: usize) -> Vec<u32> {
         self.by_start
             .range(at.saturating_sub(1 << 30)..end)
-            .filter(|(_, n)| {
-                self.pieces[**n as usize - 1]
-                    .as_ref()
-                    .is_some_and(|p| p.at + p.len > at)
-            })
+            .filter(|(_, n)| self.pieces[**n as usize - 1].as_ref().is_some_and(|p| p.at + p.len > at))
             .map(|(_, n)| *n)
             .collect()
     }
@@ -494,12 +376,7 @@ impl<B> Ledger<B> {
         if since == 0 || self.log.front().is_none_or(|(g, _)| *g > since + 1) {
             return None;
         }
-        let mut slots: Vec<u32> = self
-            .log
-            .iter()
-            .filter(|(g, _)| *g > since)
-            .map(|(_, n)| *n)
-            .collect();
+        let mut slots: Vec<u32> = self.log.iter().filter(|(g, _)| *g > since).map(|(_, n)| *n).collect();
         slots.sort_unstable();
         slots.dedup();
         Some(slots)
@@ -550,10 +427,7 @@ pub(crate) fn note_tracer(hash: &str, address: u64, frame: u32) {
     let mut header = [0u8; 64];
     let read = address != 0 && crate::null::read_into(address as *const u8, &mut header);
     let w = |i: usize| u32::from_le_bytes(header[i..i + 4].try_into().unwrap());
-    let recorded = BUILDS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .find(address as usize);
+    let recorded = BUILDS.lock().unwrap_or_else(|e| e.into_inner()).find(address as usize);
     tracing::warn!(
         frame,
         hash,
@@ -626,13 +500,7 @@ pub(crate) struct Builds {
 /// before `at`, and those that begin inside: O(log n + found), where a scan
 /// from the map's start was O(n) per record (wa21: the first world frame
 /// never ended once the structures map had no count limit).
-fn overlapping<V>(
-    map: &BTreeMap<usize, V>,
-    at: usize,
-    end: usize,
-    end_of: impl Fn(&V) -> usize,
-    steps: &std::cell::Cell<u64>,
-) -> Vec<usize> {
+fn overlapping<V>(map: &BTreeMap<usize, V>, at: usize, end: usize, end_of: impl Fn(&V) -> usize, steps: &std::cell::Cell<u64>) -> Vec<usize> {
     let mut found = Vec::new();
     if let Some((&s, v)) = map.range(..at).next_back() {
         steps.set(steps.get() + 1);
@@ -657,14 +525,7 @@ impl Builds {
             return;
         }
         let (mut at, mut end) = (at, at.saturating_add(len));
-        let old: Vec<(usize, usize, BuildRange)> =
-            overlapping(&self.ranges, at, end, |v| v.0, &self.steps)
-                .into_iter()
-                .map(|s| {
-                    let (e, k, _) = self.ranges[&s];
-                    (s, e, k)
-                })
-                .collect();
+        let old: Vec<(usize, usize, BuildRange)> = overlapping(&self.ranges, at, end, |v| v.0, &self.steps).into_iter().map(|s| { let (e, k, _) = self.ranges[&s]; (s, e, k) }).collect();
         if kind == BuildRange::Source {
             // An input never takes a writer's range away (its memory is mapped
             // through that one); overlapping inputs (a vertex buffer many
@@ -734,31 +595,16 @@ impl Builds {
     /// The recorded ranges (live or in the history) that touch `[at, end)`,
     /// newest first.
     pub(crate) fn covering(&self, at: usize, end: usize) -> Vec<(usize, usize, BuildRange, u64)> {
-        let mut found: Vec<_> = self
-            .history
-            .iter()
-            .rev()
-            .filter(|(s, e, _, _)| *s < end && *e > at)
-            .copied()
-            .collect();
+        let mut found: Vec<_> = self.history.iter().rev().filter(|(s, e, _, _)| *s < end && *e > at).copied().collect();
         found.truncate(8);
         found
     }
 }
 
-static BUILDS: Mutex<Builds> = Mutex::new(Builds {
-    ranges: BTreeMap::new(),
-    order: std::collections::VecDeque::new(),
-    history: std::collections::VecDeque::new(),
-    seq: 0,
-    structures: BTreeMap::new(),
-    steps: std::cell::Cell::new(0),
-});
-pub(crate) static BUILDS_RECORDED: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static BUILDS: Mutex<Builds> = Mutex::new(Builds { ranges: BTreeMap::new(), order: std::collections::VecDeque::new(), history: std::collections::VecDeque::new(), seq: 0, structures: BTreeMap::new(), steps: std::cell::Cell::new(0) });
+pub(crate) static BUILDS_RECORDED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) static REFAULTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub(crate) static RECORDED_FAULTS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+pub(crate) static RECORDED_FAULTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) static SRV_MAPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) static UNRECORDED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -777,9 +623,7 @@ pub(crate) fn structure_faults() -> bool {
 /// the tracer's command buffer has completed.
 pub(crate) fn validate_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        enabled() && std::env::var("XH_GPU_BVH_VALIDATE").is_ok_and(|v| v.trim() == "1")
-    })
+    *ON.get_or_init(|| enabled() && std::env::var("XH_GPU_BVH_VALIDATE").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// The live build ranges and live structures, under one taking of the lock.
@@ -792,10 +636,7 @@ fn builds_counts() -> (usize, usize) {
 /// range `[at, at + len)` as `kind` (a [`BuildRange`] number).
 pub fn record_build(kind: u32, at: u64, len: u64) {
     if let Some(kind) = BuildRange::from_u32(kind) {
-        BUILDS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .record(at as usize, len as usize, kind);
+        BUILDS.lock().unwrap_or_else(|e| e.into_inner()).record(at as usize, len as usize, kind);
         BUILDS_RECORDED.fetch_add(1, Relaxed);
     }
 }
@@ -808,8 +649,7 @@ pub fn record_build(kind: u32, at: u64, len: u64) {
 /// wrote into that (wa7: a float NaN in a CPU pointer). Pieces over a
 /// replaced range are evicted before the next bind uses them.
 static REPLACED: Mutex<(Vec<(usize, usize)>, bool)> = Mutex::new((Vec::new(), false));
-pub(crate) static REMAP_EVICTIONS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+pub(crate) static REMAP_EVICTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The memory service replaced the mapping of `[at, at + len)`.
 pub(crate) fn mapping_replaced(at: usize, len: usize) {
@@ -828,8 +668,7 @@ pub(crate) fn mapping_replaced(at: usize, len: usize) {
 /// infinities in its top 16 bits, or a float NaN or infinity in its top 32.
 pub fn looks_like_float(v: u64) -> bool {
     let (h16, h32) = ((v >> 48) as u16, (v >> 32) as u32);
-    matches!(h16, 0x7c00 | 0xfc00 | 0x7e00 | 0xfe00)
-        || matches!(h32, 0x7fc0_0000 | 0xffc0_0000 | 0x7f80_0000 | 0xff80_0000)
+    matches!(h16, 0x7c00 | 0xfc00 | 0x7e00 | 0xfe00) || matches!(h32, 0x7fc0_0000 | 0xffc0_0000 | 0x7f80_0000 | 0xff80_0000)
 }
 
 /// A title access violation at `address` with the guest's registers `gprs`
@@ -839,22 +678,13 @@ pub fn looks_like_float(v: u64) -> bool {
 /// and where near them a word with the bad value's top half lies (the place
 /// the pointer was loaded from).
 pub fn float_pointer_note(address: u64, gprs: &[u64; 16]) {
-    const NAMES: [&str; 16] = [
-        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12",
-        "r13", "r14", "r15",
-    ];
+    const NAMES: [&str; 16] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
     if !enabled() {
         return;
     }
-    let bad = gprs
-        .iter()
-        .copied()
-        .chain([address])
-        .find(|v| looks_like_float(*v));
+    let bad = gprs.iter().copied().chain([address]).find(|v| looks_like_float(*v));
     let Some(bad) = bad else { return };
-    eprintln!(
-        "[xhost] title memory directory: the faulting pointer {bad:#x} is float data; recorded builder ranges near the registers:"
-    );
+    eprintln!("[xhost] title memory directory: the faulting pointer {bad:#x} is float data; recorded builder ranges near the registers:");
     let Ok(builds) = BUILDS.try_lock() else {
         eprintln!("[xhost]   (the build records are locked)");
         return;
@@ -863,13 +693,8 @@ pub fn float_pointer_note(address: u64, gprs: &[u64; 16]) {
         if r < 0x1_0000_0000 || looks_like_float(r) {
             continue;
         }
-        for (s, e, kind, seq) in
-            builds.covering(r.saturating_sub(0x1000) as usize, r as usize + 0x1000)
-        {
-            eprintln!(
-                "[xhost]   {name}={r:#x}: in {kind:?} range {s:#x}+{:#x} (record #{seq})",
-                e - s
-            );
+        for (s, e, kind, seq) in builds.covering(r.saturating_sub(0x1000) as usize, r as usize + 0x1000) {
+            eprintln!("[xhost]   {name}={r:#x}: in {kind:?} range {s:#x}+{:#x} (record #{seq})", e - s);
         }
         // The words around it that share the bad pointer's top half.
         let mut words = [0u8; 0x400];
@@ -879,16 +704,8 @@ pub fn float_pointer_note(address: u64, gprs: &[u64; 16]) {
                 let v = u64::from_le_bytes(w.try_into().unwrap());
                 if v >> 32 == bad >> 32 {
                     let at = from + i * 8;
-                    let cover = builds
-                        .covering(at, at + 8)
-                        .first()
-                        .map_or("no recorded range".to_owned(), |(s, e, k, q)| {
-                            format!("{k:?} range {s:#x}+{:#x} (record #{q})", e - s)
-                        });
-                    eprintln!(
-                        "[xhost]   word {v:#x} at {at:#x} ({name}{:+#x}): {cover}",
-                        at as i64 - r as i64
-                    );
+                    let cover = builds.covering(at, at + 8).first().map_or("no recorded range".to_owned(), |(s, e, k, q)| format!("{k:?} range {s:#x}+{:#x} (record #{q})", e - s));
+                    eprintln!("[xhost]   word {v:#x} at {at:#x} ({name}{:+#x}): {cover}", at as i64 - r as i64);
                 }
             }
         }
@@ -920,12 +737,7 @@ impl Writes {
 
     pub(crate) fn insert(&mut self, at: usize, end: usize, serial: u64) {
         let (mut a, mut b, mut s) = (at, end, serial);
-        let touching: Vec<usize> = self
-            .open
-            .range(..=end)
-            .filter(|(_, (e, _))| *e >= at)
-            .map(|(&k, _)| k)
-            .collect();
+        let touching: Vec<usize> = self.open.range(..=end).filter(|(_, (e, _))| *e >= at).map(|(&k, _)| k).collect();
         for k in touching {
             if let Some((e, t)) = self.open.remove(&k) {
                 a = a.min(k);
@@ -939,12 +751,7 @@ impl Writes {
     /// The ranges whose last command buffer has completed (`done`): taken
     /// out, to be made read-only.
     pub(crate) fn close(&mut self, done: u64) -> Vec<(usize, usize)> {
-        let gone: Vec<(usize, usize)> = self
-            .open
-            .iter()
-            .filter(|(_, (_, s))| *s <= done)
-            .map(|(&a, &(e, _))| (a, e))
-            .collect();
+        let gone: Vec<(usize, usize)> = self.open.iter().filter(|(_, (_, s))| *s <= done).map(|(&a, &(e, _))| (a, e)).collect();
         for (a, _) in &gone {
             self.open.remove(a);
         }
@@ -953,22 +760,14 @@ impl Writes {
 
     /// The ranges that touch `[at, end)` forgotten (their piece went).
     pub(crate) fn forget(&mut self, at: usize, end: usize) {
-        let gone: Vec<usize> = self
-            .open
-            .range(..end)
-            .filter(|(_, (e, _))| *e > at)
-            .map(|(&k, _)| k)
-            .collect();
+        let gone: Vec<usize> = self.open.range(..end).filter(|(_, (e, _))| *e > at).map(|(&k, _)| k).collect();
         for k in gone {
             self.open.remove(&k);
         }
     }
 
     pub(crate) fn writable(&self, address: usize) -> bool {
-        self.open
-            .range(..=address)
-            .next_back()
-            .is_some_and(|(_, (e, _))| address < *e)
+        self.open.range(..=address).next_back().is_some_and(|(_, (e, _))| address < *e)
     }
 }
 
@@ -1048,15 +847,13 @@ const RETIRE: u32 = 8;
 /// The most a builder's piece waits for committed command buffers to
 /// complete when the bound is met.
 const WAIT_MS: u128 = 50;
-pub(crate) static WAITED_MICROS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+pub(crate) static WAITED_MICROS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The last `RING` operations on pieces (what, first byte, length, frame),
 /// in plain atomics: [`fault_note`] prints them from a fault's handler
 /// without a lock or an allocation.
 const RING: usize = 64;
-static RING_OPS: [[std::sync::atomic::AtomicU64; 3]; RING] =
-    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3] }; RING];
+static RING_OPS: [[std::sync::atomic::AtomicU64; 3]; RING] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3] }; RING];
 static RING_NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const RING_MADE_FAULT: u64 = 1;
 const RING_MADE_BUILDER: u64 = 2;
@@ -1064,15 +861,7 @@ const RING_EVICTED: u64 = 3;
 const RING_RETIRED: u64 = 4;
 const RING_REFUSED: u64 = 5;
 const RING_METAL_REFUSED: u64 = 6;
-const RING_NAMES: [&str; 7] = [
-    "?",
-    "made (fault)",
-    "made (builder)",
-    "evicted (pages unlisted)",
-    "released by Metal",
-    "refused (bound)",
-    "Metal would not wrap",
-];
+const RING_NAMES: [&str; 7] = ["?", "made (fault)", "made (builder)", "evicted (pages unlisted)", "released by Metal", "refused (bound)", "Metal would not wrap"];
 
 fn ring(op: u64, at: usize, len: usize, frame: u32) {
     let i = RING_NEXT.fetch_add(1, Relaxed) % RING;
@@ -1096,10 +885,7 @@ pub fn register_note(gprs: &[u64; 16]) {
         eprintln!("[xhost] title memory directory: (the build records are locked)");
         return;
     };
-    eprintln!(
-        "[xhost] title memory directory: recorded builder ranges sharing a 64 KiB page with a register's target ({} recorded so far):",
-        BUILDS_RECORDED.load(Relaxed)
-    );
+    eprintln!("[xhost] title memory directory: recorded builder ranges sharing a 64 KiB page with a register's target ({} recorded so far):", BUILDS_RECORDED.load(Relaxed));
     for line in register_lines(&builds, gprs) {
         eprintln!("[xhost]   {line}");
     }
@@ -1107,10 +893,7 @@ pub fn register_note(gprs: &[u64; 16]) {
 
 /// [`register_note`]'s lines.
 pub(crate) fn register_lines(builds: &Builds, gprs: &[u64; 16]) -> Vec<String> {
-    const NAMES: [&str; 16] = [
-        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12",
-        "r13", "r14", "r15",
-    ];
+    const NAMES: [&str; 16] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
     let mut lines = Vec::new();
     for (i, (name, &r)) in NAMES.iter().zip(gprs).enumerate() {
         // (Not the stack pointer; not small integers; not float data.)
@@ -1126,11 +909,7 @@ pub(crate) fn register_lines(builds: &Builds, gprs: &[u64; 16]) -> Vec<String> {
             } else {
                 format!("{:#x} bytes PAST THE END of", r - e)
             };
-            lines.push(format!(
-                "{name}={r:#x}: {place} {kind:?} range {s:#x}+{:#x} (record #{seq} of {})",
-                e - s,
-                builds.seq
-            ));
+            lines.push(format!("{name}={r:#x}: {place} {kind:?} range {s:#x}+{:#x} (record #{seq} of {})", e - s, builds.seq));
         }
     }
     if lines.is_empty() {
@@ -1165,27 +944,12 @@ pub fn fault_note(address: usize) {
         return;
     }
     let next = RING_NEXT.load(Relaxed);
-    say(format_args!(
-        "[xhost] title memory directory: the last {} piece operations (oldest first; * covers {address:#x}):\n",
-        next.min(RING)
-    ));
+    say(format_args!("[xhost] title memory directory: the last {} piece operations (oldest first; * covers {address:#x}):\n", next.min(RING)));
     for k in next.saturating_sub(RING)..next {
         let r = &RING_OPS[k % RING];
-        let (w, at, len) = (
-            r[0].load(Relaxed),
-            r[1].load(Relaxed) as usize,
-            r[2].load(Relaxed) as usize,
-        );
-        let mark = if (at..at + len).contains(&address) {
-            '*'
-        } else {
-            ' '
-        };
-        say(format_args!(
-            "[xhost]  {mark} frame {} {} {at:#x}+{len:#x}\n",
-            w >> 8,
-            RING_NAMES[(w & 0xff).min(6) as usize]
-        ));
+        let (w, at, len) = (r[0].load(Relaxed), r[1].load(Relaxed) as usize, r[2].load(Relaxed) as usize);
+        let mark = if (at..at + len).contains(&address) { '*' } else { ' ' };
+        say(format_args!("[xhost]  {mark} frame {} {} {at:#x}+{len:#x}\n", w >> 8, RING_NAMES[(w & 0xff).min(6) as usize]));
     }
     let _ = std::io::stderr().flush();
 }
@@ -1197,14 +961,8 @@ pub(crate) static OUTSIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 /// few GiB: 0; on the arm64 host at some 448 GiB). `XH_GPU_BVH_FROM=<hex
 /// address>` sets it.
 fn first_page() -> u32 {
-    let from = std::env::var("XH_GPU_BVH_FROM")
-        .ok()
-        .and_then(|v| usize::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok());
-    let at = from.unwrap_or_else(|| {
-        super::textures::lowest_buffer().map_or(0, |low| {
-            low.saturating_sub(16 << 30) & !((64usize << 30) - 1)
-        })
-    });
+    let from = std::env::var("XH_GPU_BVH_FROM").ok().and_then(|v| usize::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok());
+    let at = from.unwrap_or_else(|| super::textures::lowest_buffer().map_or(0, |low| low.saturating_sub(16 << 30) & !((64usize << 30) - 1)));
     (at / PAGE) as u32
 }
 
@@ -1235,20 +993,18 @@ pub(crate) fn heap_tracers() -> bool {
     *ON.get_or_init(|| std::env::var("XH_GPU_BVH_HEAP_TRACERS").is_ok_and(|v| v.trim() == "1"))
 }
 
+
 /// The directory's own work, for the Metal progress line.
 pub(crate) static WORK_MICROS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) static TAIL_ENTRIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub(crate) static PIECES_MAPPED: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+pub(crate) static PIECES_MAPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) static PAGES_OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) static EVICTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) static DROPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) static NOT_BUFFERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub(crate) static BUDGET_REFUSED: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+pub(crate) static BUDGET_REFUSED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) static OVER_BUDGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub(crate) static MAPPED_PEAK_MB: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+pub(crate) static MAPPED_PEAK_MB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// For the Metal progress line: `ms/tail_entries/pieces_mapped/pages_opened/evictions/stores_dropped`.
 pub(crate) fn progress() -> String {
@@ -1349,12 +1105,7 @@ impl Directory {
     fn entries_mut(&self) -> &mut [[u32; 2]] {
         // SAFETY: a shared buffer of `MEMORY_PAGES` entries of two dwords,
         // written only under the directory's lock (the GPU only reads it).
-        unsafe {
-            std::slice::from_raw_parts_mut(
-                self.entries.contents().as_ptr().cast::<[u32; 2]>(),
-                MEMORY_PAGES as usize,
-            )
-        }
+        unsafe { std::slice::from_raw_parts_mut(self.entries.contents().as_ptr().cast::<[u32; 2]>(), MEMORY_PAGES as usize) }
     }
 
     /// Before a bind of a program that reads by address in `frame`: the
@@ -1373,9 +1124,7 @@ impl Directory {
             for (at, pieces) in std::mem::take(&mut self.retired) {
                 if frame.wrapping_sub(at) >= RETIRE {
                     for p in &pieces {
-                        set.removeAllocation(objc2::runtime::ProtocolObject::from_ref(
-                            &*p.buffer.0,
-                        ));
+                        set.removeAllocation(objc2::runtime::ProtocolObject::from_ref(&*p.buffer.0));
                         ring(RING_RETIRED, p.at, p.len, frame);
                     }
                     self.residency_dirty = true;
@@ -1417,24 +1166,10 @@ impl Directory {
                         // title buffer, and does not age out: tracers walk it every
                         // frame without telling. wa20: 5,158 evictions, among them
                         // every structure piece at each remap.)
-                        let in_structure = structure_faults()
-                            && builds
-                                .structure(p.at)
-                                .is_some_and(|(_, e)| e >= p.at + p.len)
-                            || builds.find(p.at).is_some();
-                        let dead = !in_structure
-                            && super::textures::buffer_range(p.at)
-                                .is_none_or(|(_, e)| e < p.at + p.len);
-                        let busy = p.serial != HELD_UNTIL_RELEASED
-                            && (p.serial > done || (p.serial != 0 && holds(p.key)));
-                        ages_out(
-                            busy,
-                            p.serial == HELD_UNTIL_RELEASED,
-                            dead,
-                            in_structure,
-                            frame.wrapping_sub(p.used),
-                            remap_frames(),
-                        )
+                        let in_structure = structure_faults() && builds.structure(p.at).is_some_and(|(_, e)| e >= p.at + p.len) || builds.find(p.at).is_some();
+                        let dead = !in_structure && super::textures::buffer_range(p.at).is_none_or(|(_, e)| e < p.at + p.len);
+                        let busy = p.serial != HELD_UNTIL_RELEASED && (p.serial > done || (p.serial != 0 && holds(p.key)));
+                        ages_out(busy, p.serial == HELD_UNTIL_RELEASED, dead, in_structure, frame.wrapping_sub(p.used), remap_frames())
                     })
                     .map(|(n, _)| n)
                     .collect()
@@ -1469,11 +1204,7 @@ impl Directory {
             self.map(host, *page);
         }
         if before == 0 && PIECES_MAPPED.load(Relaxed) > 0 {
-            tracing::info!(
-                pieces = self.ledger.live(),
-                frame,
-                "title memory directory: the first pieces of title memory mapped for ray programs"
-            );
+            tracing::info!(pieces = self.ledger.live(), frame, "title memory directory: the first pieces of title memory mapped for ray programs");
         }
     }
 
@@ -1482,9 +1213,7 @@ impl Directory {
     /// that names them), the buffer kept `RETIRE` frames for command
     /// buffers in flight.
     fn evict(&mut self, n: u32) {
-        let Some(piece) = self.ledger.remove(n) else {
-            return;
-        };
+        let Some(piece) = self.ledger.remove(n) else { return };
         for page in piece.at / PAGE..(piece.at + piece.len) / PAGE {
             if let Some(e) = self.entry(page)
                 && e[0] & !MEMORY_READ_ONLY == n
@@ -1510,9 +1239,7 @@ impl Directory {
     /// command buffer `serial` (0: a tracer's fault piece, refused at the
     /// bound; any other: a builder's, made over the bound if it must be).
     fn piece(&mut self, host: &Host, start: usize, end: usize, serial: u64) -> Made {
-        let Some(pointer) = NonNull::new(start as *mut std::ffi::c_void) else {
-            return Made::Metal;
-        };
+        let Some(pointer) = NonNull::new(start as *mut std::ffi::c_void) else { return Made::Metal };
         if end <= start {
             return Made::Metal;
         }
@@ -1526,21 +1253,9 @@ impl Directory {
         if self.metal_refused.contains(&(start, end - start)) {
             return Made::Metal;
         }
-        xenora_host::services::memory::zeros::touched(
-            xenora_host::services::memory::zeros::T_NOCOPY,
-            start,
-            end - start,
-        );
+        xenora_host::services::memory::zeros::touched(xenora_host::services::memory::zeros::T_NOCOPY, start, end - start);
         xenora_host::services::memory::filed::ensure(2, start, end - start);
-        let made = unsafe {
-            host.device
-                .newBufferWithBytesNoCopy_length_options_deallocator(
-                    pointer,
-                    end - start,
-                    MTLResourceOptions::StorageModeShared,
-                    None,
-                )
-        };
+        let made = unsafe { host.device.newBufferWithBytesNoCopy_length_options_deallocator(pointer, end - start, MTLResourceOptions::StorageModeShared, None) };
         let Some(buffer) = made else {
             ring(RING_METAL_REFUSED, start, end - start, self.frame);
             self.metal_refused.insert((start, end - start));
@@ -1552,16 +1267,10 @@ impl Directory {
         // wait for them (a build burst is not latency-sensitive), so the bound
         // is real rather than gone over. (At most `WAIT_MS` a piece; what the
         // encoder being filled holds cannot be waited for here.)
-        if must
-            && matches!(room, Ok(Room { over: true, .. }))
-            && super::exec::in_flight::unfinished() > 0
-        {
+        if must && matches!(room, Ok(Room { over: true, .. })) && super::exec::in_flight::unfinished() > 0 {
             let started = std::time::Instant::now();
             let done = super::exec::in_flight::done_through();
-            while started.elapsed().as_millis() < WAIT_MS
-                && super::exec::in_flight::done_through() == done
-                && super::exec::in_flight::unfinished() > 0
-            {
+            while started.elapsed().as_millis() < WAIT_MS && super::exec::in_flight::done_through() == done && super::exec::in_flight::unfinished() > 0 {
                 std::thread::sleep(std::time::Duration::from_micros(200));
             }
             WAITED_MICROS.fetch_add(started.elapsed().as_micros() as u64, Relaxed);
@@ -1575,17 +1284,8 @@ impl Directory {
                     if self.said_over.is_none_or(|t| t.elapsed().as_secs() >= 1) {
                         self.said_over = Some(std::time::Instant::now());
                         let done = super::exec::in_flight::done_through();
-                        let (held, held_bytes) = super::exec::in_flight::with_holder(|holds| {
-                            self.ledger.held(&|p| held_by(p, done, holds))
-                        });
-                        tracing::warn!(
-                            mb = (end - start) >> 20,
-                            wired_mb = self.ledger.wired() >> 20,
-                            held,
-                            held_mb = held_bytes >> 20,
-                            over = self.over_budget,
-                            "title memory directory over its bound (XH_GPU_BVH_WIRED_MB) for a builder's piece: builds in the encoder being filled need more than the bound"
-                        );
+                        let (held, held_bytes) = super::exec::in_flight::with_holder(|holds| self.ledger.held(&|p| held_by(p, done, holds)));
+                        tracing::warn!(mb = (end - start) >> 20, wired_mb = self.ledger.wired() >> 20, held, held_mb = held_bytes >> 20, over = self.over_budget, "title memory directory over its bound (XH_GPU_BVH_WIRED_MB) for a builder's piece: builds in the encoder being filled need more than the bound");
                     }
                 }
                 victims
@@ -1595,14 +1295,7 @@ impl Directory {
                 BUDGET_REFUSED.fetch_add(1, Relaxed);
                 if self.said_full.is_none_or(|t| t.elapsed().as_secs() >= 1) {
                     self.said_full = Some(std::time::Instant::now());
-                    tracing::warn!(
-                        ?why,
-                        mb = (end - start) >> 20,
-                        wired_mb = self.ledger.wired() >> 20,
-                        builder = must,
-                        refused = self.budget_refused,
-                        "title memory directory at its bound (XH_GPU_BVH_WIRED_MB / XH_GPU_BVH_PIECES): a piece not made, its pages read zeros"
-                    );
+                    tracing::warn!(?why, mb = (end - start) >> 20, wired_mb = self.ledger.wired() >> 20, builder = must, refused = self.budget_refused, "title memory directory at its bound (XH_GPU_BVH_WIRED_MB / XH_GPU_BVH_PIECES): a piece not made, its pages read zeros");
                 }
                 ring(RING_REFUSED, start, end - start, self.frame);
                 return Made::Refused;
@@ -1618,19 +1311,8 @@ impl Directory {
         }
         PIECES_MAPPED.fetch_add(1, Relaxed);
         let key = objc2::rc::Retained::as_ptr(&buffer) as *const () as usize & !1;
-        let n = self
-            .ledger
-            .insert(start, end - start, Shared(buffer), key, serial, self.frame);
-        ring(
-            if must {
-                RING_MADE_BUILDER
-            } else {
-                RING_MADE_FAULT
-            },
-            start,
-            end - start,
-            self.frame,
-        );
+        let n = self.ledger.insert(start, end - start, Shared(buffer), key, serial, self.frame);
+        ring(if must { RING_MADE_BUILDER } else { RING_MADE_FAULT }, start, end - start, self.frame);
         MAPPED_PEAK_MB.fetch_max((self.ledger.wired() >> 20) as u64, Relaxed);
         for p in start / PAGE..end / PAGE {
             if let Some(e) = self.entry(p)
@@ -1646,10 +1328,7 @@ impl Directory {
     /// bound and not completed, or one an unfinished command buffer has.
     fn room(&self, len: usize, must: bool) -> Result<Room, Refused> {
         let done = super::exec::in_flight::done_through();
-        super::exec::in_flight::with_holder(|holds| {
-            self.ledger
-                .room(len, must, done, &|p| held_by(p, done, holds))
-        })
+        super::exec::in_flight::with_holder(|holds| self.ledger.room(len, must, done, &|p| held_by(p, done, holds)))
     }
 
     /// The pages of `[at, end)` without a piece, mapped in runs (one piece a
@@ -1666,10 +1345,7 @@ impl Directory {
                 Some(e) if e[0] != 0 => p += 1,
                 Some(_) => {
                     let mut q = p + 1;
-                    while q < last
-                        && q - p < (1 << 30) / PAGE
-                        && self.entry(q).is_some_and(|e| e[0] == 0)
-                    {
+                    while q < last && q - p < (1 << 30) / PAGE && self.entry(q).is_some_and(|e| e[0] == 0) {
                         q += 1;
                     }
                     if !self.split(host, p, q, serial) {
@@ -1730,14 +1406,10 @@ impl Directory {
         // recorded for a build is mapped with that range (wa19: 7,844 fault
         // pages refused as "not a title buffer", every ray of the tracers read
         // zeros there and missed, CS_RaytraceShadows_Mixed stored nothing).
-        let recorded = structure_faults()
-            .then(|| {
-                let builds = BUILDS.lock().unwrap_or_else(|e| e.into_inner());
-                builds
-                    .find(at)
-                    .or_else(|| builds.structure(at).map(|(s, e)| (s, e, BuildRange::Dest)))
-            })
-            .flatten();
+        let recorded = structure_faults().then(|| {
+            let builds = BUILDS.lock().unwrap_or_else(|e| e.into_inner());
+            builds.find(at).or_else(|| builds.structure(at).map(|(s, e)| (s, e, BuildRange::Dest)))
+        }).flatten();
         let range = fault_range(super::textures::buffer_range(at), recorded);
         let Some((start, end)) = range else {
             self.refused.insert(page);
@@ -1816,10 +1488,7 @@ impl Directory {
         let victims: Vec<u32> = if all {
             self.ledger.slots().map(|(n, _)| n).collect()
         } else {
-            let mut v: Vec<u32> = ranges
-                .iter()
-                .flat_map(|&(at, len)| self.ledger.overlapping(at, at + len))
-                .collect();
+            let mut v: Vec<u32> = ranges.iter().flat_map(|&(at, len)| self.ledger.overlapping(at, at + len)).collect();
             v.sort_unstable();
             v.dedup();
             v
@@ -1830,18 +1499,9 @@ impl Directory {
         }
     }
 
-    pub(crate) fn given(
-        &mut self,
-        host: &Host,
-        address: usize,
-        hash: &str,
-        how: Given,
-    ) -> Option<(usize, usize)> {
+    pub(crate) fn given(&mut self, host: &Host, address: usize, hash: &str, how: Given) -> Option<(usize, usize)> {
         self.drain_replaced();
-        let found = BUILDS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .find(address);
+        let found = BUILDS.lock().unwrap_or_else(|e| e.into_inner()).find(address);
         let Some((at, end, kind)) = found else {
             // (A pair of constant words no build holds is most often no
             // address at all: not counted.)
@@ -1852,20 +1512,12 @@ impl Directory {
             // (By stage and by where it was given: a root UAV is a destination
             // not opened; a root SRV an input, read through faults as any title
             // buffer is; a pair of constant words most often no address at all.)
-            let key = (
-                family_of(hash).map_or("?", |f| f.1),
-                how.kind_name(),
-                how.slot(),
-            );
+            let key = (family_of(hash).map_or("?", |f| f.1), how.kind_name(), how.slot());
             if self.unrecorded_by.len() < 512 || self.unrecorded_by.contains_key(&key) {
                 *self.unrecorded_by.entry(key).or_insert(0) += 1;
             }
             if self.unrecorded.len() < 64 && self.unrecorded.insert(address) {
-                tracing::warn!(
-                    address = format_args!("{address:#x}"),
-                    frame = self.frame,
-                    "title memory directory: a builder stage was given an address no recorded build holds: not opened"
-                );
+                tracing::warn!(address = format_args!("{address:#x}"), frame = self.frame, "title memory directory: a builder stage was given an address no recorded build holds: not opened");
             }
             // An input (root SRV) in a known title buffer the hook did not
             // record: mapped read-only before the stage runs (at most 64 MiB of
@@ -1874,10 +1526,7 @@ impl Directory {
                 && let Some((_, buffer_end)) = super::textures::buffer_range(address)
             {
                 let serial = super::exec::in_flight::last() + 1;
-                let (a, e) = (
-                    address & !(PAGE - 1),
-                    buffer_end.min(address + (64 << 20)).div_ceil(PAGE) * PAGE,
-                );
+                let (a, e) = (address & !(PAGE - 1), buffer_end.min(address + (64 << 20)).div_ceil(PAGE) * PAGE);
                 self.map_runs(host, a, e, serial);
                 let keys = self.ledger.hold(a, e, serial, self.frame);
                 self.keys.extend(keys);
@@ -1926,10 +1575,7 @@ impl Directory {
         let read = |at: u64, out: &mut [u8]| crate::null::read_into(at as *const u8, out);
         let mapped = |at: u64| self.entry(at as usize / PAGE).is_some_and(|e| e[0] != 0);
         let r = super::validate::walk(address, true, &read, &mapped);
-        let live = BUILDS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .structure(address as usize);
+        let live = BUILDS.lock().unwrap_or_else(|e| e.into_inner()).structure(address as usize);
         tracing::warn!(
             frame = self.frame,
             when,
@@ -1953,18 +1599,8 @@ impl Directory {
             && let Some(dir) = std::env::var_os("XH_GPU_BVH_SNAPSHOT")
             && !TAKEN.swap(true, Relaxed)
         {
-            let written = super::validate::snapshot(
-                std::path::Path::new(&dir),
-                address,
-                self.frame,
-                &r,
-                &read,
-            );
-            tracing::warn!(
-                ?written,
-                pages = r.page_list.len(),
-                "XH_GPU_BVH_SNAPSHOT: the pages of the top level and its bottom levels written"
-            );
+            let written = super::validate::snapshot(std::path::Path::new(&dir), address, self.frame, &r, &read);
+            tracing::warn!(?written, pages = r.page_list.len(), "XH_GPU_BVH_SNAPSHOT: the pages of the top level and its bottom levels written");
         }
     }
 
@@ -1996,11 +1632,7 @@ impl Directory {
         OUTSIDE.fetch_add(1, Relaxed);
         if self.said_outside < 16 {
             self.said_outside += 1;
-            let at = if page == u32::MAX {
-                "below or past the span".to_owned()
-            } else {
-                format!("{:#x}", (page as u64) << 16)
-            };
+            let at = if page == u32::MAX { "below or past the span".to_owned() } else { format!("{:#x}", (page as u64) << 16) };
             tracing::warn!(address = %at, from = format_args!("{:#x}", (self.page0 as u64) << 16), span_gb = (MEMORY_PAGES as u64 * PAGE as u64) >> 30, "title memory directory: an address outside its span (XH_GPU_BVH_FROM moves it)");
         }
     }
@@ -2008,9 +1640,7 @@ impl Directory {
     /// Before a bind: the residency set brought up to the pieces (one
     /// commit for all changes since the last bind). Whether it is there.
     pub(crate) fn resident(&mut self) -> bool {
-        let Some(set) = &self.residency else {
-            return false;
-        };
+        let Some(set) = &self.residency else { return false };
         if std::mem::take(&mut self.residency_dirty) {
             use objc2_metal::MTLResidencySet;
             set.commit();
@@ -2048,22 +1678,10 @@ impl Directory {
                 .recent
                 .iter()
                 .rev()
-                .map(|(h, r)| {
-                    format!(
-                        "{}:{h}[{}]",
-                        family_of(h).map_or("?", |f| f.1),
-                        r.iter()
-                            .map(|(a, e)| format!("{a:#x}+{:#x}", e.saturating_sub(*a)))
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    )
-                })
+                .map(|(h, r)| format!("{}:{h}[{}]", family_of(h).map_or("?", |f| f.1), r.iter().map(|(a, e)| format!("{a:#x}+{:#x}", e.saturating_sub(*a))).collect::<Vec<_>>().join(" ")))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let buffer = super::textures::buffer_range(at).map_or(
-                "none (no title buffer: an address from half-built data)".to_owned(),
-                |(a, e)| format!("{a:#x}+{:#x}", e - a),
-            );
+            let buffer = super::textures::buffer_range(at).map_or("none (no title buffer: an address from half-built data)".to_owned(), |(a, e)| format!("{a:#x}+{:#x}", e - a));
             tracing::warn!(address = format_args!("{:#x}", u64::from(page) << 16), frame = self.frame, in_title_buffer = %buffer, recent = %recent, "title memory directory: a store by address dropped on a page no builder stage was given");
         }
         self.dropped_page = page;
@@ -2075,20 +1693,11 @@ impl Directory {
         if !log_on() {
             return;
         }
-        *self
-            .builds
-            .entry(family_of(hash).map_or("all", |f| f.0))
-            .or_insert(0) += 1;
+        *self.builds.entry(family_of(hash).map_or("all", |f| f.0)).or_insert(0) += 1;
         let first = *self.first_build.get_or_insert(frame);
         if frame.wrapping_sub(first) < 12 {
             let (family, name) = family_of(hash).unwrap_or(("all", "?"));
-            tracing::info!(
-                frame,
-                family,
-                name,
-                hash,
-                "XH_GPU_BVH_LOG: a builder stage dispatched"
-            );
+            tracing::info!(frame, family, name, hash, "XH_GPU_BVH_LOG: a builder stage dispatched");
         }
     }
 
@@ -2100,8 +1709,7 @@ impl Directory {
         }
         self.said_at = Some(std::time::Instant::now());
         let mut header = [0u8; 64];
-        let read = self.last_structure != 0
-            && crate::null::read_into(self.last_structure as *const u8, &mut header);
+        let read = self.last_structure != 0 && crate::null::read_into(self.last_structure as *const u8, &mut header);
         // (Taken once, before the line: two `BUILDS.lock()` among one macro's
         // arguments kept the first guard alive while taking the second on the
         // same thread, a self-deadlock at the first logged builder stage: runs
@@ -2176,22 +1784,8 @@ impl Directory {
         }
         let count = mirror.count() as usize;
         // SAFETY: the mirror's buffer holds `count + tail` entries.
-        let tail = unsafe {
-            std::slice::from_raw_parts_mut(
-                mirror
-                    .buffer
-                    .contents()
-                    .as_ptr()
-                    .cast::<[u64; 3]>()
-                    .add(count),
-                mirror.tail as usize,
-            )
-        };
-        let entry = |n: u32| {
-            self.ledger
-                .get(n)
-                .map_or(null, |p| [p.buffer.gpuAddress(), 0, p.len as u64])
-        };
+        let tail = unsafe { std::slice::from_raw_parts_mut(mirror.buffer.contents().as_ptr().cast::<[u64; 3]>().add(count), mirror.tail as usize) };
+        let entry = |n: u32| self.ledger.get(n).map_or(null, |p| [p.buffer.gpuAddress(), 0, p.len as u64]);
         let written = match self.ledger.changed_since(stamp) {
             Some(slots) => {
                 for &n in &slots {
@@ -2212,9 +1806,7 @@ impl Directory {
             }
         };
         TAIL_ENTRIES.fetch_add(written as u64, Relaxed);
-        mirror
-            .tail_generation
-            .store(self.ledger.generation, Relaxed);
+        mirror.tail_generation.store(self.ledger.generation, Relaxed);
     }
 
     pub(crate) fn generation(&self) -> u64 {
@@ -2231,14 +1823,7 @@ impl Directory {
 /// a pool when its buffer is dead; a piece of a live structure never by age
 /// (only by the budget's least-recently-used order or its memory replaced);
 /// any other when dead or unused for `max_age` frames.
-fn ages_out(
-    busy: bool,
-    pool: bool,
-    dead: bool,
-    in_structure: bool,
-    age: u32,
-    max_age: u32,
-) -> bool {
+fn ages_out(busy: bool, pool: bool, dead: bool, in_structure: bool, age: u32, max_age: u32) -> bool {
     if busy {
         false
     } else if pool {
@@ -2251,10 +1836,7 @@ fn ages_out(
 /// The range a tracer's fault page is mapped with: its title buffer, else
 /// the build range the hook recorded around it (a structure or a build's
 /// input), else none (refused).
-fn fault_range(
-    buffer: Option<(usize, usize)>,
-    recorded: Option<(usize, usize, BuildRange)>,
-) -> Option<(usize, usize)> {
+fn fault_range(buffer: Option<(usize, usize)>, recorded: Option<(usize, usize, BuildRange)>) -> Option<(usize, usize)> {
     buffer.or(recorded.map(|(s, e, _)| (s, e)))
 }
 
@@ -2268,13 +1850,7 @@ fn fault_range(
 pub(crate) fn structure_size(header: &[u8; 64]) -> Option<usize> {
     let w = |i: usize| u32::from_le_bytes(header[i..i + 4].try_into().unwrap()) as usize;
     let size = w(4) * 64;
-    let ok = matches!(w(0) & 0xffff, 0 | 6)
-        && size >= 128
-        && size <= DEST_GROW_MAX
-        && w(12) != 0
-        && w(12) <= size / 64
-        && w(40) >= 64
-        && w(40) < size;
+    let ok = matches!(w(0) & 0xffff, 0 | 6) && size >= 128 && size <= DEST_GROW_MAX && w(12) != 0 && w(12) <= size / 64 && w(40) >= 64 && w(40) < size;
     ok.then_some(size)
 }
 
@@ -2294,57 +1870,21 @@ mod tests {
         let mut l = Ledger::<()>::new(100, 10 * MB);
         let a = l.insert(0x1000_0000, 4 * MB, (), 1, 0, 1);
         let b = l.insert(0x2000_0000, 4 * MB, (), 2, 0, 2);
-        assert_eq!(
-            l.room(2 * MB, false, 0, &held(0)),
-            Ok(Room {
-                victims: vec![],
-                over: false
-            })
-        );
+        assert_eq!(l.room(2 * MB, false, 0, &held(0)), Ok(Room { victims: vec![], over: false }));
         // Eviction goes down to 7/8 of the budget: the oldest first.
-        assert_eq!(
-            l.room(4 * MB, false, 0, &held(0)),
-            Ok(Room {
-                victims: vec![a],
-                over: false
-            })
-        );
+        assert_eq!(l.room(4 * MB, false, 0, &held(0)), Ok(Room { victims: vec![a], over: false }));
         // a held by command buffer 5: b goes.
         l.hold(0x1000_0000, 0x1000_0000 + MB, 5, 3);
-        assert_eq!(
-            l.room(4 * MB, false, 4, &held(4)),
-            Ok(Room {
-                victims: vec![b],
-                over: false
-            })
-        );
+        assert_eq!(l.room(4 * MB, false, 4, &held(4)), Ok(Room { victims: vec![b], over: false }));
         // Both held: a tracer's piece is refused, a builder's goes over.
         l.hold(0x2000_0000, 0x2000_0000 + MB, 5, 3);
         assert_eq!(l.room(4 * MB, false, 4, &held(4)), Err(Refused::Budget));
-        assert_eq!(
-            l.room(4 * MB, true, 4, &held(4)),
-            Ok(Room {
-                victims: vec![],
-                over: true
-            })
-        );
+        assert_eq!(l.room(4 * MB, true, 4, &held(4)), Ok(Room { victims: vec![], over: true }));
         // Command buffer 5 completed: both may go again.
-        assert_eq!(
-            l.room(4 * MB, false, 5, &held(5)),
-            Ok(Room {
-                victims: vec![a],
-                over: false
-            })
-        );
+        assert_eq!(l.room(4 * MB, false, 5, &held(5)), Ok(Room { victims: vec![a], over: false }));
         // A late-committed command buffer that was given b holds it.
         let late = |p: &Piece<()>| held_by(p, 5, &|k| k == 2);
-        assert_eq!(
-            l.room(4 * MB, false, 5, &late),
-            Ok(Room {
-                victims: vec![a],
-                over: false
-            })
-        );
+        assert_eq!(l.room(4 * MB, false, 5, &late), Ok(Room { victims: vec![a], over: false }));
         assert_eq!(l.room(8 * MB, false, 6, &late), Err(Refused::Budget));
     }
 
@@ -2355,13 +1895,7 @@ mod tests {
         let fault = l.insert(4 * MB, 2 * MB, (), 2, 0, 0);
         // (A fault piece's key in an in-flight set does not hold it.)
         let p = |p: &Piece<()>| held_by(p, u64::MAX - 1, &|_| true);
-        assert_eq!(
-            l.room(2 * MB, false, u64::MAX - 1, &p),
-            Ok(Room {
-                victims: vec![fault],
-                over: false
-            })
-        );
+        assert_eq!(l.room(2 * MB, false, u64::MAX - 1, &p), Ok(Room { victims: vec![fault], over: false }));
     }
 
     #[test]
@@ -2369,19 +1903,13 @@ mod tests {
         let mut l = Ledger::<()>::new(2, 1 << 40);
         let a = l.insert(0, MB, (), 1, 7, 0);
         let b = l.insert(2 * MB, MB, (), 2, 0, 1);
-        assert_eq!(
-            l.room(MB, false, 0, &held(0)).map(|r| r.victims),
-            Ok(vec![b])
-        );
+        assert_eq!(l.room(MB, false, 0, &held(0)).map(|r| r.victims), Ok(vec![b]));
         assert!(l.remove(b).is_some());
         assert_eq!(l.wired(), MB);
         let c = l.insert(4 * MB, MB, (), 3, 7, 2);
         assert_eq!(c, b, "a freed slot is reused");
         assert_eq!(l.room(MB, true, 0, &held(0)), Err(Refused::Slots));
-        assert_eq!(
-            l.room(MB, false, 7, &held(7)).map(|r| r.victims),
-            Ok(vec![a])
-        );
+        assert_eq!(l.room(MB, false, 7, &held(7)).map(|r| r.victims), Ok(vec![a]));
     }
 
     #[test]
@@ -2436,10 +1964,7 @@ mod tests {
                 l.hold(at, at + piece, serial, frame);
             }
             peak = peak.max(l.wired());
-            assert!(
-                l.held(&held(done)).1 <= 2 * 782 * piece,
-                "frame {frame}: held more than two frames' pieces"
-            );
+            assert!(l.held(&held(done)).1 <= 2 * 782 * piece, "frame {frame}: held more than two frames' pieces");
         }
         assert_eq!((refused, over), (0, 0));
         assert!(peak <= 1024 * MB, "peak {} MB", peak / MB);
@@ -2466,28 +1991,13 @@ mod tests {
     fn a_search_that_found_nothing_is_not_made_again() {
         let mut l = Ledger::<()>::new(100, 4 * MB);
         l.insert(0, 4 * MB, (), 1, 9, 0);
-        assert_eq!(
-            l.room(MB, true, 3, &held(3)),
-            Ok(Room {
-                victims: vec![],
-                over: true
-            })
-        );
+        assert_eq!(l.room(MB, true, 3, &held(3)), Ok(Room { victims: vec![], over: true }));
         for _ in 0..1000 {
-            assert_eq!(
-                l.room(MB, true, 3, &held(3)),
-                Ok(Room {
-                    victims: vec![],
-                    over: true
-                })
-            );
+            assert_eq!(l.room(MB, true, 3, &held(3)), Ok(Room { victims: vec![], over: true }));
         }
         assert_eq!(l.searches_saved.get(), 1000);
         // Another completion or another piece: searched again.
-        assert_eq!(
-            l.room(MB, false, 9, &held(9)).map(|r| r.victims),
-            Ok(vec![1])
-        );
+        assert_eq!(l.room(MB, false, 9, &held(9)).map(|r| r.victims), Ok(vec![1]));
     }
 
     #[test]
@@ -2500,57 +2010,17 @@ mod tests {
             h
         };
         // wa4's top level: version 6, 2055 x 64 B, 594 elements, nodes at 0x17b80, root 0x4035.
-        assert_eq!(
-            structure_size(&header([
-                (0, 6),
-                (4, 2055),
-                (12, 594),
-                (40, 0x17b80),
-                (48, 0x4035)
-            ])),
-            Some(2055 * 64)
-        );
+        assert_eq!(structure_size(&header([(0, 6), (4, 2055), (12, 594), (40, 0x17b80), (48, 0x4035)])), Some(2055 * 64));
         // Word 0 0, as wa10's top levels: valid; another version: not.
-        assert_eq!(
-            structure_size(&header([
-                (0, 0),
-                (4, 0x53bf),
-                (12, 0x26b6),
-                (40, 0x100),
-                (48, 0x4035)
-            ])),
-            Some(0x53bf * 64)
-        );
-        assert_eq!(
-            structure_size(&header([
-                (0, 3),
-                (4, 2055),
-                (12, 594),
-                (40, 0x17b80),
-                (48, 0x4035)
-            ])),
-            None
-        );
+        assert_eq!(structure_size(&header([(0, 0), (4, 0x53bf), (12, 0x26b6), (40, 0x100), (48, 0x4035)])), Some(0x53bf * 64));
+        assert_eq!(structure_size(&header([(0, 3), (4, 2055), (12, 594), (40, 0x17b80), (48, 0x4035)])), None);
         // Sizes past 256 MiB, nodes outside, more elements than nodes: garbage.
-        assert_eq!(
-            structure_size(&header([
-                (0, 6),
-                (4, 0x7fff_ffff),
-                (12, 5),
-                (40, 0x100),
-                (48, 1)
-            ])),
-            None
-        );
-        assert_eq!(
-            structure_size(&header([(0, 6), (4, 100), (12, 5), (40, 0x10000), (48, 1)])),
-            None
-        );
-        assert_eq!(
-            structure_size(&header([(0, 6), (4, 100), (12, 500), (40, 0x100), (48, 1)])),
-            None
-        );
+        assert_eq!(structure_size(&header([(0, 6), (4, 0x7fff_ffff), (12, 5), (40, 0x100), (48, 1)])), None);
+        assert_eq!(structure_size(&header([(0, 6), (4, 100), (12, 5), (40, 0x10000), (48, 1)])), None);
+        assert_eq!(structure_size(&header([(0, 6), (4, 100), (12, 500), (40, 0x100), (48, 1)])), None);
     }
+
+
 
     /// A build whose stages store anywhere: only the pages of the ranges
     /// recorded for it change; everything else (the title's CPU objects
@@ -2568,12 +2038,7 @@ mod tests {
         builds.record(BASE + 20 * PAGE, PAGE, BuildRange::Source);
         let mut writes = Writes::default();
         // The stage is given its recorded addresses and some it was not.
-        for given in [
-            BASE + 3 * PAGE + 0x200,
-            BASE + 10 * PAGE + 8,
-            BASE + 20 * PAGE,
-            BASE + 40 * PAGE,
-        ] {
+        for given in [BASE + 3 * PAGE + 0x200, BASE + 10 * PAGE + 8, BASE + 20 * PAGE, BASE + 40 * PAGE] {
             if let Some((at, end, kind)) = builds.find(given)
                 && kind.writes()
             {
@@ -2594,12 +2059,7 @@ mod tests {
         let pages_of = |p: usize| p == 3 || p == 10 || p == 11;
         for (i, (m, b)) in memory.iter().zip(&before).enumerate() {
             if !pages_of(i / PAGE) {
-                assert_eq!(
-                    m,
-                    b,
-                    "byte {:#x} outside the recorded ranges' pages changed",
-                    BASE + i
-                );
+                assert_eq!(m, b, "byte {:#x} outside the recorded ranges' pages changed", BASE + i);
             }
         }
         // The source and the unrecorded address were never writable.
@@ -2619,10 +2079,7 @@ mod tests {
         // The memory given to another build: the old range goes.
         b.record(0x1800, 0x2000, BuildRange::Postbuild);
         assert_eq!(b.find(0x1000), None);
-        assert_eq!(
-            b.find(0x3000),
-            Some((0x1800, 0x3800, BuildRange::Postbuild))
-        );
+        assert_eq!(b.find(0x3000), Some((0x1800, 0x3800, BuildRange::Postbuild)));
         assert_eq!(b.find(0x3900), None, "the scratch it overlapped went too");
         assert_eq!(b.len(), 1);
         b.record(0, 10, BuildRange::Dest);
@@ -2636,11 +2093,7 @@ mod tests {
         w.insert(0, PAGE, 3);
         w.insert(PAGE, 2 * PAGE, 5);
         assert!(w.extend(0, 2 * PAGE, 4));
-        assert_eq!(
-            w.close(4),
-            vec![],
-            "merged: held to the later command buffer"
-        );
+        assert_eq!(w.close(4), vec![], "merged: held to the later command buffer");
         assert_eq!(w.close(5), vec![(0, 2 * PAGE)]);
         w.insert(4 * PAGE, 5 * PAGE, 9);
         w.forget(4 * PAGE + 10, 4 * PAGE + 20);
@@ -2662,33 +2115,16 @@ mod tests {
         gprs[5] = 0x1234; // rbp: no address
         let lines = register_lines(&builds, &gprs);
         assert_eq!(lines.len(), 3, "{lines:?}");
-        assert!(
-            lines[0].starts_with("rax=")
-                && lines[0].contains("0x0 bytes PAST THE END of Dest range"),
-            "{lines:?}"
-        );
-        assert!(
-            lines[1].starts_with("rcx=") && lines[1].contains("INSIDE Dest range"),
-            "{lines:?}"
-        );
-        assert!(
-            lines[2].starts_with("rdx=")
-                && lines[2].contains("0x7ff0 bytes PAST THE END of Postbuild range"),
-            "{lines:?}"
-        );
+        assert!(lines[0].starts_with("rax=") && lines[0].contains("0x0 bytes PAST THE END of Dest range"), "{lines:?}");
+        assert!(lines[1].starts_with("rcx=") && lines[1].contains("INSIDE Dest range"), "{lines:?}");
+        assert!(lines[2].starts_with("rdx=") && lines[2].contains("0x7ff0 bytes PAST THE END of Postbuild range"), "{lines:?}");
         assert_eq!(register_lines(&builds, &[0; 16]), ["none"]);
     }
 
     #[test]
     fn float_data_in_pointers_is_recognised() {
-        assert!(
-            looks_like_float(0x7fc0_0000_80b4_0278),
-            "wa7: a float NaN on top"
-        );
-        assert!(
-            looks_like_float(0x7c00_7c00_fc00_fc08),
-            "wa6: half-float infinities"
-        );
+        assert!(looks_like_float(0x7fc0_0000_80b4_0278), "wa7: a float NaN on top");
+        assert!(looks_like_float(0x7c00_7c00_fc00_fc08), "wa6: half-float infinities");
         assert!(!looks_like_float(0x0000_0083_ed34_0100));
         assert!(!looks_like_float(0x0000_7000_0000_0000));
     }
@@ -2712,10 +2148,7 @@ mod tests {
         let mut l = Ledger::<()>::new(10, 1 << 40);
         let a = l.insert(0x70_0000_0000, 2 * MB, (), 1, 0, 0);
         let _b = l.insert(0x70_0040_0000, 2 * MB, (), 2, 0, 0);
-        assert_eq!(
-            l.overlapping(0x70_0010_0000, 0x70_0010_0000 + PAGE),
-            vec![a]
-        );
+        assert_eq!(l.overlapping(0x70_0010_0000, 0x70_0010_0000 + PAGE), vec![a]);
     }
 
     #[test]
@@ -2724,18 +2157,12 @@ mod tests {
         b.record(0x10_000, 0x1000, BuildRange::Dest);
         // An input over the destination is not recorded.
         b.record(0x10_800, 0x1000, BuildRange::Source);
-        assert_eq!(
-            b.find(0x10_900),
-            Some((0x10_000, 0x11_000, BuildRange::Dest))
-        );
+        assert_eq!(b.find(0x10_900), Some((0x10_000, 0x11_000, BuildRange::Dest)));
         assert_eq!(b.find(0x11_400), None);
         // A vertex buffer two builds share: one range.
         b.record(0x20_000, 0x1000, BuildRange::Source);
         b.record(0x20_800, 0x1000, BuildRange::Source);
-        assert_eq!(
-            b.find(0x20_100),
-            Some((0x20_000, 0x21_800, BuildRange::Source))
-        );
+        assert_eq!(b.find(0x20_100), Some((0x20_000, 0x21_800, BuildRange::Source)));
         // A writer over an input takes it.
         b.record(0x20_400, 0x100, BuildRange::Scratch);
         assert_eq!(b.find(0x20_100), None);
@@ -2746,15 +2173,8 @@ mod tests {
         let mut b = Builds::default();
         b.record(0x745c_c38e_00, 0x2_c800, BuildRange::Dest);
         let at = 0x745c_c400_00;
-        assert_eq!(
-            fault_range(None, b.find(at)),
-            Some((0x745c_c38e_00, 0x745c_c38e_00 + 0x2_c800))
-        );
-        assert_eq!(
-            fault_range(Some((0x10, 0x20)), b.find(at)),
-            Some((0x10, 0x20)),
-            "a title buffer first"
-        );
+        assert_eq!(fault_range(None, b.find(at)), Some((0x745c_c38e_00, 0x745c_c38e_00 + 0x2_c800)));
+        assert_eq!(fault_range(Some((0x10, 0x20)), b.find(at)), Some((0x10, 0x20)), "a title buffer first");
         assert_eq!(fault_range(None, b.find(0x1)), None);
     }
 
@@ -2767,15 +2187,7 @@ mod tests {
         b.record(0x1000_0000, 0x1_0000, BuildRange::Dest);
         for i in 0..(BUILDS_MAX + HISTORY + 10) {
             let at = 0x2000_0000 + i * 0x100;
-            b.record(
-                at,
-                0x80,
-                if i % 2 == 0 {
-                    BuildRange::Scratch
-                } else {
-                    BuildRange::Source
-                },
-            );
+            b.record(at, 0x80, if i % 2 == 0 { BuildRange::Scratch } else { BuildRange::Source });
         }
         // Scratch over the structure itself does not drop it.
         b.record(0x1000_8000, 0x100, BuildRange::Scratch);
@@ -2805,11 +2217,7 @@ mod tests {
             l.insert(0x70_0000_0000 + i * (2 << 20), 2 << 20, (), i, 0, 0);
         }
         for frame in 0..100 {
-            assert_eq!(
-                l.room(2 << 20, false, frame, &|_| false)
-                    .map(|r| r.victims.len()),
-                Ok(0)
-            );
+            assert_eq!(l.room(2 << 20, false, frame, &|_| false).map(|r| r.victims.len()), Ok(0));
         }
     }
 
@@ -2823,11 +2231,7 @@ mod tests {
         for i in 0..n {
             let at = 0x70_0000_0000 + i * 0x1_0000;
             b.record(at, 0x8000, BuildRange::Dest);
-            b.record(
-                0x80_0000_0000 + (i % 64) * 0x10_0000,
-                0x10_0000,
-                BuildRange::Scratch,
-            );
+            b.record(0x80_0000_0000 + (i % 64) * 0x10_0000, 0x10_0000, BuildRange::Scratch);
             b.record(0x90_0000_0000 + i * 0x100, 0x80, BuildRange::Source);
         }
         assert_eq!(b.structures(), n);
@@ -2847,28 +2251,18 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             record_build(0, 0x7_4000_0000, 0x1000);
-            let unrecorded = BUILDS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .find(0x7_4c04_2861);
-            let recorded = BUILDS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .find(0x7_4000_0010);
+            let unrecorded = BUILDS.lock().unwrap_or_else(|e| e.into_inner()).find(0x7_4c04_2861);
+            let recorded = BUILDS.lock().unwrap_or_else(|e| e.into_inner()).find(0x7_4000_0010);
             let counts = builds_counts();
             let line = format!("{:?} {:?} {} {}", unrecorded, recorded, counts.0, counts.1);
             let _ = tx.send(line);
         });
-        let line = rx
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("the build lock was taken twice on one thread");
+        let line = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the build lock was taken twice on one thread");
         assert!(line.starts_with("None Some("));
     }
 }
 
 /// Bytes of title memory the directory has mapped for ray programs (for the census).
 pub(crate) fn wired_bytes(host: &Host) -> usize {
-    get(host)
-        .and_then(|d| d.try_lock().ok().map(|d| d.ledger.wired()))
-        .unwrap_or(0)
+    get(host).and_then(|d| d.try_lock().ok().map(|d| d.ledger.wired())).unwrap_or(0)
 }

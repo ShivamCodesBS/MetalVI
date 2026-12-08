@@ -592,19 +592,19 @@ struct Vtable([*const (); 13]);
 unsafe impl Sync for Vtable {}
 
 static VTABLE: Vtable = Vtable([
-    xh_guest::slot!(add_ref),        // 0x00
-    xh_guest::slot!(release),        // 0x08
-    xh_guest::slot!(layout),         // 0x10
-    xh_guest::slot!(unused),         // 0x18 size
-    xh_guest::slot!(unused),         // 0x20 alignment
-    xh_guest::slot!(unused),         // 0x28 mip offset
+    xh_guest::slot!(add_ref),   // 0x00
+    xh_guest::slot!(release),   // 0x08
+    xh_guest::slot!(layout),    // 0x10
+    xh_guest::slot!(unused),    // 0x18 size
+    xh_guest::slot!(unused),    // 0x20 alignment
+    xh_guest::slot!(unused),    // 0x28 mip offset
     xh_guest::slot!(element_offset), // 0x30
-    xh_guest::slot!(unused),         // 0x38 element coordinate
-    xh_guest::slot!(copy_into),      // 0x40
-    xh_guest::slot!(copy_from),      // 0x48
-    xh_guest::slot!(tiling),         // 0x50
-    xh_guest::slot!(unused),         // 0x58 view descriptor
-    xh_guest::slot!(unused),         // 0x60 tiled resource?
+    xh_guest::slot!(unused),    // 0x38 element coordinate
+    xh_guest::slot!(copy_into), // 0x40
+    xh_guest::slot!(copy_from), // 0x48
+    xh_guest::slot!(tiling),    // 0x50
+    xh_guest::slot!(unused),    // 0x58 view descriptor
+    xh_guest::slot!(unused),    // 0x60 tiled resource?
 ]);
 
 pub(crate) fn module() -> HleModule {
@@ -701,7 +701,8 @@ mod tests {
         assert_eq!((p.mips[1].offset, p.mips[1].in_tail), (32768, 1));
 
         type Into = test_fn!(fn(This, *mut u8, u32, u32, *const u8, u32, u32) -> HRESULT);
-        type From = test_fn!(fn(This, *mut u8, u32, u32, u32, *const u8, u32, u32) -> HRESULT);
+        type From =
+            test_fn!(fn(This, *mut u8, u32, u32, u32, *const u8, u32, u32) -> HRESULT);
         let (into, from): (Into, From) = (slot(c, 8), slot(c, 9));
         let mut tiled = vec![0u8; l.size as usize];
         for mip in 0..9u32 {
@@ -720,17 +721,15 @@ mod tests {
             assert_eq!(back, rows, "mip {mip}");
         }
         // 0x50: one tile for the tail, one for mip 0.
-        type Tiling = test_fn!(
-            fn(
-                This,
-                *mut u32,
-                *mut PackedMips,
-                *mut [u32; 3],
-                *mut u32,
-                u32,
-                *mut SubresourceTiling,
-            ) -> HRESULT
-        );
+        type Tiling = test_fn!(fn(
+            This,
+            *mut u32,
+            *mut PackedMips,
+            *mut [u32; 3],
+            *mut u32,
+            u32,
+            *mut SubresourceTiling,
+        ) -> HRESULT);
         let tiling: Tiling = slot(c, 10);
         let (mut tiles, mut shape, mut n) = (0, [0; 3], 4);
         let mut packed = PackedMips {

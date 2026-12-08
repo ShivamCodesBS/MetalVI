@@ -14,7 +14,7 @@
 //! Bit 8 is accepted and ignored. Positional `%n$` parameters (the `_p` entry points) are not
 //! supported. `%n` is rejected (the CRT's default) with EINVAL.
 
-use super::{EINVAL, ERANGE, Unit, set_errno};
+use super::{set_errno, Unit, EINVAL, ERANGE};
 use crate::registry::Registry;
 
 pub const OPT_LEGACY_NULL_TERM: u64 = 1;
@@ -107,19 +107,8 @@ fn libc_float(conv: u8, v: f64, prec: Option<usize>, alt: bool) -> String {
         let mut buf = vec![0u8; size];
         let n = unsafe {
             match prec {
-                Some(p) => libc::snprintf(
-                    buf.as_mut_ptr() as *mut libc::c_char,
-                    size,
-                    cspec.as_ptr(),
-                    p.min(i32::MAX as usize) as libc::c_int,
-                    v,
-                ),
-                None => libc::snprintf(
-                    buf.as_mut_ptr() as *mut libc::c_char,
-                    size,
-                    cspec.as_ptr(),
-                    v,
-                ),
+                Some(p) => libc::snprintf(buf.as_mut_ptr() as *mut libc::c_char, size, cspec.as_ptr(), p.min(i32::MAX as usize) as libc::c_int, v),
+                None => libc::snprintf(buf.as_mut_ptr() as *mut libc::c_char, size, cspec.as_ptr(), v),
             }
         };
         if n < 0 {
@@ -168,11 +157,7 @@ fn round_sig(d: &[u8; 17], exp: i32, keep: i32) -> (Vec<u8>, i32) {
         return (Vec::new(), exp);
     }
     if keep == 0 {
-        return if d[0] >= 5 {
-            (vec![1], exp + 1)
-        } else {
-            (Vec::new(), exp)
-        };
+        return if d[0] >= 5 { (vec![1], exp + 1) } else { (Vec::new(), exp) };
     }
     let keep = keep as usize;
     let mut v = d[..keep].to_vec();
@@ -197,11 +182,7 @@ fn round_sig(d: &[u8; 17], exp: i32, keep: i32) -> (Vec<u8>, i32) {
 }
 
 fn dig(d: &[u8], i: i32) -> char {
-    if i < 0 {
-        '0'
-    } else {
-        (b'0' + d.get(i as usize).copied().unwrap_or(0)) as char
-    }
+    if i < 0 { '0' } else { (b'0' + d.get(i as usize).copied().unwrap_or(0)) as char }
 }
 
 fn fmt_e(d: &[u8], exp: i32, p: usize, alt: bool, upper: bool) -> String {
@@ -242,11 +223,7 @@ fn strip_zeros(s: &str) -> String {
         Some(p) => (&s[..p], &s[p..]),
         None => (s, ""),
     };
-    let m = if m.contains('.') {
-        m.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        m
-    };
+    let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
     format!("{m}{e}")
 }
 
@@ -281,11 +258,7 @@ fn legacy_float(conv: u8, v: f64, prec: Option<usize>, alt: bool) -> Option<Stri
             }
             let (r, x) = round_sig(&d, exp, pp as i32);
             let x = if v == 0.0 { 0 } else { x };
-            let s = if x < -4 || x >= pp as i32 {
-                fmt_e(&r, x, pp - 1, alt, upper)
-            } else {
-                fmt_f(&r, x, (pp as i32 - 1 - x) as usize, alt)
-            };
+            let s = if x < -4 || x >= pp as i32 { fmt_e(&r, x, pp - 1, alt, upper) } else { fmt_f(&r, x, (pp as i32 - 1 - x) as usize, alt) };
             Some(if alt { s } else { strip_zeros(&s) })
         }
         _ => None,
@@ -295,22 +268,10 @@ fn legacy_float(conv: u8, v: f64, prec: Option<usize>, alt: bool) -> Option<Stri
 /// Body (no sign, finite, `v` non-negative magnitude) of a floating conversion.
 fn float_body(conv: u8, v: f64, prec: Option<usize>, alt: bool, options: u64) -> String {
     let lc = conv.to_ascii_lowercase();
-    let prec = if lc == b'a' && prec.is_none() {
-        Some(13)
-    } else {
-        prec
-    };
-    let s = if lc == b'a' || options & OPT_STD_ROUNDING != 0 {
-        None
-    } else {
-        legacy_float(conv, v, prec, alt)
-    };
+    let prec = if lc == b'a' && prec.is_none() { Some(13) } else { prec };
+    let s = if lc == b'a' || options & OPT_STD_ROUNDING != 0 { None } else { legacy_float(conv, v, prec, alt) };
     let s = s.unwrap_or_else(|| libc_float(conv, v, prec, alt));
-    if options & OPT_THREE_DIGIT_EXP != 0 && (lc == b'e' || lc == b'g') {
-        three_digit_exp(s)
-    } else {
-        s
-    }
+    if options & OPT_THREE_DIGIT_EXP != 0 && (lc == b'e' || lc == b'g') { three_digit_exp(s) } else { s }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -380,8 +341,7 @@ pub unsafe fn format(wide: bool, options: u64, fmt: &[u16], args: *const u64) ->
             out.push(ch);
             continue;
         }
-        let (mut left, mut plus, mut space, mut alt, mut zero) =
-            (false, false, false, false, false);
+        let (mut left, mut plus, mut space, mut alt, mut zero) = (false, false, false, false, false);
         loop {
             match at(i) {
                 0x2D => left = true,
@@ -403,9 +363,7 @@ pub unsafe fn format(wide: bool, options: u64, fmt: &[u16], args: *const u64) ->
             width = (w as i64).unsigned_abs() as usize;
         } else {
             while (0x30..=0x39).contains(&at(i)) {
-                width = width
-                    .saturating_mul(10)
-                    .saturating_add((at(i) - 0x30) as usize);
+                width = width.saturating_mul(10).saturating_add((at(i) - 0x30) as usize);
                 i += 1;
             }
         }
@@ -598,17 +556,11 @@ pub unsafe fn format(wide: bool, options: u64, fmt: &[u16], args: *const u64) ->
                 if p.is_null() {
                     push_str(&mut body, "(null)");
                 } else {
-                    let (l, buf) = unsafe {
-                        (
-                            p.cast::<u16>().read_unaligned() as usize,
-                            p.add(8).cast::<usize>().read_unaligned(),
-                        )
-                    };
+                    let (l, buf) = unsafe { (p.cast::<u16>().read_unaligned() as usize, p.add(8).cast::<usize>().read_unaligned()) };
                     if buf == 0 || l == 0 {
                         push_str(&mut body, "(null)");
                     } else if len == Len::W {
-                        let w = unsafe { std::slice::from_raw_parts(buf as *const u16, l / 2) }
-                            .to_vec();
+                        let w = unsafe { std::slice::from_raw_parts(buf as *const u16, l / 2) }.to_vec();
                         to_units(wide, true, &[], &w, &mut body);
                     } else {
                         let n = unsafe { std::slice::from_raw_parts(buf as *const u8, l) }.to_vec();
@@ -659,9 +611,7 @@ pub unsafe fn format(wide: bool, options: u64, fmt: &[u16], args: *const u64) ->
                 }
                 // "0x" of %a stays in front of zero padding
                 let mut head = prefix;
-                if conv.to_ascii_lowercase() == b'a'
-                    && (body.starts_with("0x") || body.starts_with("0X"))
-                {
+                if conv.to_ascii_lowercase() == b'a' && (body.starts_with("0x") || body.starts_with("0X")) {
                     head.push_str(&body[..2]);
                     body = body[2..].to_string();
                 }
@@ -733,13 +683,7 @@ unsafe fn put_nul<T: Unit>(buf: *mut T, at: usize) {
 }
 
 /// `__stdio_common_v[s]printf`: legacy / standard-snprintf semantics.
-unsafe fn sprintf_common<T: Unit>(
-    options: u64,
-    buf: *mut T,
-    count: usize,
-    fmt: *const T,
-    args: *const u64,
-) -> i32 {
+unsafe fn sprintf_common<T: Unit>(options: u64, buf: *mut T, count: usize, fmt: *const T, args: *const u64) -> i32 {
     if fmt.is_null() || (buf.is_null() && count != 0) {
         set_errno(EINVAL);
         return -1;
@@ -792,13 +736,7 @@ unsafe fn sprintf_common<T: Unit>(
 }
 
 /// `__stdio_common_v[s]printf_s`: bounds-checked; zeroes the buffer and fails with ERANGE on overflow.
-unsafe fn sprintf_s_common<T: Unit>(
-    options: u64,
-    buf: *mut T,
-    count: usize,
-    fmt: *const T,
-    args: *const u64,
-) -> i32 {
+unsafe fn sprintf_s_common<T: Unit>(options: u64, buf: *mut T, count: usize, fmt: *const T, args: *const u64) -> i32 {
     if buf.is_null() || count == 0 || fmt.is_null() {
         set_errno(EINVAL);
         return -1;
@@ -823,14 +761,7 @@ unsafe fn sprintf_s_common<T: Unit>(
 }
 
 /// `__stdio_common_v[s]nprintf_s` (`_vsnprintf_s`, with `_TRUNCATE` support).
-unsafe fn snprintf_s_common<T: Unit>(
-    options: u64,
-    buf: *mut T,
-    count: usize,
-    max: usize,
-    fmt: *const T,
-    args: *const u64,
-) -> i32 {
+unsafe fn snprintf_s_common<T: Unit>(options: u64, buf: *mut T, count: usize, max: usize, fmt: *const T, args: *const u64) -> i32 {
     if buf.is_null() || count == 0 || fmt.is_null() {
         set_errno(EINVAL);
         return -1;

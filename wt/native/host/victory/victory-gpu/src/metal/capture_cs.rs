@@ -33,10 +33,8 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBlitCommandEncoder, MTLBlitOption, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus,
-    MTLCommandEncoder, MTLCommandQueue, MTLCompileOptions, MTLComputeCommandEncoder,
-    MTLComputePipelineState, MTLDevice, MTLLanguageVersion, MTLLibrary, MTLOrigin, MTLPixelFormat,
-    MTLResourceOptions, MTLResourceUsage, MTLSize, MTLTexture, MTLTextureType,
+    MTLBlitCommandEncoder, MTLBlitOption, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLCompileOptions, MTLComputeCommandEncoder,
+    MTLComputePipelineState, MTLDevice, MTLLanguageVersion, MTLLibrary, MTLOrigin, MTLPixelFormat, MTLResourceOptions, MTLResourceUsage, MTLSize, MTLTexture, MTLTextureType,
 };
 use victory_shader::ResourceType;
 use victory_shader::emit::{SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES};
@@ -111,18 +109,11 @@ const MOST_EMPTY: u32 = 1024;
 /// Whether the dispatch of `hash` about to be encoded is one to capture.
 pub(crate) fn due(hash: &str) -> bool {
     let Some(config) = config() else { return false };
-    if ALL_TAKEN.load(Ordering::Relaxed)
-        || !config.hashes.iter().any(|h| h == hash)
-        || config.started.elapsed().as_secs_f64() < config.after
-    {
+    if ALL_TAKEN.load(Ordering::Relaxed) || !config.hashes.iter().any(|h| h == hash) || config.started.elapsed().as_secs_f64() < config.after {
         return false;
     }
     let taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
-    let (done, failed, empty) = taken
-        .as_ref()
-        .and_then(|t| t.get(hash))
-        .copied()
-        .unwrap_or((0, 0, 0));
+    let (done, failed, empty) = taken.as_ref().and_then(|t| t.get(hash)).copied().unwrap_or((0, 0, 0));
     done < config.count && failed < MOST_FAILURES && empty < MOST_EMPTY
 }
 
@@ -147,21 +138,12 @@ struct Records {
 
 impl Records {
     fn runs(&self) -> Vec<[u32; 3]> {
-        self.each
-            .iter()
-            .filter(|r| r.2 & 0xff == super::indirect::VALID)
-            .map(|r| r.1)
-            .collect()
+        self.each.iter().filter(|r| r.2 & 0xff == super::indirect::VALID).map(|r| r.1).collect()
     }
 
     /// The three words of record `i` in `bytes` (zeros where there are none).
     fn raw(bytes: &[u8], stride: u32, i: usize) -> [u32; 3] {
-        std::array::from_fn(|w| {
-            bytes
-                .get(i * stride as usize + w * 4..)
-                .and_then(|b| b.get(..4))
-                .map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap_or_default()))
-        })
+        std::array::from_fn(|w| bytes.get(i * stride as usize + w * 4..).and_then(|b| b.get(..4)).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap_or_default())))
     }
 
     /// Whether the CPU's read of title memory is not what the GPU holds.
@@ -170,19 +152,8 @@ impl Records {
     }
 
     fn said(&self) -> String {
-        let hex = |bytes: &[u8]| {
-            (0..self.each.len().min(4))
-                .map(|i| Self::raw(bytes, self.stride, i))
-                .map(|r| format!("{:x} {:x} {:x}", r[0], r[1], r[2]))
-                .collect::<Vec<_>>()
-                .join("; ")
-        };
-        let head = format!(
-            "{} records at {:#x}, of which {} run",
-            self.each.len(),
-            self.arguments,
-            self.runs().len()
-        );
+        let hex = |bytes: &[u8]| (0..self.each.len().min(4)).map(|i| Self::raw(bytes, self.stride, i)).map(|r| format!("{:x} {:x} {:x}", r[0], r[1], r[2])).collect::<Vec<_>>().join("; ");
+        let head = format!("{} records at {:#x}, of which {} run", self.each.len(), self.arguments, self.runs().len());
         match &self.gpu {
             Ok((address, offset)) => format!(
                 "{head}; the first as the GPU holds them, read back from the host's buffer {address:#x}+{offset:#x} (hex): [{}]; title memory read on the CPU: {}",
@@ -195,10 +166,7 @@ impl Records {
                     "the same".to_owned()
                 }
             ),
-            Err(why) => format!(
-                "{head}; the first as read on the CPU (hex): [{}]; NOT READ ON THE GPU ({why})",
-                hex(&self.bytes)
-            ),
+            Err(why) => format!("{head}; the first as read on the CPU (hex): [{}]; NOT READ ON THE GPU ({why})", hex(&self.bytes)),
         }
     }
 }
@@ -210,31 +178,17 @@ impl Records {
 /// everything committed before it left. With the bytes: the buffer's GPU address, the offset.
 fn gpu_bytes(run: &mut Run<'_>, at: u64, len: usize) -> Result<(Vec<u8>, u64, usize), String> {
     let host = run.host;
-    let view = run
-        .views
-        .of(host, at as usize, len, false)
-        .ok_or("the host has no buffer over that memory")?;
+    let view = run.views.of(host, at as usize, len, false).ok_or("the host has no buffer over that memory")?;
     if view.copy {
         return Err("Metal does not wrap that memory: the host's buffer is a copy made on the CPU, and it bounds such records on the CPU".to_owned());
     }
     autoreleasepool(|_| {
-        let buffer = host
-            .device
-            .newBufferWithLength_options(len.max(16), MTLResourceOptions::StorageModeShared)
-            .ok_or("Metal made no buffer")?;
+        let buffer = host.device.newBufferWithLength_options(len.max(16), MTLResourceOptions::StorageModeShared).ok_or("Metal made no buffer")?;
         let commands = host.queue.commandBuffer().ok_or("no command buffer")?;
         let blit = commands.blitCommandEncoder().ok_or("no blit encoder")?;
         // SAFETY: `len` bytes at `view.offset` lie inside the view's buffer (`Views::of`), and
         // the destination holds at least `len`.
-        unsafe {
-            blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
-                &view.buffer.0,
-                view.offset,
-                &buffer,
-                0,
-                len,
-            )
-        };
+        unsafe { blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(&view.buffer.0, view.offset, &buffer, 0, len) };
         blit.endEncoding();
         commands.commit();
         commands.waitUntilCompleted();
@@ -242,12 +196,7 @@ fn gpu_bytes(run: &mut Run<'_>, at: u64, len: usize) -> Result<(Vec<u8>, u64, us
             return Err("the blit that reads them did not complete".to_owned());
         }
         // SAFETY: a shared buffer of at least `len` bytes the GPU has finished with.
-        Ok((
-            unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), len) }
-                .to_vec(),
-            view.buffer.0.gpuAddress(),
-            view.offset,
-        ))
+        Ok((unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), len) }.to_vec(), view.buffer.0.gpuAddress(), view.offset))
     })
 }
 
@@ -262,29 +211,11 @@ fn gpu_bytes(run: &mut Run<'_>, at: u64, len: usize) -> Result<(Vec<u8>, u64, us
 /// is read on the CPU, as the host reads it (`Run::indirect_commands`). The records are bounded
 /// by `indirect::bound`, the rule the bounding kernel applies too.
 fn records(run: &mut Run<'_>, call: &Call, wait: bool) -> Result<Option<Records>, String> {
-    let Call::Indirect {
-        signature,
-        stride,
-        kind,
-        max,
-        arguments,
-        count,
-    } = *call
-    else {
-        return Ok(None);
-    };
-    if !matches!(
-        kind,
-        super::indirect::DISPATCH | super::indirect::DISPATCH_SINGLE
-    ) {
+    let Call::Indirect { signature, stride, kind, max, arguments, count } = *call else { return Ok(None) };
+    if !matches!(kind, super::indirect::DISPATCH | super::indirect::DISPATCH_SINGLE) {
         return Err("an indirect execution of a kind a compute pipeline does not run".to_owned());
     }
-    if !matches!(
-        crate::signature::layout(signature as crate::object::This),
-        Some((_, [_]))
-    ) || arguments == 0
-        || stride < 12
-    {
+    if !matches!(crate::signature::layout(signature as crate::object::This), Some((_, [_]))) || arguments == 0 || stride < 12 {
         return Err("an indirect dispatch the host does not run (its signature, or no arguments in a buffer)".to_owned());
     }
     if wait {
@@ -294,25 +225,15 @@ fn records(run: &mut Run<'_>, call: &Call, wait: bool) -> Result<Option<Records>
     if count != 0 {
         let mut word = [0u8; 4];
         if !crate::null::read_into(count as *const u8, &mut word) {
-            return Err(
-                "an indirect dispatch whose count is in memory that is not there".to_owned(),
-            );
+            return Err("an indirect dispatch whose count is in memory that is not there".to_owned());
         }
         commands = commands.min(u32::from_le_bytes(word));
     }
     if commands > 1 << 16 {
         return Err("an indirect dispatch of more than 65536 records".to_owned());
     }
-    let len = if commands == 0 {
-        0
-    } else {
-        stride as usize * (commands as usize - 1) + 12
-    };
-    let (bytes, gpu) = match if len == 0 {
-        Err("no records".to_owned())
-    } else {
-        gpu_bytes(run, arguments, len)
-    } {
+    let len = if commands == 0 { 0 } else { stride as usize * (commands as usize - 1) + 12 };
+    let (bytes, gpu) = match if len == 0 { Err("no records".to_owned()) } else { gpu_bytes(run, arguments, len) } {
         Ok((bytes, address, offset)) => (bytes, Ok((address, offset))),
         Err(why) => (Vec::new(), Err(why)),
     };
@@ -322,9 +243,7 @@ fn records(run: &mut Run<'_>, call: &Call, wait: bool) -> Result<Option<Records>
     }
     let bytes = match &gpu {
         Ok(_) => bytes,
-        Err(_) if len != 0 && title.is_empty() => {
-            return Err("indirect arguments in memory that is not there".to_owned());
-        }
+        Err(_) if len != 0 && title.is_empty() => return Err("indirect arguments in memory that is not there".to_owned()),
         Err(_) => title.clone(),
     };
     let each = (0..commands as usize)
@@ -334,17 +253,7 @@ fn records(run: &mut Run<'_>, call: &Call, wait: bool) -> Result<Option<Records>
             (raw, [bounded[0], bounded[1], bounded[2]], status)
         })
         .collect();
-    Ok(Some(Records {
-        kind,
-        stride,
-        max,
-        arguments,
-        count,
-        bytes,
-        title,
-        gpu,
-        each,
-    }))
+    Ok(Some(Records { kind, stride, max, arguments, count, bytes, title, gpu, each }))
 }
 
 /// What a capture that found no work after its wait fails with (not counted as a failure).
@@ -389,32 +298,16 @@ fn passed_over(hash: &str, frame: u32, saw: &str) {
     if n <= 2 || n.is_power_of_two() || n == MOST_EMPTY {
         eprintln!(
             "[xhost] capture-cs: {hash} frame {frame}: a dispatch with no work passed over ({saw}); {n} so far{}",
-            if n == MOST_EMPTY {
-                ": GIVEN UP, no dispatch of this program had work"
-            } else {
-                ""
-            }
+            if n == MOST_EMPTY { ": GIVEN UP, no dispatch of this program had work" } else { "" }
         );
     }
     done_if_all(config, taken);
 }
 
 fn done_if_all(config: &Config, taken: &HashMap<String, (u32, u32, u32)>) {
-    if config.hashes.iter().all(|h| {
-        taken
-            .get(h)
-            .is_some_and(|t| t.0 >= config.count || t.1 >= MOST_FAILURES || t.2 >= MOST_EMPTY)
-    }) && !ALL_TAKEN.swap(true, Ordering::Relaxed)
-    {
-        let each: Vec<String> = config
-            .hashes
-            .iter()
-            .map(|h| format!("{h} {}", taken.get(h).map_or(0, |t| t.0)))
-            .collect();
-        eprintln!(
-            "[xhost] capture-cs: DONE, captures taken: {}",
-            each.join(", ")
-        );
+    if config.hashes.iter().all(|h| taken.get(h).is_some_and(|t| t.0 >= config.count || t.1 >= MOST_FAILURES || t.2 >= MOST_EMPTY)) && !ALL_TAKEN.swap(true, Ordering::Relaxed) {
+        let each: Vec<String> = config.hashes.iter().map(|h| format!("{h} {}", taken.get(h).map_or(0, |t| t.0))).collect();
+        eprintln!("[xhost] capture-cs: DONE, captures taken: {}", each.join(", "));
     }
 }
 
@@ -453,29 +346,19 @@ const MARK: u64 = 0x5843_4350_4143_4b4f;
 const ROOT_MOST: u64 = 4 << 20;
 
 fn kernel(host: &Host) -> Option<&'static Shared<ProtocolObject<dyn MTLComputePipelineState>>> {
-    static MADE: OnceLock<Option<Shared<ProtocolObject<dyn MTLComputePipelineState>>>> =
-        OnceLock::new();
+    static MADE: OnceLock<Option<Shared<ProtocolObject<dyn MTLComputePipelineState>>>> = OnceLock::new();
     MADE.get_or_init(|| {
         let options = MTLCompileOptions::new();
         options.setLanguageVersion(MTLLanguageVersion::Version3_1);
-        let library: Retained<ProtocolObject<dyn MTLLibrary>> = match host
-            .device
-            .newLibraryWithSource_options_error(&NSString::from_str(KERNEL), Some(&options))
-        {
+        let library: Retained<ProtocolObject<dyn MTLLibrary>> = match host.device.newLibraryWithSource_options_error(&NSString::from_str(KERNEL), Some(&options)) {
             Ok(library) => library,
             Err(e) => {
-                eprintln!(
-                    "[xhost] capture-cs: the copy kernel does not compile: {}",
-                    e.localizedDescription()
-                );
+                eprintln!("[xhost] capture-cs: the copy kernel does not compile: {}", e.localizedDescription());
                 return None;
             }
         };
         let function = library.newFunctionWithName(&NSString::from_str("xh_capture_copy"))?;
-        host.device
-            .newComputePipelineStateWithFunction_error(&function)
-            .ok()
-            .map(Shared)
+        host.device.newComputePipelineStateWithFunction_error(&function).ok().map(Shared)
     })
     .as_ref()
 }
@@ -500,10 +383,7 @@ fn list(items: &[String]) -> String {
 }
 
 fn words(entry: [u64; 3]) -> String {
-    format!(
-        "[\"{:#x}\",\"{:#x}\",\"{:#x}\"]",
-        entry[0], entry[1], entry[2]
-    )
+    format!("[\"{:#x}\",\"{:#x}\",\"{:#x}\"]", entry[0], entry[1], entry[2])
 }
 
 /// Bytes of an element of a format as a blit lays it in a buffer, the texels a block spans along
@@ -517,29 +397,10 @@ fn layout(format: MTLPixelFormat) -> Option<(usize, usize, MTLBlitOption)> {
         // (The stencil plane of a Depth32Float_Stencil8 texture, as `heaps.rs` `texture_view`
         // makes it: a byte a texel.)
         P::X32_Stencil8 => (1, 1, MTLBlitOption::StencilFromDepthStencil),
-        P::BC1_RGBA
-        | P::BC1_RGBA_sRGB
-        | P::BC2_RGBA
-        | P::BC2_RGBA_sRGB
-        | P::BC3_RGBA
-        | P::BC3_RGBA_sRGB
-        | P::BC4_RUnorm
-        | P::BC4_RSnorm
-        | P::BC5_RGUnorm
-        | P::BC5_RGSnorm
-        | P::BC6H_RGBUfloat
-        | P::BC6H_RGBFloat
-        | P::BC7_RGBAUnorm
-        | P::BC7_RGBAUnorm_sRGB => (
-            super::format::texel_bytes(format)? as usize,
-            4,
-            MTLBlitOption::None,
-        ),
-        other => (
-            super::format::texel_bytes(other)? as usize,
-            1,
-            MTLBlitOption::None,
-        ),
+        P::BC1_RGBA | P::BC1_RGBA_sRGB | P::BC2_RGBA | P::BC2_RGBA_sRGB | P::BC3_RGBA | P::BC3_RGBA_sRGB | P::BC4_RUnorm | P::BC4_RSnorm | P::BC5_RGUnorm | P::BC5_RGSnorm | P::BC6H_RGBUfloat | P::BC6H_RGBFloat | P::BC7_RGBAUnorm | P::BC7_RGBAUnorm_sRGB => {
+            (super::format::texel_bytes(format)? as usize, 4, MTLBlitOption::None)
+        }
+        other => (super::format::texel_bytes(other)? as usize, 1, MTLBlitOption::None),
     })
 }
 
@@ -564,8 +425,7 @@ fn plan(texture: &Retained<ProtocolObject<dyn MTLTexture>>) -> Result<Plan, Stri
         return Err(format!("multisampled ({} samples)", texture.sampleCount()));
     }
     let format = texture.pixelFormat();
-    let (element, block, option) =
-        layout(format).ok_or_else(|| format!("pixel format {} has no size here", format.0))?;
+    let (element, block, option) = layout(format).ok_or_else(|| format!("pixel format {} has no size here", format.0))?;
     let (source, first) = if format == MTLPixelFormat::X32_Stencil8 {
         match texture.parentTexture() {
             Some(parent) if parent.pixelFormat() == MTLPixelFormat::Depth32Float_Stencil8 => (parent, [texture.parentRelativeSlice(), texture.parentRelativeLevel()]),
@@ -575,43 +435,22 @@ fn plan(texture: &Retained<ProtocolObject<dyn MTLTexture>>) -> Result<Plan, Stri
         (texture.clone(), [0, 0])
     };
     let kind = texture.textureType();
-    let images = texture.arrayLength().max(1)
-        * if kind == MTLTextureType::TypeCube || kind == MTLTextureType::TypeCubeArray {
-            6
-        } else {
-            1
-        };
+    let images = texture.arrayLength().max(1) * if kind == MTLTextureType::TypeCube || kind == MTLTextureType::TypeCubeArray { 6 } else { 1 };
     let mut levels = Vec::new();
     let mut total = 0usize;
     for level in 0..texture.mipmapLevelCount() {
-        let (w, h, d) = (
-            (texture.width() >> level).max(1),
-            (texture.height() >> level).max(1),
-            (texture.depth() >> level).max(1),
-        );
+        let (w, h, d) = ((texture.width() >> level).max(1), (texture.height() >> level).max(1), (texture.depth() >> level).max(1));
         let (row, rows) = (w.div_ceil(block) * element, h.div_ceil(block));
         levels.push([w, h, d, row, rows]);
         total += row * rows * d * images;
     }
-    Ok(Plan {
-        source,
-        first,
-        option,
-        element,
-        block,
-        images,
-        levels,
-        total,
-    })
+    Ok(Plan { source, first, option, element, block, images, levels, total })
 }
 
 fn read_texture(host: &Host, plan: &Plan) -> Result<Vec<u8>, String> {
     let total = plan.total;
     autoreleasepool(|_| {
-        let buffer = host
-            .device
-            .newBufferWithLength_options(total.max(1), MTLResourceOptions::StorageModeShared)
-            .ok_or("Metal made no buffer")?;
+        let buffer = host.device.newBufferWithLength_options(total.max(1), MTLResourceOptions::StorageModeShared).ok_or("Metal made no buffer")?;
         let commands = host.queue.commandBuffer().ok_or("no command buffer")?;
         let blit = commands.blitCommandEncoder().ok_or("no blit encoder")?;
         let mut at = 0usize;
@@ -643,10 +482,7 @@ fn read_texture(host: &Host, plan: &Plan) -> Result<Vec<u8>, String> {
             return Err("the blit that reads it did not complete".to_owned());
         }
         // SAFETY: a shared buffer of `total` bytes the GPU has finished with.
-        Ok(
-            unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), total) }
-                .to_vec(),
-        )
+        Ok(unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), total) }.to_vec())
     })
 }
 
@@ -672,57 +508,24 @@ fn merge(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
 /// The capture of the dispatch `record`, bound a moment ago on `encoder` (`bound`: how that went)
 /// in a pass of its own. Ends that pass.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn take(
-    run: &mut Run<'_>,
-    record: &DrawCall<'_>,
-    shader: &MetalShader,
-    views: Option<&Mirror>,
-    samplers: Option<&Mirror>,
-    encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
-    bound: Result<(), &'static str>,
-) {
+pub(super) fn take(run: &mut Run<'_>, record: &DrawCall<'_>, shader: &MetalShader, views: Option<&Mirror>, samplers: Option<&Mirror>, encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, bound: Result<(), &'static str>) {
     ARMED.store(false, Ordering::Relaxed);
-    let args = ARGS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .unwrap_or_default();
+    let args = ARGS.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
     let Some(config) = config() else { return };
     // (As in `has_work`: the dispatch that follows is bounded as it would have been.)
     let pending = run.gpu_writes_pending;
-    take_now(
-        run, record, shader, views, samplers, encoder, bound, &args, config,
-    );
+    take_now(run, record, shader, views, samplers, encoder, bound, &args, config);
     run.gpu_writes_pending |= pending;
 }
 
 #[allow(clippy::too_many_arguments)]
-fn take_now(
-    run: &mut Run<'_>,
-    record: &DrawCall<'_>,
-    shader: &MetalShader,
-    views: Option<&Mirror>,
-    samplers: Option<&Mirror>,
-    encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
-    bound: Result<(), &'static str>,
-    args: &[u8],
-    config: &'static Config,
-) {
+fn take_now(run: &mut Run<'_>, record: &DrawCall<'_>, shader: &MetalShader, views: Option<&Mirror>, samplers: Option<&Mirror>, encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, bound: Result<(), &'static str>, args: &[u8], config: &'static Config) {
     let hash = shader.hash.as_str();
-    let index = TAKEN
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|t| t.get(hash))
-        .map_or(0, |t| t.0);
+    let index = TAKEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|t| t.get(hash)).map_or(0, |t| t.0);
     let dir = config.dir.join(hash).join(index.to_string());
     let outcome = match bound {
-        Ok(()) => capture(
-            run, record, shader, views, samplers, encoder, args, config, &dir, index,
-        ),
-        Err(why) => Err(format!(
-            "the dispatch does not bind ({why}): it will not run either"
-        )),
+        Ok(()) => capture(run, record, shader, views, samplers, encoder, args, config, &dir, index),
+        Err(why) => Err(format!("the dispatch does not bind ({why}): it will not run either")),
     };
     // (Whatever happened: the pass bound for the capture is over, the dispatch gets a new one.)
     run.end_pass();
@@ -737,36 +540,18 @@ fn take_now(
     match outcome {
         Ok(said) => {
             tally.0 += 1;
-            eprintln!(
-                "[xhost] capture-cs: {hash} #{index} frame {}: {said} -> {}",
-                run.frame,
-                dir.display()
-            );
+            eprintln!("[xhost] capture-cs: {hash} #{index} frame {}: {said} -> {}", run.frame, dir.display());
         }
         Err(why) => {
             tally.1 += 1;
-            eprintln!(
-                "[xhost] capture-cs: {hash} #{index} frame {} NOT CAPTURED ({why}); attempt {} of {MOST_FAILURES}",
-                run.frame, tally.1
-            );
+            eprintln!("[xhost] capture-cs: {hash} #{index} frame {} NOT CAPTURED ({why}); attempt {} of {MOST_FAILURES}", run.frame, tally.1);
         }
     }
     done_if_all(config, taken);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn capture(
-    run: &mut Run<'_>,
-    record: &DrawCall<'_>,
-    shader: &MetalShader,
-    views: Option<&Mirror>,
-    samplers: Option<&Mirror>,
-    encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
-    args: &[u8],
-    config: &Config,
-    dir: &Path,
-    index: u32,
-) -> Result<String, String> {
+fn capture(run: &mut Run<'_>, record: &DrawCall<'_>, shader: &MetalShader, views: Option<&Mirror>, samplers: Option<&Mirror>, encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, args: &[u8], config: &Config, dir: &Path, index: u32) -> Result<String, String> {
     let host = run.host;
     let root = record.root();
     let nulls = heaps::nulls(host).ok_or("Metal made no null views")?;
@@ -785,27 +570,13 @@ fn capture(
         for u in &group.entries {
             let handle = base + u64::from(u.table_offset_dwords) * 4;
             let is_sampler = u.kind == ResourceType::Sampler;
-            let (mirror, slots) = if is_sampler {
-                (samplers, &mut sampler_slots)
-            } else {
-                (views, &mut view_slots)
-            };
+            let (mirror, slots) = if is_sampler { (samplers, &mut sampler_slots) } else { (views, &mut view_slots) };
             let Some(slot) = mirror.and_then(|m| m.index(handle)) else {
-                notes.push(format!(
-                    "root parameter {} + {} dwords ({:?}) lies in no bound heap: not captured",
-                    group.slot, u.table_offset_dwords, u.kind
-                ));
+                notes.push(format!("root parameter {} + {} dwords ({:?}) lies in no bound heap: not captured", group.slot, u.table_offset_dwords, u.kind));
                 continue;
             };
-            let from = format!(
-                "root parameter {} + {} dwords, {:?} register {}",
-                group.slot, u.table_offset_dwords, u.kind, u.lower_bound
-            );
-            let access = if u.kind == ResourceType::Uav {
-                "uav"
-            } else {
-                "srv"
-            };
+            let from = format!("root parameter {} + {} dwords, {:?} register {}", group.slot, u.table_offset_dwords, u.kind, u.lower_bound);
+            let access = if u.kind == ResourceType::Uav { "uav" } else { "srv" };
             match slots.get_mut(&slot) {
                 Some(named) => {
                     if access == "uav" {
@@ -813,14 +584,7 @@ fn capture(
                     }
                 }
                 None => {
-                    slots.insert(
-                        slot,
-                        Named {
-                            from,
-                            access,
-                            handle,
-                        },
-                    );
+                    slots.insert(slot, Named { from, access, handle });
                 }
             }
         }
@@ -836,16 +600,9 @@ fn capture(
     for (&slot, named) in &view_slots {
         let mirror = views.ok_or("no view heap")?;
         let entry = mirror.entry_at(slot);
-        let head = format!(
-            "{{\"slot\":{slot},\"from\":{},\"access\":\"{}\",\"entry\":{}",
-            quote(&named.from),
-            named.access,
-            words(entry)
-        );
+        let head = format!("{{\"slot\":{slot},\"from\":{},\"access\":\"{}\",\"entry\":{}", quote(&named.from), named.access, words(entry));
         let record_of = heaps::buffer_typed(named.handle);
-        let title = record_of.map_or(String::new(), |(at, _, _)| {
-            format!(",\"title_address\":\"{at:#x}\"")
-        });
+        let title = record_of.map_or(String::new(), |(at, _, _)| format!(",\"title_address\":\"{at:#x}\""));
         if entry == null || entry == [0; 3] {
             n_null += 1;
             view_json.push(format!("{head},\"is\":\"null\"}}"));
@@ -857,21 +614,10 @@ fn capture(
         } else if entry[1] != 0 && entry[1] != null[1] && entry[2] >> 63 != 0 {
             // A typed buffer: the bytes, and what its texture-buffer view is made of.
             let (len, first) = (entry[2] & 0xffff_ffff, entry[2] >> 32 & 0x7fff_ffff);
-            let writes = matches!(
-                crate::descriptor::view(named.handle),
-                Some(
-                    crate::descriptor::View::Unordered(..)
-                        | crate::descriptor::View::Placed(true, ..)
-                )
-            );
+            let writes = matches!(crate::descriptor::view(named.handle), Some(crate::descriptor::View::Unordered(..) | crate::descriptor::View::Placed(true, ..)));
             let dxgi = record_of.and_then(|r| r.2);
             let rgb32f = dxgi == Some(6) && !writes;
-            let pixel = if rgb32f {
-                Some(MTLPixelFormat::RGBA32Float)
-            } else {
-                dxgi.and_then(|d| super::format::of(d, false))
-                    .map(|f| f.metal)
-            };
+            let pixel = if rgb32f { Some(MTLPixelFormat::RGBA32Float) } else { dxgi.and_then(|d| super::format::of(d, false)).map(|f| f.metal) };
             match pixel.and_then(|p| super::format::texel_bytes(p).map(|b| (p, b))) {
                 Some((pixel, element)) if len != 0 => {
                     n_typed += 1;
@@ -904,86 +650,46 @@ fn capture(
                     titled.push((entry[0], at, len));
                 }
             }
-            view_json.push(format!(
-                "{head},\"is\":\"buffer\",\"address\":\"{:#x}\",\"length\":{len}{title}}}",
-                entry[0]
-            ));
+            view_json.push(format!("{head},\"is\":\"buffer\",\"address\":\"{:#x}\",\"length\":{len}{title}}}", entry[0]));
         } else {
             unsupported.push(format!("view slot {slot} ({}): an entry {} with a texture the mirror does not hand out; null in a replay", named.from, words(entry)));
-            view_json.push(format!(
-                "{head},\"is\":\"missing\",\"why\":\"a texture the mirror does not hand out\"}}"
-            ));
+            view_json.push(format!("{head},\"is\":\"missing\",\"why\":\"a texture the mirror does not hand out\"}}"));
         }
     }
 
     // The argument buffer: its layout, and the memory its root views point at.
     let layout = &shader.info.arguments;
     if args.len() != layout.size as usize {
-        return Err(format!(
-            "binding handed over {} bytes of arguments, the program's layout has {}",
-            args.len(),
-            layout.size
-        ));
+        return Err(format!("binding handed over {} bytes of arguments, the program's layout has {}", args.len(), layout.size));
     }
     let mut entry_json: Vec<String> = Vec::new();
     let mut strides: Option<Vec<u8>> = None;
     for e in &layout.entries {
         let head = format!("{{\"offset\":{},\"size\":{}", e.offset, e.size);
-        let address = || {
-            args.get(e.offset as usize..e.offset as usize + 8)
-                .map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap_or_default()))
-        };
+        let address = || args.get(e.offset as usize..e.offset as usize + 8).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap_or_default()));
         match e.kind {
-            ArgumentKind::UserData { dwords } => entry_json.push(format!(
-                "{head},\"kind\":\"user_data\",\"dwords\":{dwords}}}"
-            )),
-            ArgumentKind::StaticSamplers { count } => entry_json.push(format!(
-                "{head},\"kind\":\"static_samplers\",\"count\":{count}}}"
-            )),
-            ArgumentKind::RootView {
-                slot, table: false, ..
-            } if slot == SLOT_STRIDES => {
-                let buffer = views
-                    .and_then(|m| m.strides.as_ref())
-                    .ok_or("the program reads the heap's strides and no view heap is bound")?;
+            ArgumentKind::UserData { dwords } => entry_json.push(format!("{head},\"kind\":\"user_data\",\"dwords\":{dwords}}}")),
+            ArgumentKind::StaticSamplers { count } => entry_json.push(format!("{head},\"kind\":\"static_samplers\",\"count\":{count}}}")),
+            ArgumentKind::RootView { slot, table: false, .. } if slot == SLOT_STRIDES => {
+                let buffer = views.and_then(|m| m.strides.as_ref()).ok_or("the program reads the heap's strides and no view heap is bound")?;
                 // SAFETY: a shared buffer the CPU writes and the GPU only reads.
-                let bytes = unsafe {
-                    std::slice::from_raw_parts(
-                        buffer.contents().as_ptr().cast::<u8>(),
-                        buffer.length(),
-                    )
-                }
-                .to_vec();
-                entry_json.push(format!(
-                    "{head},\"kind\":\"strides\",\"file\":\"strides.bin\",\"length\":{}}}",
-                    bytes.len()
-                ));
+                let bytes = unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), buffer.length()) }.to_vec();
+                entry_json.push(format!("{head},\"kind\":\"strides\",\"file\":\"strides.bin\",\"length\":{}}}", bytes.len()));
                 strides = Some(bytes);
             }
-            ArgumentKind::RootView {
-                slot, table: false, ..
-            } if slot == SLOT_MEMORY || slot == SLOT_FAULTS => {
+            ArgumentKind::RootView { slot, table: false, .. } if slot == SLOT_MEMORY || slot == SLOT_FAULTS => {
                 unsupported.push(format!("root view {slot}: the program reads title memory by address, which is not captured"));
-                entry_json.push(format!(
-                    "{head},\"kind\":\"title_memory\",\"slot\":{slot}}}"
-                ));
+                entry_json.push(format!("{head},\"kind\":\"title_memory\",\"slot\":{slot}}}"));
             }
-            ArgumentKind::RootView {
-                slot,
-                table: false,
-                kind,
-            } => {
+            ArgumentKind::RootView { slot, table: false, kind } => {
                 let at = address();
                 let title = match root.0.get(usize::from(slot)) {
                     Some(RootArgument::View(a)) if *a != 0 => Some(*a),
                     _ => None,
                 };
-                let head =
-                    format!("{head},\"kind\":\"root_view\",\"slot\":{slot},\"view\":\"{kind:?}\"");
+                let head = format!("{head},\"kind\":\"root_view\",\"slot\":{slot},\"view\":\"{kind:?}\"");
                 match title {
-                    _ if at == 0 || at == nulls.buffer.gpuAddress() => {
-                        entry_json.push(format!("{head},\"is\":\"null\"}}"))
-                    }
+                    _ if at == 0 || at == nulls.buffer.gpuAddress() => entry_json.push(format!("{head},\"is\":\"null\"}}")),
                     Some(title) => match super::textures::buffer_end(title as usize) {
                         Some(end) => {
                             let whole = end as u64 - title;
@@ -994,9 +700,7 @@ fn capture(
                         }
                         None => {
                             unsupported.push(format!("root view {slot} at title address {title:#x}: in no title buffer whose end is known, not captured (zeros in a replay)"));
-                            entry_json.push(format!(
-                                "{head},\"is\":\"null\",\"title_address\":\"{title:#x}\"}}"
-                            ));
+                            entry_json.push(format!("{head},\"is\":\"null\",\"title_address\":\"{title:#x}\"}}"));
                         }
                     },
                     None => {
@@ -1005,11 +709,7 @@ fn capture(
                     }
                 }
             }
-            other => {
-                return Err(format!(
-                    "an argument buffer entry of a kind the capture does not know ({other:?})"
-                ));
-            }
+            other => return Err(format!("an argument buffer entry of a kind the capture does not know ({other:?})")),
         }
     }
 
@@ -1019,58 +719,28 @@ fn capture(
     let mb = |bytes: u64| format!("{:.1} MB", bytes as f64 / (1u64 << 20) as f64);
     let raw: Option<Vec<u8>> = match (shader.picks_from_heap, views) {
         (false, _) => None,
-        (true, None) => {
-            return Err("the program picks from the view heap and none is bound".to_owned());
-        }
+        (true, None) => return Err("the program picks from the view heap and none is bound".to_owned()),
         // SAFETY: the mirror's buffer holds at least `count` entries of 24 bytes (shared storage).
-        (true, Some(mirror)) => Some(
-            unsafe {
-                std::slice::from_raw_parts(
-                    mirror.buffer.contents().as_ptr().cast::<u8>(),
-                    (mirror.count() as usize * 24).min(mirror.buffer.length()),
-                )
-            }
-            .to_vec(),
-        ),
+        (true, Some(mirror)) => Some(unsafe { std::slice::from_raw_parts(mirror.buffer.contents().as_ptr().cast::<u8>(), (mirror.count() as usize * 24).min(mirror.buffer.length())) }.to_vec()),
     };
-    let fixed = args.len() as u64
-        + strides.as_ref().map_or(0, |s| s.len() as u64)
-        + raw.as_ref().map_or(0, |r| r.len() as u64);
+    let fixed = args.len() as u64 + strides.as_ref().map_or(0, |s| s.len() as u64) + raw.as_ref().map_or(0, |r| r.len() as u64);
     let must: u64 = merge(wanted.clone()).iter().map(|r| r.1).sum();
     if fixed + must > config.budget {
-        return Err(format!(
-            "the memory its tables and root views name is {}, with {} of arguments and heap, the budget {} MB (XH_GPU_CAPTURE_MAX_MB)",
-            mb(must),
-            mb(fixed),
-            config.budget >> 20
-        ));
+        return Err(format!("the memory its tables and root views name is {}, with {} of arguments and heap, the budget {} MB (XH_GPU_CAPTURE_MAX_MB)", mb(must), mb(fixed), config.budget >> 20));
     }
     let mut used = fixed + must;
-    let mut planned: Vec<(u32, String, super::Texture, Result<Plan, String>)> = textures
-        .into_iter()
-        .map(|(slot, head, texture)| {
-            let p = plan(&texture.0);
-            (slot, head, texture, p)
-        })
-        .collect();
+    let mut planned: Vec<(u32, String, super::Texture, Result<Plan, String>)> = textures.into_iter().map(|(slot, head, texture)| { let p = plan(&texture.0); (slot, head, texture, p) }).collect();
     planned.sort_by_key(|t| t.3.as_ref().map_or(0, |p| p.total));
     let (mut texture_bytes, mut left_textures, mut left_texture_bytes) = (0u64, 0usize, 0u64);
     for t in &mut planned {
-        let Ok(total) = t.3.as_ref().map(|p| p.total as u64) else {
-            continue;
-        };
+        let Ok(total) = t.3.as_ref().map(|p| p.total as u64) else { continue };
         if used + total <= config.budget {
             used += total;
             texture_bytes += total;
         } else {
             left_textures += 1;
             left_texture_bytes += total;
-            t.3 = Err(format!(
-                "{}: left out, the capture's budget of {} MB has {} left after the memory the tables name and the smaller textures",
-                mb(total),
-                config.budget >> 20,
-                mb(config.budget - used)
-            ));
+            t.3 = Err(format!("{}: left out, the capture's budget of {} MB has {} left after the memory the tables name and the smaller textures", mb(total), config.budget >> 20, mb(config.budget - used)));
         }
     }
     let (mut picked_bytes, mut left_picks, mut left_pick_bytes) = (0u64, 0usize, 0u64);
@@ -1088,22 +758,10 @@ fn capture(
         if let Some(mirror) = views {
             let mut range = None;
             for pick in shader.cpu_picks.as_deref().unwrap_or(&shader.known_picks) {
-                let Some(slot) = super::draw::pick_slot(pick, root, mirror, &mut range) else {
-                    continue;
-                };
-                let Some(e) = raw.get(slot as usize * 24..slot as usize * 24 + 24) else {
-                    continue;
-                };
-                let w = |i: usize| {
-                    u64::from_le_bytes(e[8 * i..8 * i + 8].try_into().unwrap_or_default())
-                };
-                if w(0) != 0
-                    && w(0) != null[0]
-                    && w(1) == 0
-                    && w(2) >> 32 == 0
-                    && w(2) != 0
-                    && first.insert((w(0), w(2)))
-                {
+                let Some(slot) = super::draw::pick_slot(pick, root, mirror, &mut range) else { continue };
+                let Some(e) = raw.get(slot as usize * 24..slot as usize * 24 + 24) else { continue };
+                let w = |i: usize| u64::from_le_bytes(e[8 * i..8 * i + 8].try_into().unwrap_or_default());
+                if w(0) != 0 && w(0) != null[0] && w(1) == 0 && w(2) >> 32 == 0 && w(2) != 0 && first.insert((w(0), w(2))) {
                     first_slots.push(slot);
                 }
             }
@@ -1111,8 +769,7 @@ fn capture(
         let (mut first_in, mut first_bytes) = (0usize, 0u64);
         let mut picks: Vec<(bool, u64, u64)> = Vec::new();
         for e in raw.chunks_exact(24) {
-            let w =
-                |i: usize| u64::from_le_bytes(e[8 * i..8 * i + 8].try_into().unwrap_or_default());
+            let w = |i: usize| u64::from_le_bytes(e[8 * i..8 * i + 8].try_into().unwrap_or_default());
             let (at, len) = (w(0), w(2) & 0xffff_ffff);
             if at == 0 || at == null[0] || w(1) != 0 || w(2) >> 32 != 0 || len == 0 {
                 continue;
@@ -1148,8 +805,7 @@ fn capture(
             mb(first_bytes)
         ));
         for e in raw.chunks_exact(24) {
-            let w =
-                |i: usize| u64::from_le_bytes(e[8 * i..8 * i + 8].try_into().unwrap_or_default());
+            let w = |i: usize| u64::from_le_bytes(e[8 * i..8 * i + 8].try_into().unwrap_or_default());
             if w(1) == 0 && w(2) >> 32 == 0 && out.contains(&(w(0), w(2))) {
                 left_picks += 1;
             }
@@ -1180,23 +836,15 @@ fn capture(
     let total: u64 = ranges.iter().map(|r| r.1).sum();
     for (i, a) in titled.iter().enumerate() {
         for b in &titled[i + 1..] {
-            let same_range = ranges
-                .iter()
-                .any(|r| (r.0..r.0 + r.1).contains(&a.0) && (r.0..r.0 + r.1).contains(&b.0));
+            let same_range = ranges.iter().any(|r| (r.0..r.0 + r.1).contains(&a.0) && (r.0..r.0 + r.1).contains(&b.0));
             if !same_range && a.1 < b.1 + b.2 && b.1 < a.1 + a.2 && notes.len() < 64 {
                 notes.push(format!("title memory {:#x}+{:#x} and {:#x}+{:#x} overlap and are bound through two host buffers ({:#x}, {:#x}): a replay has two copies, a store through one is not seen through the other", a.1, a.2, b.1, b.2, a.0, b.0));
             }
         }
     }
     let state = kernel(host).ok_or("no copy kernel")?;
-    let staging = host
-        .device
-        .newBufferWithLength_options(total as usize + 16, MTLResourceOptions::StorageModeShared)
-        .ok_or("Metal made no staging buffer")?;
-    let mark = host
-        .device
-        .newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared)
-        .ok_or("Metal made no buffer")?;
+    let staging = host.device.newBufferWithLength_options(total as usize + 16, MTLResourceOptions::StorageModeShared).ok_or("Metal made no staging buffer")?;
+    let mark = host.device.newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared).ok_or("Metal made no buffer")?;
     // SAFETY: a shared buffer of 16 bytes.
     unsafe { mark.contents().as_ptr().cast::<u64>().write_unaligned(MARK) };
     encoder.setComputePipelineState(&state.0);
@@ -1211,18 +859,7 @@ fn capture(
             encoder.setBuffer_offset_atIndex(Some(&staging), 0, 0);
             encoder.setBytes_length_atIndex(NonNull::from(&job).cast(), 32, 1);
         }
-        encoder.dispatchThreads_threadsPerThreadgroup(
-            MTLSize {
-                width: bytes.div_ceil(CHUNK) as usize,
-                height: 1,
-                depth: 1,
-            },
-            MTLSize {
-                width,
-                height: 1,
-                depth: 1,
-            },
-        );
+        encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: bytes.div_ceil(CHUNK) as usize, height: 1, depth: 1 }, MTLSize { width, height: 1, depth: 1 });
     };
     for &(at, len) in &ranges {
         copy(at, place, len);
@@ -1233,32 +870,16 @@ fn capture(
     run.end_pass();
     run.flush();
     // SAFETY: a shared buffer of `total + 16` bytes; the GPU is waited for above.
-    let staged = unsafe {
-        std::slice::from_raw_parts(
-            staging.contents().as_ptr().cast::<u8>(),
-            total as usize + 16,
-        )
-    };
+    let staged = unsafe { std::slice::from_raw_parts(staging.contents().as_ptr().cast::<u8>(), total as usize + 16) };
     if staged[total as usize..total as usize + 8] != MARK.to_le_bytes() {
-        return Err(
-            "the GPU did not finish the copies (the command buffer was lost or not done in time)"
-                .to_owned(),
-        );
+        return Err("the GPU did not finish the copies (the command buffer was lost or not done in time)".to_owned());
     }
 
     // The thread groups (an indirect dispatch's records are read now, after the wait).
     let mut indirect: Option<Records> = None;
-    let size = shader
-        .info
-        .threads_per_group()
-        .unwrap_or([1, 1, 1])
-        .map(|n| n.max(1));
+    let size = shader.info.threads_per_group().unwrap_or([1, 1, 1]).map(|n| n.max(1));
     let (call, groups, threads_x): (&str, Vec<[u32; 3]>, u32) = match record.call {
-        Call::Dispatch { groups, flags } if flags & THREAD_DIMENSIONS != 0 => (
-            "dispatch",
-            vec![std::array::from_fn(|i| groups[i].div_ceil(size[i]))],
-            groups[0],
-        ),
+        Call::Dispatch { groups, flags } if flags & THREAD_DIMENSIONS != 0 => ("dispatch", vec![std::array::from_fn(|i| groups[i].div_ceil(size[i]))], groups[0]),
         Call::Dispatch { groups, .. } => ("dispatch", vec![groups], 0),
         Call::Indirect { .. } => {
             let r = records(run, &record.call, true)?.ok_or("no records")?;
@@ -1301,9 +922,7 @@ fn capture(
 
     // Written from here on.
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let write = |name: &str, bytes: &[u8]| {
-        std::fs::write(dir.join(name), bytes).map_err(|e| format!("{name}: {e}"))
-    };
+    let write = |name: &str, bytes: &[u8]| std::fs::write(dir.join(name), bytes).map_err(|e| format!("{name}: {e}"));
     write("args.bin", args)?;
     if let Some(r) = &indirect {
         write("records.bin", &r.bytes)?;
@@ -1320,13 +939,8 @@ fn capture(
         if ranges.len() > 256 {
             memory_json.push(format!("{{\"address\":\"{at:#x}\",\"length\":{len},\"file\":\"memory.bin\",\"place\":{place}}}"));
         } else {
-            write(
-                &format!("m{i}.bin"),
-                &staged[place as usize..(place + len) as usize],
-            )?;
-            memory_json.push(format!(
-                "{{\"address\":\"{at:#x}\",\"length\":{len},\"file\":\"m{i}.bin\",\"place\":0}}"
-            ));
+            write(&format!("m{i}.bin"), &staged[place as usize..(place + len) as usize])?;
+            memory_json.push(format!("{{\"address\":\"{at:#x}\",\"length\":{len},\"file\":\"m{i}.bin\",\"place\":0}}"));
         }
     }
     let mut written = total + args.len() as u64 + strides.as_ref().map_or(0, |s| s.len() as u64);
@@ -1372,13 +986,8 @@ fn capture(
                 }
             }
             Err(why) => {
-                unsupported.push(format!(
-                    "view slot {slot}: its texture is not captured ({why}); null in a replay"
-                ));
-                view_json.push(format!(
-                    "{head},\"is\":\"missing\",{what},\"why\":{}}}",
-                    quote(&why)
-                ));
+                unsupported.push(format!("view slot {slot}: its texture is not captured ({why}); null in a replay"));
+                view_json.push(format!("{head},\"is\":\"missing\",{what},\"why\":{}}}", quote(&why)));
             }
         }
     }
@@ -1387,16 +996,10 @@ fn capture(
     let mut sampler_json = Vec::new();
     for (&slot, named) in &sampler_slots {
         let entry = samplers.map_or([0; 3], |m| m.entry_at(slot));
-        let head = format!(
-            "{{\"slot\":{slot},\"from\":{},\"entry\":{}",
-            quote(&named.from),
-            words(entry)
-        );
+        let head = format!("{{\"slot\":{slot},\"from\":{},\"entry\":{}", quote(&named.from), words(entry));
         let desc = match crate::descriptor::view(named.handle) {
             Some(crate::descriptor::View::Sampler(w)) => Some(super::sampler::Desc::of_words(&w)),
-            Some(crate::descriptor::View::ConsoleSampler(w)) => {
-                Some(super::sampler::Desc::of_console(&w))
-            }
+            Some(crate::descriptor::View::ConsoleSampler(w)) => Some(super::sampler::Desc::of_console(&w)),
             _ => None,
         };
         match desc {
@@ -1446,23 +1049,14 @@ fn capture(
         size[0],
         size[1],
         size[2],
-        list(
-            &groups
-                .iter()
-                .map(|g| format!("[{},{},{}]", g[0], g[1], g[2]))
-                .collect::<Vec<_>>()
-        ),
+        list(&groups.iter().map(|g| format!("[{},{},{}]", g[0], g[1], g[2])).collect::<Vec<_>>()),
         args.len(),
         list(&entry_json),
         list(&root_json),
         list(&memory_json),
         views.map_or(0, |m| m.count()),
         words(null),
-        whole
-            .as_ref()
-            .map_or("null".to_owned(), |(_, taken, left)| format!(
-                "{{\"file\":\"view_heap.bin\",\"buffers\":{taken},\"left_out\":{left}}}"
-            )),
+        whole.as_ref().map_or("null".to_owned(), |(_, taken, left)| format!("{{\"file\":\"view_heap.bin\",\"buffers\":{taken},\"left_out\":{left}}}")),
         samplers.map_or(0, |m| m.count()),
         format!("[\n{}\n]", view_json.join(",\n")),
         format!("[\n{}\n]", sampler_json.join(",\n")),
@@ -1472,19 +1066,12 @@ fn capture(
     // (Last: a directory with no meta.json is a capture that did not finish.)
     write("meta.json", meta.as_bytes())?;
     for u in &unsupported {
-        eprintln!(
-            "[xhost] capture-cs: {} #{index} UNSUPPORTED: {u}",
-            shader.hash
-        );
+        eprintln!("[xhost] capture-cs: {} #{index} UNSUPPORTED: {u}", shader.hash);
     }
     Ok(format!(
         "groups {:?}{}, {} view slots ({n_buffers} buffers, {n_typed} typed, {n_textures} textures, {n_null} null), {} samplers, {} memory ranges, {} MB written, left out for the budget: {left_textures} textures ({}) and {left_picks} picked buffer entries ({}), {} notes, {} unsupported",
         groups.first().copied().unwrap_or([0; 3]),
-        if groups.len() > 1 {
-            format!(" and {} more records", groups.len() - 1)
-        } else {
-            String::new()
-        },
+        if groups.len() > 1 { format!(" and {} more records", groups.len() - 1) } else { String::new() },
         view_slots.len(),
         sampler_slots.len(),
         ranges.len(),
