@@ -22,7 +22,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
-use objc2_metal::{MTLBuffer, MTLCommandEncoder, MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLanguageVersion, MTLLibrary, MTLSize};
+use objc2_metal::{
+    MTLBuffer, MTLCommandEncoder, MTLCompileOptions, MTLComputeCommandEncoder,
+    MTLComputePipelineState, MTLDevice, MTLLanguageVersion, MTLLibrary, MTLSize,
+};
 use victory_shader::{ResourceType, RootType, UsedResource};
 
 use super::draw::{THREAD_DIMENSIONS, table};
@@ -118,30 +121,56 @@ pub(crate) fn has(hash: &str) -> bool {
     on() && program(hash).is_some()
 }
 
-fn compile(host: &Host, p: &Program) -> Option<Shared<ProtocolObject<dyn MTLComputePipelineState>>> {
+fn compile(
+    host: &Host,
+    p: &Program,
+) -> Option<Shared<ProtocolObject<dyn MTLComputePipelineState>>> {
     let options = MTLCompileOptions::new();
     options.setLanguageVersion(MTLLanguageVersion::Version3_1);
     // (the title's code tests for NaN; the standard functions stay in their fast forms)
     options.setMathMode(objc2_metal::MTLMathMode::Safe);
     let source = format!("{COMMON}\n{}", p.source);
     // (Direct bind, stage 3: a kernel that reads the title's view heap reads its records.)
-    let source = if p.heap { super::direct::kernel_source(&source).into_owned() } else { source };
-    let library: Retained<ProtocolObject<dyn MTLLibrary>> = match host.device.newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&options)) {
+    let source = if p.heap {
+        super::direct::kernel_source(&source).into_owned()
+    } else {
+        source
+    };
+    let library: Retained<ProtocolObject<dyn MTLLibrary>> = match host
+        .device
+        .newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&options))
+    {
         Ok(library) => library,
         Err(e) => {
-            eprintln!("[xhost] native-cs: the kernel for {} does not compile: {}", p.title, e.localizedDescription());
+            eprintln!(
+                "[xhost] native-cs: the kernel for {} does not compile: {}",
+                p.title,
+                e.localizedDescription()
+            );
             return None;
         }
     };
     let function = library.newFunctionWithName(&NSString::from_str(p.kernel))?;
-    match host.device.newComputePipelineStateWithFunction_error(&function) {
+    match host
+        .device
+        .newComputePipelineStateWithFunction_error(&function)
+    {
         Ok(state) if state.maxTotalThreadsPerThreadgroup() >= p.group => Some(Shared(state)),
         Ok(state) => {
-            eprintln!("[xhost] native-cs: the kernel for {} runs at most {} threads a group, the title's group is {}", p.title, state.maxTotalThreadsPerThreadgroup(), p.group);
+            eprintln!(
+                "[xhost] native-cs: the kernel for {} runs at most {} threads a group, the title's group is {}",
+                p.title,
+                state.maxTotalThreadsPerThreadgroup(),
+                p.group
+            );
             None
         }
         Err(e) => {
-            eprintln!("[xhost] native-cs: no pipeline for the kernel of {}: {}", p.title, e.localizedDescription());
+            eprintln!(
+                "[xhost] native-cs: no pipeline for the kernel of {}: {}",
+                p.title,
+                e.localizedDescription()
+            );
             None
         }
     }
@@ -161,11 +190,19 @@ fn bound(record: &DrawCall<'_>, u: &UsedResource) -> Result<Bound, &'static str>
     let root = record.root();
     match u.root {
         RootType::Table => {
-            let Some(handle) = table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4) else { return Ok(Bound::Nothing) };
+            let Some(handle) =
+                table(root, u.slot).map(|t| t + u64::from(u.table_offset_dwords) * 4)
+            else {
+                return Ok(Bound::Nothing);
+            };
             Ok(match heaps::buffer_typed(handle) {
                 Some((at, len, typed)) => {
                     let format = match typed {
-                        Some(dxgi) => super::format::of(dxgi, false).map(|f| f.metal.0 as u32).ok_or("native kernel: a typed view in a format Metal has nothing for")?,
+                        Some(dxgi) => super::format::of(dxgi, false)
+                            .map(|f| f.metal.0 as u32)
+                            .ok_or(
+                                "native kernel: a typed view in a format Metal has nothing for",
+                            )?,
                         None => 0,
                     };
                     Bound::Memory { at, len, format }
@@ -184,7 +221,12 @@ fn bound(record: &DrawCall<'_>, u: &UsedResource) -> Result<Bound, &'static str>
 
 /// Runs the kernel that stands for the title compute program `hash` (whose container is
 /// `container`) for the dispatch `record`. `None`: no kernel for it.
-pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>, hash: &str, container: &[u8]) -> Option<Result<(), &'static str>> {
+pub(super) fn dispatch(
+    run: &mut Run<'_>,
+    record: &DrawCall<'_>,
+    hash: &str,
+    container: &[u8],
+) -> Option<Result<(), &'static str>> {
     if !on() {
         return None;
     }
@@ -196,7 +238,10 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>, hash: &str, con
         }
         Err(why) => {
             if TALLY[k][1].fetch_add(1, Ordering::Relaxed) == 0 {
-                eprintln!("[xhost] native-cs: {} ({hash}) first refused: {why}", PROGRAMS[k].title);
+                eprintln!(
+                    "[xhost] native-cs: {} ({hash}) first refused: {why}",
+                    PROGRAMS[k].title
+                );
             }
             LAST_REFUSAL.lock().unwrap_or_else(|e| e.into_inner())[k] = why;
         }
@@ -204,14 +249,25 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>, hash: &str, con
     Some(ran)
 }
 
-fn encode(run: &mut Run<'_>, record: &DrawCall<'_>, k: usize, container: &[u8]) -> Result<(), &'static str> {
+fn encode(
+    run: &mut Run<'_>,
+    record: &DrawCall<'_>,
+    k: usize,
+    container: &[u8],
+) -> Result<(), &'static str> {
     let p = &PROGRAMS[k];
     let host = run.host;
-    let made = MADE[k].get_or_init(|| Made { state: compile(host, p) });
-    let Some(state) = &made.state else { return Err("native kernel: it did not compile (said at the first use)") };
+    let made = MADE[k].get_or_init(|| Made {
+        state: compile(host, p),
+    });
+    let Some(state) = &made.state else {
+        return Err("native kernel: it did not compile (said at the first use)");
+    };
     let used = super::shader::used_resources(container);
     if used.is_empty() || used.len() + 2 * usize::from(p.heap) > MOST {
-        return Err("native kernel: the program's resource list is empty or longer than the kernel's arguments");
+        return Err(
+            "native kernel: the program's resource list is empty or longer than the kernel's arguments",
+        );
     }
     // The groups the title asks for.
     enum Groups {
@@ -224,14 +280,28 @@ fn encode(run: &mut Run<'_>, record: &DrawCall<'_>, k: usize, container: &[u8]) 
             // (counted in threads: whole groups of them. The kernels are not told where the
             // title's count ends inside the last group.)
             let size = [p.group as u32, 1, 1];
-            let g = if flags & THREAD_DIMENSIONS != 0 { std::array::from_fn(|i| groups[i].div_ceil(size[i])) } else { groups };
+            let g = if flags & THREAD_DIMENSIONS != 0 {
+                std::array::from_fn(|i| groups[i].div_ceil(size[i]))
+            } else {
+                groups
+            };
             if g.contains(&0) {
                 return Ok(());
             }
             Groups::Given(g)
         }
-        Call::Indirect { signature, stride, kind, max, arguments, count } => {
-            if !matches!(kind, super::indirect::DISPATCH | super::indirect::DISPATCH_SINGLE) {
+        Call::Indirect {
+            signature,
+            stride,
+            kind,
+            max,
+            arguments,
+            count,
+        } => {
+            if !matches!(
+                kind,
+                super::indirect::DISPATCH | super::indirect::DISPATCH_SINGLE
+            ) {
                 return Err("an indirect execution of a kind its pipeline does not run");
             }
             let commands = run.indirect_commands(signature, kind, stride, max, arguments, count)?;
@@ -241,14 +311,20 @@ fn encode(run: &mut Run<'_>, record: &DrawCall<'_>, k: usize, container: &[u8]) 
             // The records as the CPU can bound them where the title's memory already holds
             // them; where the GPU may still be writing them, the GPU reads them itself.
             if !run.gpu_writes_pending {
-                let records = run.indirect_records(kind, stride, commands, arguments, record.state)?;
-                let Some(first) = records.first() else { return Ok(()) };
+                let records =
+                    run.indirect_records(kind, stride, commands, arguments, record.state)?;
+                let Some(first) = records.first() else {
+                    return Ok(());
+                };
                 if records.len() > 1 {
                     return Err("native kernel: an indirect dispatch of more than one record");
                 }
                 Groups::Given([first[0], first[1], first[2]])
             } else {
-                let Some(view) = run.views.of(host, arguments as usize, stride as usize * commands, false) else {
+                let Some(view) =
+                    run.views
+                        .of(host, arguments as usize, stride as usize * commands, false)
+                else {
                     return Err("indirect arguments in memory that is not there");
                 };
                 Groups::Records(view.buffer, view.offset, stride as usize, commands)
@@ -272,7 +348,14 @@ fn encode(run: &mut Run<'_>, record: &DrawCall<'_>, k: usize, container: &[u8]) 
                 };
                 args[i] = len as u32;
                 args[MOST + i] = format;
-                said.push_str(&format!(" r{i}={at:#x}+{len:#x}{}", if format != 0 { format!("/fmt{format}") } else { String::new() }));
+                said.push_str(&format!(
+                    " r{i}={at:#x}+{len:#x}{}",
+                    if format != 0 {
+                        format!("/fmt{format}")
+                    } else {
+                        String::new()
+                    }
+                ));
                 m = Some((view.buffer, view.offset));
             }
             Bound::Words(v) => {
@@ -286,7 +369,10 @@ fn encode(run: &mut Run<'_>, record: &DrawCall<'_>, k: usize, container: &[u8]) 
         words.push(w);
     }
     if TALLY[k][0].load(Ordering::Relaxed) < 3 {
-        eprintln!("[xhost] native-cs: {} frame {} call {:?}:{said}", p.title, run.frame, record.call);
+        eprintln!(
+            "[xhost] native-cs: {} frame {} call {:?}:{said}",
+            p.title, run.frame, record.call
+        );
     }
     // (A pass of its own: the pass the title's programs share remembers what is bound in it.)
     run.end_pass();
@@ -295,7 +381,14 @@ fn encode(run: &mut Run<'_>, record: &DrawCall<'_>, k: usize, container: &[u8]) 
     encoder.setComputePipelineState(&state.0);
     let nothing = heaps::unbound(host).ok_or("Metal made no buffer")?;
     // (the heap's views made current and named for this pass; 24 bytes a slot)
-    let heap = if p.heap { Some(run.native_heap(&encoder, record).ok_or("native kernel: no view heap")?) } else { None };
+    let heap = if p.heap {
+        Some(
+            run.native_heap(&encoder, record)
+                .ok_or("native kernel: no view heap")?,
+        )
+    } else {
+        None
+    };
     if let Some(mirror) = &heap {
         args[used.len()] = mirror.count().saturating_mul(24);
         args[used.len() + 1] = mirror.strides.as_ref().map_or(0, |s| s.length() as u32);
@@ -306,26 +399,47 @@ fn encode(run: &mut Run<'_>, record: &DrawCall<'_>, k: usize, container: &[u8]) 
         encoder.setBytes_length_atIndex(NonNull::from(&args).cast(), size_of_val(&args), 0);
         for i in 0..used.len() {
             match (&memory[i], &words[i]) {
-                (Some((buffer, offset)), _) => encoder.setBuffer_offset_atIndex(Some(buffer), *offset, 1 + i),
-                (None, Some(v)) if !v.is_empty() => encoder.setBytes_length_atIndex(NonNull::from(&v[0]).cast(), 4 * v.len(), 1 + i),
+                (Some((buffer, offset)), _) => {
+                    encoder.setBuffer_offset_atIndex(Some(buffer), *offset, 1 + i)
+                }
+                (None, Some(v)) if !v.is_empty() => {
+                    encoder.setBytes_length_atIndex(NonNull::from(&v[0]).cast(), 4 * v.len(), 1 + i)
+                }
                 _ => encoder.setBuffer_offset_atIndex(Some(&nothing), 0, 1 + i),
             }
         }
         if let Some(mirror) = &heap {
             encoder.setBuffer_offset_atIndex(Some(&mirror.buffer), 0, 1 + used.len());
-            encoder.setBuffer_offset_atIndex(Some(mirror.strides.as_ref().unwrap_or(&nothing)), 0, 2 + used.len());
+            encoder.setBuffer_offset_atIndex(
+                Some(mirror.strides.as_ref().unwrap_or(&nothing)),
+                0,
+                2 + used.len(),
+            );
         }
     }
-    let per_group = MTLSize { width: p.group, height: 1, depth: 1 };
+    let per_group = MTLSize {
+        width: p.group,
+        height: 1,
+        depth: 1,
+    };
     if super::g0::no_work() {
         super::g0::NO_WORK_DISPATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     } else {
         match groups {
-            Groups::Given(g) => encoder.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: g[0] as usize, height: g[1] as usize, depth: g[2] as usize }, per_group),
+            Groups::Given(g) => encoder.dispatchThreadgroups_threadsPerThreadgroup(
+                MTLSize {
+                    width: g[0] as usize,
+                    height: g[1] as usize,
+                    depth: g[2] as usize,
+                },
+                per_group,
+            ),
             Groups::Records(buffer, offset, stride, commands) => {
                 for i in 0..commands {
                     // SAFETY: each record (three group counts) lies inside the buffer over the arguments.
-                    unsafe { encoder.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&buffer, offset + i * stride, per_group) };
+                    unsafe {
+                        encoder.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&buffer, offset + i * stride, per_group)
+                    };
                 }
             }
         }
@@ -342,8 +456,21 @@ pub(crate) fn line() -> Option<String> {
         .iter()
         .enumerate()
         .filter_map(|(k, p)| {
-            let (ran, refused) = (TALLY[k][0].load(Ordering::Relaxed), TALLY[k][1].load(Ordering::Relaxed));
-            (ran + refused != 0).then(|| format!("{} ran {ran} refused {refused}{}", p.title, if refused != 0 { format!(" ({})", why[k]) } else { String::new() }))
+            let (ran, refused) = (
+                TALLY[k][0].load(Ordering::Relaxed),
+                TALLY[k][1].load(Ordering::Relaxed),
+            );
+            (ran + refused != 0).then(|| {
+                format!(
+                    "{} ran {ran} refused {refused}{}",
+                    p.title,
+                    if refused != 0 {
+                        format!(" ({})", why[k])
+                    } else {
+                        String::new()
+                    }
+                )
+            })
         })
         .collect();
     (!parts.is_empty()).then(|| parts.join("; "))
@@ -358,7 +485,9 @@ mod tests {
     /// (`analysis/decoded/wave64/tools/test_all.sh`).
     #[test]
     fn every_kernel_compiles_and_takes_the_titles_group() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         for p in PROGRAMS {
             assert!(compile(host, p).is_some(), "{}", p.title);
         }

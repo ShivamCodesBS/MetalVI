@@ -10,8 +10,10 @@ use xenora_shader_metal::rootsig::{HostRootSignature, Visibility};
 use xenora_shader_metal::{ArgumentKind, Options, RootViews, Stage, Translator, metal};
 
 fn capture() -> PathBuf {
-    std::env::var_os("XSM_CAPTURE")
-        .map_or_else(|| PathBuf::from("/path/to/GTA/analysis/shaders/captured"), PathBuf::from)
+    std::env::var_os("XSM_CAPTURE").map_or_else(
+        || PathBuf::from("/path/to/GTA/analysis/shaders/captured"),
+        PathBuf::from,
+    )
 }
 
 /// The first `count` containers of a stage, by name.
@@ -23,7 +25,11 @@ fn containers(stage: &str, count: usize) -> Vec<Vec<u8>> {
         .filter(|p| p.to_string_lossy().ends_with(&format!(".{stage}.dxbc")))
         .collect();
     paths.sort();
-    paths.iter().take(count).map(|p| std::fs::read(p).expect("a container")).collect()
+    paths
+        .iter()
+        .take(count)
+        .map(|p| std::fs::read(p).expect("a container"))
+        .collect()
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -40,7 +46,9 @@ fn shaders_of_each_stage_become_metal_functions() {
     for stage in [Stage::Vertex, Stage::Pixel, Stage::Mesh, Stage::Compute] {
         let mut made = 0;
         for container in containers(stage.name(), 8) {
-            let Ok(shader) = translator.translate(&container, stage, None) else { continue };
+            let Ok(shader) = translator.translate(&container, stage, None) else {
+                continue;
+            };
             assert_eq!(shader.stage, stage);
             assert_eq!(shader.entry_point, "main");
             // The argument buffer covers the user data the shader reads.
@@ -49,11 +57,21 @@ fn shaders_of_each_stage_become_metal_functions() {
                 _ => None,
             });
             assert_eq!(user.unwrap_or(0), shader.host.user_data_dwords());
-            assert!(shader.arguments.entries.iter().all(|e| e.offset + e.size <= shader.arguments.size));
+            assert!(
+                shader
+                    .arguments
+                    .entries
+                    .iter()
+                    .all(|e| e.offset + e.size <= shader.arguments.size)
+            );
             metal::Function::new(&device, &shader).unwrap();
             made += 1;
         }
-        assert!(made > 0, "no {} shader of the first eight converts", stage.name());
+        assert!(
+            made > 0,
+            "no {} shader of the first eight converts",
+            stage.name()
+        );
     }
 }
 
@@ -72,9 +90,21 @@ fn the_cache_returns_what_was_converted() {
     assert_eq!(first.host, second.host);
     assert_eq!(first.root_signature, second.root_signature);
     // Other options are another entry.
-    let tables = Translator::with_cache(Options { root_views: RootViews::Tables, ..Options::default() }, Some(dir.clone()))
-        .unwrap();
-    assert!(!tables.translate(container, Stage::Pixel, None).unwrap().timing.cached);
+    let tables = Translator::with_cache(
+        Options {
+            root_views: RootViews::Tables,
+            ..Options::default()
+        },
+        Some(dir.clone()),
+    )
+    .unwrap();
+    assert!(
+        !tables
+            .translate(container, Stage::Pixel, None)
+            .unwrap()
+            .timing
+            .cached
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -98,11 +128,23 @@ fn a_pipeline_wide_signature_converts() {
         &[(&vs_host, Stage::Vertex), (&ps_host, Stage::Pixel)],
         RootViews::Descriptors,
     );
-    assert!(root.params.iter().any(|p| p.visibility == Visibility::Vertex));
-    assert!(root.params.iter().any(|p| p.visibility == Visibility::Pixel));
+    assert!(
+        root.params
+            .iter()
+            .any(|p| p.visibility == Visibility::Vertex)
+    );
+    assert!(
+        root.params
+            .iter()
+            .any(|p| p.visibility == Visibility::Pixel)
+    );
     let blob = root.serialize();
-    let v = translator.translate(&vs, Stage::Vertex, Some(&blob)).unwrap();
-    let p = translator.translate(&ps, Stage::Pixel, Some(&blob)).unwrap();
+    let v = translator
+        .translate(&vs, Stage::Vertex, Some(&blob))
+        .unwrap();
+    let p = translator
+        .translate(&ps, Stage::Pixel, Some(&blob))
+        .unwrap();
     // One layout for both: the same entries, the pixel stage's user data after the vertex stage's.
     assert_eq!(v.arguments, p.arguments);
     assert_eq!(v.root_signature, root);
@@ -125,11 +167,17 @@ fn a_pipeline_wide_signature_converts() {
 fn integer_targets_stay_integer_outputs() {
     let translator = Translator::with_cache(Options::default(), None).unwrap();
     let path = capture().join("shaders/1cd9bc634417a981.pixel.dxbc");
-    let Ok(container) = std::fs::read(&path) else { return };
-    let shader = translator.translate(&container, Stage::Pixel, None).unwrap();
+    let Ok(container) = std::fs::read(&path) else {
+        return;
+    };
+    let shader = translator
+        .translate(&container, Stage::Pixel, None)
+        .unwrap();
     eprintln!("{}", shader.reflection_json);
     match shader.reflection.stage {
-        xenora_shader_metal::StageInfo::Fragment(f) => assert_eq!((f.num_render_targets, f.rt_index_int), (2, 0b10)),
+        xenora_shader_metal::StageInfo::Fragment(f) => {
+            assert_eq!((f.num_render_targets, f.rt_index_int), (2, 0b10))
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -139,11 +187,16 @@ fn integer_targets_stay_integer_outputs() {
 #[test]
 #[ignore = "needs a capture, the converter and a Metal device"]
 fn print_fragment_reflection() {
-    let Ok(list) = std::env::var("XSM_REFLECT") else { return };
+    let Ok(list) = std::env::var("XSM_REFLECT") else {
+        return;
+    };
     let translator = Translator::with_cache(Options::default(), None).unwrap();
     for hash in list.split(',') {
         let path = capture().join("shaders").join(format!("{hash}.pixel.dxbc"));
-        let Ok(bytes) = std::fs::read(&path) else { println!("{hash}: no container"); continue };
+        let Ok(bytes) = std::fs::read(&path) else {
+            println!("{hash}: no container");
+            continue;
+        };
         match translator.translate(&bytes, Stage::Pixel, None) {
             Ok(s) => println!("{hash}: {:?}", s.reflection.stage),
             Err(e) => println!("{hash}: error {e}"),

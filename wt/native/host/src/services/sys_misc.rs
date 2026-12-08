@@ -28,8 +28,10 @@ pub use reg_api::console_mode;
 pub use sysinfo::{fire_app_constrained_change, fire_app_state_change};
 #[allow(unused_imports)]
 pub use window::{
-    MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, WindowInfo, add_mouse_motion, app_active, mouse_buttons, mouse_captured, mouse_look_on, set_app_active,
-    set_mouse_button, set_mouse_captured, take_mouse_motion, registered_wndproc, window_info, window_size, window_title, windows};
+    MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, WindowInfo, add_mouse_motion, app_active, mouse_buttons,
+    mouse_captured, mouse_look_on, registered_wndproc, set_app_active, set_mouse_button,
+    set_mouse_captured, take_mouse_motion, window_info, window_size, window_title, windows,
+};
 
 pub const ERROR_INVALID_PARAMETER: u32 = 87;
 pub const ERROR_INSUFFICIENT_BUFFER: u32 = 122;

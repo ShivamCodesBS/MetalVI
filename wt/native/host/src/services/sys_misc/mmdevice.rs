@@ -55,21 +55,86 @@ const fn guid(d1: u32, d2: u16, d3: u16, d4: [u8; 8]) -> Guid {
     Guid { d1, d2, d3, d4 }
 }
 
-pub const CLSID_MM_DEVICE_ENUMERATOR: Guid = guid(0xBCDE0395, 0xE52F, 0x467C, [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E]);
+pub const CLSID_MM_DEVICE_ENUMERATOR: Guid = guid(
+    0xBCDE0395,
+    0xE52F,
+    0x467C,
+    [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E],
+);
 const IID_IUNKNOWN: Guid = guid(0x00000000, 0x0000, 0x0000, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
-pub const IID_IMM_DEVICE_ENUMERATOR: Guid = guid(0xA95664D2, 0x9614, 0x4F35, [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6]);
-const IID_IMM_DEVICE_COLLECTION: Guid = guid(0x0BD7A1BE, 0x7A1A, 0x44DB, [0x83, 0x97, 0xCC, 0x53, 0x92, 0x38, 0x7B, 0x5E]);
-const IID_IMM_DEVICE: Guid = guid(0xD666063F, 0x1587, 0x4E43, [0x81, 0xF1, 0xB9, 0x48, 0xE8, 0x07, 0x36, 0x3F]);
-const IID_IPROPERTY_STORE: Guid = guid(0x886D8EEB, 0x8CF2, 0x4446, [0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99]);
-pub const IID_IAUDIO_CLIENT: Guid = guid(0x1CB9AD4C, 0xDBFA, 0x4C32, [0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2]);
-pub const IID_ISPATIAL_AUDIO_CLIENT: Guid = guid(0xBBF8E066, 0xAAAA, 0x49BE, [0x9A, 0x4D, 0xFD, 0x2A, 0x85, 0x8E, 0xA2, 0x7F]);
-const IID_IAUDIO_FORMAT_ENUMERATOR: Guid = guid(0xDCDAA858, 0x895A, 0x4A22, [0xA5, 0xEB, 0x67, 0xBD, 0xA5, 0x06, 0x09, 0x6D]);
-const IID_ISPATIAL_STREAM_BASE: Guid = guid(0xFEAAF403, 0xC1D8, 0x450D, [0xAA, 0x05, 0xE0, 0xCC, 0xEE, 0x75, 0x02, 0xA8]);
-pub const IID_ISPATIAL_STREAM: Guid = guid(0xBAB5F473, 0xB423, 0x477B, [0x85, 0xF5, 0xB5, 0xA3, 0x32, 0xA0, 0x41, 0x53]);
-const IID_ISPATIAL_OBJECT_BASE: Guid = guid(0xCCE0B8F2, 0x8D4D, 0x4EFB, [0xA8, 0xCF, 0x3D, 0x6E, 0xCF, 0x1C, 0x30, 0xE0]);
-const IID_ISPATIAL_OBJECT: Guid = guid(0xDDE28967, 0x521B, 0x46E5, [0x8F, 0x00, 0xBD, 0x6F, 0x2B, 0xC8, 0xAB, 0x1D]);
+pub const IID_IMM_DEVICE_ENUMERATOR: Guid = guid(
+    0xA95664D2,
+    0x9614,
+    0x4F35,
+    [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6],
+);
+const IID_IMM_DEVICE_COLLECTION: Guid = guid(
+    0x0BD7A1BE,
+    0x7A1A,
+    0x44DB,
+    [0x83, 0x97, 0xCC, 0x53, 0x92, 0x38, 0x7B, 0x5E],
+);
+const IID_IMM_DEVICE: Guid = guid(
+    0xD666063F,
+    0x1587,
+    0x4E43,
+    [0x81, 0xF1, 0xB9, 0x48, 0xE8, 0x07, 0x36, 0x3F],
+);
+const IID_IPROPERTY_STORE: Guid = guid(
+    0x886D8EEB,
+    0x8CF2,
+    0x4446,
+    [0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99],
+);
+pub const IID_IAUDIO_CLIENT: Guid = guid(
+    0x1CB9AD4C,
+    0xDBFA,
+    0x4C32,
+    [0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2],
+);
+pub const IID_ISPATIAL_AUDIO_CLIENT: Guid = guid(
+    0xBBF8E066,
+    0xAAAA,
+    0x49BE,
+    [0x9A, 0x4D, 0xFD, 0x2A, 0x85, 0x8E, 0xA2, 0x7F],
+);
+const IID_IAUDIO_FORMAT_ENUMERATOR: Guid = guid(
+    0xDCDAA858,
+    0x895A,
+    0x4A22,
+    [0xA5, 0xEB, 0x67, 0xBD, 0xA5, 0x06, 0x09, 0x6D],
+);
+const IID_ISPATIAL_STREAM_BASE: Guid = guid(
+    0xFEAAF403,
+    0xC1D8,
+    0x450D,
+    [0xAA, 0x05, 0xE0, 0xCC, 0xEE, 0x75, 0x02, 0xA8],
+);
+pub const IID_ISPATIAL_STREAM: Guid = guid(
+    0xBAB5F473,
+    0xB423,
+    0x477B,
+    [0x85, 0xF5, 0xB5, 0xA3, 0x32, 0xA0, 0x41, 0x53],
+);
+const IID_ISPATIAL_OBJECT_BASE: Guid = guid(
+    0xCCE0B8F2,
+    0x8D4D,
+    0x4EFB,
+    [0xA8, 0xCF, 0x3D, 0x6E, 0xCF, 0x1C, 0x30, 0xE0],
+);
+const IID_ISPATIAL_OBJECT: Guid = guid(
+    0xDDE28967,
+    0x521B,
+    0x46E5,
+    [0x8F, 0x00, 0xBD, 0x6F, 0x2B, 0xC8, 0xAB, 0x1D],
+);
 /// PKEY_AudioEndpoint_FormFactor's format id (property id 0).
-const PKEY_AUDIO_ENDPOINT_FMTID: Guid = guid(0x1DA5D803, 0xD492, 0x4EDD, [0x8C, 0x23, 0xE0, 0xC0, 0xFF, 0xEE, 0x7F, 0x0E]);
+const PKEY_AUDIO_ENDPOINT_FMTID: Guid = guid(
+    0x1DA5D803,
+    0xD492,
+    0x4EDD,
+    [0x8C, 0x23, 0xE0, 0xC0, 0xFF, 0xEE, 0x7F, 0x0E],
+);
 
 fn same(a: *const Guid, b: &Guid) -> bool {
     if a.is_null() {
@@ -143,7 +208,12 @@ struct WaveFormatExtensible {
     sub_format: Guid,
 }
 
-const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: Guid = guid(0x00000003, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71]);
+const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: Guid = guid(
+    0x00000003,
+    0x0000,
+    0x0010,
+    [0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71],
+);
 
 /// The one format audio objects are accepted in: mono 32-bit float at the endpoint's rate.
 static OBJECT_FORMAT: WaveFormatEx = WaveFormatEx {
@@ -161,10 +231,19 @@ fn is_object_format(p: *const WaveFormatEx) -> bool {
         return false;
     }
     let f = unsafe { p.read_unaligned() };
-    let (tag, ch, rate, bits) = (f.format_tag, f.channels, f.samples_per_sec, f.bits_per_sample);
+    let (tag, ch, rate, bits) = (
+        f.format_tag,
+        f.channels,
+        f.samples_per_sec,
+        f.bits_per_sample,
+    );
     let float = tag == WAVE_FORMAT_IEEE_FLOAT
         || (tag == WAVE_FORMAT_EXTENSIBLE && {
-            let sub = unsafe { (p as *const WaveFormatExtensible).read_unaligned().sub_format };
+            let sub = unsafe {
+                (p as *const WaveFormatExtensible)
+                    .read_unaligned()
+                    .sub_format
+            };
             sub.d1 == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT.d1
         });
     float && ch == 1 && rate == SAMPLE_RATE && bits == 32
@@ -182,7 +261,11 @@ pub struct Com<T> {
 }
 
 fn new_com<T>(vtbl: &'static [usize], data: T) -> *mut Com<T> {
-    Box::into_raw(Box::new(Com { vtbl: vtbl.as_ptr(), refs: AtomicU32::new(1), data }))
+    Box::into_raw(Box::new(Com {
+        vtbl: vtbl.as_ptr(),
+        refs: AtomicU32::new(1),
+        data,
+    }))
 }
 
 unsafe fn add_ref<T>(this: *mut Com<T>) -> u32 {
@@ -200,7 +283,12 @@ unsafe fn release<T>(this: *mut Com<T>) -> u32 {
     }
 }
 
-unsafe fn query<T>(this: *mut Com<T>, iid: *const Guid, out: *mut *mut c_void, accepted: &[&Guid]) -> Hresult {
+unsafe fn query<T>(
+    this: *mut Com<T>,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+    accepted: &[&Guid],
+) -> Hresult {
     if out.is_null() {
         return E_POINTER;
     }
@@ -247,10 +335,28 @@ pub struct Collection {
 pub struct Device;
 pub struct PropertyStore;
 
-unknown!(enum_qi, enum_add, enum_rel, Enumerator, [IID_IMM_DEVICE_ENUMERATOR]);
-unknown!(coll_qi, coll_add, coll_rel, Collection, [IID_IMM_DEVICE_COLLECTION]);
+unknown!(
+    enum_qi,
+    enum_add,
+    enum_rel,
+    Enumerator,
+    [IID_IMM_DEVICE_ENUMERATOR]
+);
+unknown!(
+    coll_qi,
+    coll_add,
+    coll_rel,
+    Collection,
+    [IID_IMM_DEVICE_COLLECTION]
+);
 unknown!(dev_qi, dev_add, dev_rel, Device, [IID_IMM_DEVICE]);
-unknown!(store_qi, store_add, store_rel, PropertyStore, [IID_IPROPERTY_STORE]);
+unknown!(
+    store_qi,
+    store_add,
+    store_rel,
+    PropertyStore,
+    [IID_IPROPERTY_STORE]
+);
 
 /// Create the enumerator (the object `CoCreateInstance` returns).
 pub fn create_enumerator() -> *mut c_void {
@@ -533,8 +639,20 @@ vtable!(AUDIO_CLIENT_VTBL:
 
 pub struct SpatialClient;
 pub struct FormatEnumerator;
-unknown!(sc_qi, sc_add, sc_rel, SpatialClient, [IID_ISPATIAL_AUDIO_CLIENT]);
-unknown!(fe_qi, fe_add, fe_rel, FormatEnumerator, [IID_IAUDIO_FORMAT_ENUMERATOR]);
+unknown!(
+    sc_qi,
+    sc_add,
+    sc_rel,
+    SpatialClient,
+    [IID_ISPATIAL_AUDIO_CLIENT]
+);
+unknown!(
+    fe_qi,
+    fe_add,
+    fe_rel,
+    FormatEnumerator,
+    [IID_IAUDIO_FORMAT_ENUMERATOR]
+);
 
 guest_fn! {
     fn sc_static_position(_this: *mut Com<SpatialClient>, kind: u32, x: *mut f32, y: *mut f32, z: *mut f32) -> Hresult {
@@ -568,7 +686,13 @@ guest_fn! {
 /// are then panned like everything else.
 fn max_dynamic() -> u32 {
     static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *N.get_or_init(|| std::env::var("XH_AUDIO_DYNAMIC").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0).min(64))
+    *N.get_or_init(|| {
+        std::env::var("XH_AUDIO_DYNAMIC")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0)
+            .min(64)
+    })
 }
 
 guest_fn! {
@@ -725,9 +849,16 @@ pub fn stereo_gains(p: [f32; 3]) -> (f32, f32) {
 /// The gains of a static object: its speaker's place, and 3 dB down for every speaker
 /// but the front three.
 fn static_gains(kind: u32) -> (f32, f32) {
-    let place = STATIC_OBJECTS.iter().find(|o| o.0 == kind).map_or([0.0; 3], |o| o.1);
+    let place = STATIC_OBJECTS
+        .iter()
+        .find(|o| o.0 == kind)
+        .map_or([0.0; 3], |o| o.1);
     let (l, r) = stereo_gains(place);
-    let level = if matches!(kind, 0x2 | 0x4 | 0x8) { 1.0 } else { std::f32::consts::FRAC_1_SQRT_2 };
+    let level = if matches!(kind, 0x2 | 0x4 | 0x8) {
+        1.0
+    } else {
+        std::f32::consts::FRAC_1_SQRT_2
+    };
     (l * level, r * level)
 }
 
@@ -757,8 +888,18 @@ fn kind_names(mask: u32) -> String {
     if mask & AUDIO_OBJECT_DYNAMIC != 0 {
         names.push("Dynamic");
     }
-    names.extend(STATIC_OBJECTS.iter().zip(STATIC_NAMES).filter(|(o, _)| mask & o.0 != 0).map(|(_, n)| n));
-    if names.is_empty() { "none".to_string() } else { names.join(" ") }
+    names.extend(
+        STATIC_OBJECTS
+            .iter()
+            .zip(STATIC_NAMES)
+            .filter(|(o, _)| mask & o.0 != 0)
+            .map(|(_, n)| n),
+    );
+    if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.join(" ")
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -836,7 +977,9 @@ impl Object {
     /// Left and right gain for this period, volume included.
     fn gains(&self) -> (f32, f32) {
         let (l, r) = if self.kind == AUDIO_OBJECT_DYNAMIC {
-            stereo_gains(std::array::from_fn(|i| f32::from_bits(self.place[i].load(Ordering::Relaxed))))
+            stereo_gains(std::array::from_fn(|i| {
+                f32::from_bits(self.place[i].load(Ordering::Relaxed))
+            }))
         } else {
             static_gains(self.kind)
         };
@@ -855,12 +998,18 @@ fn debug_periods() -> bool {
 
 /// Makes the stream `params` describe on an endpoint that offers `endpoint_dynamic`
 /// dynamic objects (the parameters have been checked).
-unsafe fn activate_stream(p: &StreamParams, endpoint_dynamic: u32, out: *mut *mut c_void) -> Hresult {
+unsafe fn activate_stream(
+    p: &StreamParams,
+    endpoint_dynamic: u32,
+    out: *mut *mut c_void,
+) -> Hresult {
     if p.min_dynamic > endpoint_dynamic {
         return SPTLAUDCLNT_E_NO_MORE_OBJECTS;
     }
     let Some(source) = audio_out::output().add_source(p.event) else {
-        eprintln!("[xhost] audio endpoint: more render streams than the output mixes; this one is refused");
+        eprintln!(
+            "[xhost] audio endpoint: more render streams than the output mixes; this one is refused"
+        );
         return E_OUTOFMEMORY;
     };
     audio_out::start_device();
@@ -874,16 +1023,34 @@ unsafe fn activate_stream(p: &StreamParams, endpoint_dynamic: u32, out: *mut *mu
         p.max_dynamic,
         p.category,
     );
-    let stream = Stream { source, static_mask: p.static_mask & ALL_STATIC, dynamic, number, state: Mutex::new(StreamState::default()) };
+    let stream = Stream {
+        source,
+        static_mask: p.static_mask & ALL_STATIC,
+        dynamic,
+        number,
+        state: Mutex::new(StreamState::default()),
+    };
     unsafe { out.write_unaligned(new_com(vt(&STREAM_VTBL), stream) as *mut c_void) };
     S_OK
 }
 
-unknown!(st_qi, st_add, st_rel, Stream, [IID_ISPATIAL_STREAM, IID_ISPATIAL_STREAM_BASE]);
+unknown!(
+    st_qi,
+    st_add,
+    st_rel,
+    Stream,
+    [IID_ISPATIAL_STREAM, IID_ISPATIAL_STREAM_BASE]
+);
 
 /// Dynamic objects the stream can still activate.
 unsafe fn free_dynamic(s: &Stream, st: &StreamState) -> u32 {
-    let active = st.objects.iter().filter(|&&o| unsafe { (*o).data.kind == AUDIO_OBJECT_DYNAMIC && (*o).data.active.load(Ordering::SeqCst) }).count() as u32;
+    let active = st
+        .objects
+        .iter()
+        .filter(|&&o| unsafe {
+            (*o).data.kind == AUDIO_OBJECT_DYNAMIC && (*o).data.active.load(Ordering::SeqCst)
+        })
+        .count() as u32;
     s.dynamic.saturating_sub(active)
 }
 
@@ -1235,9 +1402,17 @@ mod tests {
     fn enumerator_lists_one_active_render_endpoint() {
         unsafe {
             let e = create_enumerator();
-            assert_eq!(call2(e, 6, 0x1000), S_OK, "RegisterEndpointNotificationCallback");
+            assert_eq!(
+                call2(e, 6, 0x1000),
+                S_OK,
+                "RegisterEndpointNotificationCallback"
+            );
             let mut coll = std::ptr::null_mut::<c_void>();
-            assert_eq!(call4(e, 3, 0, 1, p(&mut coll)), S_OK, "EnumAudioEndpoints(eRender, ACTIVE)");
+            assert_eq!(
+                call4(e, 3, 0, 1, p(&mut coll)),
+                S_OK,
+                "EnumAudioEndpoints(eRender, ACTIVE)"
+            );
             let mut n = 99u32;
             assert_eq!(call2(coll, 3, p(&mut n)), S_OK);
             assert_eq!(n, 1);
@@ -1254,13 +1429,23 @@ mod tests {
             let mut none = 1usize as *mut c_void;
             assert_eq!(call4(e, 4, 1, 0, p(&mut none)), E_NOTFOUND);
             assert!(none.is_null());
-            assert_eq!(call4(e, 3, 0, 0, p(&mut coll)), E_INVALIDARG, "empty state mask");
+            assert_eq!(
+                call4(e, 3, 0, 0, p(&mut coll)),
+                E_INVALIDARG,
+                "empty state mask"
+            );
 
             // Unknown interface: E_NOINTERFACE and a null pointer; IUnknown works.
             let mut q = 1usize as *mut c_void;
-            assert_eq!(call3(e, 0, &IID_IMM_DEVICE as *const Guid as u64, p(&mut q)), E_NOINTERFACE);
+            assert_eq!(
+                call3(e, 0, &IID_IMM_DEVICE as *const Guid as u64, p(&mut q)),
+                E_NOINTERFACE
+            );
             assert!(q.is_null());
-            assert_eq!(call3(e, 0, &IID_IUNKNOWN as *const Guid as u64, p(&mut q)), S_OK);
+            assert_eq!(
+                call3(e, 0, &IID_IUNKNOWN as *const Guid as u64, p(&mut q)),
+                S_OK
+            );
             assert_eq!(q, e);
             assert_eq!(call1(e, RELEASE), 1);
             assert_eq!(call2(e, 7, 0x1000), S_OK);
@@ -1278,7 +1463,10 @@ mod tests {
             while *id.add(n) != 0 {
                 n += 1;
             }
-            assert_eq!(String::from_utf16_lossy(std::slice::from_raw_parts(id, n)), DEVICE_ID);
+            assert_eq!(
+                String::from_utf16_lossy(std::slice::from_raw_parts(id, n)),
+                DEVICE_ID
+            );
             // The same id opens the same device.
             let mut again = std::ptr::null_mut::<c_void>();
             assert_eq!(call3(e, 5, id as u64, p(&mut again)), S_OK);
@@ -1287,29 +1475,91 @@ mod tests {
 
             let mut store = std::ptr::null_mut::<c_void>();
             assert_eq!(call3(dev, 4, 0, p(&mut store)), S_OK);
-            let key = PropertyKey { fmtid: PKEY_AUDIO_ENDPOINT_FMTID, pid: 0 };
+            let key = PropertyKey {
+                fmtid: PKEY_AUDIO_ENDPOINT_FMTID,
+                pid: 0,
+            };
             let mut pv = [0xFFu8; 24];
-            assert_eq!(call3(store, 5, &key as *const PropertyKey as u64, pv.as_mut_ptr() as u64), S_OK);
+            assert_eq!(
+                call3(
+                    store,
+                    5,
+                    &key as *const PropertyKey as u64,
+                    pv.as_mut_ptr() as u64
+                ),
+                S_OK
+            );
             assert_eq!(u16::from_le_bytes([pv[0], pv[1]]), VT_UI4);
-            assert_eq!(u32::from_le_bytes(pv[8..12].try_into().unwrap()), FORM_FACTOR_SPEAKERS);
-            let other = PropertyKey { fmtid: IID_IMM_DEVICE, pid: 2 };
-            assert_eq!(call3(store, 5, &other as *const PropertyKey as u64, pv.as_mut_ptr() as u64), S_OK);
-            assert_eq!(u16::from_le_bytes([pv[0], pv[1]]), 0, "VT_EMPTY for a property the store lacks");
+            assert_eq!(
+                u32::from_le_bytes(pv[8..12].try_into().unwrap()),
+                FORM_FACTOR_SPEAKERS
+            );
+            let other = PropertyKey {
+                fmtid: IID_IMM_DEVICE,
+                pid: 2,
+            };
+            assert_eq!(
+                call3(
+                    store,
+                    5,
+                    &other as *const PropertyKey as u64,
+                    pv.as_mut_ptr() as u64
+                ),
+                S_OK
+            );
+            assert_eq!(
+                u16::from_le_bytes([pv[0], pv[1]]),
+                0,
+                "VT_EMPTY for a property the store lacks"
+            );
             call1(store, RELEASE);
 
             let mut client = std::ptr::null_mut::<c_void>();
-            assert_eq!(call5(dev, 3, &IID_IAUDIO_CLIENT as *const Guid as u64, 1, 0, p(&mut client)), S_OK);
+            assert_eq!(
+                call5(
+                    dev,
+                    3,
+                    &IID_IAUDIO_CLIENT as *const Guid as u64,
+                    1,
+                    0,
+                    p(&mut client)
+                ),
+                S_OK
+            );
             let mut fmt = std::ptr::null_mut::<WaveFormatEx>();
             assert_eq!(call2(client, 8, p(&mut fmt)), S_OK);
             let f = fmt.read_unaligned();
-            assert_eq!((f.format_tag, f.channels, f.samples_per_sec, f.bits_per_sample, f.cb_size), (0xFFFE, 2, 48_000, 32, 22));
+            assert_eq!(
+                (
+                    f.format_tag,
+                    f.channels,
+                    f.samples_per_sec,
+                    f.bits_per_sample,
+                    f.cb_size
+                ),
+                (0xFFFE, 2, 48_000, 32, 22)
+            );
             assert_eq!((f.block_align, f.avg_bytes_per_sec), (8, 48_000 * 8));
             libc::free(fmt as *mut libc::c_void);
-            assert_eq!(call1(client, 10), E_NOTIMPL, "IAudioClient::Start is not provided");
+            assert_eq!(
+                call1(client, 10),
+                E_NOTIMPL,
+                "IAudioClient::Start is not provided"
+            );
             call1(client, RELEASE);
 
             let mut q = 1usize as *mut c_void;
-            assert_eq!(call5(dev, 3, &IID_IPROPERTY_STORE as *const Guid as u64, 1, 0, p(&mut q)), E_NOINTERFACE);
+            assert_eq!(
+                call5(
+                    dev,
+                    3,
+                    &IID_IPROPERTY_STORE as *const Guid as u64,
+                    1,
+                    0,
+                    p(&mut q)
+                ),
+                E_NOINTERFACE
+            );
             assert!(q.is_null());
             call1(dev, RELEASE);
             call1(e, RELEASE);
@@ -1318,14 +1568,28 @@ mod tests {
 
     /// A PROPVARIANT (VT_BLOB) around the stream parameters, as the game builds it.
     fn blob(params: &StreamParams) -> [u64; 3] {
-        [VT_BLOB as u64, size_of::<StreamParams>() as u64, params as *const StreamParams as u64]
+        [
+            VT_BLOB as u64,
+            size_of::<StreamParams>() as u64,
+            params as *const StreamParams as u64,
+        ]
     }
 
     unsafe fn spatial_client() -> (*mut c_void, *const WaveFormatEx) {
         unsafe {
             let (e, dev) = default_device();
             let mut client = std::ptr::null_mut::<c_void>();
-            assert_eq!(call5(dev, 3, &IID_ISPATIAL_AUDIO_CLIENT as *const Guid as u64, 1, 0, p(&mut client)), S_OK);
+            assert_eq!(
+                call5(
+                    dev,
+                    3,
+                    &IID_ISPATIAL_AUDIO_CLIENT as *const Guid as u64,
+                    1,
+                    0,
+                    p(&mut client)
+                ),
+                S_OK
+            );
             call1(dev, RELEASE);
             call1(e, RELEASE);
             let mut fe = std::ptr::null_mut::<c_void>();
@@ -1348,11 +1612,27 @@ mod tests {
         unsafe {
             let (client, fmt) = spatial_client();
             let f = fmt.read_unaligned();
-            assert_eq!((f.format_tag, f.channels, f.samples_per_sec, f.bits_per_sample, f.block_align), (3, 1, 48_000, 32, 4));
-            assert_eq!(call2(client, 8, fmt as u64), S_OK, "IsAudioObjectFormatSupported");
+            assert_eq!(
+                (
+                    f.format_tag,
+                    f.channels,
+                    f.samples_per_sec,
+                    f.bits_per_sample,
+                    f.block_align
+                ),
+                (3, 1, 48_000, 32, 4)
+            );
+            assert_eq!(
+                call2(client, 8, fmt as u64),
+                S_OK,
+                "IsAudioObjectFormatSupported"
+            );
             let mut stereo = f;
             stereo.channels = 2;
-            assert_eq!(call2(client, 8, &stereo as *const WaveFormatEx as u64), AUDCLNT_E_UNSUPPORTED_FORMAT);
+            assert_eq!(
+                call2(client, 8, &stereo as *const WaveFormatEx as u64),
+                AUDCLNT_E_UNSUPPORTED_FORMAT
+            );
             let mut frames = 0u32;
             assert_eq!(call3(client, 7, fmt as u64, p(&mut frames)), S_OK);
             assert_eq!(frames, 480);
@@ -1361,12 +1641,28 @@ mod tests {
             assert_eq!(dynamic, 0);
 
             let (mut x, mut y, mut z) = (9.0f32, 9.0f32, 9.0f32);
-            assert_eq!(call5(client, 3, 0x2, p(&mut x), p(&mut y), p(&mut z)), S_OK, "front left");
+            assert_eq!(
+                call5(client, 3, 0x2, p(&mut x), p(&mut y), p(&mut z)),
+                S_OK,
+                "front left"
+            );
             assert_eq!((x, y, z), (-1.0, 0.0, -1.0));
-            assert_eq!(call5(client, 3, 0x1000, p(&mut x), p(&mut y), p(&mut z)), S_OK, "top back right");
+            assert_eq!(
+                call5(client, 3, 0x1000, p(&mut x), p(&mut y), p(&mut z)),
+                S_OK,
+                "top back right"
+            );
             assert_eq!((x, y, z), (1.0, 1.0, 1.0));
-            assert_eq!(call5(client, 3, 0x6, p(&mut x), p(&mut y), p(&mut z)), E_INVALIDARG, "two types at once");
-            assert_eq!(call5(client, 3, 1, p(&mut x), p(&mut y), p(&mut z)), E_INVALIDARG, "dynamic has no position");
+            assert_eq!(
+                call5(client, 3, 0x6, p(&mut x), p(&mut y), p(&mut z)),
+                E_INVALIDARG,
+                "two types at once"
+            );
+            assert_eq!(
+                call5(client, 3, 1, p(&mut x), p(&mut y), p(&mut z)),
+                E_INVALIDARG,
+                "dynamic has no position"
+            );
             call1(client, RELEASE);
         }
     }
@@ -1379,25 +1675,94 @@ mod tests {
             let event = CreateEventA(0, 0, 0, std::ptr::null());
             let iid = &IID_ISPATIAL_STREAM as *const Guid as u64;
             let mut stream = 1usize as *mut c_void;
-            let good = StreamParams { object_format: fmt, static_mask: 0x6, min_dynamic: 0, max_dynamic: 0, category: 6, event, notify: std::ptr::null_mut() };
+            let good = StreamParams {
+                object_format: fmt,
+                static_mask: 0x6,
+                min_dynamic: 0,
+                max_dynamic: 0,
+                category: 6,
+                event,
+                notify: std::ptr::null_mut(),
+            };
 
             let mut v = blob(&good);
             v[0] = 19; // not a blob
-            assert_eq!(call4(client, 10, v.as_ptr() as u64, iid, p(&mut stream)), E_INVALIDARG);
+            assert_eq!(
+                call4(client, 10, v.as_ptr() as u64, iid, p(&mut stream)),
+                E_INVALIDARG
+            );
             assert!(stream.is_null());
             let no_event = StreamParams { event: 0, ..good };
-            assert_eq!(call4(client, 10, blob(&no_event).as_ptr() as u64, iid, p(&mut stream)), E_INVALIDARG);
-            let bad_mask = StreamParams { static_mask: 0x40000, ..good };
-            assert_eq!(call4(client, 10, blob(&bad_mask).as_ptr() as u64, iid, p(&mut stream)), E_INVALIDARG);
-            let wants_dynamic = StreamParams { min_dynamic: 4, max_dynamic: 8, ..good };
-            assert_eq!(call4(client, 10, blob(&wants_dynamic).as_ptr() as u64, iid, p(&mut stream)), SPTLAUDCLNT_E_NO_MORE_OBJECTS);
+            assert_eq!(
+                call4(
+                    client,
+                    10,
+                    blob(&no_event).as_ptr() as u64,
+                    iid,
+                    p(&mut stream)
+                ),
+                E_INVALIDARG
+            );
+            let bad_mask = StreamParams {
+                static_mask: 0x40000,
+                ..good
+            };
+            assert_eq!(
+                call4(
+                    client,
+                    10,
+                    blob(&bad_mask).as_ptr() as u64,
+                    iid,
+                    p(&mut stream)
+                ),
+                E_INVALIDARG
+            );
+            let wants_dynamic = StreamParams {
+                min_dynamic: 4,
+                max_dynamic: 8,
+                ..good
+            };
+            assert_eq!(
+                call4(
+                    client,
+                    10,
+                    blob(&wants_dynamic).as_ptr() as u64,
+                    iid,
+                    p(&mut stream)
+                ),
+                SPTLAUDCLNT_E_NO_MORE_OBJECTS
+            );
             let mut stereo = fmt.read_unaligned();
             stereo.channels = 2;
-            let bad_format = StreamParams { object_format: &stereo, ..good };
-            assert_eq!(call4(client, 10, blob(&bad_format).as_ptr() as u64, iid, p(&mut stream)), AUDCLNT_E_UNSUPPORTED_FORMAT);
-            assert_eq!(call4(client, 10, blob(&good).as_ptr() as u64, &IID_IMM_DEVICE as *const Guid as u64, p(&mut stream)), E_NOINTERFACE);
+            let bad_format = StreamParams {
+                object_format: &stereo,
+                ..good
+            };
+            assert_eq!(
+                call4(
+                    client,
+                    10,
+                    blob(&bad_format).as_ptr() as u64,
+                    iid,
+                    p(&mut stream)
+                ),
+                AUDCLNT_E_UNSUPPORTED_FORMAT
+            );
+            assert_eq!(
+                call4(
+                    client,
+                    10,
+                    blob(&good).as_ptr() as u64,
+                    &IID_IMM_DEVICE as *const Guid as u64,
+                    p(&mut stream)
+                ),
+                E_NOINTERFACE
+            );
 
-            assert_eq!(call4(client, 10, blob(&good).as_ptr() as u64, iid, p(&mut stream)), S_OK);
+            assert_eq!(
+                call4(client, 10, blob(&good).as_ptr() as u64, iid, p(&mut stream)),
+                S_OK
+            );
             assert!(!stream.is_null());
             assert_eq!(call1(stream, RELEASE), 0);
             call1(client, RELEASE);
@@ -1411,9 +1776,26 @@ mod tests {
             teb::setup_thread();
             let (client, fmt) = spatial_client();
             let event = CreateEventA(0, 0, 0, std::ptr::null()); // auto-reset, like the game's
-            let params = StreamParams { object_format: fmt, static_mask: 0x6, min_dynamic: 0, max_dynamic: 0, category: 6, event, notify: std::ptr::null_mut() };
+            let params = StreamParams {
+                object_format: fmt,
+                static_mask: 0x6,
+                min_dynamic: 0,
+                max_dynamic: 0,
+                category: 6,
+                event,
+                notify: std::ptr::null_mut(),
+            };
             let mut stream = std::ptr::null_mut::<c_void>();
-            assert_eq!(call4(client, 10, blob(&params).as_ptr() as u64, &IID_ISPATIAL_STREAM as *const Guid as u64, p(&mut stream)), S_OK);
+            assert_eq!(
+                call4(
+                    client,
+                    10,
+                    blob(&params).as_ptr() as u64,
+                    &IID_ISPATIAL_STREAM as *const Guid as u64,
+                    p(&mut stream)
+                ),
+                S_OK
+            );
             let source = (*(stream as *mut Com<Stream>)).data.source.clone();
             let out = audio_out::output();
 
@@ -1429,24 +1811,54 @@ mod tests {
             assert!(source.periods.load(Ordering::Relaxed) >= 1);
 
             let (mut dynamic, mut frames) = (9u32, 0u32);
-            assert_eq!(call3(stream, 8, p(&mut dynamic), p(&mut frames)), S_OK, "BeginUpdatingAudioObjects");
+            assert_eq!(
+                call3(stream, 8, p(&mut dynamic), p(&mut frames)),
+                S_OK,
+                "BeginUpdatingAudioObjects"
+            );
             assert_eq!((dynamic, frames), (0, 480));
-            assert_eq!(call3(stream, 8, p(&mut dynamic), p(&mut frames)), SPTLAUDCLNT_E_OUT_OF_ORDER, "Begin twice");
+            assert_eq!(
+                call3(stream, 8, p(&mut dynamic), p(&mut frames)),
+                SPTLAUDCLNT_E_OUT_OF_ORDER,
+                "Begin twice"
+            );
 
             let mut left = std::ptr::null_mut::<c_void>();
-            assert_eq!(call3(stream, 10, 0x2, p(&mut left)), S_OK, "activate front left");
+            assert_eq!(
+                call3(stream, 10, 0x2, p(&mut left)),
+                S_OK,
+                "activate front left"
+            );
             let mut dup = 1usize as *mut c_void;
-            assert_eq!(call3(stream, 10, 0x2, p(&mut dup)), SPTLAUDCLNT_E_OBJECT_ALREADY_ACTIVE);
+            assert_eq!(
+                call3(stream, 10, 0x2, p(&mut dup)),
+                SPTLAUDCLNT_E_OBJECT_ALREADY_ACTIVE
+            );
             assert!(dup.is_null());
-            assert_eq!(call3(stream, 10, 0x8, p(&mut dup)), SPTLAUDCLNT_E_STATIC_OBJECT_NOT_AVAILABLE, "not in the stream's mask");
-            assert_eq!(call3(stream, 10, 0x1, p(&mut dup)), SPTLAUDCLNT_E_NO_MORE_OBJECTS, "no dynamic objects");
-            assert_eq!(call3(stream, 10, 0x6, p(&mut dup)), E_INVALIDARG, "not a single type");
+            assert_eq!(
+                call3(stream, 10, 0x8, p(&mut dup)),
+                SPTLAUDCLNT_E_STATIC_OBJECT_NOT_AVAILABLE,
+                "not in the stream's mask"
+            );
+            assert_eq!(
+                call3(stream, 10, 0x1, p(&mut dup)),
+                SPTLAUDCLNT_E_NO_MORE_OBJECTS,
+                "no dynamic objects"
+            );
+            assert_eq!(
+                call3(stream, 10, 0x6, p(&mut dup)),
+                E_INVALIDARG,
+                "not a single type"
+            );
 
             let (mut buf, mut len) = (std::ptr::null_mut::<f32>(), 0u32);
             assert_eq!(call3(left, 3, p(&mut buf), p(&mut len)), S_OK, "GetBuffer");
             assert_eq!(len, 480 * 4);
             let samples = std::slice::from_raw_parts_mut(buf, 480);
-            assert!(samples.iter().all(|&s| s == UNWRITTEN && s.abs() < 1e-29), "nothing audible until written");
+            assert!(
+                samples.iter().all(|&s| s == UNWRITTEN && s.abs() < 1e-29),
+                "nothing audible until written"
+            );
             samples.fill(0.5);
             // A second GetBuffer in the same update returns the same, still written, buffer.
             let (mut buf2, mut len2) = (std::ptr::null_mut::<f32>(), 0u32);
@@ -1457,7 +1869,11 @@ mod tests {
             assert_eq!(kind, 0x2);
 
             assert_eq!(call1(stream, 9), S_OK, "EndUpdatingAudioObjects");
-            assert_eq!(call1(stream, 9), SPTLAUDCLNT_E_OUT_OF_ORDER, "End without Begin");
+            assert_eq!(
+                call1(stream, 9),
+                SPTLAUDCLNT_E_OUT_OF_ORDER,
+                "End without Begin"
+            );
             {
                 let st = (*(stream as *mut Com<Stream>)).data.state.lock().unwrap();
                 assert_eq!((st.updates, st.frames), (1, 480));
@@ -1477,7 +1893,11 @@ mod tests {
             assert_eq!(source.not_ready.load(Ordering::Relaxed), 1);
             std::thread::sleep(std::time::Duration::from_millis(5));
             out.pace(); // what the pacing thread does every 2 ms
-            assert_eq!(WaitForSingleObject(event, 0), 0, "the period is asked for again");
+            assert_eq!(
+                WaitForSingleObject(event, 0),
+                0,
+                "the period is asked for again"
+            );
             // Written silence is a period like any other.
             assert_eq!(call3(stream, 8, p(&mut dynamic), p(&mut frames)), S_OK);
             assert_eq!(call3(left, 3, p(&mut buf), p(&mut len)), S_OK);
@@ -1492,7 +1912,10 @@ mod tests {
             assert_eq!(call2(left, 4, 0), S_OK, "SetEndOfStream");
             assert_eq!(call2(left, 5, p(&mut active)), S_OK);
             assert_eq!(active, 0);
-            assert_eq!(call3(left, 3, p(&mut buf), p(&mut len)), SPTLAUDCLNT_E_OUT_OF_ORDER);
+            assert_eq!(
+                call3(left, 3, p(&mut buf), p(&mut len)),
+                SPTLAUDCLNT_E_OUT_OF_ORDER
+            );
             let mut again = std::ptr::null_mut::<c_void>();
             assert_eq!(call3(stream, 10, 0x2, p(&mut again)), S_OK);
             assert_eq!(again, left);
@@ -1508,7 +1931,11 @@ mod tests {
             assert_eq!(call1(stream, 5), S_OK);
             crate::handles::close(event);
             assert_eq!(call3(stream, 8, p(&mut dynamic), p(&mut frames)), S_OK);
-            assert_eq!(call1(stream, 9), S_OK, "a period with no buffer fetched still passes");
+            assert_eq!(
+                call1(stream, 9),
+                S_OK,
+                "a period with no buffer fetched still passes"
+            );
             assert_eq!(source.queued(), 1440);
 
             assert_eq!(call1(stream, RELEASE), 0);
@@ -1520,7 +1947,8 @@ mod tests {
     #[test]
     fn point_sources_are_panned_with_constant_power() {
         use std::f32::consts::FRAC_1_SQRT_2;
-        let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+        let near =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
         // The speakers of a channel bed: left and right alone, the centre in both at
         // -3 dB, surrounds and heights to their side at -3 dB, low frequency at -6 dB.
         assert_eq!(static_gains(0x2), (1.0, 0.0));
@@ -1533,12 +1961,34 @@ mod tests {
         assert!(near(static_gains(0x20000), (0.5, 0.5)));
         // Dynamic places: straight ahead, behind and at the origin are the middle; 15
         // degrees to the right is three quarters of the way; power is constant.
-        assert!(near(stereo_gains([0.0, 0.0, -2.0]), (FRAC_1_SQRT_2, FRAC_1_SQRT_2)));
-        assert!(near(stereo_gains([0.0, 0.0, 3.0]), (FRAC_1_SQRT_2, FRAC_1_SQRT_2)));
-        assert!(near(stereo_gains([0.0, 5.0, 0.0]), (FRAC_1_SQRT_2, FRAC_1_SQRT_2)));
+        assert!(near(
+            stereo_gains([0.0, 0.0, -2.0]),
+            (FRAC_1_SQRT_2, FRAC_1_SQRT_2)
+        ));
+        assert!(near(
+            stereo_gains([0.0, 0.0, 3.0]),
+            (FRAC_1_SQRT_2, FRAC_1_SQRT_2)
+        ));
+        assert!(near(
+            stereo_gains([0.0, 5.0, 0.0]),
+            (FRAC_1_SQRT_2, FRAC_1_SQRT_2)
+        ));
         let quarter = stereo_gains([15f32.to_radians().sin(), 0.0, -15f32.to_radians().cos()]);
-        assert!(near(quarter, ((3.0 * std::f32::consts::FRAC_PI_8).cos(), (3.0 * std::f32::consts::FRAC_PI_8).sin())), "{quarter:?}");
-        assert_eq!(stereo_gains([-4.0, 1.0, 2.0]), (1.0, 0.0), "well to the left, behind");
+        assert!(
+            near(
+                quarter,
+                (
+                    (3.0 * std::f32::consts::FRAC_PI_8).cos(),
+                    (3.0 * std::f32::consts::FRAC_PI_8).sin()
+                )
+            ),
+            "{quarter:?}"
+        );
+        assert_eq!(
+            stereo_gains([-4.0, 1.0, 2.0]),
+            (1.0, 0.0),
+            "well to the left, behind"
+        );
         for x in [-0.4f32, -0.1, 0.2, 0.45] {
             let (l, r) = stereo_gains([x, 0.3, -1.0]);
             assert!((l * l + r * r - 1.0).abs() < 1e-6);
@@ -1555,7 +2005,15 @@ mod tests {
             let event = CreateEventA(0, 0, 0, std::ptr::null());
             // A bed of left, right and centre, and two dynamic objects on an endpoint that
             // offers four.
-            let params = StreamParams { object_format: fmt, static_mask: 0xE, min_dynamic: 0, max_dynamic: 2, category: 6, event, notify: std::ptr::null_mut() };
+            let params = StreamParams {
+                object_format: fmt,
+                static_mask: 0xE,
+                min_dynamic: 0,
+                max_dynamic: 2,
+                category: 6,
+                event,
+                notify: std::ptr::null_mut(),
+            };
             let mut stream = std::ptr::null_mut::<c_void>();
             assert_eq!(activate_stream(&params, 4, &mut stream), S_OK);
             let source = (*(stream as *mut Com<Stream>)).data.source.clone();
@@ -1569,20 +2027,41 @@ mod tests {
                 assert_eq!(call3(o, 3, p(&mut buf), p(&mut len)), S_OK);
                 std::slice::from_raw_parts_mut(buf, frames).fill(value);
             };
-            let (left, right, centre, a, b) = (object(0x2), object(0x4), object(0x8), object(0x1), object(0x1));
+            let (left, right, centre, a, b) = (
+                object(0x2),
+                object(0x4),
+                object(0x8),
+                object(0x1),
+                object(0x1),
+            );
             let mut none = 1usize as *mut c_void;
-            assert_eq!(call3(stream, 10, 0x1, p(&mut none)), SPTLAUDCLNT_E_NO_MORE_OBJECTS, "two were granted");
+            assert_eq!(
+                call3(stream, 10, 0x1, p(&mut none)),
+                SPTLAUDCLNT_E_NO_MORE_OBJECTS,
+                "two were granted"
+            );
             let mut free = 9u32;
             assert_eq!(call2(stream, 3, p(&mut free)), S_OK);
             assert_eq!(free, 0);
 
             // Places and volumes: static objects take a volume but no place.
-            assert_eq!(ob_set_position(left.cast(), 1.0, 0.0, 0.0), SPTLAUDCLNT_E_PROPERTY_NOT_SUPPORTED);
+            assert_eq!(
+                ob_set_position(left.cast(), 1.0, 0.0, 0.0),
+                SPTLAUDCLNT_E_PROPERTY_NOT_SUPPORTED
+            );
             assert_eq!(ob_set_volume(right.cast(), 0.5), S_OK);
             assert_eq!(ob_set_volume(right.cast(), -1.0), E_INVALIDARG);
-            assert_eq!(ob_set_position(a.cast(), 3.0, 0.0, -1.0), S_OK, "far to the right");
+            assert_eq!(
+                ob_set_position(a.cast(), 3.0, 0.0, -1.0),
+                S_OK,
+                "far to the right"
+            );
             assert_eq!(ob_set_position(a.cast(), f32::NAN, 0.0, 0.0), E_INVALIDARG);
-            assert_eq!(ob_set_volume(b.cast(), 0.25), S_OK, "at the origin: the middle");
+            assert_eq!(
+                ob_set_volume(b.cast(), 0.25),
+                S_OK,
+                "at the origin: the middle"
+            );
 
             let (mut dynamic, mut frames) = (9u32, 0u32);
             assert_eq!(call3(stream, 8, p(&mut dynamic), p(&mut frames)), S_OK);
@@ -1601,9 +2080,17 @@ mod tests {
             let h = std::f32::consts::FRAC_1_SQRT_2;
             let both = 0.25 * h + 0.5 * 0.25 * h; // the centre, and b in the middle
             let near = |got: f32, want: f32| (got - want).abs() < 1e-6;
-            assert!(near(mixed[0], 0.5 + both) && near(mixed[1], 0.5 * 0.5 + 0.125 + both), "{:?}", &mixed[..2]);
+            assert!(
+                near(mixed[0], 0.5 + both) && near(mixed[1], 0.5 * 0.5 + 0.125 + both),
+                "{:?}",
+                &mixed[..2]
+            );
             let rest = 0.5 * 0.25 * h;
-            assert!(near(mixed[2 * 100], 0.5 + rest) && near(mixed[2 * 100 + 1], 0.25 + 0.125 + rest), "{:?}", &mixed[200..202]);
+            assert!(
+                near(mixed[2 * 100], 0.5 + rest) && near(mixed[2 * 100 + 1], 0.25 + 0.125 + rest),
+                "{:?}",
+                &mixed[200..202]
+            );
             assert!(near(mixed[958], 0.5 + rest));
 
             // The next period: only the left object is fetched; the centre is gone and a
@@ -1617,7 +2104,11 @@ mod tests {
             fill(again, 0.5, 480);
             assert_eq!(call1(stream, 9), S_OK);
             assert_eq!(source_frames(&source, &mut mixed), 480);
-            assert!(near(mixed[0], -0.5 + 0.5 * h) && near(mixed[1], 0.5 * h), "{:?}", &mixed[..2]);
+            assert!(
+                near(mixed[0], -0.5 + 0.5 * h) && near(mixed[1], 0.5 * h),
+                "{:?}",
+                &mixed[..2]
+            );
 
             assert_eq!(call1(stream, RELEASE), 0);
             call1(client, RELEASE);

@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use super::{EINVAL, errno_ptr, get_errno, set_errno};
-use crate::registry::Registry;
 use crate::cpu;
+use crate::registry::Registry;
 
 // ---------------------------------------------------------------- initterm
 
@@ -296,16 +296,48 @@ guest_fn! {
 }
 
 const ERRNO_TEXT: [&str; 43] = [
-    "No error", "Operation not permitted", "No such file or directory", "No such process",
-    "Interrupted function call", "Input/output error", "No such device or address", "Arg list too long",
-    "Exec format error", "Bad file descriptor", "No child processes", "Resource temporarily unavailable",
-    "Not enough space", "Permission denied", "Bad address", "Unknown error", "Resource device",
-    "File exists", "Improper link", "No such device", "Not a directory", "Is a directory",
-    "Invalid argument", "Too many open files in system", "Too many open files",
-    "Inappropriate I/O control operation", "Unknown error", "File too large", "No space left on device",
-    "Invalid seek", "Read-only file system", "Too many links", "Broken pipe", "Domain error",
-    "Result too large", "Unknown error", "Resource deadlock avoided", "Unknown error",
-    "Filename too long", "No locks available", "Function not implemented", "Directory not empty",
+    "No error",
+    "Operation not permitted",
+    "No such file or directory",
+    "No such process",
+    "Interrupted function call",
+    "Input/output error",
+    "No such device or address",
+    "Arg list too long",
+    "Exec format error",
+    "Bad file descriptor",
+    "No child processes",
+    "Resource temporarily unavailable",
+    "Not enough space",
+    "Permission denied",
+    "Bad address",
+    "Unknown error",
+    "Resource device",
+    "File exists",
+    "Improper link",
+    "No such device",
+    "Not a directory",
+    "Is a directory",
+    "Invalid argument",
+    "Too many open files in system",
+    "Too many open files",
+    "Inappropriate I/O control operation",
+    "Unknown error",
+    "File too large",
+    "No space left on device",
+    "Invalid seek",
+    "Read-only file system",
+    "Too many links",
+    "Broken pipe",
+    "Domain error",
+    "Result too large",
+    "Unknown error",
+    "Resource deadlock avoided",
+    "Unknown error",
+    "Filename too long",
+    "No locks available",
+    "Function not implemented",
+    "Directory not empty",
     "Illegal byte sequence",
 ];
 
@@ -326,9 +358,9 @@ guest_fn! {
 // ---------------------------------------------------------------- argv / command line
 
 struct ArgBlock {
-    argc: usize,      // *mut i32
-    argv_var: usize,  // *mut *mut *mut u8
-    cmdline: usize,   // *const u8 (after the program name)
+    argc: usize,     // *mut i32
+    argv_var: usize, // *mut *mut *mut u8
+    cmdline: usize,  // *const u8 (after the program name)
 }
 
 fn args() -> &'static ArgBlock {
@@ -340,13 +372,18 @@ fn args() -> &'static ArgBlock {
         let raw = std::env::var("XH_GUEST_ARGS").unwrap_or_default();
         let mut list = vec![exe];
         list.extend(raw.split_whitespace().map(str::to_string));
-        let mut ptrs: Vec<usize> = list.iter().map(|s| CString::new(s.replace('\0', "")).unwrap().into_raw() as usize).collect();
+        let mut ptrs: Vec<usize> = list
+            .iter()
+            .map(|s| CString::new(s.replace('\0', "")).unwrap().into_raw() as usize)
+            .collect();
         ptrs.push(0);
         let argv = Box::leak(ptrs.into_boxed_slice()).as_ptr() as usize;
         ArgBlock {
             argc: Box::leak(Box::new(list.len() as i32)) as *mut i32 as usize,
             argv_var: Box::leak(Box::new(argv)) as *mut usize as usize,
-            cmdline: CString::new(raw.trim().replace('\0', "")).unwrap().into_raw() as usize,
+            cmdline: CString::new(raw.trim().replace('\0', ""))
+                .unwrap()
+                .into_raw() as usize,
         }
     })
 }
@@ -359,12 +396,38 @@ guest_fn! { fn _get_narrow_winmain_command_line() -> *const u8 { args().cmdline 
 
 pub fn register(r: &mut Registry) {
     reg!(
-        r, _initterm, _initterm_e, _initialize_onexit_table, _register_onexit_function, _execute_onexit_table,
-        _crt_atexit, _crt_at_quick_exit, _register_thread_local_exe_atexit_callback, _cexit, _c_exit, exit, _exit,
-        abort, terminate, _wassert, _set_invalid_parameter_handler, _invalid_parameter_noinfo,
-        _invalid_parameter_noinfo_noreturn, _invoke_watson, _seh_filter_exe, _seh_filter_dll, _set_app_type,
-        _errno, _get_errno, _set_errno, strerror, __p___argc, __p___argv, _configure_narrow_argv,
-        _initialize_narrow_environment, _get_narrow_winmain_command_line
+        r,
+        _initterm,
+        _initterm_e,
+        _initialize_onexit_table,
+        _register_onexit_function,
+        _execute_onexit_table,
+        _crt_atexit,
+        _crt_at_quick_exit,
+        _register_thread_local_exe_atexit_callback,
+        _cexit,
+        _c_exit,
+        exit,
+        _exit,
+        abort,
+        terminate,
+        _wassert,
+        _set_invalid_parameter_handler,
+        _invalid_parameter_noinfo,
+        _invalid_parameter_noinfo_noreturn,
+        _invoke_watson,
+        _seh_filter_exe,
+        _seh_filter_dll,
+        _set_app_type,
+        _errno,
+        _get_errno,
+        _set_errno,
+        strerror,
+        __p___argc,
+        __p___argv,
+        _configure_narrow_argv,
+        _initialize_narrow_environment,
+        _get_narrow_winmain_command_line
     );
 }
 
@@ -374,11 +437,21 @@ mod tests {
     use std::sync::atomic::AtomicU32;
 
     static LOG: AtomicU32 = AtomicU32::new(0);
-    unsafe extern "win64" fn push1() { LOG.store(LOG.load(Ordering::SeqCst) * 10 + 1, Ordering::SeqCst) }
-    unsafe extern "win64" fn push2() { LOG.store(LOG.load(Ordering::SeqCst) * 10 + 2, Ordering::SeqCst) }
-    unsafe extern "win64" fn ok() -> i32 { 0 }
-    unsafe extern "win64" fn fail7() -> i32 { 7 }
-    unsafe extern "win64" fn never() -> i32 { panic!("must not run") }
+    unsafe extern "win64" fn push1() {
+        LOG.store(LOG.load(Ordering::SeqCst) * 10 + 1, Ordering::SeqCst)
+    }
+    unsafe extern "win64" fn push2() {
+        LOG.store(LOG.load(Ordering::SeqCst) * 10 + 2, Ordering::SeqCst)
+    }
+    unsafe extern "win64" fn ok() -> i32 {
+        0
+    }
+    unsafe extern "win64" fn fail7() -> i32 {
+        7
+    }
+    unsafe extern "win64" fn never() -> i32 {
+        panic!("must not run")
+    }
 
     #[test]
     fn initterm_skips_null_and_initterm_e_stops() {
@@ -387,7 +460,12 @@ mod tests {
             let t = [push1 as *const () as usize, 0, push2 as *const () as usize];
             _initterm(t.as_ptr(), t.as_ptr().add(3));
             assert_eq!(LOG.load(Ordering::SeqCst), 12);
-            let t = [ok as *const () as usize, 0, fail7 as *const () as usize, never as *const () as usize];
+            let t = [
+                ok as *const () as usize,
+                0,
+                fail7 as *const () as usize,
+                never as *const () as usize,
+            ];
             assert_eq!(_initterm_e(t.as_ptr(), t.as_ptr().add(4)), 7);
             assert_eq!(_initterm_e(t.as_ptr(), t.as_ptr().add(2)), 0);
         }
@@ -396,13 +474,29 @@ mod tests {
     #[test]
     fn onexit_table_round_trip() {
         unsafe {
-            let mut t = OnexitTable { first: 5, last: 5, end: 5 };
+            let mut t = OnexitTable {
+                first: 5,
+                last: 5,
+                end: 5,
+            };
             assert_eq!(_initialize_onexit_table(&mut t), 0);
             assert_eq!((t.first, t.last, t.end), (0, 0, 0));
             LOG.store(0, Ordering::SeqCst);
             for i in 0..40 {
                 // grows past the initial 32 entries
-                assert_eq!(_register_onexit_function(&mut t, if i == 0 { push1 as *const () as usize } else if i == 39 { push2 as *const () as usize } else { 0 }), 0);
+                assert_eq!(
+                    _register_onexit_function(
+                        &mut t,
+                        if i == 0 {
+                            push1 as *const () as usize
+                        } else if i == 39 {
+                            push2 as *const () as usize
+                        } else {
+                            0
+                        }
+                    ),
+                    0
+                );
             }
             assert_eq!((t.last - t.first) / 8, 40);
             assert!(t.end >= t.last);
@@ -417,12 +511,22 @@ mod tests {
     fn global_table_and_atexit() {
         unsafe {
             LOG.store(0, Ordering::SeqCst);
-            let mut t = OnexitTable { first: usize::MAX, last: usize::MAX, end: usize::MAX };
-            assert_eq!(_register_onexit_function(&mut t, push1 as *const () as usize), 0);
+            let mut t = OnexitTable {
+                first: usize::MAX,
+                last: usize::MAX,
+                end: usize::MAX,
+            };
+            assert_eq!(
+                _register_onexit_function(&mut t, push1 as *const () as usize),
+                0
+            );
             assert_eq!(_crt_atexit(push2 as *const () as usize), 0);
             _cexit();
             assert_eq!(LOG.load(Ordering::SeqCst), 21);
-            assert_eq!((t.first, t.last, t.end), (usize::MAX, usize::MAX, usize::MAX));
+            assert_eq!(
+                (t.first, t.last, t.end),
+                (usize::MAX, usize::MAX, usize::MAX)
+            );
         }
     }
 

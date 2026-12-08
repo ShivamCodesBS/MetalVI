@@ -46,7 +46,10 @@ fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
 fn interval_override() -> Option<Duration> {
     static OURS: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
     *OURS.get_or_init(|| {
-        let us = std::env::var("XH_FRAME_INTERVAL_US").ok()?.parse::<u64>().ok()?;
+        let us = std::env::var("XH_FRAME_INTERVAL_US")
+            .ok()?
+            .parse::<u64>()
+            .ok()?;
         (us > 0).then(|| Duration::from_micros(us))
     })
 }

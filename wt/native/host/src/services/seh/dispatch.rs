@@ -85,8 +85,20 @@ thread_local! {
 }
 
 impl Gap {
-    fn new(kind: GapKind, establisher: u64, resume: *const Context, disp: *mut DispatcherContext) -> Gap {
-        Gap { sp: 0, prev: null_mut(), kind, establisher, resume, disp }
+    fn new(
+        kind: GapKind,
+        establisher: u64,
+        resume: *const Context,
+        disp: *mut DispatcherContext,
+    ) -> Gap {
+        Gap {
+            sp: 0,
+            prev: null_mut(),
+            kind,
+            establisher,
+            resume,
+            disp,
+        }
     }
 }
 
@@ -96,7 +108,15 @@ unsafe fn call_through_gap(gap: &mut Gap, target: u64, a: u64, b: u64, c: u64, d
     (*gp).prev = GAPS.get();
     GAPS.set(gp);
     #[cfg(target_arch = "x86_64")]
-    let r = crate::cpu::call6(context::gap_trampoline as *const () as usize, a, b, c, d, target, gp as u64);
+    let r = crate::cpu::call6(
+        context::gap_trampoline as *const () as usize,
+        a,
+        b,
+        c,
+        d,
+        target,
+        gp as u64,
+    );
     // (A translated guest has a stack of its own: the call goes straight in, no trampoline on the
     // stack: what a walk out of the callee's outermost frame arrives at is computed instead.)
     #[cfg(not(target_arch = "x86_64"))]
@@ -141,7 +161,10 @@ unsafe fn drop_dead_gaps() {
 
 enum Frame {
     /// Guest code with a function table entry.
-    Function { image_base: usize, fe: *const RuntimeFunction },
+    Function {
+        image_base: usize,
+        fe: *const RuntimeFunction,
+    },
     /// Guest code without one: a leaf function, the return address is at [rsp].
     Leaf,
     Gap(*mut Gap),
@@ -155,7 +178,11 @@ unsafe fn locate(ctx: &Context) -> Frame {
         Some(_) => Frame::Leaf,
         None => {
             let g = find_gap(ctx.rsp());
-            if g.is_null() { Frame::Host } else { Frame::Gap(g) }
+            if g.is_null() {
+                Frame::Host
+            } else {
+                Frame::Gap(g)
+            }
         }
     }
 }
@@ -201,9 +228,13 @@ pub(super) unsafe fn dispatch_exception(rec: *mut ExceptionRecord, ctx: *mut Con
     let mut handlers = [0usize; MAX_VECTORED];
     let count = vectored_snapshot(&mut handlers);
     for &handler in &handlers[..count] {
-        let mut pointers = ExceptionPointers { record: rec, context: ctx };
+        let mut pointers = ExceptionPointers {
+            record: rec,
+            context: ctx,
+        };
         let mut gap = Gap::new(GapKind::Resume, 0, &pristine.0, null_mut());
-        let r = call_through_gap(&mut gap, handler as u64, &raw mut pointers as u64, 0, 0, 0) as i32;
+        let r =
+            call_through_gap(&mut gap, handler as u64, &raw mut pointers as u64, 0, 0, 0) as i32;
         if r == EXCEPTION_CONTINUE_EXECUTION {
             return Outcome::Continue;
         }
@@ -222,10 +253,24 @@ pub(super) unsafe fn dispatch_exception(rec: *mut ExceptionRecord, ctx: *mut Con
                 let control_pc = cur.0.rip;
                 let sp = cur.0.rsp();
                 let (mut data, mut frame) = (0u64, 0u64);
-                let handler = virtual_unwind(UNW_FLAG_EHANDLER, image_base, control_pc as usize, fe, &mut cur.0, &mut data, &mut frame, null_mut());
+                let handler = virtual_unwind(
+                    UNW_FLAG_EHANDLER,
+                    image_base,
+                    control_pc as usize,
+                    fe,
+                    &mut cur.0,
+                    &mut data,
+                    &mut frame,
+                    null_mut(),
+                );
                 if !stack_moved_up(sp, &cur.0) {
-                    eprintln!("[xhost] exception dispatch: stack is corrupt above {}", module::describe(control_pc as usize));
-                    return Outcome::Unhandled { stopped_at: control_pc };
+                    eprintln!(
+                        "[xhost] exception dispatch: stack is corrupt above {}",
+                        module::describe(control_pc as usize)
+                    );
+                    return Outcome::Unhandled {
+                        stopped_at: control_pc,
+                    };
                 }
                 if handler != 0 {
                     pending = Some(DispatcherContext {
@@ -263,18 +308,47 @@ pub(super) unsafe fn dispatch_exception(rec: *mut ExceptionRecord, ctx: *mut Con
                     let d = *(*g).disp;
                     cur.0 = *d.context_record;
                     let (mut data, mut frame) = (0u64, 0u64);
-                    virtual_unwind(UNW_FLAG_NHANDLER, d.image_base as usize, d.control_pc as usize, d.function_entry, &mut cur.0, &mut data, &mut frame, null_mut());
-                    pending = Some(DispatcherContext { target_ip: 0, context_record: &raw mut cur.0, history_table: history.as_mut_ptr() as u64, ..d });
+                    virtual_unwind(
+                        UNW_FLAG_NHANDLER,
+                        d.image_base as usize,
+                        d.control_pc as usize,
+                        d.function_entry,
+                        &mut cur.0,
+                        &mut data,
+                        &mut frame,
+                        null_mut(),
+                    );
+                    pending = Some(DispatcherContext {
+                        target_ip: 0,
+                        context_record: &raw mut cur.0,
+                        history_table: history.as_mut_ptr() as u64,
+                        ..d
+                    });
                 }
             },
-            Frame::Host => return Outcome::Unhandled { stopped_at: cur.0.rip },
+            Frame::Host => {
+                return Outcome::Unhandled {
+                    stopped_at: cur.0.rip,
+                };
+            }
         }
 
         let Some(mut disp) = pending else { continue };
         (*rec).flags = flags;
-        let mut gap = Gap::new(GapKind::Search, disp.establisher_frame, &pristine.0, null_mut());
-        let disposition =
-            call_through_gap(&mut gap, disp.language_handler, rec as u64, disp.establisher_frame, ctx as u64, &raw mut disp as u64) as u32;
+        let mut gap = Gap::new(
+            GapKind::Search,
+            disp.establisher_frame,
+            &pristine.0,
+            null_mut(),
+        );
+        let disposition = call_through_gap(
+            &mut gap,
+            disp.language_handler,
+            rec as u64,
+            disp.establisher_frame,
+            ctx as u64,
+            &raw mut disp as u64,
+        ) as u32;
         if trace() {
             eprintln!(
                 "[seh t{:x}]   search: frame {:#x} pc {} handler {} -> {disposition}",
@@ -304,21 +378,30 @@ pub(super) unsafe fn dispatch_exception(rec: *mut ExceptionRecord, ctx: *mut Con
             _ => return raise_status(STATUS_INVALID_DISPOSITION, rec, ctx),
         }
     }
-    Outcome::Unhandled { stopped_at: cur.0.rip }
+    Outcome::Unhandled {
+        stopped_at: cur.0.rip,
+    }
 }
 
 /// A handler broke the protocol; Windows raises a second, noncontinuable
 /// exception that links to the first.
 unsafe fn raise_status(status: u32, inner: *mut ExceptionRecord, ctx: *mut Context) -> Outcome {
     if (*inner).code == status {
-        return Outcome::Unhandled { stopped_at: (*ctx).rip };
+        return Outcome::Unhandled {
+            stopped_at: (*ctx).rip,
+        };
     }
     let mut rec = ExceptionRecord::new(status, EXCEPTION_NONCONTINUABLE, (*ctx).rip);
     rec.record = inner;
     match dispatch_exception(&raw mut rec, ctx) {
-        Outcome::Continue => Outcome::Unhandled { stopped_at: (*ctx).rip },
+        Outcome::Continue => Outcome::Unhandled {
+            stopped_at: (*ctx).rip,
+        },
         unhandled => {
-            eprintln!("[xhost] exception handler protocol violation: status {status:#010x} raised for exception {:#010x}", (*inner).code);
+            eprintln!(
+                "[xhost] exception handler protocol violation: status {status:#010x} raised for exception {:#010x}",
+                (*inner).code
+            );
             unhandled
         }
     }
@@ -356,7 +439,10 @@ pub(super) unsafe fn raise(rec: *mut ExceptionRecord, ctx: *mut Context) -> ! {
             if unhandled(rec, ctx, stopped_at) {
                 restore_context(&*ctx)
             }
-            eprintln!("[xhost] terminating: unhandled guest exception {:#010x}", (*rec).code);
+            eprintln!(
+                "[xhost] terminating: unhandled guest exception {:#010x}",
+                (*rec).code
+            );
             crate::crash::end(EXIT_UNHANDLED_EXCEPTION)
         }
     }
@@ -375,8 +461,14 @@ unsafe fn unhandled(rec: *mut ExceptionRecord, ctx: *mut Context, stopped_at: u6
         return false;
     }
     UNHANDLED_DEPTH.set(1);
-    eprintln!("[xhost]   calling the top-level exception filter {}", module::describe(filter));
-    let mut pointers = ExceptionPointers { record: rec, context: ctx };
+    eprintln!(
+        "[xhost]   calling the top-level exception filter {}",
+        module::describe(filter)
+    );
+    let mut pointers = ExceptionPointers {
+        record: rec,
+        context: ctx,
+    };
     let r = crate::cpu::call1(filter, &raw mut pointers as u64) as i32;
     UNHANDLED_DEPTH.set(0);
     eprintln!("[xhost]   top-level exception filter returned {r}");
@@ -423,7 +515,8 @@ unsafe fn cpp_type_names(rec: &ExceptionRecord) -> Vec<String> {
         return names;
     }
     let readable = |addr: u64, len: u64| {
-        lookup::image_for(addr as usize).is_some_and(|i| addr.saturating_add(len) <= (i.base + i.size) as u64)
+        lookup::image_for(addr as usize)
+            .is_some_and(|i| addr.saturating_add(len) <= (i.base + i.size) as u64)
     };
     let rd32 = |addr: u64| (addr as *const u32).read_unaligned() as u64;
     let (throw_info, base) = (rec.info[2], rec.info[3]);
@@ -468,12 +561,24 @@ unsafe fn frames_report(ctx: &Context, most: usize) -> Vec<(String, u64)> {
     let mut extra: Vec<(String, u64)> = Vec::new();
     let mut n = 0;
     walk_frames_ctx(ctx, |c| {
-        let regs: Vec<String> = KEPT.iter().map(|&r| format!("{}={:x}", REGISTER_NAMES[r], c.gpr[r])).collect();
-        eprintln!("[xhost]   #{n:<2} {}  [{}]", module::describe(c.rip as usize), regs.join(" "));
+        let regs: Vec<String> = KEPT
+            .iter()
+            .map(|&r| format!("{}={:x}", REGISTER_NAMES[r], c.gpr[r]))
+            .collect();
+        eprintln!(
+            "[xhost]   #{n:<2} {}  [{}]",
+            module::describe(c.rip as usize),
+            regs.join(" ")
+        );
         if (1..=8).contains(&n) {
             for &r in &KEPT {
                 let v = c.gpr[r];
-                if v >= 0x1_0000_0000 && extra.len() < 16 && !ctx.gpr.contains(&v) && !extra.iter().any(|e| e.1 == v) && module::find_by_addr(v as usize).is_none() {
+                if v >= 0x1_0000_0000
+                    && extra.len() < 16
+                    && !ctx.gpr.contains(&v)
+                    && !extra.iter().any(|e| e.1 == v)
+                    && module::find_by_addr(v as usize).is_none()
+                {
                     extra.push((format!("f{n}.{}", REGISTER_NAMES[r]), v));
                 }
             }
@@ -486,16 +591,27 @@ unsafe fn frames_report(ctx: &Context, most: usize) -> Vec<(String, u64)> {
 
 unsafe fn report_unhandled(rec: &ExceptionRecord, ctx: &Context, stopped_at: u64) {
     let thread = teb::current_thread_id();
-    eprintln!("\n[xhost] UNHANDLED guest exception {:#010x} ({}) on thread {thread:x}", rec.code, code_name(rec.code));
+    eprintln!(
+        "\n[xhost] UNHANDLED guest exception {:#010x} ({}) on thread {thread:x}",
+        rec.code,
+        code_name(rec.code)
+    );
     if rec.code == EXCEPTION_CPP {
         let names = cpp_type_names(rec);
         match names.first() {
             Some(first) => {
-                let pretty = undecorate(first).map(|p| format!("{p}  ")).unwrap_or_default();
+                let pretty = undecorate(first)
+                    .map(|p| format!("{p}  "))
+                    .unwrap_or_default();
                 eprintln!("[xhost]   C++ type: {pretty}[{}]", names.join(", "));
             }
-            None if rec.nparams >= 3 && rec.info[1] == 0 && rec.info[2] == 0 => eprintln!("[xhost]   C++ rethrow (`throw;`) with no exception in flight being handled"),
-            None => eprintln!("[xhost]   C++ type: not readable (ThrowInfo {:#x})", rec.info.get(2).copied().unwrap_or(0)),
+            None if rec.nparams >= 3 && rec.info[1] == 0 && rec.info[2] == 0 => eprintln!(
+                "[xhost]   C++ rethrow (`throw;`) with no exception in flight being handled"
+            ),
+            None => eprintln!(
+                "[xhost]   C++ type: not readable (ThrowInfo {:#x})",
+                rec.info.get(2).copied().unwrap_or(0)
+            ),
         }
     }
     if rec.code == EXCEPTION_ACCESS_VIOLATION && rec.nparams >= 2 {
@@ -510,9 +626,20 @@ unsafe fn report_unhandled(rec: &ExceptionRecord, ctx: &Context, stopped_at: u64
             note(rec.info[1], &ctx.gpr);
         }
     }
-    let params: Vec<String> = rec.info[..(rec.nparams as usize).min(15)].iter().map(|p| format!("{p:#x}")).collect();
-    eprintln!("[xhost]   flags {:#x}, parameters [{}]", rec.flags, params.join(", "));
-    eprintln!("[xhost]   raised at {} (rsp {:#x})", module::describe(ctx.rip as usize), ctx.rsp());
+    let params: Vec<String> = rec.info[..(rec.nparams as usize).min(15)]
+        .iter()
+        .map(|p| format!("{p:#x}"))
+        .collect();
+    eprintln!(
+        "[xhost]   flags {:#x}, parameters [{}]",
+        rec.flags,
+        params.join(", ")
+    );
+    eprintln!(
+        "[xhost]   raised at {} (rsp {:#x})",
+        module::describe(ctx.rip as usize),
+        ctx.rsp()
+    );
     eprintln!("{}", register_lines(ctx));
     if lookup::image_for(stopped_at as usize).is_none() {
         eprintln!(
@@ -520,7 +647,10 @@ unsafe fn report_unhandled(rec: &ExceptionRecord, ctx: &Context, stopped_at: u64
              (thread start or a callback), and exceptions do not propagate through host frames"
         );
     } else {
-        eprintln!("[xhost]   handler search ended at {}", module::describe(stopped_at as usize));
+        eprintln!(
+            "[xhost]   handler search ended at {}",
+            module::describe(stopped_at as usize)
+        );
     }
     let extra = frames_report(ctx, 48);
     eprintln!("[xhost] guest backtrace (stack scan):");
@@ -580,10 +710,25 @@ guest_fn! {
 }
 
 unsafe fn unwind_failed(why: &str, rec: &ExceptionRecord, start: &Context, at: &Context) -> ! {
-    eprintln!("\n[xhost] FATAL unwind failure on thread {:x}: {why}", teb::current_thread_id());
-    eprintln!("[xhost]   exception record {:#010x} ({}), flags {:#x}", rec.code, code_name(rec.code), rec.flags);
-    eprintln!("[xhost]   unwind requested from {}", module::describe(start.rip as usize));
-    eprintln!("[xhost]   walk stopped at {} (rsp {:#x})", module::describe(at.rip as usize), at.rsp());
+    eprintln!(
+        "\n[xhost] FATAL unwind failure on thread {:x}: {why}",
+        teb::current_thread_id()
+    );
+    eprintln!(
+        "[xhost]   exception record {:#010x} ({}), flags {:#x}",
+        rec.code,
+        code_name(rec.code),
+        rec.flags
+    );
+    eprintln!(
+        "[xhost]   unwind requested from {}",
+        module::describe(start.rip as usize)
+    );
+    eprintln!(
+        "[xhost]   walk stopped at {} (rsp {:#x})",
+        module::describe(at.rip as usize),
+        at.rsp()
+    );
     eprintln!("[xhost] guest backtrace (stack scan):");
     crash::stack_scan(start.rsp() as usize, 24);
     crate::crash::end(EXIT_UNHANDLED_EXCEPTION)
@@ -601,8 +746,17 @@ pub(super) unsafe fn unwind_ex(
     history: u64,
 ) -> ! {
     let mut local_rec = ExceptionRecord::new(STATUS_UNWIND, 0, start.rip);
-    let rec = if rec.is_null() { &raw mut local_rec } else { rec };
-    let mut flags = EXCEPTION_UNWINDING | if target_frame == 0 { EXCEPTION_EXIT_UNWIND } else { 0 };
+    let rec = if rec.is_null() {
+        &raw mut local_rec
+    } else {
+        rec
+    };
+    let mut flags = EXCEPTION_UNWINDING
+        | if target_frame == 0 {
+            EXCEPTION_EXIT_UNWIND
+        } else {
+            0
+        };
     drop_dead_gaps();
     if trace() {
         eprintln!(
@@ -629,16 +783,42 @@ pub(super) unsafe fn unwind_ex(
             cur.0 = *d.context_record;
             prev = cur;
             let (mut data, mut f) = (0u64, 0u64);
-            virtual_unwind(UNW_FLAG_NHANDLER, d.image_base as usize, d.control_pc as usize, d.function_entry, &mut prev.0, &mut data, &mut f, null_mut());
+            virtual_unwind(
+                UNW_FLAG_NHANDLER,
+                d.image_base as usize,
+                d.control_pc as usize,
+                d.function_entry,
+                &mut prev.0,
+                &mut data,
+                &mut f,
+                null_mut(),
+            );
             (control_pc, image_base, fe) = (d.control_pc, d.image_base, d.function_entry);
-            (handler, handler_data, frame, scope_index) = (d.language_handler, d.handler_data, d.establisher_frame, d.scope_index);
+            (handler, handler_data, frame, scope_index) = (
+                d.language_handler,
+                d.handler_data,
+                d.establisher_frame,
+                d.scope_index,
+            );
             flags |= EXCEPTION_COLLIDED_UNWIND;
         } else {
             match locate(&cur.0) {
-                Frame::Function { image_base: base, fe: entry } => {
+                Frame::Function {
+                    image_base: base,
+                    fe: entry,
+                } => {
                     prev = cur;
                     let (mut data, mut f) = (0u64, 0u64);
-                    let h = virtual_unwind(UNW_FLAG_UHANDLER, base, cur.0.rip as usize, entry, &mut prev.0, &mut data, &mut f, null_mut());
+                    let h = virtual_unwind(
+                        UNW_FLAG_UHANDLER,
+                        base,
+                        cur.0.rip as usize,
+                        entry,
+                        &mut prev.0,
+                        &mut data,
+                        &mut f,
+                        null_mut(),
+                    );
                     if !stack_moved_up(cur.0.rsp(), &prev.0) {
                         unwind_failed("the stack is corrupt", &*rec, start, &cur.0);
                     }
@@ -666,7 +846,12 @@ pub(super) unsafe fn unwind_ex(
             }
         }
         if target_frame != 0 && target_frame < frame {
-            unwind_failed("the target frame is below the frame being unwound (STATUS_BAD_STACK)", &*rec, start, &cur.0);
+            unwind_failed(
+                "the target frame is below the frame being unwound (STATUS_BAD_STACK)",
+                &*rec,
+                start,
+                &cur.0,
+            );
         }
 
         if handler != 0 {
@@ -690,7 +875,14 @@ pub(super) unsafe fn unwind_ex(
             // In case the handler continues execution in this frame itself.
             cur.0.gpr[RAX] = retval;
             let mut gap = Gap::new(GapKind::Unwind, frame, null(), &raw mut disp);
-            let disposition = call_through_gap(&mut gap, handler, rec as u64, frame, &raw mut cur.0 as u64, &raw mut disp as u64) as u32;
+            let disposition = call_through_gap(
+                &mut gap,
+                handler,
+                rec as u64,
+                frame,
+                &raw mut cur.0 as u64,
+                &raw mut disp as u64,
+            ) as u32;
             if trace() {
                 eprintln!(
                     "[seh t{:x}]   unwind: frame {frame:#x} pc {} handler {} flags {flags:#x} -> {disposition}",
@@ -701,7 +893,12 @@ pub(super) unsafe fn unwind_ex(
             }
             flags &= !(EXCEPTION_COLLIDED_UNWIND | EXCEPTION_TARGET_UNWIND);
             if disposition != DISPOSITION_CONTINUE_SEARCH {
-                unwind_failed("an unwind handler returned an invalid disposition (STATUS_INVALID_DISPOSITION)", &*rec, start, &cur.0);
+                unwind_failed(
+                    "an unwind handler returned an invalid disposition (STATUS_INVALID_DISPOSITION)",
+                    &*rec,
+                    start,
+                    &cur.0,
+                );
             }
         }
         if frame == target_frame {
@@ -749,12 +946,21 @@ unsafe fn finish_unwind(cur: &mut AlignedContext, rec: *mut ExceptionRecord) -> 
         let target = *cur;
         let mut gap = Gap::new(GapKind::Resume, 0, &target.0, null_mut());
         if trace() {
-            eprintln!("[seh t{:x}]   consolidate: callback {}", teb::current_thread_id(), module::describe(r.info[0] as usize));
+            eprintln!(
+                "[seh t{:x}]   consolidate: callback {}",
+                teb::current_thread_id(),
+                module::describe(r.info[0] as usize)
+            );
         }
         cur.0.rip = call_through_gap(&mut gap, r.info[0], rec as u64, 0, 0, 0);
     }
     if trace() {
-        eprintln!("[seh t{:x}]   continue at {} rsp {:#x}", teb::current_thread_id(), module::describe(cur.0.rip as usize), cur.0.rsp());
+        eprintln!(
+            "[seh t{:x}]   continue at {} rsp {:#x}",
+            teb::current_thread_id(),
+            module::describe(cur.0.rip as usize),
+            cur.0.rsp()
+        );
     }
     restore_context(&cur.0)
 }
@@ -784,7 +990,16 @@ pub(super) unsafe fn walk_frames_ctx(start: &Context, mut f: impl FnMut(&Context
                 }
                 let sp = cur.0.rsp();
                 let (mut data, mut frame) = (0u64, 0u64);
-                virtual_unwind(UNW_FLAG_NHANDLER, image_base, cur.0.rip as usize, fe, &mut cur.0, &mut data, &mut frame, null_mut());
+                virtual_unwind(
+                    UNW_FLAG_NHANDLER,
+                    image_base,
+                    cur.0.rip as usize,
+                    fe,
+                    &mut cur.0,
+                    &mut data,
+                    &mut frame,
+                    null_mut(),
+                );
                 if !stack_moved_up(sp, &cur.0) {
                     return;
                 }
@@ -859,14 +1074,24 @@ pub fn signal_code(sig: libc::c_int, si_code: libc::c_int) -> u32 {
 
 unsafe extern "C" {
     static mach_task_self_: u32;
-    fn mach_vm_read_overwrite(task: u32, address: u64, size: u64, data: u64, out_size: *mut u64) -> i32;
+    fn mach_vm_read_overwrite(
+        task: u32,
+        address: u64,
+        size: u64,
+        data: u64,
+        out_size: *mut u64,
+    ) -> i32;
 }
 
 /// True when the instruction at `rip` writes to its memory operand. Covers
 /// the store forms compilers emit (moves, read-modify-write arithmetic, SSE
 /// and VEX stores, string stores, pushes and calls); anything else counts as a read.
 #[cfg(target_arch = "x86_64")]
-unsafe fn instruction_stores(rip: u64, fault_addr: u64, ss: &libc::__darwin_x86_thread_state64) -> bool {
+unsafe fn instruction_stores(
+    rip: u64,
+    fault_addr: u64,
+    ss: &libc::__darwin_x86_thread_state64,
+) -> bool {
     let mut p = rip as *const u8;
     let mut rep_f3 = false;
     for _ in 0..14 {
@@ -881,11 +1106,14 @@ unsafe fn instruction_stores(rip: u64, fault_addr: u64, ss: &libc::__darwin_x86_
     let near = |a: u64| fault_addr.wrapping_sub(a.wrapping_sub(64)) < 128;
     let reg = |modrm: u8| (modrm >> 3) & 7;
     // 0F 7E is a store (movd/movq r/m, xmm) except with F3, where it loads.
-    let sse_store = |op: u8, f3: bool| matches!(op, 0x11 | 0x13 | 0x17 | 0x29 | 0x2B | 0x7F | 0xD6 | 0xE7) || (op == 0x7E && !f3);
+    let sse_store = |op: u8, f3: bool| {
+        matches!(op, 0x11 | 0x13 | 0x17 | 0x29 | 0x2B | 0x7F | 0xD6 | 0xE7) || (op == 0x7E && !f3)
+    };
     match *p {
         0x88 | 0x89 | 0xC6 | 0xC7 | 0xA2 | 0xA3 | 0xAA | 0xAB | 0x86 | 0x87 => true,
         0xA4 | 0xA5 => near(ss.__rdi),
-        0x00 | 0x01 | 0x08 | 0x09 | 0x10 | 0x11 | 0x18 | 0x19 | 0x20 | 0x21 | 0x28 | 0x29 | 0x30 | 0x31 => true,
+        0x00 | 0x01 | 0x08 | 0x09 | 0x10 | 0x11 | 0x18 | 0x19 | 0x20 | 0x21 | 0x28 | 0x29
+        | 0x30 | 0x31 => true,
         0x80 | 0x81 | 0x83 => reg(*p.add(1)) != 7,
         0xC0 | 0xC1 | 0xD0..=0xD3 | 0x8F => true,
         0xF6 | 0xF7 => matches!(reg(*p.add(1)), 2 | 3),
@@ -898,7 +1126,11 @@ unsafe fn instruction_stores(rip: u64, fault_addr: u64, ss: &libc::__darwin_x86_
         0x50..=0x57 | 0x68 | 0x6A | 0xE8 => near(ss.__rsp),
         0x0F => {
             let op = *p.add(1);
-            sse_store(op, rep_f3) || matches!(op, 0x90..=0x9F | 0xAB | 0xB0 | 0xB1 | 0xB3 | 0xBB | 0xC0 | 0xC1 | 0xC3)
+            sse_store(op, rep_f3)
+                || matches!(
+                    op,
+                    0x90..=0x9F | 0xAB | 0xB0 | 0xB1 | 0xB3 | 0xBB | 0xC0 | 0xC1 | 0xC3
+                )
         }
         // VEX: only opcode map 1 (the 0F map) has the plain stores.
         0xC5 => sse_store(*p.add(2), *p.add(1) & 3 == 2),
@@ -916,7 +1148,14 @@ unsafe fn infer_access(fault_addr: u64, ss: &libc::__darwin_x86_thread_state64) 
     }
     // A fault on a readable page can only have been a write.
     let (mut byte, mut got) = (0u8, 0u64);
-    if mach_vm_read_overwrite(mach_task_self_, fault_addr, 1, &raw mut byte as u64, &mut got) == 0 {
+    if mach_vm_read_overwrite(
+        mach_task_self_,
+        fault_addr,
+        1,
+        &raw mut byte as u64,
+        &mut got,
+    ) == 0
+    {
         return 1;
     }
     instruction_stores(ss.__rip, fault_addr, ss) as u64
@@ -930,13 +1169,17 @@ const FXSAVE_USED: usize = 32 + 8 * 16 + 16 * 16;
 const EFLAGS_WRITABLE: u64 = 0x0DD5;
 
 #[cfg(target_arch = "x86_64")]
-unsafe fn context_from_thread_state(ctx: &mut Context, ss: &libc::__darwin_x86_thread_state64, fs: &libc::__darwin_x86_float_state64) {
+unsafe fn context_from_thread_state(
+    ctx: &mut Context,
+    ss: &libc::__darwin_x86_thread_state64,
+    fs: &libc::__darwin_x86_float_state64,
+) {
     // Segment registers the signal frame does not carry are the thread's current ones.
     context::capture_segments(ctx);
     ctx.context_flags = CONTEXT_CAPTURED;
     ctx.gpr = [
-        ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi, ss.__r8, ss.__r9, ss.__r10, ss.__r11, ss.__r12,
-        ss.__r13, ss.__r14, ss.__r15,
+        ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi, ss.__r8,
+        ss.__r9, ss.__r10, ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15,
     ];
     ctx.rip = ss.__rip;
     ctx.eflags = ss.__rflags as u32;
@@ -949,16 +1192,32 @@ unsafe fn context_from_thread_state(ctx: &mut Context, ss: &libc::__darwin_x86_t
 }
 
 #[cfg(target_arch = "x86_64")]
-unsafe fn thread_state_from_context(ctx: &Context, ss: &mut libc::__darwin_x86_thread_state64, fs: &mut libc::__darwin_x86_float_state64) {
+unsafe fn thread_state_from_context(
+    ctx: &Context,
+    ss: &mut libc::__darwin_x86_thread_state64,
+    fs: &mut libc::__darwin_x86_float_state64,
+) {
     let g = &ctx.gpr;
-    (ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi) = (g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7]);
-    (ss.__r8, ss.__r9, ss.__r10, ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15) = (g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+    (
+        ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi,
+    ) = (g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7]);
+    (
+        ss.__r8, ss.__r9, ss.__r10, ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15,
+    ) = (g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
     ss.__rip = ctx.rip;
     ss.__rflags = (ss.__rflags & !EFLAGS_WRITABLE) | (ctx.eflags as u64 & EFLAGS_WRITABLE);
-    let mask = if fs.__fpu_mxcsrmask != 0 { fs.__fpu_mxcsrmask } else { 0xFFBF };
+    let mask = if fs.__fpu_mxcsrmask != 0 {
+        fs.__fpu_mxcsrmask
+    } else {
+        0xFFBF
+    };
     fs.__fpu_mxcsr = ctx.mx_csr & mask;
     let fx = (fs as *mut libc::__darwin_x86_float_state64 as *mut u8).add(FLOAT_STATE_FXSAVE);
-    std::ptr::copy_nonoverlapping(&raw const ctx.flt_save.xmm as *const u8, fx.add(32 + 8 * 16), 16 * 16);
+    std::ptr::copy_nonoverlapping(
+        &raw const ctx.flt_save.xmm as *const u8,
+        fx.add(32 + 8 * 16),
+        16 * 16,
+    );
 }
 
 /// Turn a fault signal taken in guest code into a Windows exception and
@@ -1016,18 +1275,30 @@ pub unsafe fn dispatch_fault_with_access(
         return false;
     }
     // After a breakpoint trap Rip is past the int3; Windows reports the int3 itself.
-    let pc = if code == EXCEPTION_BREAKPOINT { ss.__rip.wrapping_sub(1) } else { ss.__rip };
+    let pc = if code == EXCEPTION_BREAKPOINT {
+        ss.__rip.wrapping_sub(1)
+    } else {
+        ss.__rip
+    };
     if lookup::image_for(pc as usize).is_none() {
         return false;
     }
     let here = &raw const pc as u64;
     if here >= ss.__rsp || ss.__rsp - here > 1 << 20 {
-        eprintln!("[xhost] guest fault {code:#010x} not dispatched: the signal handler is not running on the faulting stack");
+        eprintln!(
+            "[xhost] guest fault {code:#010x} not dispatched: the signal handler is not running on the faulting stack"
+        );
         return false;
     }
     let mut set: libc::sigset_t = std::mem::zeroed();
     libc::sigemptyset(&mut set);
-    for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGTRAP, libc::SIGFPE] {
+    for s in [
+        libc::SIGSEGV,
+        libc::SIGBUS,
+        libc::SIGILL,
+        libc::SIGTRAP,
+        libc::SIGFPE,
+    ] {
         libc::sigaddset(&mut set, s);
     }
     libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, null_mut());
@@ -1067,10 +1338,20 @@ pub unsafe fn dispatch_fault_with_access(
 /// # Safety
 /// `info` and `uc` must be the arguments the signal handler was called with.
 #[cfg(target_arch = "x86_64")]
-pub unsafe fn dispatch_signal(sig: libc::c_int, info: *mut libc::siginfo_t, uc: *mut libc::ucontext_t) -> bool {
+pub unsafe fn dispatch_signal(
+    sig: libc::c_int,
+    info: *mut libc::siginfo_t,
+    uc: *mut libc::ucontext_t,
+) -> bool {
     let mc = (*uc).uc_mcontext;
     let write = matches!(sig, libc::SIGSEGV | libc::SIGBUS).then(|| (*mc).__es.__err & 2 != 0);
-    dispatch_fault_with_access(signal_code(sig, (*info).si_code), (*info).si_addr as usize, write, &mut (*mc).__ss, &mut (*mc).__fs)
+    dispatch_fault_with_access(
+        signal_code(sig, (*info).si_code),
+        (*info).si_addr as usize,
+        write,
+        &mut (*mc).__ss,
+        &mut (*mc).__fs,
+    )
 }
 
 /// Where the guest's code is translated a hardware fault arrives with the translator's host
@@ -1086,18 +1367,26 @@ pub unsafe fn dispatch_signal(sig: libc::c_int, info: *mut libc::siginfo_t, uc: 
 /// # Safety
 /// `info` and `uc` must be the arguments the signal handler was called with.
 #[cfg(not(target_arch = "x86_64"))]
-pub unsafe fn dispatch_signal(sig: libc::c_int, info: *mut libc::siginfo_t, uc: *mut libc::ucontext_t) -> bool {
+pub unsafe fn dispatch_signal(
+    sig: libc::c_int,
+    info: *mut libc::siginfo_t,
+    uc: *mut libc::ucontext_t,
+) -> bool {
     if !matches!(sig, libc::SIGSEGV | libc::SIGBUS) {
         return false;
     }
-    let Some(ex) = crate::guest::exceptions() else { return false };
+    let Some(ex) = crate::guest::exceptions() else {
+        return false;
+    };
     let mc = (*uc).uc_mcontext;
     let ss = &mut (*mc).__ss;
     let mut x = [0u64; 31];
     x[..29].copy_from_slice(&ss.__x);
     (x[29], x[30]) = (ss.__fp, ss.__lr);
     let v = (*mc).__ns.__v.as_ptr().cast::<[u8; 16]>();
-    let Some(state) = (ex.fault_state)(ss.__pc, &x, u64::from(ss.__cpsr), v) else { return false };
+    let Some(state) = (ex.fault_state)(ss.__pc, &x, u64::from(ss.__cpsr), v) else {
+        return false;
+    };
     let pc = state.rip;
     if lookup::image_for(pc as usize).is_none() {
         return false;
@@ -1117,12 +1406,20 @@ pub unsafe fn dispatch_signal(sig: libc::c_int, info: *mut libc::siginfo_t, uc: 
     };
     rec.info[1] = fault_addr;
     if trace() {
-        eprintln!("[seh t{:x}] fault at {} address {fault_addr:#x} access {}", teb::current_thread_id(), module::describe(pc as usize), rec.info[0]);
+        eprintln!(
+            "[seh t{:x}] fault at {} address {fault_addr:#x} access {}",
+            teb::current_thread_id(),
+            module::describe(pc as usize),
+            rec.info[0]
+        );
     }
     let (mut new_pc, mut sp) = (ss.__pc, ss.__sp);
     context::arm_fault(&ctx.0, &rec);
     if !(ex.fault_redirect)(context::fault_entry_rip(), &mut new_pc, &mut sp, &mut x) {
-        eprintln!("[xhost] guest fault at {} not dispatched: the translator's block could not be left", module::describe(pc as usize));
+        eprintln!(
+            "[xhost] guest fault at {} not dispatched: the translator's block could not be left",
+            module::describe(pc as usize)
+        );
         return false;
     }
     ss.__pc = new_pc;
@@ -1167,7 +1464,9 @@ pub fn synchronous_fault(state: &crate::guest::State, trap: i32) -> Option<u64> 
         // SAFETY: the guest's own state on its own thread; its stack is mapped.
         unsafe { trap_report(&rec, &ctx.0) };
     } else if n == TRAP_REPORTS {
-        eprintln!("[xhost] guest trap reports: {TRAP_REPORTS} written, further traps are raised without one");
+        eprintln!(
+            "[xhost] guest trap reports: {TRAP_REPORTS} written, further traps are raised without one"
+        );
     }
     context::arm_fault(&ctx.0, &rec);
     Some(context::fault_entry_rip())
@@ -1178,7 +1477,10 @@ pub fn synchronous_fault(state: &crate::guest::State, trap: i32) -> Option<u64> 
 const TRAP_REPORTS: u32 = 4;
 
 /// The general registers in a context's order.
-pub const REGISTER_NAMES: [&str; 16] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+pub const REGISTER_NAMES: [&str; 16] = [
+    "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13",
+    "r14", "r15",
+];
 
 /// The guest's registers of `ctx` on two lines.
 fn register_lines(ctx: &Context) -> String {
@@ -1202,8 +1504,13 @@ fn register_lines(ctx: &Context) -> String {
 fn host_memory_report(ctx: &Context, extra: &[(String, u64)]) {
     // What the host did to the memory the registers point at (the faulting frame's, then
     // the pointers its callers kept).
-    let regs: Vec<(&str, u64)> =
-        REGISTER_NAMES.iter().copied().zip(ctx.gpr.iter().copied()).filter(|r| r.0 != "rsp").chain(extra.iter().map(|e| (e.0.as_str(), e.1))).collect();
+    let regs: Vec<(&str, u64)> = REGISTER_NAMES
+        .iter()
+        .copied()
+        .zip(ctx.gpr.iter().copied())
+        .filter(|r| r.0 != "rsp")
+        .chain(extra.iter().map(|e| (e.0.as_str(), e.1)))
+        .collect();
     for &(name, r) in &regs {
         if r < 0x1_0000 || module::find_by_addr(r as usize).is_some() {
             continue;
@@ -1213,9 +1520,16 @@ fn host_memory_report(ctx: &Context, extra: &[(String, u64)]) {
         if n == 0 {
             continue;
         }
-        eprintln!("[xhost]   {name}={r:#x}: {}", crate::services::memory::census::region_line(r as usize));
+        eprintln!(
+            "[xhost]   {name}={r:#x}: {}",
+            crate::services::memory::census::region_line(r as usize)
+        );
         for &(kind, at, len, ms) in &ops[..n] {
-            eprintln!("[xhost]     memory service: {} {at:#x}+{len:#x} (arg {:#x}) at {ms} ms", crate::services::memory::vm::op_name(kind), kind >> 8);
+            eprintln!(
+                "[xhost]     memory service: {} {at:#x}+{len:#x} (arg {:#x}) at {ms} ms",
+                crate::services::memory::vm::op_name(kind),
+                kind >> 8
+            );
         }
     }
     if let Some(note) = crate::dbg::BUILDER_NOTE.get() {
@@ -1226,17 +1540,32 @@ fn host_memory_report(ctx: &Context, extra: &[(String, u64)]) {
     let known: Vec<u64> = regs.iter().map(|r| r.1).collect();
     let slots: Vec<(String, u64)> = crate::dbg::read_mem(ctx.rsp() as usize & !7, 0x1000)
         .map(|bytes| {
-            let words: Vec<u64> = bytes.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
-            crate::dbg::stack_pointers(&words, &known, |v| crate::services::memory::vm::is_physical(v as usize), 16)
+            let words: Vec<u64> = bytes
+                .chunks_exact(8)
+                .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+                .collect();
+            crate::dbg::stack_pointers(
+                &words,
+                &known,
+                |v| crate::services::memory::vm::is_physical(v as usize),
+                16,
+            )
         })
         .unwrap_or_default()
         .into_iter()
         .map(|(at, v)| (format!("sp+{at:#x}"), v))
         .collect();
     if !slots.is_empty() {
-        eprintln!("[xhost]   {} more pointers into physical pages in the 4 KiB of stack above rsp: asked about too", slots.len());
+        eprintln!(
+            "[xhost]   {} more pointers into physical pages in the 4 KiB of stack above rsp: asked about too",
+            slots.len()
+        );
     }
-    let regs: Vec<(&str, u64)> = regs.iter().copied().chain(slots.iter().map(|e| (e.0.as_str(), e.1))).collect();
+    let regs: Vec<(&str, u64)> = regs
+        .iter()
+        .copied()
+        .chain(slots.iter().map(|e| (e.0.as_str(), e.1)))
+        .collect();
     crate::dbg::dump_register_memory(&regs);
 }
 
@@ -1261,8 +1590,17 @@ unsafe fn trap_report(rec: &ExceptionRecord, ctx: &Context) {
         crate::services::memory::vm::now_ms(),
     );
     if let Some(b) = crate::dbg::read_mem(pc.saturating_sub(32), 56) {
-        let hex = |r: &[u8]| r.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
-        eprintln!("[xhost]   code before it: {} | at it: {}", hex(&b[..32]), hex(&b[32..]));
+        let hex = |r: &[u8]| {
+            r.iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        eprintln!(
+            "[xhost]   code before it: {} | at it: {}",
+            hex(&b[..32]),
+            hex(&b[32..])
+        );
     }
     eprintln!("{}", register_lines(ctx));
     eprintln!("{}", crash::repairs_report(None));

@@ -222,13 +222,8 @@ mod tests {
         assert_eq!(method::<Port>(&OBJECT, 0x28)(this, &mut b, &mut port), S_OK);
         assert_eq!(port, 3074);
 
-        type Register = test_fn!(fn(
-            This,
-            *const c_void,
-            *mut c_void,
-            *const c_void,
-            *mut u64,
-        ) -> HRESULT);
+        type Register =
+            test_fn!(fn(This, *const c_void, *mut c_void, *const c_void, *mut u64) -> HRESULT);
         type Unregister = test_fn!(fn(This, u64, bool) -> bool);
         let mut token = 0;
         assert_eq!(

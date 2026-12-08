@@ -51,7 +51,14 @@ pub static UNIMPL_RETURNS_ZERO: AtomicBool = AtomicBool::new(false);
 unsafe fn make_pool(handler: usize) -> Pool {
     let bytes = 4096 + POOL_STUBS * STUB_SIZE;
     let p = unsafe {
-        libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0)
+        libc::mmap(
+            std::ptr::null_mut(),
+            bytes,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANON,
+            -1,
+            0,
+        )
     };
     assert!(p != libc::MAP_FAILED, "stub pool mmap failed");
     let base = p as usize;
@@ -77,7 +84,12 @@ unsafe fn make_pool(handler: usize) -> Pool {
         let r = libc::mprotect(p, bytes, libc::PROT_READ | libc::PROT_EXEC);
         assert_eq!(r, 0, "stub pool mprotect failed");
     }
-    Pool { base: base + 4096, next: AtomicUsize::new(0), infos: Mutex::new(Vec::new()), by_key: Mutex::new(HashMap::new()) }
+    Pool {
+        base: base + 4096,
+        next: AtomicUsize::new(0),
+        infos: Mutex::new(Vec::new()),
+        by_key: Mutex::new(HashMap::new()),
+    }
 }
 
 impl Pool {
@@ -89,8 +101,12 @@ impl Pool {
         }
         let i = self.next.fetch_add(1, Ordering::SeqCst);
         assert!(i < POOL_STUBS, "stub pool exhausted");
-        let info: &'static StubInfo =
-            Box::leak(Box::new(StubInfo { dll: dll.to_string(), name: name.to_string(), target, calls: AtomicU64::new(0) }));
+        let info: &'static StubInfo = Box::leak(Box::new(StubInfo {
+            dll: dll.to_string(),
+            name: name.to_string(),
+            target,
+            calls: AtomicU64::new(0),
+        }));
         self.infos.lock().unwrap().push(info);
         #[cfg(target_arch = "x86_64")]
         let addr = self.base + i * STUB_SIZE;
@@ -119,7 +135,14 @@ pub fn init() {
 
 #[cfg(not(target_arch = "x86_64"))]
 pub fn init() {
-    let pool = |marshal| Pool { base: 0, next: AtomicUsize::new(0), infos: Mutex::new(Vec::new()), by_key: Mutex::new(HashMap::new()), marshal, by_addr: Mutex::new(HashMap::new()) };
+    let pool = |marshal| Pool {
+        base: 0,
+        next: AtomicUsize::new(0),
+        infos: Mutex::new(Vec::new()),
+        by_key: Mutex::new(HashMap::new()),
+        marshal,
+        by_addr: Mutex::new(HashMap::new()),
+    };
     let _ = UNIMPL.set(pool(unimplemented_marshal));
     let _ = TRACE.set(pool(trace_marshal));
 }
@@ -127,16 +150,34 @@ pub fn init() {
 /// An unimplemented import was called (the translated guest's side of `on_unimplemented`).
 #[cfg(not(target_arch = "x86_64"))]
 unsafe fn unimplemented_marshal(frame: &mut crate::guest::Frame) {
-    let info = UNIMPL.get().and_then(|p| p.by_addr.lock().unwrap().get(&frame.stub).copied());
+    let info = UNIMPL
+        .get()
+        .and_then(|p| p.by_addr.lock().unwrap().get(&frame.stub).copied());
     let (dll, name, first) = match info {
-        Some(i) => (i.dll.as_str(), i.name.as_str(), i.calls.fetch_add(1, Ordering::Relaxed) == 0),
+        Some(i) => (
+            i.dll.as_str(),
+            i.name.as_str(),
+            i.calls.fetch_add(1, Ordering::Relaxed) == 0,
+        ),
         None => ("?", "?", true),
     };
     let zero = UNIMPL_RETURNS_ZERO.load(Ordering::Relaxed);
     if first || !zero {
         // SAFETY: the frame of a call the guest made.
-        let (a, ret) = unsafe { ([frame.int(0), frame.int(1), frame.int(2), frame.int(3)], frame.return_address()) };
-        eprintln!("[xhost] UNIMPLEMENTED {dll}!{name}({:#x}, {:#x}, {:#x}, {:#x}) called from {}", a[0], a[1], a[2], a[3], crate::module::describe(ret as usize));
+        let (a, ret) = unsafe {
+            (
+                [frame.int(0), frame.int(1), frame.int(2), frame.int(3)],
+                frame.return_address(),
+            )
+        };
+        eprintln!(
+            "[xhost] UNIMPLEMENTED {dll}!{name}({:#x}, {:#x}, {:#x}, {:#x}) called from {}",
+            a[0],
+            a[1],
+            a[2],
+            a[3],
+            crate::module::describe(ret as usize)
+        );
     }
     if zero {
         frame.set_rax(0);
@@ -149,7 +190,10 @@ unsafe fn unimplemented_marshal(frame: &mut crate::guest::Frame) {
 /// marshaller runs on the same frame.
 #[cfg(not(target_arch = "x86_64"))]
 unsafe fn trace_marshal(frame: &mut crate::guest::Frame) {
-    let Some(info) = TRACE.get().and_then(|p| p.by_addr.lock().unwrap().get(&frame.stub).copied()) else {
+    let Some(info) = TRACE
+        .get()
+        .and_then(|p| p.by_addr.lock().unwrap().get(&frame.stub).copied())
+    else {
         eprintln!("[xhost] trace stub {:#x} has no record", frame.stub);
         std::process::abort();
     };
@@ -157,10 +201,20 @@ unsafe fn trace_marshal(frame: &mut crate::guest::Frame) {
     if TRACE_ENABLED.load(Ordering::Relaxed) && (n < 4 || (n + 1).is_power_of_two()) {
         // SAFETY: the frame of a call the guest made.
         let (a0, a1, ret) = unsafe { (frame.int(0), frame.int(1), frame.return_address()) };
-        eprintln!("[trace t{:x}] {}!{}({a0:#x}, {a1:#x}, ..) #{} <- {}", crate::teb::current_thread_id(), info.dll, info.name, n + 1, crate::module::describe(ret as usize));
+        eprintln!(
+            "[trace t{:x}] {}!{}({a0:#x}, {a1:#x}, ..) #{} <- {}",
+            crate::teb::current_thread_id(),
+            info.dll,
+            info.name,
+            n + 1,
+            crate::module::describe(ret as usize)
+        );
     }
     let Some(target) = crate::guest::marshal_of(info.target) else {
-        eprintln!("[xhost] traced import {}!{} is not a host function ({:#x})", info.dll, info.name, info.target);
+        eprintln!(
+            "[xhost] traced import {}!{} is not a host function ({:#x})",
+            info.dll, info.name, info.target
+        );
         std::process::abort();
     };
     frame.stub = info.target;
@@ -183,9 +237,20 @@ pub fn traced(dll: &str, name: &str, target: usize) -> usize {
 
 /// Calls through the trace pool so far: the total, and the imports called most.
 pub fn call_report(most: usize) -> (u64, Vec<(String, u64)>) {
-    let Some(pool) = TRACE.get() else { return (0, Vec::new()) };
+    let Some(pool) = TRACE.get() else {
+        return (0, Vec::new());
+    };
     let infos = pool.infos.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all: Vec<(String, u64)> = infos.iter().map(|i| (format!("{}!{}", i.dll, i.name), i.calls.load(Ordering::Relaxed))).filter(|(_, n)| *n != 0).collect();
+    let mut all: Vec<(String, u64)> = infos
+        .iter()
+        .map(|i| {
+            (
+                format!("{}!{}", i.dll, i.name),
+                i.calls.load(Ordering::Relaxed),
+            )
+        })
+        .filter(|(_, n)| *n != 0)
+        .collect();
     let total = all.iter().map(|(_, n)| n).sum();
     all.sort_by(|a, b| b.1.cmp(&a.1));
     all.truncate(most);
@@ -194,15 +259,31 @@ pub fn call_report(most: usize) -> (u64, Vec<(String, u64)>) {
 
 /// Names of every unimplemented import that has been bound, with call counts.
 pub fn unimplemented_report() -> Vec<(String, u64)> {
-    let Some(p) = UNIMPL.get() else { return Vec::new() };
-    p.infos.lock().unwrap().iter().map(|i| (format!("{}!{}", i.dll, i.name), i.calls.load(Ordering::Relaxed))).collect()
+    let Some(p) = UNIMPL.get() else {
+        return Vec::new();
+    };
+    p.infos
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                format!("{}!{}", i.dll, i.name),
+                i.calls.load(Ordering::Relaxed),
+            )
+        })
+        .collect()
 }
 
 #[cfg(target_arch = "x86_64")]
 extern "win64" fn on_unimplemented(idx: u32, a0: u64, a1: u64, a2: u64, a3: u64, ret: u64) -> u64 {
     let info = UNIMPL.get().and_then(|p| p.info(idx));
     let (dll, name, first) = match info {
-        Some(i) => (i.dll.as_str(), i.name.as_str(), i.calls.fetch_add(1, Ordering::Relaxed) == 0),
+        Some(i) => (
+            i.dll.as_str(),
+            i.name.as_str(),
+            i.calls.fetch_add(1, Ordering::Relaxed) == 0,
+        ),
         None => ("?", "?", true),
     };
     let zero = UNIMPL_RETURNS_ZERO.load(Ordering::Relaxed);

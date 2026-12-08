@@ -147,7 +147,18 @@ guest_fn! {
 }
 
 pub fn register(r: &mut Registry) {
-    reg!(r, CoInitializeEx, CoUninitialize, CoCreateInstance, CoCreateGuid, UuidCreate, CoTaskMemAlloc, CoTaskMemFree, StringFromGUID2, PropVariantClear);
+    reg!(
+        r,
+        CoInitializeEx,
+        CoUninitialize,
+        CoCreateInstance,
+        CoCreateGuid,
+        UuidCreate,
+        CoTaskMemAlloc,
+        CoTaskMemFree,
+        StringFromGUID2,
+        PropVariantClear
+    );
 }
 
 #[cfg(test)]
@@ -156,7 +167,12 @@ mod tests {
 
     #[test]
     fn guid_format() {
-        let g = Guid { d1: 0x1234ABCD, d2: 0xEF01, d3: 0x2345, d4: [0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x01, 0x23, 0x45] };
+        let g = Guid {
+            d1: 0x1234ABCD,
+            d2: 0xEF01,
+            d3: 0x2345,
+            d4: [0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x01, 0x23, 0x45],
+        };
         assert_eq!(format_guid(&g), "{1234ABCD-EF01-2345-6789-ABCDEF012345}");
         let mut buf = [0u16; 39];
         unsafe {
@@ -200,11 +216,24 @@ mod tests {
             assert_eq!(p, 0);
             // The MMDevice enumerator exists; asking it for another interface does not work.
             let clsid = super::super::mmdevice::CLSID_MM_DEVICE_ENUMERATOR;
-            assert_eq!(CoCreateInstance(&clsid, 0, 0x17, &c, &mut p) as u32, 0x8000_4002);
+            assert_eq!(
+                CoCreateInstance(&clsid, 0, 0x17, &c, &mut p) as u32,
+                0x8000_4002
+            );
             assert_eq!(p, 0);
-            assert_eq!(CoCreateInstance(&clsid, 0, 0x17, &super::super::mmdevice::IID_IMM_DEVICE_ENUMERATOR, &mut p), 0);
+            assert_eq!(
+                CoCreateInstance(
+                    &clsid,
+                    0,
+                    0x17,
+                    &super::super::mmdevice::IID_IMM_DEVICE_ENUMERATOR,
+                    &mut p
+                ),
+                0
+            );
             assert_ne!(p, 0);
-            let release: unsafe extern "win64" fn(usize) -> u32 = std::mem::transmute(*(*(p as *const *const usize)).add(2));
+            let release: unsafe extern "win64" fn(usize) -> u32 =
+                std::mem::transmute(*(*(p as *const *const usize)).add(2));
             assert_eq!(release(p), 0);
         }
     }

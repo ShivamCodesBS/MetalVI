@@ -46,7 +46,10 @@ static LAST_TOUCH_SECS: AtomicU64 = AtomicU64::new(0);
 static START_TIME: OnceLock<std::time::Instant> = OnceLock::new();
 
 fn elapsed_secs() -> u64 {
-    START_TIME.get_or_init(std::time::Instant::now).elapsed().as_secs()
+    START_TIME
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs()
 }
 
 struct LiveArchive {
@@ -67,7 +70,10 @@ fn on() -> bool {
     if cfg!(test) {
         return false;
     }
-    match std::env::var("XH_GPU_PIPELINE_ARCHIVE").as_deref().map(str::trim) {
+    match std::env::var("XH_GPU_PIPELINE_ARCHIVE")
+        .as_deref()
+        .map(str::trim)
+    {
         Ok("0" | "off" | "false") => false,
         Ok("1" | "on" | "true") => true,
         _ => true,
@@ -101,8 +107,15 @@ fn unload_secs() -> u64 {
 }
 
 fn path(device: &ProtocolObject<dyn MTLDevice>) -> std::path::PathBuf {
-    let dir = std::env::var_os("XH_SHADER_METAL_CACHE").map(std::path::PathBuf::from).unwrap_or_else(|| xenora_host::paths::state_dir().join("shader-metal"));
-    let flag = |name: &str, default: u32| std::env::var(name).ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(default);
+    let dir = std::env::var_os("XH_SHADER_METAL_CACHE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| xenora_host::paths::state_dir().join("shader-metal"));
+    let flag = |name: &str, default: u32| {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(default)
+    };
     let backend = std::env::var("XH_SHADER_BACKEND")
         .ok()
         .map(|v| v.trim().to_ascii_lowercase())
@@ -113,7 +126,12 @@ fn path(device: &ProtocolObject<dyn MTLDevice>) -> std::path::PathBuf {
     } else {
         ""
     };
-    let gpu: String = device.name().to_string().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let gpu: String = device
+        .name()
+        .to_string()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
     dir.join(format!(
         "pipelines-compute-{backend}{opt}-c{}-{gpu}.metalar",
         flag("XH_SHADER_METAL_COMPAT", 1),
@@ -209,7 +227,9 @@ pub(crate) fn get(device: &ProtocolObject<dyn MTLDevice>) -> Option<&'static Arc
 /// Drops the in-memory `MTLBinaryArchive` once startup compilation is idle and
 /// flushed, freeing ~160-200 MB of Malloc unified RAM.
 fn release_if_idle() -> bool {
-    let Some(Some(a)) = ARCHIVE.get() else { return false };
+    let Some(Some(a)) = ARCHIVE.get() else {
+        return false;
+    };
     let mut guard = a.live.lock().unwrap_or_else(|e| e.into_inner());
     if DIRTY.load(Relaxed) != 0 {
         return false;
@@ -233,7 +253,10 @@ impl Archive {
     /// directly without reloading the ~160 MB archive into RAM.
     pub(crate) fn make_with<T>(
         &self,
-        make: impl Fn(Option<&NSArray<ProtocolObject<dyn MTLBinaryArchive>>>, MTLPipelineOption) -> Result<T, Retained<NSError>>,
+        make: impl Fn(
+            Option<&NSArray<ProtocolObject<dyn MTLBinaryArchive>>>,
+            MTLPipelineOption,
+        ) -> Result<T, Retained<NSError>>,
         add: impl FnOnce(&ProtocolObject<dyn MTLBinaryArchive>) -> Result<(), Retained<NSError>>,
     ) -> Result<T, Retained<NSError>> {
         let list_opt = {
@@ -251,7 +274,9 @@ impl Archive {
         MISSES.fetch_add(1, Relaxed);
         let made = make(Some(&list), MTLPipelineOption::None)?;
         let limit = max_bytes();
-        let est_total = LOADED_BYTES.load(Relaxed).saturating_add(ADDED_EST_BYTES.load(Relaxed));
+        let est_total = LOADED_BYTES
+            .load(Relaxed)
+            .saturating_add(ADDED_EST_BYTES.load(Relaxed));
         if WRITE_DISABLED.load(Relaxed) || (limit != 0 && est_total >= limit) {
             return Ok(made);
         }
@@ -294,8 +319,12 @@ pub(crate) fn write_now() {
         // (A file of this process's own: two processes, or a write the process
         // did not live to finish, never leave a part-written file at the
         // archive's name. Renamed over it only when complete.)
-        let new = a.path.with_extension(format!("metalar.new-{}", std::process::id()));
-        let Some(url) = NSURL::from_file_path(&new) else { return };
+        let new = a
+            .path
+            .with_extension(format!("metalar.new-{}", std::process::id()));
+        let Some(url) = NSURL::from_file_path(&new) else {
+            return;
+        };
         if let Err(e) = live.archive.serializeToURL_error(&url) {
             let _ = std::fs::remove_file(&new);
             let fails = CONSECUTIVE_WRITE_FAILS.fetch_add(1, Relaxed) + 1;
@@ -318,7 +347,12 @@ pub(crate) fn write_now() {
         let loaded = LOADED_BYTES.load(Relaxed);
         if written == 0 || written < loaded || (there > written && there != loaded) {
             let _ = std::fs::remove_file(&new);
-            tracing::warn!(written, there, loaded, "the pipeline archive was not replaced: what was written is smaller than what was loaded or than the file there");
+            tracing::warn!(
+                written,
+                there,
+                loaded,
+                "the pipeline archive was not replaced: what was written is smaller than what was loaded or than the file there"
+            );
             return;
         }
         match std::fs::rename(&new, &a.path) {

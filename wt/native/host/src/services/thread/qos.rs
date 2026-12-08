@@ -124,7 +124,10 @@ pub fn set_self(class: u8) -> i32 {
     if said != 0 {
         let n = SELF_SET_FAILED.fetch_add(1, Relaxed);
         if n < 8 {
-            eprintln!("[xhost] XH_QOS_SPLIT: a thread could not set its own class to {} (answer {said})", name(class));
+            eprintln!(
+                "[xhost] XH_QOS_SPLIT: a thread could not set its own class to {} (answer {said})",
+                name(class)
+            );
         }
     }
     if (BACKGROUND..=USER_INTERACTIVE).contains(&class) {
@@ -162,7 +165,9 @@ pub fn helper_thread(what: &str) {
     let said = set_self(UTILITY);
     let n = HELPERS.fetch_add(1, Relaxed);
     if n < 12 {
-        eprintln!("[xhost] XH_QOS_SPLIT: helper thread {what} in the utility class (answer {said})");
+        eprintln!(
+            "[xhost] XH_QOS_SPLIT: helper thread {what} in the utility class (answer {said})"
+        );
     }
 }
 
@@ -175,7 +180,12 @@ pub fn helper_boost(on: bool) {
         return;
     }
     // SAFETY: sets the calling thread's own class; a failure changes nothing.
-    unsafe { libc::pthread_set_qos_class_self_np(libc_class(if on { USER_INITIATED } else { UTILITY }), 0) };
+    unsafe {
+        libc::pthread_set_qos_class_self_np(
+            libc_class(if on { USER_INITIATED } else { UTILITY }),
+            0,
+        )
+    };
 }
 
 /// For the stats line.

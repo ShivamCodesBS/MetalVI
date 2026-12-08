@@ -65,7 +65,14 @@ pub(super) unsafe fn part(desc: &Desc, version: u32) -> Result<Vec<u8>, HRESULT>
         0 => &[],
         n => unsafe { std::slice::from_raw_parts(desc.parameters.cast(), n as usize) },
     };
-    let mut out: Vec<u32> = vec![version, desc.parameter_count, 24, desc.sampler_count, 0, desc.flags];
+    let mut out: Vec<u32> = vec![
+        version,
+        desc.parameter_count,
+        24,
+        desc.sampler_count,
+        0,
+        desc.flags,
+    ];
     let table_at = out.len();
     out.resize(table_at + 3 * parameters.len(), 0);
     for (i, p) in parameters.iter().enumerate() {
@@ -74,7 +81,9 @@ pub(super) unsafe fn part(desc: &Desc, version: u32) -> Result<Vec<u8>, HRESULT>
         // The union's words, as the title wrote them.
         let words = |n: usize| -> Vec<u32> {
             // SAFETY: inside the parameter's 16 payload bytes.
-            (0..n).map(|k| unsafe { (&raw const p.payload).cast::<u32>().add(k).read_unaligned() }).collect()
+            (0..n)
+                .map(|k| unsafe { (&raw const p.payload).cast::<u32>().add(k).read_unaligned() })
+                .collect()
         };
         match p.kind {
             TABLE => {
@@ -154,9 +163,20 @@ fn checksum(data: &[u8]) -> [u8; 16] {
 
 /// One MD5 round over a 64-byte block (RFC 1321).
 fn md5_block(state: &mut [u32; 4], block: &[u8; 64]) {
-    const SHIFTS: [[u32; 4]; 4] = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]];
-    let words: [u32; 16] =
-        std::array::from_fn(|i| u32::from_le_bytes([block[4 * i], block[4 * i + 1], block[4 * i + 2], block[4 * i + 3]]));
+    const SHIFTS: [[u32; 4]; 4] = [
+        [7, 12, 17, 22],
+        [5, 9, 14, 20],
+        [4, 11, 16, 23],
+        [6, 10, 15, 21],
+    ];
+    let words: [u32; 16] = std::array::from_fn(|i| {
+        u32::from_le_bytes([
+            block[4 * i],
+            block[4 * i + 1],
+            block[4 * i + 2],
+            block[4 * i + 3],
+        ])
+    });
     let [mut a, mut b, mut c, mut d] = *state;
     for i in 0..64 {
         let (f, g) = match i / 16 {
@@ -167,7 +187,11 @@ fn md5_block(state: &mut [u32; 4], block: &[u8; 64]) {
         };
         // The sine table, computed as the RFC defines it.
         let k = (((i + 1) as f64).sin().abs() * 4_294_967_296.0) as u32;
-        let rotated = a.wrapping_add(f).wrapping_add(k).wrapping_add(words[g]).rotate_left(SHIFTS[i / 16][i % 4]);
+        let rotated = a
+            .wrapping_add(f)
+            .wrapping_add(k)
+            .wrapping_add(words[g])
+            .rotate_left(SHIFTS[i / 16][i % 4]);
         (a, d, c, b) = (d, c, b, b.wrapping_add(rotated));
     }
     for (s, v) in state.iter_mut().zip([a, b, c, d]) {
@@ -176,7 +200,12 @@ fn md5_block(state: &mut [u32; 4], block: &[u8; 64]) {
 }
 
 /// `ID3DBlob` (`ID3D10Blob`).
-const BLOB_IID: Iid = guid(0x8ba5fb08, 0x5195, 0x40e2, [0xac, 0x58, 0x0d, 0x98, 0x9c, 0x3a, 0x01, 0x02]);
+const BLOB_IID: Iid = guid(
+    0x8ba5fb08,
+    0x5195,
+    0x40e2,
+    [0xac, 0x58, 0x0d, 0x98, 0x9c, 0x3a, 0x01, 0x02],
+);
 const UNKNOWN_IID: Iid = guid(0, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
 
 /// A blob as titles hold it: IUnknown, then the buffer's address and size.
@@ -243,7 +272,12 @@ extern "win64" fn blob_size(this: *mut Blob) -> usize {
 
 /// A blob holding `bytes`, with one reference (the title's).
 fn blob(bytes: Vec<u8>) -> *mut c_void {
-    Box::into_raw(Box::new(Blob { methods: &BLOB_METHODS.0, references: AtomicU32::new(1), bytes })).cast()
+    Box::into_raw(Box::new(Blob {
+        methods: &BLOB_METHODS.0,
+        references: AtomicU32::new(1),
+        bytes,
+    }))
+    .cast()
 }
 
 /// What both serializers do once they have the description and its
@@ -252,7 +286,12 @@ fn blob(bytes: Vec<u8>) -> *mut c_void {
 ///
 /// # Safety
 /// As [`part`].
-pub(super) unsafe fn serialize(desc: &Desc, version: u32, out: *mut *mut c_void, error: *mut *mut c_void) -> HRESULT {
+pub(super) unsafe fn serialize(
+    desc: &Desc,
+    version: u32,
+    out: *mut *mut c_void,
+    error: *mut *mut c_void,
+) -> HRESULT {
     if !error.is_null() {
         // SAFETY: checked non-null; the title passes room for a pointer.
         unsafe { error.write(std::ptr::null_mut()) };
@@ -280,7 +319,12 @@ mod tests {
     use super::*;
 
     fn words(bytes: &[u8]) -> Vec<u32> {
-        bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect()
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
+            .collect()
     }
 
     /// An empty 1.0 root signature: the format's fixed header and a 24-byte
@@ -288,7 +332,13 @@ mod tests {
     /// real toolchain wrote; none can be kept in the repository.)
     #[test]
     fn the_container_holds_one_part() {
-        let desc = Desc { parameter_count: 0, parameters: std::ptr::null(), sampler_count: 0, samplers: std::ptr::null(), flags: 1 };
+        let desc = Desc {
+            parameter_count: 0,
+            parameters: std::ptr::null(),
+            sampler_count: 0,
+            samplers: std::ptr::null(),
+            flags: 1,
+        };
         // SAFETY: no arrays.
         let part = unsafe { part(&desc, V1_0) }.unwrap();
         assert_eq!(words(&part), [1, 0, 24, 0, 24, 1]);
@@ -313,7 +363,13 @@ mod tests {
         block[56] = 24;
         md5_block(&mut state, &block);
         let digest: Vec<u8> = state.iter().flat_map(|w| w.to_le_bytes()).collect();
-        assert_eq!(digest, [0x90, 0x01, 0x50, 0x98, 0x3c, 0xd2, 0x4f, 0xb0, 0xd6, 0x96, 0x3f, 0x7d, 0x28, 0xe1, 0x7f, 0x72]);
+        assert_eq!(
+            digest,
+            [
+                0x90, 0x01, 0x50, 0x98, 0x3c, 0xd2, 0x4f, 0xb0, 0xd6, 0x96, 0x3f, 0x7d, 0x28, 0xe1,
+                0x7f, 0x72
+            ]
+        );
         // Both shapes of the last block (short and long rests) run.
         assert_ne!(checksum(&[1; 10]), checksum(&[1; 60]));
         assert_ne!(checksum(&[1; 56]), checksum(&[1; 55]));
@@ -323,9 +379,21 @@ mod tests {
     fn parameters_keep_their_payloads_by_version() {
         // A table of two ranges, constants, and a descriptor.
         let ranges_1_1: [[u32; 6]; 2] = [[0, 4, 0, 0, 2, 0xffff_ffff], [1, 1, 3, 1, 0, 7]];
-        let table = Parameter { kind: TABLE, payload: [2, ranges_1_1.as_ptr() as u64], visibility: 5 };
-        let constants = Parameter { kind: CONSTANTS, payload: [2 | 1 << 32, 16], visibility: 0 };
-        let descriptor = Parameter { kind: 2, payload: [3 | 4 << 32, 8], visibility: 1 };
+        let table = Parameter {
+            kind: TABLE,
+            payload: [2, ranges_1_1.as_ptr() as u64],
+            visibility: 5,
+        };
+        let constants = Parameter {
+            kind: CONSTANTS,
+            payload: [2 | 1 << 32, 16],
+            visibility: 0,
+        };
+        let descriptor = Parameter {
+            kind: 2,
+            payload: [3 | 4 << 32, 8],
+            visibility: 1,
+        };
         let sampler: [u32; 13] = std::array::from_fn(|i| 100 + i as u32);
         let parameters = [table, constants, descriptor];
         let desc = Desc {
@@ -348,14 +416,34 @@ mod tests {
         assert_eq!(w[35..], sampler);
 
         // In 1.0 a descriptor has no flags (and ranges five words).
-        let lone = [Parameter { kind: 3, payload: [9 | 1 << 32, 0xdead], visibility: 0 }];
-        let desc = Desc { parameter_count: 1, parameters: lone.as_ptr().cast(), sampler_count: 0, samplers: std::ptr::null(), flags: 0 };
+        let lone = [Parameter {
+            kind: 3,
+            payload: [9 | 1 << 32, 0xdead],
+            visibility: 0,
+        }];
+        let desc = Desc {
+            parameter_count: 1,
+            parameters: lone.as_ptr().cast(),
+            sampler_count: 0,
+            samplers: std::ptr::null(),
+            flags: 0,
+        };
         // SAFETY: one parameter.
         let w = words(&unsafe { part(&desc, V1_0) }.unwrap());
         assert_eq!(w, [1, 1, 24, 0, 44, 0, 3, 0, 36, 9, 1]);
         // An unknown parameter type or version is refused.
-        let bad = [Parameter { kind: 9, payload: [0, 0], visibility: 0 }];
-        let desc = Desc { parameter_count: 1, parameters: bad.as_ptr().cast(), sampler_count: 0, samplers: std::ptr::null(), flags: 0 };
+        let bad = [Parameter {
+            kind: 9,
+            payload: [0, 0],
+            visibility: 0,
+        }];
+        let desc = Desc {
+            parameter_count: 1,
+            parameters: bad.as_ptr().cast(),
+            sampler_count: 0,
+            samplers: std::ptr::null(),
+            flags: 0,
+        };
         // SAFETY: one parameter.
         assert_eq!(unsafe { part(&desc, V1_0) }, Err(E_INVALIDARG));
         // SAFETY: as above.
@@ -364,16 +452,28 @@ mod tests {
 
     #[test]
     fn the_blob_is_a_counted_buffer() {
-        let desc = Desc { parameter_count: 0, parameters: std::ptr::null(), sampler_count: 0, samplers: std::ptr::null(), flags: 0 };
+        let desc = Desc {
+            parameter_count: 0,
+            parameters: std::ptr::null(),
+            sampler_count: 0,
+            samplers: std::ptr::null(),
+            flags: 0,
+        };
         let mut out = std::ptr::null_mut();
         let mut error = 1 as *mut c_void;
         // SAFETY: no arrays; valid out pointers.
-        assert_eq!(unsafe { serialize(&desc, V1_0, &mut out, &mut error) }, S_OK);
+        assert_eq!(
+            unsafe { serialize(&desc, V1_0, &mut out, &mut error) },
+            S_OK
+        );
         assert!(error.is_null());
         let blob = out.cast::<Blob>();
         assert_eq!(blob_size(blob), 68);
         // SAFETY: the blob's own buffer.
-        assert_eq!(unsafe { std::slice::from_raw_parts(blob_pointer(blob).cast::<u8>(), 4) }, b"DXBC");
+        assert_eq!(
+            unsafe { std::slice::from_raw_parts(blob_pointer(blob).cast::<u8>(), 4) },
+            b"DXBC"
+        );
         let mut same = std::ptr::null_mut();
         assert_eq!(blob_query(blob, &BLOB_IID, &mut same), S_OK);
         assert_eq!(same, blob);

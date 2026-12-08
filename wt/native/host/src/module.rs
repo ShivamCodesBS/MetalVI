@@ -67,13 +67,21 @@ static EXPORT_OVERRIDES: Mutex<Vec<(String, String, usize, usize)>> = Mutex::new
 /// `GetProcAddress`; the DLL's own function stays callable through
 /// [`original_export`]. Takes effect for DLLs loaded after the call.
 pub fn set_export_override(dll: &str, name: &str, host: usize) {
-    EXPORT_OVERRIDES.lock().unwrap().push((normalize(dll), name.to_string(), host, 0));
+    EXPORT_OVERRIDES
+        .lock()
+        .unwrap()
+        .push((normalize(dll), name.to_string(), host, 0));
 }
 
 /// The DLL's own address of an overridden export (0 until the DLL is loaded).
 pub fn original_export(dll: &str, name: &str) -> usize {
     let dll = normalize(dll);
-    EXPORT_OVERRIDES.lock().unwrap().iter().find(|o| o.0 == dll && o.1 == name).map_or(0, |o| o.3)
+    EXPORT_OVERRIDES
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|o| o.0 == dll && o.1 == name)
+        .map_or(0, |o| o.3)
 }
 
 pub fn set_game_dir(dir: &Path, overrides: Vec<String>) {
@@ -104,11 +112,21 @@ pub fn init_order() -> Vec<Arc<Module>> {
 
 pub fn find(name: &str) -> Option<Arc<Module>> {
     let n = normalize(name);
-    MODULES.read().unwrap().iter().find(|m| m.name == n).cloned()
+    MODULES
+        .read()
+        .unwrap()
+        .iter()
+        .find(|m| m.name == n)
+        .cloned()
 }
 
 pub fn find_by_addr(addr: usize) -> Option<Arc<Module>> {
-    MODULES.read().unwrap().iter().find(|m| addr >= m.base && addr < m.base + m.size).cloned()
+    MODULES
+        .read()
+        .unwrap()
+        .iter()
+        .find(|m| addr >= m.base && addr < m.base + m.size)
+        .cloned()
 }
 
 pub fn main_module() -> Option<Arc<Module>> {
@@ -117,8 +135,16 @@ pub fn main_module() -> Option<Arc<Module>> {
 
 /// Lower-case, strip any directory, and add `.dll` when no extension is given.
 pub fn normalize(name: &str) -> String {
-    let n = name.rsplit(['\\', '/']).next().unwrap_or(name).to_ascii_lowercase();
-    if n.contains('.') { n } else { format!("{n}.dll") }
+    let n = name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(name)
+        .to_ascii_lowercase();
+    if n.contains('.') {
+        n
+    } else {
+        format!("{n}.dll")
+    }
 }
 
 /// `module+0xRVA` (plus the enclosing function start for images with .pdata).
@@ -127,7 +153,13 @@ pub fn describe(addr: usize) -> String {
         Some(m) => {
             let rva = addr - m.base;
             match m.function_start(rva as u32) {
-                Some(f) if f as usize != rva => format!("{}+{:#x} (fn {:#x}+{:#x})", m.name, rva, f, rva - f as usize),
+                Some(f) if f as usize != rva => format!(
+                    "{}+{:#x} (fn {:#x}+{:#x})",
+                    m.name,
+                    rva,
+                    f,
+                    rva - f as usize
+                ),
                 _ => format!("{}+{:#x}", m.name, rva),
             }
         }
@@ -187,7 +219,11 @@ unsafe fn rd<T: Copy>(addr: usize) -> T {
 }
 
 unsafe fn cstr(addr: usize) -> String {
-    unsafe { std::ffi::CStr::from_ptr(addr as *const libc::c_char).to_string_lossy().into_owned() }
+    unsafe {
+        std::ffi::CStr::from_ptr(addr as *const libc::c_char)
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 fn page_up(v: usize) -> usize {
@@ -203,7 +239,10 @@ pub fn resolve(dll: &str, sym: &Sym) -> usize {
         match m.export(sym) {
             Some(Ok(a)) => {
                 // (The structure builder's calls: their ranges recorded first, `bvh_hook`.)
-                let prebuild = || m.export(&Sym::Name(crate::bvh_hook::PREBUILD_EXPORT.to_string())).and_then(|r| r.ok());
+                let prebuild = || {
+                    m.export(&Sym::Name(crate::bvh_hook::PREBUILD_EXPORT.to_string()))
+                        .and_then(|r| r.ok())
+                };
                 if let Some(hook) = crate::bvh_hook::wrap(&dll_l, &label, a, prebuild()) {
                     return hook;
                 }
@@ -238,7 +277,10 @@ pub fn load_bundled(dll_l: &str) -> Option<Arc<Module>> {
     if let Some(m) = find(dll_l) {
         return Some(m);
     }
-    if HOST_OVERRIDES.get().is_some_and(|o| o.iter().any(|x| x == dll_l)) {
+    if HOST_OVERRIDES
+        .get()
+        .is_some_and(|o| o.iter().any(|x| x == dll_l))
+    {
         return None;
     }
     let path = GAME_FILES.get()?.get(dll_l)?.clone();
@@ -252,7 +294,13 @@ pub fn load_bundled(dll_l: &str) -> Option<Arc<Module>> {
 }
 
 pub fn load(path: &Path) -> Result<Arc<Module>, String> {
-    let name = normalize(&path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string());
+    let name = normalize(
+        &path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("?")
+            .to_string(),
+    );
     if let Some(m) = find(&name) {
         return Ok(m);
     }
@@ -281,10 +329,15 @@ pub fn load(path: &Path) -> Result<Arc<Module>, String> {
         let hdr = (info.size_of_headers as usize).min(data.len());
         std::ptr::copy_nonoverlapping(data.as_ptr(), base as *mut u8, hdr);
         for s in &info.sections {
-            let n = (s.raw_size.min(s.vsize.max(s.raw_size)) as usize).min(data.len().saturating_sub(s.raw_off as usize));
+            let n = (s.raw_size.min(s.vsize.max(s.raw_size)) as usize)
+                .min(data.len().saturating_sub(s.raw_off as usize));
             let n = n.min(size.saturating_sub(s.rva as usize));
             if n > 0 && s.raw_off != 0 {
-                std::ptr::copy_nonoverlapping(data.as_ptr().add(s.raw_off as usize), (base + s.rva as usize) as *mut u8, n);
+                std::ptr::copy_nonoverlapping(
+                    data.as_ptr().add(s.raw_off as usize),
+                    (base + s.rva as usize) as *mut u8,
+                    n,
+                );
             }
         }
     }
@@ -293,20 +346,31 @@ pub fn load(path: &Path) -> Result<Arc<Module>, String> {
     if delta != 0 {
         let (rva, sz) = info.dirs[pe::DIR_BASERELOC];
         if sz == 0 {
-            return Err(format!("{name}: preferred base {:#x} unavailable and image has no relocations", info.image_base));
+            return Err(format!(
+                "{name}: preferred base {:#x} unavailable and image has no relocations",
+                info.image_base
+            ));
         }
         unsafe { apply_relocs(base, rva as usize, sz as usize, delta)? };
     }
 
     let (mut exports, mut ordinals, forwards) = unsafe { read_exports(base, &info) };
-    for o in EXPORT_OVERRIDES.lock().unwrap().iter_mut().filter(|o| o.0 == name) {
+    for o in EXPORT_OVERRIDES
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .filter(|o| o.0 == name)
+    {
         if let Some(own) = exports.get(&o.1).copied() {
             o.3 = own;
             exports.insert(o.1.clone(), o.2);
             for a in ordinals.values_mut().filter(|a| **a == own) {
                 *a = o.2;
             }
-            eprintln!("[xhost]   {name}: export {} ({own:#x}) replaced by the host's", o.1);
+            eprintln!(
+                "[xhost]   {name}: export {} ({own:#x}) replaced by the host's",
+                o.1
+            );
         }
     }
     let (pd_rva, pd_size) = info.dirs[pe::DIR_EXCEPTION];
@@ -317,13 +381,21 @@ pub fn load(path: &Path) -> Result<Arc<Module>, String> {
         path: path.to_path_buf(),
         base,
         size,
-        entry: if info.entry_rva != 0 { base + info.entry_rva as usize } else { 0 },
+        entry: if info.entry_rva != 0 {
+            base + info.entry_rva as usize
+        } else {
+            0
+        },
         is_dll: info.is_dll,
         stack_reserve: info.stack_reserve as usize,
         exports,
         ordinals,
         forwards,
-        pdata: if pd_size != 0 { base + pd_rva as usize } else { 0 },
+        pdata: if pd_size != 0 {
+            base + pd_rva as usize
+        } else {
+            0
+        },
         pdata_count: pd_size as usize / 12,
         tls,
         info: info.clone(),
@@ -385,7 +457,11 @@ unsafe fn apply_relocs(base: usize, rva: usize, size: usize, delta: i64) -> Resu
     Ok(())
 }
 
-type ExportTables = (HashMap<String, usize>, HashMap<u32, usize>, HashMap<String, String>);
+type ExportTables = (
+    HashMap<String, usize>,
+    HashMap<u32, usize>,
+    HashMap<String, String>,
+);
 
 unsafe fn read_exports(base: usize, info: &PeInfo) -> ExportTables {
     let mut names = HashMap::new();
@@ -523,7 +599,11 @@ unsafe fn bind_imports(m: &Arc<Module>) -> (usize, usize, usize) {
 
 unsafe fn protect_sections(m: &Module) {
     unsafe {
-        crate::services::memory::vm::host_protect(m.base, page_up(m.info.size_of_headers as usize), libc::PROT_READ);
+        crate::services::memory::vm::host_protect(
+            m.base,
+            page_up(m.info.size_of_headers as usize),
+            libc::PROT_READ,
+        );
         for s in &m.info.sections {
             let mut prot = 0;
             if s.chars & pe::SCN_MEM_READ != 0 {

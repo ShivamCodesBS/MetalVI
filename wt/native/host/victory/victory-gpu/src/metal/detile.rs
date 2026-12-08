@@ -32,9 +32,10 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
-    MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLibrary, MTLOrigin, MTLResource,
-    MTLResourceOptions, MTLResourceUsage, MTLSize, MTLStorageMode, MTLTexture, MTLTextureType, MTLTextureUsage,
+    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
+    MTLCommandQueue, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLibrary,
+    MTLOrigin, MTLResource, MTLResourceOptions, MTLResourceUsage, MTLSize, MTLStorageMode,
+    MTLTexture, MTLTextureType, MTLTextureUsage,
 };
 use victory_formats::texture::{Dimension, Layout, Swizzle};
 
@@ -195,7 +196,11 @@ fn swizzle_axes(layout: &Layout) -> ([u8; 8], u32, [u8; 8], u32, [u8; 8], u32) {
         return ([0; 8], 0, [0; 8], 0, [0; 8], 0);
     }
     let display = matches!(layout.desc.swizzle.0, 2 | 6 | 10 | 18 | 22 | 26);
-    let kind = if layout.thick { 2 } else { usize::from(display) };
+    let kind = if layout.thick {
+        2
+    } else {
+        usize::from(display)
+    };
     let element_log2 = layout.desc.element_bytes.trailing_zeros() as usize;
     let block_log2 = layout.alignment.trailing_zeros();
     let mut axes: [Vec<u8>; 3] = Default::default();
@@ -238,7 +243,12 @@ struct Pipelines {
 
 static PIPELINES: Mutex<Option<Pipelines>> = Mutex::new(None);
 
-fn pipelines(host: &Host) -> Option<(Shared<ProtocolObject<dyn MTLComputePipelineState>>, Shared<ProtocolObject<dyn MTLComputePipelineState>>)> {
+fn pipelines(
+    host: &Host,
+) -> Option<(
+    Shared<ProtocolObject<dyn MTLComputePipelineState>>,
+    Shared<ProtocolObject<dyn MTLComputePipelineState>>,
+)> {
     let dev_ptr = (&*host.device as *const ProtocolObject<dyn MTLDevice>) as *const () as usize;
     let mut guard = PIPELINES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = guard.as_ref()
@@ -248,12 +258,25 @@ fn pipelines(host: &Host) -> Option<(Shared<ProtocolObject<dyn MTLComputePipelin
     }
     let built = autoreleasepool(|_| {
         let src = NSString::from_str(SOURCE);
-        let lib = host.device.newLibraryWithSource_options_error(&src, None).ok()?;
+        let lib = host
+            .device
+            .newLibraryWithSource_options_error(&src, None)
+            .ok()?;
         let detile_fn = lib.newFunctionWithName(&NSString::from_str("detile_subresource"))?;
         let hash_fn = lib.newFunctionWithName(&NSString::from_str("fingerprint_batch"))?;
-        let detile = host.device.newComputePipelineStateWithFunction_error(&detile_fn).ok()?;
-        let hash = host.device.newComputePipelineStateWithFunction_error(&hash_fn).ok()?;
-        Some(Pipelines { device_ptr: dev_ptr, detile: Shared(detile), hash: Shared(hash) })
+        let detile = host
+            .device
+            .newComputePipelineStateWithFunction_error(&detile_fn)
+            .ok()?;
+        let hash = host
+            .device
+            .newComputePipelineStateWithFunction_error(&hash_fn)
+            .ok()?;
+        Some(Pipelines {
+            device_ptr: dev_ptr,
+            detile: Shared(detile),
+            hash: Shared(hash),
+        })
     })?;
     let pair = (built.detile.clone(), built.hash.clone());
     *guard = Some(built);
@@ -329,7 +352,10 @@ static HAS_PENDING: AtomicBool = AtomicBool::new(false);
 static HAS_HASHES: AtomicBool = AtomicBool::new(false);
 
 fn cmd_done(status: MTLCommandBufferStatus) -> bool {
-    matches!(status, MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error)
+    matches!(
+        status,
+        MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error
+    )
 }
 
 fn queue_ptr(host: &Host) -> usize {
@@ -352,7 +378,10 @@ fn acquire_slot(state: &mut DetileState, host: &Host) -> Option<usize> {
     // Prefer an already-finished slot.
     for i in 0..state.slots.len() {
         let idx = (state.next_slot + i) % state.slots.len();
-        let free = state.slots[idx].in_flight.as_ref().is_none_or(|c| cmd_done(c.status()));
+        let free = state.slots[idx]
+            .in_flight
+            .as_ref()
+            .is_none_or(|c| cmd_done(c.status()));
         if free {
             state.slots[idx].in_flight = None;
             state.slots[idx].last_used_frame = frame;
@@ -362,9 +391,16 @@ fn acquire_slot(state: &mut DetileState, host: &Host) -> Option<usize> {
     }
     // Lazily grow up to RING_SLOTS.
     if state.slots.len() < RING_SLOTS {
-        let buf = host.device.newBufferWithLength_options(size, MTLResourceOptions::StorageModePrivate)?;
+        let buf = host
+            .device
+            .newBufferWithLength_options(size, MTLResourceOptions::StorageModePrivate)?;
         let idx = state.slots.len();
-        state.slots.push(ScratchSlot { device_ptr: dev, buffer: Shared(buf), in_flight: None, last_used_frame: frame });
+        state.slots.push(ScratchSlot {
+            device_ptr: dev,
+            buffer: Shared(buf),
+            in_flight: None,
+            last_used_frame: frame,
+        });
         state.next_slot = (idx + 1) % RING_SLOTS;
         return Some(idx);
     }
@@ -381,14 +417,19 @@ fn acquire_slot(state: &mut DetileState, host: &Host) -> Option<usize> {
 /// Drops completed detile scratch slots beyond 1 warm slot that have been idle
 /// for >= 60 frames, reclaiming up to 24 MiB of burst `StorageModePrivate` RAM.
 pub(crate) fn trim_idle_scratch(frame: u64) {
-    let Ok(mut state) = DETILE.try_lock() else { return };
+    let Ok(mut state) = DETILE.try_lock() else {
+        return;
+    };
     if state.pending.is_some() || state.slots.len() <= 1 {
         return;
     }
     let mut kept = 0usize;
     let mut i = 0;
     while i < state.slots.len() {
-        let idle = state.slots[i].in_flight.as_ref().is_none_or(|c| cmd_done(c.status()))
+        let idle = state.slots[i]
+            .in_flight
+            .as_ref()
+            .is_none_or(|c| cmd_done(c.status()))
             && frame.saturating_sub(state.slots[i].last_used_frame) >= 60;
         if idle && kept >= 1 {
             state.slots.swap_remove(i);
@@ -407,7 +448,10 @@ pub(crate) fn trim_idle_scratch(frame: u64) {
 fn ensure_batch<'a>(state: &'a mut DetileState, host: &Host) -> Option<&'a mut PendingBatch> {
     let qptr = queue_ptr(host);
     let dptr = device_ptr(host);
-    let needs_flush = state.pending.as_ref().is_some_and(|b| b.queue_ptr != qptr || b.device_ptr != dptr);
+    let needs_flush = state
+        .pending
+        .as_ref()
+        .is_some_and(|b| b.queue_ptr != qptr || b.device_ptr != dptr);
     if needs_flush {
         flush_locked(state, false);
     }
@@ -461,8 +505,10 @@ fn flush_locked(state: &mut DetileState, wait: bool) {
             let jobs_bytes = count * size_of::<HashJob>();
             let out_bytes = count * size_of::<u64>();
             if let (Some(job_buf), Some(out_buf)) = (
-                host.device.newBufferWithLength_options(jobs_bytes, MTLResourceOptions::StorageModeShared),
-                host.device.newBufferWithLength_options(out_bytes, MTLResourceOptions::StorageModeShared),
+                host.device
+                    .newBufferWithLength_options(jobs_bytes, MTLResourceOptions::StorageModeShared),
+                host.device
+                    .newBufferWithLength_options(out_bytes, MTLResourceOptions::StorageModeShared),
             ) {
                 // SAFETY: `job_buf` has `jobs_bytes` bytes of shared memory.
                 unsafe {
@@ -485,8 +531,16 @@ fn flush_locked(state: &mut DetileState, wait: bool) {
                     );
                 }
                 batch.compute.dispatchThreadgroups_threadsPerThreadgroup(
-                    MTLSize { width: count, height: 1, depth: 1 },
-                    MTLSize { width: 64, height: 1, depth: 1 },
+                    MTLSize {
+                        width: count,
+                        height: 1,
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width: 64,
+                        height: 1,
+                        depth: 1,
+                    },
                 );
                 GPU_HASH_BATCHES.fetch_add(1, Relaxed);
                 GPU_HASH_JOBS.fetch_add(count as u64, Relaxed);
@@ -625,13 +679,32 @@ pub(crate) fn enqueue_upload(
         return None;
     }
     let is_3d = layout.desc.dimension == Dimension::Tex3d;
-    let is_1d = matches!(dst_texture.0.textureType(), MTLTextureType::Type1D | MTLTextureType::Type1DArray);
+    let is_1d = matches!(
+        dst_texture.0.textureType(),
+        MTLTextureType::Type1D | MTLTextureType::Type1DArray
+    );
     let is_linear = layout.desc.swizzle == Swizzle::LINEAR;
-    let block_log2 = if is_linear { 0 } else { layout.alignment.trailing_zeros() };
+    let block_log2 = if is_linear {
+        0
+    } else {
+        layout.alignment.trailing_zeros()
+    };
     let (x_bits, x_count, y_bits, y_count, z_bits, z_count) = swizzle_axes(layout);
-    let (x_shift, x_mask) = if is_linear { (0, 0) } else { (layout.block[0].trailing_zeros(), layout.block[0] - 1) };
-    let (y_shift, y_mask) = if is_linear { (0, 0) } else { (layout.block[1].trailing_zeros(), layout.block[1] - 1) };
-    let (z_shift, z_mask) = if is_linear || !layout.thick { (0, 0) } else { (layout.block[2].trailing_zeros(), layout.block[2] - 1) };
+    let (x_shift, x_mask) = if is_linear {
+        (0, 0)
+    } else {
+        (layout.block[0].trailing_zeros(), layout.block[0] - 1)
+    };
+    let (y_shift, y_mask) = if is_linear {
+        (0, 0)
+    } else {
+        (layout.block[1].trailing_zeros(), layout.block[1] - 1)
+    };
+    let (z_shift, z_mask) = if is_linear || !layout.thick {
+        (0, 0)
+    } else {
+        (layout.block[2].trailing_zeros(), layout.block[2] - 1)
+    };
     let src_aligned = u32::from(src_view.offset.is_multiple_of(element_bytes as usize));
     let cap = scratch_size();
 
@@ -640,7 +713,9 @@ pub(crate) fn enqueue_upload(
     let end_level = host_mips + skip;
     let mut mip_plans = Vec::with_capacity((end_level - start_level) as usize);
     for level in start_level..end_level {
-        let Some(mip) = layout.mips.get(level as usize) else { break };
+        let Some(mip) = layout.mips.get(level as usize) else {
+            break;
+        };
         let depth_or_slices = if is_3d { mip.depth } else { slices };
         if mip.width == 0 || mip.height == 0 || depth_or_slices == 0 {
             continue;
@@ -653,7 +728,15 @@ pub(crate) fn enqueue_upload(
             return None;
         }
         let (w, h, d) = level_size(level - skip);
-        mip_plans.push((level, *mip, depth_or_slices, row_pitch, depth_pitch, total, (w as usize, h as usize, d as usize)));
+        mip_plans.push((
+            level,
+            *mip,
+            depth_or_slices,
+            row_pitch,
+            depth_pitch,
+            total,
+            (w as usize, h as usize, d as usize),
+        ));
     }
 
     let mut state = DETILE.lock().unwrap_or_else(|e| e.into_inner());
@@ -661,9 +744,15 @@ pub(crate) fn enqueue_upload(
     let mut total_bytes = 0u64;
     let src_ptr = Retained::as_ptr(&src_view.buffer.0) as *const () as usize;
 
-    for (idx, (level, mip, depth_or_slices, row_pitch, depth_pitch, total, (w, h, d))) in mip_plans.into_iter().enumerate() {
+    for (idx, (level, mip, depth_or_slices, row_pitch, depth_pitch, total, (w, h, d))) in
+        mip_plans.into_iter().enumerate()
+    {
         let aligned_total = total.next_multiple_of(ALIGN_256);
-        if state.pending.as_ref().is_some_and(|b| b.cursor + aligned_total > cap) {
+        if state
+            .pending
+            .as_ref()
+            .is_some_and(|b| b.cursor + aligned_total > cap)
+        {
             flush_locked(&mut state, false);
         }
         // Ensure batch is open; split borrows cleanly by reading slot index first.
@@ -675,7 +764,10 @@ pub(crate) fn enqueue_upload(
         let batch = state.pending.as_mut()?;
 
         if batch.src_ptrs.insert(src_ptr) {
-            batch.compute.useResource_usage(ProtocolObject::from_ref(&*src_view.buffer.0), MTLResourceUsage::Read);
+            batch.compute.useResource_usage(
+                ProtocolObject::from_ref(&*src_view.buffer.0),
+                MTLResourceUsage::Read,
+            );
             batch.retained_src.push(src_view.buffer.clone());
         }
 
@@ -715,8 +807,12 @@ pub(crate) fn enqueue_upload(
         batch.compute.setComputePipelineState(&detile_pso.0);
         // SAFETY: buffers 0 and 1 match `detile_subresource`, buffer 2 holds `DetileParams`.
         unsafe {
-            batch.compute.setBuffer_offset_atIndex(Some(&src_view.buffer.0), 0, 0);
-            batch.compute.setBuffer_offset_atIndex(Some(&scratch_buf.0), 0, 1);
+            batch
+                .compute
+                .setBuffer_offset_atIndex(Some(&src_view.buffer.0), 0, 0);
+            batch
+                .compute
+                .setBuffer_offset_atIndex(Some(&scratch_buf.0), 0, 1);
             batch.compute.setBytes_length_atIndex(
                 NonNull::new_unchecked((&raw const params).cast_mut().cast()),
                 size_of::<DetileParams>(),
@@ -724,12 +820,24 @@ pub(crate) fn enqueue_upload(
             );
         }
         let tg = if mip.height == 1 {
-            MTLSize { width: 64.min(mip.width as usize).max(1), height: 1, depth: 1 }
+            MTLSize {
+                width: 64.min(mip.width as usize).max(1),
+                height: 1,
+                depth: 1,
+            }
         } else {
-            MTLSize { width: 8.min(mip.width as usize).max(1), height: 8.min(mip.height as usize).max(1), depth: 1 }
+            MTLSize {
+                width: 8.min(mip.width as usize).max(1),
+                height: 8.min(mip.height as usize).max(1),
+                depth: 1,
+            }
         };
         batch.compute.dispatchThreads_threadsPerThreadgroup(
-            MTLSize { width: mip.width as usize, height: mip.height as usize, depth: depth_or_slices as usize },
+            MTLSize {
+                width: mip.width as usize,
+                height: mip.height as usize,
+                depth: depth_or_slices as usize,
+            },
             tg,
         );
 
@@ -746,7 +854,11 @@ pub(crate) fn enqueue_upload(
             });
             subresources += 1;
         } else {
-            let (bpr, bpi) = if is_1d { (0, 0) } else { (row_pitch, depth_pitch) };
+            let (bpr, bpi) = if is_1d {
+                (0, 0)
+            } else {
+                (row_pitch, depth_pitch)
+            };
             for slice in 0..slices as usize {
                 batch.copies.push(PendingCopy {
                     src_offset: dst_base + slice * depth_pitch,
@@ -769,15 +881,26 @@ pub(crate) fn enqueue_upload(
             && req.byte_len > 0
         {
             let gpu_addr = src_view.buffer.0.gpuAddress() + src_view.offset as u64;
-            batch.hash_jobs.push(HashJob { src_gpu_addr: gpu_addr, byte_len: req.byte_len, whole: u32::from(req.whole) });
-            batch.hash_targets.push(PendingHashTarget { texture: req.texture.clone(), upload_gen: req.upload_gen, baseline: true });
+            batch.hash_jobs.push(HashJob {
+                src_gpu_addr: gpu_addr,
+                byte_len: req.byte_len,
+                whole: u32::from(req.whole),
+            });
+            batch.hash_targets.push(PendingHashTarget {
+                texture: req.texture.clone(),
+                upload_gen: req.upload_gen,
+                baseline: true,
+            });
             GPU_HASH_BYTES.fetch_add(u64::from(req.byte_len), Relaxed);
         }
     }
 
     GPU_UPLOADS.fetch_add(1, Relaxed);
     GPU_UPLOAD_BYTES.fetch_add(total_bytes, Relaxed);
-    Some(GpuUploadResult { subresources, bytes: total_bytes })
+    Some(GpuUploadResult {
+        subresources,
+        bytes: total_bytes,
+    })
 }
 
 /// Request for a batched GPU texture fingerprint check.
@@ -796,14 +919,30 @@ pub(crate) fn submit_fingerprints(host: &Host, reqs: Vec<FingerprintReq>) -> boo
     if reqs.is_empty() {
         return true;
     }
-    let Some((_, hash_pso)) = pipelines(host) else { return false };
+    let Some((_, hash_pso)) = pipelines(host) else {
+        return false;
+    };
     let count = reqs.len();
     let jobs_bytes = count * size_of::<HashJob>();
     let out_bytes = count * size_of::<u64>();
-    let Some(job_buf) = host.device.newBufferWithLength_options(jobs_bytes, MTLResourceOptions::StorageModeShared) else { return false };
-    let Some(out_buf) = host.device.newBufferWithLength_options(out_bytes, MTLResourceOptions::StorageModeShared) else { return false };
-    let Some(commands) = host.queue.commandBuffer() else { return false };
-    let Some(compute) = commands.computeCommandEncoder() else { return false };
+    let Some(job_buf) = host
+        .device
+        .newBufferWithLength_options(jobs_bytes, MTLResourceOptions::StorageModeShared)
+    else {
+        return false;
+    };
+    let Some(out_buf) = host
+        .device
+        .newBufferWithLength_options(out_bytes, MTLResourceOptions::StorageModeShared)
+    else {
+        return false;
+    };
+    let Some(commands) = host.queue.commandBuffer() else {
+        return false;
+    };
+    let Some(compute) = commands.computeCommandEncoder() else {
+        return false;
+    };
 
     let mut jobs = Vec::with_capacity(count);
     let mut targets = Vec::with_capacity(count);
@@ -814,18 +953,37 @@ pub(crate) fn submit_fingerprints(host: &Host, reqs: Vec<FingerprintReq>) -> boo
     for r in reqs {
         let ptr = Retained::as_ptr(&r.src_view.buffer.0) as *const () as usize;
         if seen_ptrs.insert(ptr) {
-            compute.useResource_usage(ProtocolObject::from_ref(&*r.src_view.buffer.0), MTLResourceUsage::Read);
+            compute.useResource_usage(
+                ProtocolObject::from_ref(&*r.src_view.buffer.0),
+                MTLResourceUsage::Read,
+            );
             retained_src.push(r.src_view.buffer.clone());
         }
         let gpu_addr = r.src_view.buffer.0.gpuAddress() + r.src_view.offset as u64;
-        jobs.push(HashJob { src_gpu_addr: gpu_addr, byte_len: r.byte_len, whole: u32::from(r.whole) });
-        targets.push(PendingHashTarget { texture: r.texture, upload_gen: r.upload_gen, baseline: false });
-        bytes += if r.whole { u64::from(r.byte_len) } else { u64::from((r.byte_len / 64).min(256) * 64) };
+        jobs.push(HashJob {
+            src_gpu_addr: gpu_addr,
+            byte_len: r.byte_len,
+            whole: u32::from(r.whole),
+        });
+        targets.push(PendingHashTarget {
+            texture: r.texture,
+            upload_gen: r.upload_gen,
+            baseline: false,
+        });
+        bytes += if r.whole {
+            u64::from(r.byte_len)
+        } else {
+            u64::from((r.byte_len / 64).min(256) * 64)
+        };
     }
 
     // SAFETY: `job_buf` has `jobs_bytes` bytes of shared memory.
     unsafe {
-        std::ptr::copy_nonoverlapping(jobs.as_ptr().cast::<u8>(), job_buf.contents().as_ptr().cast::<u8>(), jobs_bytes);
+        std::ptr::copy_nonoverlapping(
+            jobs.as_ptr().cast::<u8>(),
+            job_buf.contents().as_ptr().cast::<u8>(),
+            jobs_bytes,
+        );
     }
 
     let count_u32 = count as u32;
@@ -841,8 +999,16 @@ pub(crate) fn submit_fingerprints(host: &Host, reqs: Vec<FingerprintReq>) -> boo
         );
     }
     compute.dispatchThreadgroups_threadsPerThreadgroup(
-        MTLSize { width: count, height: 1, depth: 1 },
-        MTLSize { width: 64, height: 1, depth: 1 },
+        MTLSize {
+            width: count,
+            height: 1,
+            depth: 1,
+        },
+        MTLSize {
+            width: 64,
+            height: 1,
+            depth: 1,
+        },
     );
     compute.endEncoding();
     commands.commit();
@@ -890,7 +1056,9 @@ pub(crate) fn poll_fingerprints() {
         }
         let n = batch.targets.len();
         // SAFETY: `out_buf` is `StorageModeShared`, holds `n` `u64`s, and the GPU finished.
-        let hashes = unsafe { std::slice::from_raw_parts(batch.out_buf.0.contents().as_ptr().cast::<u64>(), n) };
+        let hashes = unsafe {
+            std::slice::from_raw_parts(batch.out_buf.0.contents().as_ptr().cast::<u64>(), n)
+        };
         for (target, &hash) in batch.targets.into_iter().zip(hashes) {
             if let Some(tex) = target.texture.upgrade()
                 && tex.apply_gpu_fingerprint(hash, target.upload_gen, target.baseline)
@@ -928,7 +1096,14 @@ mod tests {
     use objc2_metal::MTLRegion;
     use victory_formats::texture::TextureDesc;
 
-    fn make_desc(dim: u32, format: u32, width: u64, height: u32, depth_or_array: u16, mips: u16) -> ResourceDesc {
+    fn make_desc(
+        dim: u32,
+        format: u32,
+        width: u64,
+        height: u32,
+        depth_or_array: u16,
+        mips: u16,
+    ) -> ResourceDesc {
         ResourceDesc {
             dimension: dim,
             alignment: 0,
@@ -944,13 +1119,36 @@ mod tests {
         }
     }
 
-    fn run_gpu_hash(host: &Host, buf: &ProtocolObject<dyn MTLBuffer>, offset: usize, len: u32, whole: bool) -> u64 {
+    fn run_gpu_hash(
+        host: &Host,
+        buf: &ProtocolObject<dyn MTLBuffer>,
+        offset: usize,
+        len: u32,
+        whole: bool,
+    ) -> u64 {
         let (_, hash_pso) = pipelines(host).expect("hash pipeline");
-        let job = HashJob { src_gpu_addr: buf.gpuAddress() + offset as u64, byte_len: len, whole: u32::from(whole) };
-        let job_buf = host.device.newBufferWithLength_options(size_of::<HashJob>(), MTLResourceOptions::StorageModeShared).unwrap();
-        let out_buf = host.device.newBufferWithLength_options(size_of::<u64>(), MTLResourceOptions::StorageModeShared).unwrap();
+        let job = HashJob {
+            src_gpu_addr: buf.gpuAddress() + offset as u64,
+            byte_len: len,
+            whole: u32::from(whole),
+        };
+        let job_buf = host
+            .device
+            .newBufferWithLength_options(
+                size_of::<HashJob>(),
+                MTLResourceOptions::StorageModeShared,
+            )
+            .unwrap();
+        let out_buf = host
+            .device
+            .newBufferWithLength_options(size_of::<u64>(), MTLResourceOptions::StorageModeShared)
+            .unwrap();
         unsafe {
-            std::ptr::copy_nonoverlapping((&raw const job).cast::<u8>(), job_buf.contents().as_ptr().cast::<u8>(), size_of::<HashJob>());
+            std::ptr::copy_nonoverlapping(
+                (&raw const job).cast::<u8>(),
+                job_buf.contents().as_ptr().cast::<u8>(),
+                size_of::<HashJob>(),
+            );
         }
         let cmd = host.queue.commandBuffer().unwrap();
         let enc = cmd.computeCommandEncoder().unwrap();
@@ -960,11 +1158,23 @@ mod tests {
         unsafe {
             enc.setBuffer_offset_atIndex(Some(&job_buf), 0, 0);
             enc.setBuffer_offset_atIndex(Some(&out_buf), 0, 1);
-            enc.setBytes_length_atIndex(NonNull::new_unchecked((&raw const count).cast_mut().cast()), size_of::<u32>(), 2);
+            enc.setBytes_length_atIndex(
+                NonNull::new_unchecked((&raw const count).cast_mut().cast()),
+                size_of::<u32>(),
+                2,
+            );
         }
         enc.dispatchThreadgroups_threadsPerThreadgroup(
-            MTLSize { width: 1, height: 1, depth: 1 },
-            MTLSize { width: 64, height: 1, depth: 1 },
+            MTLSize {
+                width: 1,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 64,
+                height: 1,
+                depth: 1,
+            },
         );
         enc.endEncoding();
         cmd.commit();
@@ -982,13 +1192,13 @@ mod tests {
 
         // 1. 2D mip-chained formats (default console layout, including mip tails + BC sub-4x4 mips)
         for (dxgi, bpe, block, w, h, mips, slices) in [
-            (28u32, 4usize, 1u32, 256u64, 128u32, 0u16, 1u16),   // RGBA8 full mip chain + tail
-            (61, 1, 1, 1920, 1088, 1, 1),                        // R8 1080p Y-plane
-            (10, 8, 1, 128, 96, 0, 1),                           // RGBA16F non-pow2 + tail
-            (2, 16, 1, 64, 64, 0, 1),                            // RGBA32F 16-byte element
-            (71, 8, 4, 256, 128, 0, 1),                          // BC1 8-byte block + 2x1 / 1x1 mips
-            (98, 16, 4, 128, 128, 0, 4),                         // BC7 2D array (4 slices)
-            (28, 4, 1, 64, 48, 4, 3),                            // RGBA8 2D array (3 slices)
+            (28u32, 4usize, 1u32, 256u64, 128u32, 0u16, 1u16), // RGBA8 full mip chain + tail
+            (61, 1, 1, 1920, 1088, 1, 1),                      // R8 1080p Y-plane
+            (10, 8, 1, 128, 96, 0, 1),                         // RGBA16F non-pow2 + tail
+            (2, 16, 1, 64, 64, 0, 1),                          // RGBA32F 16-byte element
+            (71, 8, 4, 256, 128, 0, 1),                        // BC1 8-byte block + 2x1 / 1x1 mips
+            (98, 16, 4, 128, 128, 0, 4),                       // BC7 2D array (4 slices)
+            (28, 4, 1, 64, 48, 4, 3),                          // RGBA8 2D array (3 slices)
         ] {
             let d = make_desc(3, dxgi, w, h, slices, mips);
             let layout = &crate::resource::texture_layout(&d).unwrap().planes[0].layout;
@@ -1000,22 +1210,54 @@ mod tests {
                 for slice in 0..slices as u32 {
                     let mut linear = vec![0u8; row * mip.height as usize];
                     for (i, b) in linear.iter_mut().enumerate() {
-                        *b = ((i as u32).wrapping_mul(17).wrapping_add(level as u32 * 41 + slice * 73 + dxgi)) as u8;
+                        *b = ((i as u32)
+                            .wrapping_mul(17)
+                            .wrapping_add(level as u32 * 41 + slice * 73 + dxgi))
+                            as u8;
                     }
-                    layout.tile(&mut tiled, level as u32, slice, &linear, row, linear.len()).unwrap();
+                    layout
+                        .tile(&mut tiled, level as u32, slice, &linear, row, linear.len())
+                        .unwrap();
                     level_slices.push(linear);
                 }
                 expected.push(level_slices);
             }
             // Place at an unaligned offset inside a shared MTLBuffer too (test offset handling).
             let src_off = 256usize;
-            let src_buf = host.device.newBufferWithLength_options(src_off + tiled.len(), MTLResourceOptions::StorageModeShared).unwrap();
+            let src_buf = host
+                .device
+                .newBufferWithLength_options(
+                    src_off + tiled.len(),
+                    MTLResourceOptions::StorageModeShared,
+                )
+                .unwrap();
             unsafe {
-                std::ptr::copy_nonoverlapping(tiled.as_ptr(), src_buf.contents().as_ptr().cast::<u8>().add(src_off), tiled.len());
+                std::ptr::copy_nonoverlapping(
+                    tiled.as_ptr(),
+                    src_buf.contents().as_ptr().cast::<u8>().add(src_off),
+                    tiled.len(),
+                );
             }
-            let view = View { buffer: Shared(src_buf), offset: src_off, copy: false, arena_resident: false };
+            let view = View {
+                buffer: Shared(src_buf),
+                offset: src_off,
+                copy: false,
+                arena_resident: false,
+            };
             let tex = HostTexture::make(host, &d, 0).unwrap();
-            let res = enqueue_upload(host, tex.texture(), layout, &view, 0, 0, tex.mips, tex.slices, |l| tex.level_size(l), None).expect("gpu detile");
+            let res = enqueue_upload(
+                host,
+                tex.texture(),
+                layout,
+                &view,
+                0,
+                0,
+                tex.mips,
+                tex.slices,
+                |l| tex.level_size(l),
+                None,
+            )
+            .expect("gpu detile");
             assert_eq!(res.subresources, tex.mips * tex.slices);
             flush_and_wait();
 
@@ -1026,19 +1268,27 @@ mod tests {
                 let mut back = vec![0u8; row * eh as usize];
                 for (slice, want) in slice_list.iter().enumerate() {
                     unsafe {
-                        tex.texture().getBytes_bytesPerRow_bytesPerImage_fromRegion_mipmapLevel_slice(
-                            NonNull::new(back.as_mut_ptr().cast()).unwrap(),
-                            row,
-                            back.len(),
-                            MTLRegion {
-                                origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                                size: MTLSize { width: lw as usize, height: lh as usize, depth: 1 },
-                            },
-                            level,
-                            slice,
-                        );
+                        tex.texture()
+                            .getBytes_bytesPerRow_bytesPerImage_fromRegion_mipmapLevel_slice(
+                                NonNull::new(back.as_mut_ptr().cast()).unwrap(),
+                                row,
+                                back.len(),
+                                MTLRegion {
+                                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                                    size: MTLSize {
+                                        width: lw as usize,
+                                        height: lh as usize,
+                                        depth: 1,
+                                    },
+                                },
+                                level,
+                                slice,
+                            );
                     }
-                    assert_eq!(&back, want, "dxgi={dxgi} {w}x{h}x{slices} level={level} slice={slice}");
+                    assert_eq!(
+                        &back, want,
+                        "dxgi={dxgi} {w}x{h}x{slices} level={level} slice={slice}"
+                    );
                 }
             }
         }
@@ -1054,7 +1304,16 @@ mod tests {
             (Dimension::Tex3d, Swizzle::SW_64KB_S, 64, 32, 16, 4),
             (Dimension::Tex1d, Swizzle::LINEAR, 256, 1, 1, 1),
         ] {
-            let td = TextureDesc { dimension: dim, width: w, height: h, depth_or_array: d, mips, format: 28, samples: 1, swizzle };
+            let td = TextureDesc {
+                dimension: dim,
+                width: w,
+                height: h,
+                depth_or_array: d,
+                mips,
+                format: 28,
+                samples: 1,
+                swizzle,
+            };
             let layout = &victory_formats::texture::Texture::new(&td).unwrap().planes[0].layout;
             let mut tiled = vec![0u8; layout.size as usize];
             let mut expected = Vec::new();
@@ -1063,20 +1322,53 @@ mod tests {
                 let image = row * mip.height as usize;
                 let mut linear = vec![0u8; image * mip.depth as usize];
                 for (i, b) in linear.iter_mut().enumerate() {
-                    *b = ((i as u32).wrapping_mul(29).wrapping_add(level as u32 * 53 + swizzle.0 * 7)) as u8;
+                    *b = ((i as u32)
+                        .wrapping_mul(29)
+                        .wrapping_add(level as u32 * 53 + swizzle.0 * 7))
+                        as u8;
                 }
-                layout.tile(&mut tiled, level as u32, 0, &linear, row, image).unwrap();
+                layout
+                    .tile(&mut tiled, level as u32, 0, &linear, row, image)
+                    .unwrap();
                 expected.push(linear);
             }
-            let src_buf = host.device.newBufferWithLength_options(tiled.len(), MTLResourceOptions::StorageModeShared).unwrap();
+            let src_buf = host
+                .device
+                .newBufferWithLength_options(tiled.len(), MTLResourceOptions::StorageModeShared)
+                .unwrap();
             unsafe {
-                std::ptr::copy_nonoverlapping(tiled.as_ptr(), src_buf.contents().as_ptr().cast::<u8>(), tiled.len());
+                std::ptr::copy_nonoverlapping(
+                    tiled.as_ptr(),
+                    src_buf.contents().as_ptr().cast::<u8>(),
+                    tiled.len(),
+                );
             }
-            let view = View { buffer: Shared(src_buf), offset: 0, copy: false, arena_resident: false };
-            let rd_dim = match dim { Dimension::Tex1d => 2, Dimension::Tex2d => 3, Dimension::Tex3d => 4 };
+            let view = View {
+                buffer: Shared(src_buf),
+                offset: 0,
+                copy: false,
+                arena_resident: false,
+            };
+            let rd_dim = match dim {
+                Dimension::Tex1d => 2,
+                Dimension::Tex2d => 3,
+                Dimension::Tex3d => 4,
+            };
             let rd = make_desc(rd_dim, 28, u64::from(w), h, d as u16, mips as u16);
             let tex = HostTexture::make(host, &rd, 0).unwrap();
-            enqueue_upload(host, tex.texture(), layout, &view, 0, 0, tex.mips, tex.slices, |l| tex.level_size(l), None).expect("gpu detile swizzle");
+            enqueue_upload(
+                host,
+                tex.texture(),
+                layout,
+                &view,
+                0,
+                0,
+                tex.mips,
+                tex.slices,
+                |l| tex.level_size(l),
+                None,
+            )
+            .expect("gpu detile swizzle");
             flush_and_wait();
 
             for (level, want) in expected.iter().enumerate() {
@@ -1085,17 +1377,22 @@ mod tests {
                 let image = row * lh as usize;
                 let mut back = vec![0u8; image * ld as usize];
                 unsafe {
-                    tex.texture().getBytes_bytesPerRow_bytesPerImage_fromRegion_mipmapLevel_slice(
-                        NonNull::new(back.as_mut_ptr().cast()).unwrap(),
-                        if dim == Dimension::Tex1d { 0 } else { row },
-                        if dim == Dimension::Tex3d { image } else { 0 },
-                        MTLRegion {
-                            origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                            size: MTLSize { width: lw as usize, height: lh as usize, depth: ld as usize },
-                        },
-                        level,
-                        0,
-                    );
+                    tex.texture()
+                        .getBytes_bytesPerRow_bytesPerImage_fromRegion_mipmapLevel_slice(
+                            NonNull::new(back.as_mut_ptr().cast()).unwrap(),
+                            if dim == Dimension::Tex1d { 0 } else { row },
+                            if dim == Dimension::Tex3d { image } else { 0 },
+                            MTLRegion {
+                                origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                                size: MTLSize {
+                                    width: lw as usize,
+                                    height: lh as usize,
+                                    depth: ld as usize,
+                                },
+                            },
+                            level,
+                            0,
+                        );
                 }
                 assert_eq!(&back, want, "dim={dim:?} swizzle={swizzle:?} level={level}");
             }
@@ -1108,8 +1405,11 @@ mod tests {
     fn gpu_fingerprint_detects_single_byte_mutations() {
         let Some(host) = test_host() else { return };
         let len = 131_077usize; // intentionally not a multiple of 8
-        let offset = 3usize;    // intentionally unaligned base
-        let buf = host.device.newBufferWithLength_options(offset + len, MTLResourceOptions::StorageModeShared).unwrap();
+        let offset = 3usize; // intentionally unaligned base
+        let buf = host
+            .device
+            .newBufferWithLength_options(offset + len, MTLResourceOptions::StorageModeShared)
+            .unwrap();
         let ptr = unsafe { buf.contents().as_ptr().cast::<u8>().add(offset) };
         unsafe {
             for i in 0..len {
@@ -1149,18 +1449,32 @@ mod tests {
         let Some(host) = test_host() else { return };
         let d = make_desc(3, 61, 64, 64, 1, 1);
         let size = crate::resource::texture_layout(&d).unwrap().size as usize;
-        let buf = host.device.newBufferWithLength_options(size, MTLResourceOptions::StorageModeShared).unwrap();
+        let buf = host
+            .device
+            .newBufferWithLength_options(size, MTLResourceOptions::StorageModeShared)
+            .unwrap();
         let ptr = buf.contents().as_ptr().cast::<u8>();
         unsafe { std::ptr::write_bytes(ptr, 0x33, size) };
         let tex = Arc::new(HostTexture::make(host, &d, ptr as usize).unwrap());
         tex.upload().unwrap();
         assert!(!tex.stale());
 
-        let view = View { buffer: Shared(buf.clone()), offset: 0, copy: false, arena_resident: false };
+        let view = View {
+            buffer: Shared(buf.clone()),
+            offset: 0,
+            copy: false,
+            arena_resident: false,
+        };
         // 1. Submit initial baseline batch (sets `gpu_print`, does not mark stale).
         assert!(submit_fingerprints(
             host,
-            vec![FingerprintReq { texture: Arc::downgrade(&tex), upload_gen: 1, src_view: view.clone(), byte_len: size as u32, whole: true }]
+            vec![FingerprintReq {
+                texture: Arc::downgrade(&tex),
+                upload_gen: 1,
+                src_view: view.clone(),
+                byte_len: size as u32,
+                whole: true
+            }]
         ));
         // Wait for the batch command buffer to complete, then poll.
         {
@@ -1175,7 +1489,13 @@ mod tests {
         // 2. Unchanged second batch: still not stale.
         assert!(submit_fingerprints(
             host,
-            vec![FingerprintReq { texture: Arc::downgrade(&tex), upload_gen: 1, src_view: view.clone(), byte_len: size as u32, whole: true }]
+            vec![FingerprintReq {
+                texture: Arc::downgrade(&tex),
+                upload_gen: 1,
+                src_view: view.clone(),
+                byte_len: size as u32,
+                whole: true
+            }]
         ));
         {
             let state = DETILE.lock().unwrap_or_else(|e| e.into_inner());
@@ -1190,7 +1510,13 @@ mod tests {
         unsafe { *ptr.add(size / 2) ^= 0xFF };
         assert!(submit_fingerprints(
             host,
-            vec![FingerprintReq { texture: Arc::downgrade(&tex), upload_gen: 0, src_view: view.clone(), byte_len: size as u32, whole: true }]
+            vec![FingerprintReq {
+                texture: Arc::downgrade(&tex),
+                upload_gen: 0,
+                src_view: view.clone(),
+                byte_len: size as u32,
+                whole: true
+            }]
         ));
         {
             let state = DETILE.lock().unwrap_or_else(|e| e.into_inner());
@@ -1203,7 +1529,13 @@ mod tests {
 
         assert!(submit_fingerprints(
             host,
-            vec![FingerprintReq { texture: Arc::downgrade(&tex), upload_gen: 1, src_view: view, byte_len: size as u32, whole: true }]
+            vec![FingerprintReq {
+                texture: Arc::downgrade(&tex),
+                upload_gen: 1,
+                src_view: view,
+                byte_len: size as u32,
+                whole: true
+            }]
         ));
         {
             let state = DETILE.lock().unwrap_or_else(|e| e.into_inner());

@@ -13,7 +13,12 @@ use objc2_metal::{MTLDevice, MTLRenderPassDescriptor, MTLResource, MTLTexture};
 pub(crate) fn describe(pass: &MTLRenderPassDescriptor, frame: u32) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
-    let mut one = |what: String, texture: Option<objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn MTLTexture>>>, level: usize, slice: usize| {
+    let mut one = |what: String,
+                   texture: Option<
+        objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn MTLTexture>>,
+    >,
+                   level: usize,
+                   slice: usize| {
         let Some(t) = texture else { return };
         // (A view's memory is its parent's.)
         let parent = t.parentTexture();
@@ -32,7 +37,11 @@ pub(crate) fn describe(pass: &MTLRenderPassDescriptor, frame: u32) -> String {
             t.usage().0,
             owner.allocatedSize() >> 10,
             if parent.is_some() { " (a view)" } else { "" },
-            if super::textures::made_this_frame(owner, frame) { ", MADE AT ITS FIRST USE IN THIS FRAME" } else { "" }
+            if super::textures::made_this_frame(owner, frame) {
+                ", MADE AT ITS FIRST USE IN THIS FRAME"
+            } else {
+                ""
+            }
         );
     };
     for i in 0..8 {
@@ -45,7 +54,13 @@ pub(crate) fn describe(pass: &MTLRenderPassDescriptor, frame: u32) -> String {
     let s = pass.stencilAttachment();
     one("stencil".into(), s.texture(), s.level(), s.slice());
     // SAFETY: plain getters.
-    let (w, h, layers) = unsafe { (pass.renderTargetWidth(), pass.renderTargetHeight(), pass.renderTargetArrayLength()) };
+    let (w, h, layers) = unsafe {
+        (
+            pass.renderTargetWidth(),
+            pass.renderTargetHeight(),
+            pass.renderTargetArrayLength(),
+        )
+    };
     if w != 0 || h != 0 || layers != 0 {
         let _ = writeln!(out, "  render target size {w}x{h} layers {layers}");
     }

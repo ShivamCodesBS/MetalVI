@@ -17,7 +17,11 @@ use xenora_host::registry::Registry;
 pub fn register(r: &mut Registry) {
     for module in crate::registry() {
         for export in &module.exports {
-            match export.name.strip_prefix('#').and_then(|n| n.parse::<u32>().ok()) {
+            match export
+                .name
+                .strip_prefix('#')
+                .and_then(|n| n.parse::<u32>().ok())
+            {
                 Some(ordinal) => {
                     for dll in module.dlls.iter().filter(|d| !d.ends_with('*')) {
                         r.add_ordinal(dll, ordinal, export.address);
@@ -48,7 +52,10 @@ pub fn start(game_exe: &Path) {
     victory_gpu::null::use_event_setter(set_event);
     match console_from_registry() {
         Some(console) => {
-            tracing::info!(console = console.name(), "console model (the registry service's ConsoleMode)");
+            tracing::info!(
+                console = console.name(),
+                "console model (the registry service's ConsoleMode)"
+            );
             victory_gpu::console::set(console);
         }
         None => tracing::warn!(
@@ -77,7 +84,10 @@ fn console_from_registry() -> Option<victory_gpu::console::Console> {
 fn set_event(event: usize) {
     // SAFETY: a plain call on a handle value; an invalid one fails.
     if unsafe { xenora_host::services::sync::SetEvent(event as u64) } == 0 {
-        tracing::warn!(event = format_args!("{event:#x}"), "a fence's event could not be set");
+        tracing::warn!(
+            event = format_args!("{event:#x}"),
+            "a fence's event could not be set"
+        );
     }
 }
 
@@ -104,10 +114,21 @@ mod tests {
     #[test]
     fn the_runtime_stubs_lookups_are_registered() {
         let exports = |dll: &str| -> Vec<&'static str> {
-            crate::registry().iter().filter(|m| m.serves(dll)).flat_map(|m| m.exports.iter().map(|e| e.name)).collect()
+            crate::registry()
+                .iter()
+                .filter(|m| m.serves(dll))
+                .flat_map(|m| m.exports.iter().map(|e| e.name))
+                .collect()
         };
         let runtime = exports("xgameruntime.dll");
-        for name in ["QueryApiImpl", "InitializeApiImpl", "InitializeApiImplEx", "InitializeApiImplEx2", "UninitializeApiImpl", "XErrorReport"] {
+        for name in [
+            "QueryApiImpl",
+            "InitializeApiImpl",
+            "InitializeApiImplEx",
+            "InitializeApiImplEx2",
+            "UninitializeApiImpl",
+            "XErrorReport",
+        ] {
             assert!(runtime.contains(&name), "{name}");
         }
         assert!(exports("gameinput.dll").contains(&"#1"));

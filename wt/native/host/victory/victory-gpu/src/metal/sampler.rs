@@ -11,8 +11,8 @@ use std::sync::Mutex;
 
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
-    MTLCompareFunction, MTLDevice, MTLSamplerAddressMode, MTLSamplerBorderColor, MTLSamplerDescriptor,
-    MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState,
+    MTLCompareFunction, MTLDevice, MTLSamplerAddressMode, MTLSamplerBorderColor,
+    MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState,
 };
 
 use super::{Host, Shared};
@@ -68,15 +68,33 @@ impl Desc {
             2 => 3,
             _ => u32::from(compares),
         };
-        let filter = if aniso { 0x55 } else { linear(min) << 4 | linear(mag) << 2 | u32::from(mip == 2) };
-        let finite = |v: f32, fallback: f32| if v.is_nan() { fallback } else { v.clamp(-f32::MAX, f32::MAX) };
+        let filter = if aniso {
+            0x55
+        } else {
+            linear(min) << 4 | linear(mag) << 2 | u32::from(mip == 2)
+        };
+        let finite = |v: f32, fallback: f32| {
+            if v.is_nan() {
+                fallback
+            } else {
+                v.clamp(-f32::MAX, f32::MAX)
+            }
+        };
         let min_lod = finite(f(9), 0.0);
         // Without a mip filter the console clamps sampling to `min_lod`.
-        let max_lod = if mip == 0 { min_lod } else { finite(f(10), min_lod).max(min_lod) };
+        let max_lod = if mip == 0 {
+            min_lod
+        } else {
+            finite(f(10), min_lod).max(min_lod)
+        };
         Desc {
             filter: reduction << 7 | filter,
             address: [w[6], w[7], w[8]],
-            bias: if f(11).is_nan() { 0.0 } else { f(11).clamp(-16.0, 15.99) },
+            bias: if f(11).is_nan() {
+                0.0
+            } else {
+                f(11).clamp(-16.0, 15.99)
+            },
             anisotropy: if aniso { w[13].clamp(1, 16) } else { 1 },
             comparison: if reduction == 1 { compare } else { 1 },
             border: [f(17), f(18), f(19), f(20)],
@@ -161,14 +179,28 @@ pub(crate) fn state(host: &Host, desc: &Desc) -> Option<Sampler> {
             let d = MTLSamplerDescriptor::new();
             let filter = desc.filter;
             let aniso = filter & 0x40 != 0;
-            let pick = |linear: bool| if linear { MTLSamplerMinMagFilter::Linear } else { MTLSamplerMinMagFilter::Nearest };
+            let pick = |linear: bool| {
+                if linear {
+                    MTLSamplerMinMagFilter::Linear
+                } else {
+                    MTLSamplerMinMagFilter::Nearest
+                }
+            };
             d.setMinFilter(pick(aniso || filter & 0x10 != 0));
             d.setMagFilter(pick(aniso || filter & 0x4 != 0));
-            d.setMipFilter(if filter & 1 != 0 { MTLSamplerMipFilter::Linear } else { MTLSamplerMipFilter::Nearest });
+            d.setMipFilter(if filter & 1 != 0 {
+                MTLSamplerMipFilter::Linear
+            } else {
+                MTLSamplerMipFilter::Nearest
+            });
             d.setSAddressMode(address(desc.address[0]));
             d.setTAddressMode(address(desc.address[1]));
             d.setRAddressMode(address(desc.address[2]));
-            d.setMaxAnisotropy(if aniso { desc.anisotropy.clamp(1, 16) as usize } else { 1 });
+            d.setMaxAnisotropy(if aniso {
+                desc.anisotropy.clamp(1, 16) as usize
+            } else {
+                1
+            });
             // The reduction field: 1 is a comparison sampler (2 and 3, the
             // minimum and maximum filters, have no Metal counterpart and
             // sample plainly: shortcut).
@@ -184,8 +216,16 @@ pub(crate) fn state(host: &Host, desc: &Desc) -> Option<Sampler> {
             } else {
                 MTLSamplerBorderColor::OpaqueBlack
             });
-            let min = if desc.min_lod.is_nan() { 0.0 } else { desc.min_lod.clamp(0.0, 1000.0) };
-            let max = if desc.max_lod.is_nan() { 1000.0 } else { desc.max_lod.clamp(min, 1000.0) };
+            let min = if desc.min_lod.is_nan() {
+                0.0
+            } else {
+                desc.min_lod.clamp(0.0, 1000.0)
+            };
+            let max = if desc.max_lod.is_nan() {
+                1000.0
+            } else {
+                desc.max_lod.clamp(min, 1000.0)
+            };
             d.setLodMinClamp(min);
             d.setLodMaxClamp(max);
             d.setSupportArgumentBuffers(true);
@@ -209,7 +249,10 @@ mod tests {
         assert_eq!((d.filter, d.address, d.max_lod), (0x5, [3, 3, 3], 1000.0));
         // A less-or-equal test makes a comparison sampler; never does not.
         w[16] = 4;
-        assert_eq!((Desc::of_console(&w).filter, Desc::of_console(&w).comparison), (0x85, 4));
+        assert_eq!(
+            (Desc::of_console(&w).filter, Desc::of_console(&w).comparison),
+            (0x85, 4)
+        );
         w[16] = 1;
         assert_eq!(Desc::of_console(&w).filter, 0x5);
         // Without a mip filter sampling stays at the minimum LOD.
@@ -223,8 +266,24 @@ mod tests {
 
     #[test]
     fn one_state_per_description() {
-        let Some(host) = crate::metal::test_host() else { return };
-        let words = [0x15u32, 1, 1, 1, 0, 16, 4, 0, 0, 0, 0, 0, 1000.0f32.to_bits()];
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
+        let words = [
+            0x15u32,
+            1,
+            1,
+            1,
+            0,
+            16,
+            4,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1000.0f32.to_bits(),
+        ];
         let a = state(host, &Desc::of_words(&words)).unwrap();
         let b = state(host, &Desc::of_words(&words)).unwrap();
         assert!(std::ptr::eq(&*a.0, &*b.0));

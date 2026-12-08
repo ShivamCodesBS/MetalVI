@@ -90,14 +90,24 @@ impl<'a> Trace<'a> {
             }
         }
         let inputs = p.inputs.iter().map(|&(r, v)| (v, r)).collect();
-        Trace { p, layout, stage, res, defs, phis, inputs }
+        Trace {
+            p,
+            layout,
+            stage,
+            res,
+            defs,
+            phis,
+            inputs,
+        }
     }
 
     fn param_of(&self, reg: Reg) -> Option<&'a RootParam> {
         let Reg::S(code) = reg else { return None };
         self.layout.iter().find(|p| {
             let first = self.stage.user_sgpr(p.user_data);
-            u32::from(code).checked_sub(first.into()).is_some_and(|dword| dword < p.sgprs)
+            u32::from(code)
+                .checked_sub(first.into())
+                .is_some_and(|dword| dword < p.sgprs)
         })
     }
 
@@ -114,18 +124,36 @@ impl<'a> Trace<'a> {
             };
         }
         if let Some(&(b, i)) = self.phis.get(&v) {
-            return self.p.blocks[b].phis[i].args.iter().fold(0, |bits, &a| bits | self.origin(a, seen));
+            return self.p.blocks[b].phis[i]
+                .args
+                .iter()
+                .fold(0, |bits, &a| bits | self.origin(a, seen));
         }
-        let Some(&site) = self.defs.get(&v) else { return UNKNOWN };
+        let Some(&site) = self.defs.get(&v) else {
+            return UNKNOWN;
+        };
         let inst = &self.p.blocks[site.0].insts[site.1];
         let name = inst.name();
         if name.starts_with("s_buffer_load_dword") {
             return CONSTANT_BUFFER;
         }
         if name.starts_with("s_load_dword") {
-            return match self.res.scalar.iter().find(|s| s.0 == site).map(|s| s.1.param) {
+            return match self
+                .res
+                .scalar
+                .iter()
+                .find(|s| s.0 == site)
+                .map(|s| s.1.param)
+            {
                 Some(resource::CODE) => CODE_TABLE,
-                Some(param) if self.layout.get(param).is_some_and(|p| p.root == RootType::Descriptor) => ROOT_VIEW_MEMORY,
+                Some(param)
+                    if self
+                        .layout
+                        .get(param)
+                        .is_some_and(|p| p.root == RootType::Descriptor) =>
+                {
+                    ROOT_VIEW_MEMORY
+                }
                 _ => LOADED_OTHER,
             };
         }
@@ -133,7 +161,9 @@ impl<'a> Trace<'a> {
             return LANE;
         }
         // Scalar arithmetic and moves: whatever their operands are.
-        inst.reads.iter().fold(0, |bits, &(_, r)| bits | self.origin(r, seen))
+        inst.reads
+            .iter()
+            .fold(0, |bits, &(_, r)| bits | self.origin(r, seen))
     }
 }
 
@@ -162,17 +192,38 @@ enum Outcome {
     /// makes one heap entry per listed resource (`bind_fresh`: the slot at
     /// table + `table_offset_dwords` x 4): an access outside the list reads
     /// an entry only the whole-heap pass makes.
-    Loads { dynamic: Vec<Load>, fixed: usize, other_dynamic_table_loads: usize, by_param: BTreeMap<&'static str, [usize; 2]>, uncovered: Vec<(u8, u32, bool)>, covered: usize },
+    Loads {
+        dynamic: Vec<Load>,
+        fixed: usize,
+        other_dynamic_table_loads: usize,
+        by_param: BTreeMap<&'static str, [usize; 2]>,
+        uncovered: Vec<(u8, u32, bool)>,
+        covered: usize,
+    },
 }
 
 fn census(container: &[u8]) -> Outcome {
-    let Ok(c) = victory_shader::Container::parse(container) else { return Outcome::Skipped("not a container".into()) };
-    let Some(part) = c.part(victory_shader::FourCC::DXIL).or(c.part(victory_shader::FourCC::ACCC)) else { return Outcome::Skipped("no code part".into()) };
+    let Ok(c) = victory_shader::Container::parse(container) else {
+        return Outcome::Skipped("not a container".into());
+    };
+    let Some(part) = c
+        .part(victory_shader::FourCC::DXIL)
+        .or(c.part(victory_shader::FourCC::ACCC))
+    else {
+        return Outcome::Skipped("no code part".into());
+    };
     let native = match victory_shader::native_programs(part.data) {
-        Ok(all) => all.into_iter().find(|p| matches!(p.stage, HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms)),
+        Ok(all) => all.into_iter().find(|p| {
+            matches!(
+                p.stage,
+                HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms
+            )
+        }),
         Err(e) => return Outcome::Skipped(format!("native: {e}")),
     };
-    let Some(native) = native else { return Outcome::Skipped("no vertex, pixel, compute or mesh program".into()) };
+    let Some(native) = native else {
+        return Outcome::Skipped("no vertex, pixel, compute or mesh program".into());
+    };
     let p = match victory_shader::spill::build(&native) {
         Ok(p) => p,
         Err(e) => return Outcome::Skipped(format!("build: {e}")),
@@ -183,8 +234,14 @@ fn census(container: &[u8]) -> Outcome {
         Err(e) => return Outcome::Skipped(format!("track: {e}")),
     };
     let t = Trace::new(&p, &native.layout, native.stage, &res);
-    let address = |site: Site| -> Option<Address> { res.scalar.iter().find(|s| s.0 == site).map(|s| s.1) };
-    let table = |a: &Address| native.layout.get(a.param).filter(|p| p.root == RootType::Table);
+    let address =
+        |site: Site| -> Option<Address> { res.scalar.iter().find(|s| s.0 == site).map(|s| s.1) };
+    let table = |a: &Address| {
+        native
+            .layout
+            .get(a.param)
+            .filter(|p| p.root == RootType::Table)
+    };
     let mut seen_sites = HashSet::new();
     let (mut dynamic, mut fixed) = (Vec::new(), 0);
     for d in &res.descriptors {
@@ -204,13 +261,24 @@ fn census(container: &[u8]) -> Outcome {
                 continue;
             };
             let waterfall = res.waterfall.loads.contains(&load);
-            let bits = if vector || waterfall { LANE } else { t.origin(term, &mut HashSet::new()) };
-            let root_indexed = res.root_indexed_views.iter().any(|v| v.table_slot == param.slot && v.byte_offset & !31 == a.offset & !31);
+            let bits = if vector || waterfall {
+                LANE
+            } else {
+                t.origin(term, &mut HashSet::new())
+            };
+            let root_indexed = res
+                .root_indexed_views
+                .iter()
+                .any(|v| v.table_slot == param.slot && v.byte_offset & !31 == a.offset & !31);
             dynamic.push(Load {
                 site: load,
                 table_slot: param.slot,
                 offset: a.offset,
-                role: if d.role == Role::Sampler { "sampler" } else { "resource" },
+                role: if d.role == Role::Sampler {
+                    "sampler"
+                } else {
+                    "resource"
+                },
                 vector,
                 waterfall,
                 bits,
@@ -220,7 +288,11 @@ fn census(container: &[u8]) -> Outcome {
     }
     // Loads from a table at a computed offset that feed no descriptor
     // operand this analysis saw (said, not classified).
-    let other = res.scalar.iter().filter(|(site, a)| a.dynamic.is_some() && table(a).is_some() && !seen_sites.contains(site)).count();
+    let other = res
+        .scalar
+        .iter()
+        .filter(|(site, a)| a.dynamic.is_some() && table(a).is_some() && !seen_sites.contains(site))
+        .count();
     let mut by_param: BTreeMap<&'static str, [usize; 2]> = BTreeMap::new();
     for (_, a) in &res.scalar {
         let base = match (a.param, native.layout.get(a.param).map(|p| p.root)) {
@@ -257,7 +329,10 @@ fn census(container: &[u8]) -> Outcome {
         let sampler = sampler_sites.contains(site);
         let record = if sampler { 16 } else { 32 };
         let listed = native.used.iter().any(|u| {
-            u.root == RootType::Table && u.slot == param.slot && (u.kind == victory_shader::ResourceType::Sampler) == sampler && u.table_offset_dwords * 4 / record == a.offset / record
+            u.root == RootType::Table
+                && u.slot == param.slot
+                && (u.kind == victory_shader::ResourceType::Sampler) == sampler
+                && u.table_offset_dwords * 4 / record == a.offset / record
         });
         if listed {
             covered += 1;
@@ -265,7 +340,14 @@ fn census(container: &[u8]) -> Outcome {
             uncovered.push((param.slot, a.offset, sampler));
         }
     }
-    Outcome::Loads { dynamic, fixed, other_dynamic_table_loads: other, by_param, uncovered, covered }
+    Outcome::Loads {
+        dynamic,
+        fixed,
+        other_dynamic_table_loads: other,
+        by_param,
+        uncovered,
+        covered,
+    }
 }
 
 fn main() {
@@ -281,12 +363,20 @@ fn main() {
         match a.as_str() {
             "--out" => out = it.next().map(PathBuf::from),
             "--closed-list" => closed_list = it.next().map(PathBuf::from),
-            "--jobs" => jobs = it.next().and_then(|v| v.parse().ok()).unwrap_or(jobs).max(1),
+            "--jobs" => {
+                jobs = it
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(jobs)
+                    .max(1)
+            }
             _ => capture = Some(PathBuf::from(&a)),
         }
     }
     let Some(capture) = capture else {
-        eprintln!("usage: xsm-tables <capture dir> [--out <tsv>] [--closed-list <file>] [--jobs <n>]");
+        eprintln!(
+            "usage: xsm-tables <capture dir> [--out <tsv>] [--closed-list <file>] [--jobs <n>]"
+        );
         std::process::exit(2);
     };
     // (As the host on Apple GPUs: what `track` is given does not depend on
@@ -313,12 +403,17 @@ fn main() {
             s.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((hash, stage, path)) = files.get(i) else { break };
+                    let Some((hash, stage, path)) = files.get(i) else {
+                        break;
+                    };
                     let bytes = std::fs::read(path).unwrap_or_default();
                     // (An analysis that panics on one container must not
                     // end the census.)
-                    let outcome = std::panic::catch_unwind(|| census(&bytes)).unwrap_or_else(|_| Outcome::Skipped("panicked".into()));
-                    rows.lock().unwrap().push((hash.clone(), stage.clone(), outcome));
+                    let outcome = std::panic::catch_unwind(|| census(&bytes))
+                        .unwrap_or_else(|_| Outcome::Skipped("panicked".into()));
+                    rows.lock()
+                        .unwrap()
+                        .push((hash.clone(), stage.clone(), outcome));
                 }
             });
         }
@@ -326,7 +421,9 @@ fn main() {
     let mut rows = rows.into_inner().unwrap();
     rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
 
-    let mut tsv = String::from("hash\tstage\tblock\tinst\ttable_slot\tbyte_offset\trole\tclass\torigin_bits\tvector\twaterfall\troot_indexed_by_translator\n");
+    let mut tsv = String::from(
+        "hash\tstage\tblock\tinst\ttable_slot\tbyte_offset\trole\tclass\torigin_bits\tvector\twaterfall\troot_indexed_by_translator\n",
+    );
     // By stage: programs read, skipped, with any computed table load; then
     // per class, programs and loads.
     let mut programs: BTreeMap<&str, [usize; 4]> = BTreeMap::new();
@@ -337,7 +434,14 @@ fn main() {
     let mut control: BTreeMap<&str, [usize; 4]> = BTreeMap::new();
     let mut cover = [0usize; 4];
     let mut examples: Vec<String> = Vec::new();
-    const ORDER: [&str; 6] = ["fixed", "root_other_or_system", "root_constant", "constant_buffer", "root_view_memory", "gpu_data"];
+    const ORDER: [&str; 6] = [
+        "fixed",
+        "root_other_or_system",
+        "root_constant",
+        "constant_buffer",
+        "root_view_memory",
+        "gpu_data",
+    ];
     for (hash, stage, outcome) in &rows {
         let counts = programs.entry(stage).or_default();
         match outcome {
@@ -347,12 +451,23 @@ fn main() {
                 let why = why.split(" at 0x").next().unwrap_or(why).to_owned();
                 *skipped.entry(why).or_default() += 1;
             }
-            Outcome::Loads { dynamic, fixed, other_dynamic_table_loads, by_param, uncovered, covered } => {
+            Outcome::Loads {
+                dynamic,
+                fixed,
+                other_dynamic_table_loads,
+                by_param,
+                uncovered,
+                covered,
+            } => {
                 counts[0] += 1;
                 cover[0] += covered;
                 for &(slot, offset, sampler) in uncovered {
                     cover[if sampler { 2 } else { 1 }] += 1;
-                    let _ = writeln!(tsv, "{hash}\t{stage}\t\t\t{slot}\t{offset}\t{}\tnot_in_used_list\t\t\t\t", if sampler { "sampler" } else { "resource" });
+                    let _ = writeln!(
+                        tsv,
+                        "{hash}\t{stage}\t\t\t{slot}\t{offset}\t{}\tnot_in_used_list\t\t\t\t",
+                        if sampler { "sampler" } else { "resource" }
+                    );
                 }
                 if uncovered.iter().any(|u| !u.2) {
                     cover[3] += 1;
@@ -378,8 +493,22 @@ fn main() {
                 let mut top = 0;
                 for l in dynamic {
                     let c = class(l.bits);
-                    let _ = writeln!(tsv, "{hash}\t{stage}\t{}\t{}\t{}\t{}\t{}\t{c}\t{:#x}\t{}\t{}\t{}", l.site.0, l.site.1, l.table_slot, l.offset, l.role, l.bits, l.vector, l.waterfall, l.root_indexed);
-                    let e = by_class.entry((stage, l.role, c)).or_insert((0, 0, hash.clone()));
+                    let _ = writeln!(
+                        tsv,
+                        "{hash}\t{stage}\t{}\t{}\t{}\t{}\t{}\t{c}\t{:#x}\t{}\t{}\t{}",
+                        l.site.0,
+                        l.site.1,
+                        l.table_slot,
+                        l.offset,
+                        l.role,
+                        l.bits,
+                        l.vector,
+                        l.waterfall,
+                        l.root_indexed
+                    );
+                    let e = by_class
+                        .entry((stage, l.role, c))
+                        .or_insert((0, 0, hash.clone()));
                     e.1 += 1;
                     if classes_here.insert((l.role, c)) {
                         e.0 += 1;
@@ -395,21 +524,48 @@ fn main() {
             }
         }
     }
-    let mut summary = format!("descriptor loads from a root table at a computed offset, {} ({} containers)\n\n", capture.display(), rows.len());
-    let _ = writeln!(summary, "{:<8} {:>8} {:>8} {:>22} {:>30}", "stage", "read", "skipped", "with a computed load", "with other computed table loads");
+    let mut summary = format!(
+        "descriptor loads from a root table at a computed offset, {} ({} containers)\n\n",
+        capture.display(),
+        rows.len()
+    );
+    let _ = writeln!(
+        summary,
+        "{:<8} {:>8} {:>8} {:>22} {:>30}",
+        "stage", "read", "skipped", "with a computed load", "with other computed table loads"
+    );
     for (stage, c) in &programs {
-        let _ = writeln!(summary, "{stage:<8} {:>8} {:>8} {:>22} {:>30}", c[0], c[1], c[2], c[3]);
+        let _ = writeln!(
+            summary,
+            "{stage:<8} {:>8} {:>8} {:>22} {:>30}",
+            c[0], c[1], c[2], c[3]
+        );
     }
-    let _ = writeln!(summary, "\ntable descriptor loads at a fixed offset: {fixed_loads}; computed table loads that feed no descriptor operand: {others}");
-    let _ = writeln!(summary, "\nby stage, role and where the computed term comes from: programs, loads (an example)");
+    let _ = writeln!(
+        summary,
+        "\ntable descriptor loads at a fixed offset: {fixed_loads}; computed table loads that feed no descriptor operand: {others}"
+    );
+    let _ = writeln!(
+        summary,
+        "\nby stage, role and where the computed term comes from: programs, loads (an example)"
+    );
     for ((stage, role, c), (n, loads, example)) in &by_class {
-        let _ = writeln!(summary, "{stage:<8} {role:<9} {c:<22} {n:>6} {loads:>7}  [{example}]");
+        let _ = writeln!(
+            summary,
+            "{stage:<8} {role:<9} {c:<22} {n:>6} {loads:>7}  [{example}]"
+        );
     }
-    let _ = writeln!(summary, "\nprograms by the least knowable term among their computed RESOURCE loads");
+    let _ = writeln!(
+        summary,
+        "\nprograms by the least knowable term among their computed RESOURCE loads"
+    );
     for ((stage, c), n) in &worst {
         let _ = writeln!(summary, "{stage:<8} {c:<22} {n:>6}");
     }
-    let _ = writeln!(summary, "\nroot-constant resource loads the translator's own root_indexed_views does not list: {not_by_translator}");
+    let _ = writeln!(
+        summary,
+        "\nroot-constant resource loads the translator's own root_indexed_views does not list: {not_by_translator}"
+    );
     let _ = writeln!(
         summary,
         "\ntable accesses at a fixed offset against the container's list of used resources (what the Metal bind makes entries for): covered {}, view records not covered {} (in {} programs: {}), sampler records not covered {}",
@@ -419,9 +575,16 @@ fn main() {
         examples.join(" "),
         cover[2]
     );
-    let _ = writeln!(summary, "\ncontrol: every memory access by what its address is based on (accesses at a fixed offset, at a computed one; programs with each)");
+    let _ = writeln!(
+        summary,
+        "\ncontrol: every memory access by what its address is based on (accesses at a fixed offset, at a computed one; programs with each)"
+    );
     for (base, n) in &control {
-        let _ = writeln!(summary, "{base:<28} {:>8} {:>8} {:>7} {:>7}", n[0], n[1], n[2], n[3]);
+        let _ = writeln!(
+            summary,
+            "{base:<28} {:>8} {:>8} {:>7} {:>7}",
+            n[0], n[1], n[2], n[3]
+        );
     }
     let _ = writeln!(summary, "\nskipped, by reason");
     for (why, n) in &skipped {
@@ -434,10 +597,18 @@ fn main() {
     // its shader cache) in place of analysing each of them when it is made.
     if let Some(path) = closed_list {
         let print = victory_shader::emit::translation_fingerprint();
-        let mut list = format!("# victory-shader {}\n", String::from_utf8_lossy(&print[..32.min(print.len())]));
+        let mut list = format!(
+            "# victory-shader {}\n",
+            String::from_utf8_lossy(&print[..32.min(print.len())])
+        );
         let mut n = 0;
         for (hash, _, outcome) in &rows {
-            if let Outcome::Loads { dynamic, other_dynamic_table_loads: 0, uncovered, .. } = outcome
+            if let Outcome::Loads {
+                dynamic,
+                other_dynamic_table_loads: 0,
+                uncovered,
+                ..
+            } = outcome
                 && dynamic.is_empty()
                 && uncovered.is_empty()
             {
@@ -447,7 +618,9 @@ fn main() {
             }
         }
         match std::fs::write(&path, list) {
-            Ok(()) => { let _ = writeln!(summary, "\nclosed list: {n} programs -> {}", path.display()); }
+            Ok(()) => {
+                let _ = writeln!(summary, "\nclosed list: {n} programs -> {}", path.display());
+            }
             Err(e) => eprintln!("{}: {e}", path.display()),
         }
     }

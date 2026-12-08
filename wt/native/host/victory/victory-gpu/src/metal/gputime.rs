@@ -25,7 +25,12 @@ use super::shader::Stage;
 
 fn from() -> Option<(u64, std::time::Instant)> {
     static FROM: OnceLock<Option<(u64, std::time::Instant)>> = OnceLock::new();
-    *FROM.get_or_init(|| std::env::var("XH_GPU_TIMES").ok().and_then(|v| v.trim().parse().ok()).map(|after| (after, std::time::Instant::now())))
+    *FROM.get_or_init(|| {
+        std::env::var("XH_GPU_TIMES")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .map(|after| (after, std::time::Instant::now()))
+    })
 }
 
 /// The mode is on: encoders get command buffers of their own.
@@ -87,7 +92,10 @@ pub(crate) fn layout(state: &DrawState) -> u32 {
                 None => "none".to_owned(),
             };
             let color: Vec<String> = state.targets.color.iter().map(one).collect();
-            (next, format!("[{}] depth {}", color.join(", "), one(&state.targets.depth)))
+            (
+                next,
+                format!("[{}] depth {}", color.join(", "), one(&state.targets.depth)),
+            )
         })
         .0
 }
@@ -102,12 +110,27 @@ pub(super) fn command_buffer(micros: u64, encoded: &[Encoded]) {
     let key = match encoded.first() {
         None => "other (clears, copies, record bounding)".to_owned(),
         Some(first) if encoded.iter().all(|e| e.shader.stage == Stage::Compute) => {
-            let others = encoded.iter().filter(|e| e.shader.hash != first.shader.hash).count();
-            if others == 0 { format!("compute {}", first.shader.hash) } else { format!("compute {} (+{others} calls of others)", first.shader.hash) }
+            let others = encoded
+                .iter()
+                .filter(|e| e.shader.hash != first.shader.hash)
+                .count();
+            if others == 0 {
+                format!("compute {}", first.shader.hash)
+            } else {
+                format!("compute {} (+{others} calls of others)", first.shader.hash)
+            }
         }
         Some(_) => {
-            let pass = encoded.iter().map(|e| e.pass).find(|&p| p != 0).unwrap_or(0);
-            let layout = times.layouts.values().find(|(n, _)| *n == pass).map_or("?", |(_, text)| text.as_str());
+            let pass = encoded
+                .iter()
+                .map(|e| e.pass)
+                .find(|&p| p != 0)
+                .unwrap_or(0);
+            let layout = times
+                .layouts
+                .values()
+                .find(|(n, _)| *n == pass)
+                .map_or("?", |(_, text)| text.as_str());
             format!("render {layout}")
         }
     };
@@ -118,7 +141,10 @@ pub(super) fn command_buffer(micros: u64, encoded: &[Encoded]) {
     group.calls += encoded.len() as u64;
     if render {
         for e in encoded {
-            *group.programs.entry(format!("{} {}", e.shader.stage.name(), e.shader.hash)).or_default() += 1;
+            *group
+                .programs
+                .entry(format!("{} {}", e.shader.stage.name(), e.shader.hash))
+                .or_default() += 1;
         }
     }
     times.micros += micros;
@@ -174,7 +200,11 @@ pub(crate) fn write() {
         let mut programs: Vec<(&String, &u64)> = g.programs.iter().collect();
         programs.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
         for (program, n) in programs.iter().take(6) {
-            let _ = writeln!(text, "\t\t\t\t    {:.1} draws a frame of {program}", **n as f64 / frames as f64);
+            let _ = writeln!(
+                text,
+                "\t\t\t\t    {:.1} draws a frame of {program}",
+                **n as f64 / frames as f64
+            );
         }
     }
     let path = xenora_host::paths::state_dir().join("gpu-times.txt");
@@ -200,7 +230,9 @@ pub(crate) fn write() {
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLComputePassDescriptor, MTLCounterSampleBuffer, MTLDevice, MTLRenderPassDescriptor};
+use objc2_metal::{
+    MTLComputePassDescriptor, MTLCounterSampleBuffer, MTLDevice, MTLRenderPassDescriptor,
+};
 
 /// Samples a pass takes: render start of vertex, end of vertex, start of
 /// fragment, end of fragment; compute start and end (the other two unused).
@@ -214,7 +246,9 @@ const DONT_SAMPLE: usize = usize::MAX;
 /// command buffers, is not).
 pub(crate) fn pass_times() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    !cfg!(test) && !enabled() && *ON.get_or_init(|| std::env::var("XH_GPU_PASS_TIMES").is_ok_and(|v| v.trim() == "1"))
+    !cfg!(test)
+        && !enabled()
+        && *ON.get_or_init(|| std::env::var("XH_GPU_PASS_TIMES").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// What kind of pass the host opened.
@@ -232,7 +266,14 @@ pub(super) enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 6] = [Kind::Render, Kind::Clear, Kind::Compute, Kind::ComputeConcurrent, Kind::Accel, Kind::Blit];
+    const ALL: [Kind; 6] = [
+        Kind::Render,
+        Kind::Clear,
+        Kind::Compute,
+        Kind::ComputeConcurrent,
+        Kind::Accel,
+        Kind::Blit,
+    ];
     fn index(self) -> usize {
         self as usize
     }
@@ -282,14 +323,22 @@ unsafe impl Send for Pool {}
 static POOL: Mutex<Pool> = Mutex::new(Pool(Vec::new()));
 static UNSUPPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn new_buffer(device: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLCounterSampleBuffer>>> {
-    use objc2_metal::{MTLCounterSampleBufferDescriptor, MTLCounterSamplingPoint, MTLCounterSet as _, MTLStorageMode};
+fn new_buffer(
+    device: &ProtocolObject<dyn MTLDevice>,
+) -> Option<Retained<ProtocolObject<dyn MTLCounterSampleBuffer>>> {
+    use objc2_metal::{
+        MTLCounterSampleBufferDescriptor, MTLCounterSamplingPoint, MTLCounterSet as _,
+        MTLStorageMode,
+    };
     if UNSUPPORTED.load(Relaxed) {
         return None;
     }
     let fail = |why: &str| {
         if !UNSUPPORTED.swap(true, Relaxed) {
-            tracing::warn!(why, "XH_GPU_PASS_TIMES: no per-pass GPU times on this device");
+            tracing::warn!(
+                why,
+                "XH_GPU_PASS_TIMES: no per-pass GPU times on this device"
+            );
         }
         None
     };
@@ -298,7 +347,10 @@ fn new_buffer(device: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<Protoco
     }
     // SAFETY: a constant string of Metal's.
     let wanted = unsafe { objc2_metal::MTLCommonCounterSetTimestamp };
-    let Some(set) = device.counterSets().and_then(|sets| sets.iter().find(|s| s.name().to_string() == wanted.to_string())) else {
+    let Some(set) = device.counterSets().and_then(|sets| {
+        sets.iter()
+            .find(|s| s.name().to_string() == wanted.to_string())
+    }) else {
         return fail("no timestamp counter set");
     };
     let descriptor = MTLCounterSampleBufferDescriptor::new();
@@ -314,12 +366,27 @@ fn new_buffer(device: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<Protoco
 
 impl Samples {
     fn take(device: &ProtocolObject<dyn MTLDevice>) -> Option<Samples> {
-        let buffer = POOL.lock().unwrap_or_else(|e| e.into_inner()).0.pop().or_else(|| new_buffer(device))?;
-        Some(Samples { buffer, marks: Vec::with_capacity(64) })
+        let buffer = POOL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .0
+            .pop()
+            .or_else(|| new_buffer(device))?;
+        Some(Samples {
+            buffer,
+            marks: Vec::with_capacity(64),
+        })
     }
 
     /// The first sample index for one more pass, if there is room.
-    fn next(slot: &mut Option<Samples>, device: &ProtocolObject<dyn MTLDevice>, encoder: u32, kind: Kind, targets: String, folded: u32) -> Option<(usize, Retained<ProtocolObject<dyn MTLCounterSampleBuffer>>)> {
+    fn next(
+        slot: &mut Option<Samples>,
+        device: &ProtocolObject<dyn MTLDevice>,
+        encoder: u32,
+        kind: Kind,
+        targets: String,
+        folded: u32,
+    ) -> Option<(usize, Retained<ProtocolObject<dyn MTLCounterSampleBuffer>>)> {
         if slot.is_none() {
             *slot = Samples::take(device);
         }
@@ -329,7 +396,16 @@ impl Samples {
             return None;
         }
         let first = samples.marks.len() * PER_PASS;
-        samples.marks.push(Mark { encoder, kind, targets, folded, program_frame: None, native: None, frame: super::ablate::seq(), ablate: super::ablate::tag() });
+        samples.marks.push(Mark {
+            encoder,
+            kind,
+            targets,
+            folded,
+            program_frame: None,
+            native: None,
+            frame: super::ablate::seq(),
+            ablate: super::ablate::tag(),
+        });
         Some((first, samples.buffer.clone()))
     }
 }
@@ -348,9 +424,19 @@ pub(super) enum Wait {
 /// back by themselves), and the title thread's flushes by the line that
 /// asked for them: `gpu_wait_ms` adds all of them up.
 static WAITS: Mutex<Option<HashMap<String, (u64, u64)>>> = Mutex::new(None);
-static WAIT_US: [AtomicU64; 4] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+static WAIT_US: [AtomicU64; 4] = [
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+];
 
-pub(super) fn waited(kind: Wait, settler: bool, micros: u64, caller: Option<&'static std::panic::Location<'static>>) {
+pub(super) fn waited(
+    kind: Wait,
+    settler: bool,
+    micros: u64,
+    caller: Option<&'static std::panic::Location<'static>>,
+) {
     if !pass_times() {
         return;
     }
@@ -359,7 +445,14 @@ pub(super) fn waited(kind: Wait, settler: bool, micros: u64, caller: Option<&'st
         && !settler
     {
         let mut map = WAITS.lock().unwrap_or_else(|e| e.into_inner());
-        let one = map.get_or_insert_with(HashMap::new).entry(format!("{}:{}", at.file().rsplit('/').next().unwrap_or(""), at.line())).or_default();
+        let one = map
+            .get_or_insert_with(HashMap::new)
+            .entry(format!(
+                "{}:{}",
+                at.file().rsplit('/').next().unwrap_or(""),
+                at.line()
+            ))
+            .or_default();
         one.0 += micros;
         one.1 += 1;
     }
@@ -372,7 +465,14 @@ static STARTS_CLAMPED: AtomicU64 = AtomicU64::new(0);
 /// A pass's group, as `gpu-passes.txt` prints it (its last column).
 fn pass_key(mark: &Mark, calls: &[&Encoded]) -> String {
     match mark.kind {
-        Kind::Clear => format!("clear {}", if mark.targets.is_empty() { "-" } else { &mark.targets }),
+        Kind::Clear => format!(
+            "clear {}",
+            if mark.targets.is_empty() {
+                "-"
+            } else {
+                &mark.targets
+            }
+        ),
         Kind::Render => {
             let mut programs: HashMap<&str, u32> = HashMap::new();
             for e in calls {
@@ -380,20 +480,43 @@ fn pass_key(mark: &Mark, calls: &[&Encoded]) -> String {
             }
             let mut programs: Vec<(&str, u32)> = programs.into_iter().collect();
             programs.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-            let top: Vec<String> = programs.iter().take(2).map(|(h, n)| format!("{h}x{n}")).collect();
+            let top: Vec<String> = programs
+                .iter()
+                .take(2)
+                .map(|(h, n)| format!("{h}x{n}"))
+                .collect();
             format!("render {} {}", mark.targets, top.join(" "))
         }
         Kind::Accel => format!("accel {}", mark.native.as_deref().unwrap_or("-")),
         Kind::Blit => format!("blit {}", mark.native.as_deref().unwrap_or("-")),
         Kind::Compute | Kind::ComputeConcurrent if mark.native.is_some() => {
             let name = mark.native.as_deref().unwrap_or_default();
-            if calls.is_empty() { format!("{} native {name}", mark.kind.name()) } else { format!("{} native {name} (+{} calls of the title's)", mark.kind.name(), calls.len()) }
+            if calls.is_empty() {
+                format!("{} native {name}", mark.kind.name())
+            } else {
+                format!(
+                    "{} native {name} (+{} calls of the title's)",
+                    mark.kind.name(),
+                    calls.len()
+                )
+            }
         }
         Kind::Compute | Kind::ComputeConcurrent => match calls.first() {
             None => format!("{} (backend only: indirect clamps)", mark.kind.name()),
             Some(one) => {
-                let others = calls.iter().filter(|e| e.shader.hash != one.shader.hash).count();
-                if others == 0 { format!("{} {}", mark.kind.name(), one.shader.hash) } else { format!("{} {} (+{others} calls of others)", mark.kind.name(), one.shader.hash) }
+                let others = calls
+                    .iter()
+                    .filter(|e| e.shader.hash != one.shader.hash)
+                    .count();
+                if others == 0 {
+                    format!("{} {}", mark.kind.name(), one.shader.hash)
+                } else {
+                    format!(
+                        "{} {} (+{others} calls of others)",
+                        mark.kind.name(),
+                        one.shader.hash
+                    )
+                }
             }
         },
     }
@@ -412,7 +535,9 @@ fn pass_raw() -> Option<&'static (String, u64)> {
             return None;
         }
         let (part, most) = match v.rsplit_once(':') {
-            Some((part, n)) if n.trim().parse::<u64>().is_ok() => (part.to_owned(), n.trim().parse().unwrap_or(200)),
+            Some((part, n)) if n.trim().parse::<u64>().is_ok() => {
+                (part.to_owned(), n.trim().parse().unwrap_or(200))
+            }
             _ => (v, 200),
         };
         (!part.is_empty()).then_some((part, most))
@@ -441,7 +566,11 @@ fn raw_write(lines: &str) {
         );
         let _ = std::fs::write(&path, header);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(&path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&path)
+    {
         let _ = f.write_all(lines.as_bytes());
     }
 }
@@ -476,16 +605,35 @@ pub(super) fn split_programs(frame: u32) -> bool {
         return true;
     }
     static EVERY: OnceLock<u32> = OnceLock::new();
-    let every = *EVERY.get_or_init(|| std::env::var("XH_GPU_PASS_PROGRAMS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+    let every = *EVERY.get_or_init(|| {
+        std::env::var("XH_GPU_PASS_PROGRAMS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
+    });
     pass_times() && every != 0 && frame.is_multiple_of(every) && super::stats::world()
 }
 
 /// A compute pass descriptor, sampled when the mode is on. `encoder`: the
 /// number the pass's encoder will be labelled with.
-pub(super) fn compute_pass(slot: &mut Option<Samples>, device: &ProtocolObject<dyn MTLDevice>, encoder: u32, concurrent: bool, frame: u32) -> Retained<MTLComputePassDescriptor> {
+pub(super) fn compute_pass(
+    slot: &mut Option<Samples>,
+    device: &ProtocolObject<dyn MTLDevice>,
+    encoder: u32,
+    concurrent: bool,
+    frame: u32,
+) -> Retained<MTLComputePassDescriptor> {
     let descriptor = MTLComputePassDescriptor::new();
-    descriptor.setDispatchType(if concurrent { objc2_metal::MTLDispatchType::Concurrent } else { objc2_metal::MTLDispatchType::Serial });
-    let kind = if concurrent { Kind::ComputeConcurrent } else { Kind::Compute };
+    descriptor.setDispatchType(if concurrent {
+        objc2_metal::MTLDispatchType::Concurrent
+    } else {
+        objc2_metal::MTLDispatchType::Serial
+    });
+    let kind = if concurrent {
+        Kind::ComputeConcurrent
+    } else {
+        Kind::Compute
+    };
     if let Some((first, buffer)) = Samples::next(slot, device, encoder, kind, String::new(), 0) {
         if split_programs(frame)
             && let Some(mark) = slot.as_mut().and_then(|s| s.marks.last_mut())
@@ -494,7 +642,9 @@ pub(super) fn compute_pass(slot: &mut Option<Samples>, device: &ProtocolObject<d
         }
         // SAFETY: attachment 0 exists; indices inside the buffer.
         unsafe {
-            let a = descriptor.sampleBufferAttachments().objectAtIndexedSubscript(0);
+            let a = descriptor
+                .sampleBufferAttachments()
+                .objectAtIndexedSubscript(0);
             a.setSampleBuffer(Some(&buffer));
             a.setStartOfEncoderSampleIndex(first);
             a.setEndOfEncoderSampleIndex(first + 1);
@@ -509,12 +659,21 @@ static NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
 pub(crate) fn note_name(hash: &str, name: &str) {
     if pass_times() && !name.is_empty() {
-        NAMES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(hash.to_owned(), name.to_owned());
+        NAMES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(hash.to_owned(), name.to_owned());
     }
 }
 
 fn program_name(hash: &str) -> Option<String> {
-    NAMES.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(hash).cloned()
+    NAMES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()?
+        .get(hash)
+        .cloned()
 }
 
 /// The groups an encoded call ran: a direct dispatch's as named; an
@@ -523,11 +682,19 @@ fn program_name(hash: &str) -> Option<String> {
 fn ran_groups(e: &Encoded) -> u64 {
     use objc2_metal::MTLBuffer as _;
     let Some((buffer, offset)) = &e.bound else {
-        return e.numbers.iter().map(|&n| u64::from(n)).product::<u64>() * u64::from(e.numbers != [0; 3]);
+        return e.numbers.iter().map(|&n| u64::from(n)).product::<u64>()
+            * u64::from(e.numbers != [0; 3]);
     };
     // SAFETY: a live shared buffer of `length()` bytes; the GPU finished
     // writing it before the command buffer was settled.
-    unsafe { bounded_groups(buffer.contents().as_ptr().cast::<u8>(), buffer.length(), *offset, e.records as usize) }
+    unsafe {
+        bounded_groups(
+            buffer.contents().as_ptr().cast::<u8>(),
+            buffer.length(),
+            *offset,
+            e.records as usize,
+        )
+    }
 }
 
 /// The groups of `records` bounded records (`indirect::SLOT` bytes each,
@@ -536,7 +703,12 @@ fn ran_groups(e: &Encoded) -> u64 {
 ///
 /// # Safety
 /// `base` points at `length` readable bytes.
-pub(super) unsafe fn bounded_groups(base: *const u8, length: usize, offset: usize, records: usize) -> u64 {
+pub(super) unsafe fn bounded_groups(
+    base: *const u8,
+    length: usize,
+    offset: usize,
+    records: usize,
+) -> u64 {
     (0..records)
         .map(|r| {
             let at = offset + r * super::indirect::SLOT;
@@ -566,7 +738,10 @@ pub(super) fn name_native(slot: &mut Option<Samples>, after: u32, last: u32, nam
         if mark.encoder <= after {
             break;
         }
-        if mark.encoder <= last && mark.native.is_none() && matches!(mark.kind, Kind::Compute | Kind::ComputeConcurrent) {
+        if mark.encoder <= last
+            && mark.native.is_none()
+            && matches!(mark.kind, Kind::Compute | Kind::ComputeConcurrent)
+        {
             mark.native = Some(name.to_owned());
         }
     }
@@ -581,7 +756,11 @@ thread_local! {
 }
 
 /// Lends `slot` to [`accel_encoder`] while `f` runs.
-pub(super) fn lend_for_accel<R>(slot: &mut Option<Samples>, device: &ProtocolObject<dyn MTLDevice>, f: impl FnOnce() -> R) -> R {
+pub(super) fn lend_for_accel<R>(
+    slot: &mut Option<Samples>,
+    device: &ProtocolObject<dyn MTLDevice>,
+    f: impl FnOnce() -> R,
+) -> R {
     if !pass_times() {
         return f();
     }
@@ -593,7 +772,10 @@ pub(super) fn lend_for_accel<R>(slot: &mut Option<Samples>, device: &ProtocolObj
 
 /// An acceleration structure encoder, its pass sampled (named `what`) when
 /// a sample buffer is lent ([`lend_for_accel`]).
-pub(super) fn accel_encoder(commands: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>, what: &'static str) -> Option<Retained<ProtocolObject<dyn objc2_metal::MTLAccelerationStructureCommandEncoder>>> {
+pub(super) fn accel_encoder(
+    commands: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
+    what: &'static str,
+) -> Option<Retained<ProtocolObject<dyn objc2_metal::MTLAccelerationStructureCommandEncoder>>> {
     use objc2_metal::MTLCommandBuffer as _;
     let reserved = LENT.with(|l| {
         let mut l = l.borrow_mut();
@@ -604,11 +786,15 @@ pub(super) fn accel_encoder(commands: &ProtocolObject<dyn objc2_metal::MTLComman
         }
         Some((first, buffer))
     });
-    let Some((first, buffer)) = reserved else { return commands.accelerationStructureCommandEncoder() };
+    let Some((first, buffer)) = reserved else {
+        return commands.accelerationStructureCommandEncoder();
+    };
     let descriptor = objc2_metal::MTLAccelerationStructurePassDescriptor::new();
     // SAFETY: attachment 0 exists; indices inside the buffer.
     unsafe {
-        let a = descriptor.sampleBufferAttachments().objectAtIndexedSubscript(0);
+        let a = descriptor
+            .sampleBufferAttachments()
+            .objectAtIndexedSubscript(0);
         a.setSampleBuffer(Some(&buffer));
         a.setStartOfEncoderSampleIndex(first);
         a.setEndOfEncoderSampleIndex(first + 1);
@@ -624,7 +810,11 @@ pub(super) fn compute_encoder_lent(
     what: &'static str,
 ) -> Option<Retained<ProtocolObject<dyn objc2_metal::MTLComputeCommandEncoder>>> {
     use objc2_metal::{MTLCommandBuffer as _, MTLDispatchType};
-    let kind = if concurrent { Kind::ComputeConcurrent } else { Kind::Compute };
+    let kind = if concurrent {
+        Kind::ComputeConcurrent
+    } else {
+        Kind::Compute
+    };
     let reserved = LENT.with(|l| {
         let mut l = l.borrow_mut();
         let (slot, device) = l.as_mut()?;
@@ -634,7 +824,11 @@ pub(super) fn compute_encoder_lent(
         }
         Some((first, buffer))
     });
-    let dispatch = if concurrent { MTLDispatchType::Concurrent } else { MTLDispatchType::Serial };
+    let dispatch = if concurrent {
+        MTLDispatchType::Concurrent
+    } else {
+        MTLDispatchType::Serial
+    };
     let Some((first, buffer)) = reserved else {
         return commands.computeCommandEncoderWithDispatchType(dispatch);
     };
@@ -642,7 +836,9 @@ pub(super) fn compute_encoder_lent(
     descriptor.setDispatchType(dispatch);
     // SAFETY: attachment 0 exists; indices inside the buffer.
     unsafe {
-        let a = descriptor.sampleBufferAttachments().objectAtIndexedSubscript(0);
+        let a = descriptor
+            .sampleBufferAttachments()
+            .objectAtIndexedSubscript(0);
         a.setSampleBuffer(Some(&buffer));
         a.setStartOfEncoderSampleIndex(first);
         a.setEndOfEncoderSampleIndex(first + 1);
@@ -672,7 +868,9 @@ pub(super) fn blit_encoder_lent(
     let descriptor = objc2_metal::MTLBlitPassDescriptor::new();
     // SAFETY: attachment 0 exists; indices inside the buffer.
     unsafe {
-        let a = descriptor.sampleBufferAttachments().objectAtIndexedSubscript(0);
+        let a = descriptor
+            .sampleBufferAttachments()
+            .objectAtIndexedSubscript(0);
         a.setSampleBuffer(Some(&buffer));
         a.setStartOfEncoderSampleIndex(first);
         a.setEndOfEncoderSampleIndex(first + 1);
@@ -681,15 +879,24 @@ pub(super) fn blit_encoder_lent(
 }
 
 /// A blit pass descriptor, sampled (named `what`) when the mode is on.
-pub(super) fn blit_pass(slot: &mut Option<Samples>, device: &ProtocolObject<dyn MTLDevice>, encoder: u32, what: &'static str) -> Retained<objc2_metal::MTLBlitPassDescriptor> {
+pub(super) fn blit_pass(
+    slot: &mut Option<Samples>,
+    device: &ProtocolObject<dyn MTLDevice>,
+    encoder: u32,
+    what: &'static str,
+) -> Retained<objc2_metal::MTLBlitPassDescriptor> {
     let descriptor = objc2_metal::MTLBlitPassDescriptor::new();
-    if let Some((first, buffer)) = Samples::next(slot, device, encoder, Kind::Blit, String::new(), 0) {
+    if let Some((first, buffer)) =
+        Samples::next(slot, device, encoder, Kind::Blit, String::new(), 0)
+    {
         if let Some(mark) = slot.as_mut().and_then(|s| s.marks.last_mut()) {
             mark.native = Some(what.to_owned());
         }
         // SAFETY: attachment 0 exists; indices inside the buffer.
         unsafe {
-            let a = descriptor.sampleBufferAttachments().objectAtIndexedSubscript(0);
+            let a = descriptor
+                .sampleBufferAttachments()
+                .objectAtIndexedSubscript(0);
             a.setSampleBuffer(Some(&buffer));
             a.setStartOfEncoderSampleIndex(first);
             a.setEndOfEncoderSampleIndex(first + 1);
@@ -699,7 +906,15 @@ pub(super) fn blit_pass(slot: &mut Option<Samples>, device: &ProtocolObject<dyn 
 }
 
 /// Samples a render pass (`kind` render or clear) when the mode is on.
-pub(super) fn render_pass(slot: &mut Option<Samples>, device: &ProtocolObject<dyn MTLDevice>, encoder: u32, kind: Kind, targets: String, folded: u32, descriptor: &MTLRenderPassDescriptor) {
+pub(super) fn render_pass(
+    slot: &mut Option<Samples>,
+    device: &ProtocolObject<dyn MTLDevice>,
+    encoder: u32,
+    kind: Kind,
+    targets: String,
+    folded: u32,
+    descriptor: &MTLRenderPassDescriptor,
+) {
     if !pass_times() {
         return;
     }
@@ -714,7 +929,9 @@ pub(super) fn render_pass(slot: &mut Option<Samples>, device: &ProtocolObject<dy
     if let Some((first, buffer)) = Samples::next(slot, device, encoder, kind, targets, folded) {
         // SAFETY: attachment 0 exists; indices inside the buffer.
         unsafe {
-            let a = descriptor.sampleBufferAttachments().objectAtIndexedSubscript(0);
+            let a = descriptor
+                .sampleBufferAttachments()
+                .objectAtIndexedSubscript(0);
             a.setSampleBuffer(Some(&buffer));
             a.setStartOfVertexSampleIndex(first);
             a.setEndOfVertexSampleIndex(first + 1);
@@ -734,8 +951,16 @@ pub(super) fn targets_text(targets: &super::record::Targets) -> String {
         let (w, h) = t.size();
         format!("{} {w}x{h}", super::format::name(t.texture.dxgi))
     };
-    let color: Vec<String> = targets.color.iter().map(|t| t.as_ref().map_or_else(|| "-".to_owned(), one)).collect();
-    format!("[{}] depth {}", color.join(", "), targets.depth.as_ref().map_or_else(|| "-".to_owned(), one))
+    let color: Vec<String> = targets
+        .color
+        .iter()
+        .map(|t| t.as_ref().map_or_else(|| "-".to_owned(), one))
+        .collect();
+    format!(
+        "[{}] depth {}",
+        color.join(", "),
+        targets.depth.as_ref().map_or_else(|| "-".to_owned(), one)
+    )
 }
 
 #[derive(Default)]
@@ -804,24 +1029,45 @@ static DEVICE: OnceLock<DeviceCell> = OnceLock::new();
 fn gpu_now(device: &ProtocolObject<dyn MTLDevice>) -> u64 {
     let (mut cpu, mut gpu) = (0u64, 0u64);
     // SAFETY: two valid out pointers.
-    unsafe { device.sampleTimestamps_gpuTimestamp(std::ptr::NonNull::from(&mut cpu), std::ptr::NonNull::from(&mut gpu)) };
+    unsafe {
+        device.sampleTimestamps_gpuTimestamp(
+            std::ptr::NonNull::from(&mut cpu),
+            std::ptr::NonNull::from(&mut gpu),
+        )
+    };
     gpu
 }
 
 /// A settled command buffer: its samples are read and added up, and the
 /// sample buffer goes back to the pool. `command_micros`: the command
 /// buffer's own GPU time (0 if it did not complete: then nothing is read).
-pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64, (gpu_start, gpu_end): (f64, f64), device: &ProtocolObject<dyn MTLDevice>) {
+pub(super) fn settled(
+    samples: Samples,
+    encoded: &[Encoded],
+    command_micros: u64,
+    (gpu_start, gpu_end): (f64, f64),
+    device: &ProtocolObject<dyn MTLDevice>,
+) {
     let n = samples.marks.len();
     if command_micros == 0 || n == 0 || !super::stats::world() {
-        POOL.lock().unwrap_or_else(|e| e.into_inner()).0.push(samples.buffer);
+        POOL.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .0
+            .push(samples.buffer);
         return;
     }
     let _ = DEVICE.get_or_init(|| DeviceCell(objc2::Message::retain(device)));
     // SAFETY: the range is inside the buffer; it is shared storage.
-    let data = unsafe { samples.buffer.resolveCounterRange(objc2_foundation::NSRange::new(0, n * PER_PASS)) };
+    let data = unsafe {
+        samples
+            .buffer
+            .resolveCounterRange(objc2_foundation::NSRange::new(0, n * PER_PASS))
+    };
     let mut times = PASS_TIMES.lock().unwrap_or_else(|e| e.into_inner());
-    let times = times.get_or_insert_with(|| PassTimes { ns_per_tick: 1.0, ..Default::default() });
+    let times = times.get_or_insert_with(|| PassTimes {
+        ns_per_tick: 1.0,
+        ..Default::default()
+    });
     if let Some(data) = data {
         let bytes = data.to_vec();
         let stamp = |i: usize| -> Option<u64> {
@@ -834,7 +1080,19 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
         // it, for the lines written after the loop.)
         let raw = pass_raw().filter(|(_, most)| RAW_LINES.load(Relaxed) < *most);
         let keys: Vec<String> = match raw {
-            Some(_) => samples.marks.iter().map(|m| pass_key(m, &encoded.iter().filter(|e| e.encoder == m.encoder).collect::<Vec<_>>())).collect(),
+            Some(_) => samples
+                .marks
+                .iter()
+                .map(|m| {
+                    pass_key(
+                        m,
+                        &encoded
+                            .iter()
+                            .filter(|e| e.encoder == m.encoder)
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect(),
             None => Vec::new(),
         };
         let mut verdicts: Vec<String> = vec![String::new(); if raw.is_some() { n } else { 0 }];
@@ -848,13 +1106,39 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
         let mut previous_end: Option<u64> = None;
         for (i, mark) in samples.marks.iter().enumerate() {
             let base = i * PER_PASS;
-            let starts = [stamp(base), if mark.kind == Kind::Render || mark.kind == Kind::Clear { stamp(base + 2) } else { None }];
-            let ends = [stamp(base + 1), if mark.kind == Kind::Render || mark.kind == Kind::Clear { stamp(base + 3) } else { None }];
-            let (Some(mut start), Some(end)) = (starts.iter().flatten().min().copied(), ends.iter().flatten().max().copied()) else {
+            let starts = [
+                stamp(base),
+                if mark.kind == Kind::Render || mark.kind == Kind::Clear {
+                    stamp(base + 2)
+                } else {
+                    None
+                },
+            ];
+            let ends = [
+                stamp(base + 1),
+                if mark.kind == Kind::Render || mark.kind == Kind::Clear {
+                    stamp(base + 3)
+                } else {
+                    None
+                },
+            ];
+            let (Some(mut start), Some(end)) = (
+                starts.iter().flatten().min().copied(),
+                ends.iter().flatten().max().copied(),
+            ) else {
                 if raw.is_some() {
-                    say(i, "dropped: no start or no end sample written (0 or all ones)".to_owned());
+                    say(
+                        i,
+                        "dropped: no start or no end sample written (0 or all ones)".to_owned(),
+                    );
                 }
-                super::ablate::pass(mark.ablate, mark.kind.index(), None, false, times.ns_per_tick);
+                super::ablate::pass(
+                    mark.ablate,
+                    mark.kind.index(),
+                    None,
+                    false,
+                    times.ns_per_tick,
+                );
                 continue;
             };
             // (A render pass longer than its command buffer took has a
@@ -865,7 +1149,8 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
             // buffer's length and its end, the real one, kept (runs hg5 to
             // hg8 dropped the heaviest shadow passes otherwise, and their
             // time went to the passes waiting behind them).)
-            let longest = ((command_micros as f64 * 1000.0 * 1.05 + 50_000.0) / times.ns_per_tick.max(1e-9)) as u64;
+            let longest = ((command_micros as f64 * 1000.0 * 1.05 + 50_000.0)
+                / times.ns_per_tick.max(1e-9)) as u64;
             let mut clipped = false;
             let mut note = String::new();
             if end < start {
@@ -873,20 +1158,40 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
                 if raw.is_some() {
                     say(i, "dropped: end sample before start sample".to_owned());
                 }
-                super::ablate::pass(mark.ablate, mark.kind.index(), None, false, times.ns_per_tick);
+                super::ablate::pass(
+                    mark.ablate,
+                    mark.kind.index(),
+                    None,
+                    false,
+                    times.ns_per_tick,
+                );
                 continue;
             }
             if end - start > longest {
                 if matches!(mark.kind, Kind::Render | Kind::Clear) {
                     BAD_SAMPLES.fetch_add(1, Relaxed);
                     if raw.is_some() {
-                        say(i, format!("dropped: a render pass longer than its command buffer x1.05 + 50 us ({longest} ticks)"));
+                        say(
+                            i,
+                            format!(
+                                "dropped: a render pass longer than its command buffer x1.05 + 50 us ({longest} ticks)"
+                            ),
+                        );
                     }
-                    super::ablate::pass(mark.ablate, mark.kind.index(), None, false, times.ns_per_tick);
+                    super::ablate::pass(
+                        mark.ablate,
+                        mark.kind.index(),
+                        None,
+                        false,
+                        times.ns_per_tick,
+                    );
                     continue;
                 }
                 if raw.is_some() {
-                    note = format!("clipped: longer than its command buffer x1.05 + 50 us ({longest} ticks): start {start} moved to {}", end - longest);
+                    note = format!(
+                        "clipped: longer than its command buffer x1.05 + 50 us ({longest} ticks): start {start} moved to {}",
+                        end - longest
+                    );
                 }
                 start = end - longest;
                 clipped = true;
@@ -902,13 +1207,17 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
             // past its own end. Render passes keep theirs: vertex and
             // fragment work of passes overlaps.)
             let mut start_clamped = false;
-            if matches!(mark.kind, Kind::Compute | Kind::ComputeConcurrent | Kind::Accel | Kind::Blit)
-                && let Some(before) = previous_end
+            if matches!(
+                mark.kind,
+                Kind::Compute | Kind::ComputeConcurrent | Kind::Accel | Kind::Blit
+            ) && let Some(before) = previous_end
                 && start < before
             {
                 let to = before.min(end);
                 if raw.is_some() {
-                    note = format!("{note}; start {start} clamped to the end of the pass encoded before it ({to})");
+                    note = format!(
+                        "{note}; start {start} clamped to the end of the pass encoded before it ({to})"
+                    );
                 }
                 start = to;
                 start_clamped = true;
@@ -918,7 +1227,13 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
                 say(i, note);
             }
             previous_end = Some(end);
-            super::ablate::pass(mark.ablate, mark.kind.index(), Some((start, end)), clipped, times.ns_per_tick);
+            super::ablate::pass(
+                mark.ablate,
+                mark.kind.index(),
+                Some((start, end)),
+                clipped,
+                times.ns_per_tick,
+            );
             times.window_intervals.push((start, end));
             first = first.min(start);
             last = last.max(end);
@@ -926,7 +1241,10 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
             times.window_ns[mark.kind.index()] += ns;
             times.window_passes[mark.kind.index()] += 1;
             times.window_folded += u64::from(mark.folded);
-            let calls: Vec<&Encoded> = encoded.iter().filter(|e| e.encoder == mark.encoder).collect();
+            let calls: Vec<&Encoded> = encoded
+                .iter()
+                .filter(|e| e.encoder == mark.encoder)
+                .collect();
             let key = pass_key(mark, &calls);
             let mut program_key = None;
             if let Some(frame) = mark.program_frame
@@ -935,7 +1253,10 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
                 times.program_frames.insert(frame);
                 let program = match &mark.native {
                     Some(name) => format!("native {name}"),
-                    None => calls.first().map_or_else(|| "(backend only: indirect clamps)".to_owned(), |e| e.shader.hash.clone()),
+                    None => calls.first().map_or_else(
+                        || "(backend only: indirect clamps)".to_owned(),
+                        |e| e.shader.hash.clone(),
+                    ),
                 };
                 program_key = Some(program.clone());
                 let one = times.programs.entry(program).or_default();
@@ -946,7 +1267,9 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
                 one.records += calls.iter().map(|e| u64::from(e.records)).sum::<u64>();
                 one.clipped += u64::from(clipped);
             }
-            times.window_owned.push((start, end, key.clone(), program_key));
+            times
+                .window_owned
+                .push((start, end, key.clone(), program_key));
             let group = times.groups.entry(key).or_default();
             group.clipped += u64::from(clipped);
             group.starts_clamped += u64::from(start_clamped);
@@ -959,28 +1282,65 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
         }
         if let Some((part, most)) = raw {
             let raw_of = |i: usize| -> Vec<u64> {
-                (0..PER_PASS).map(|j| bytes.get((i * PER_PASS + j) * 8..(i * PER_PASS + j) * 8 + 8).and_then(|b| b.try_into().ok()).map_or(0, u64::from_ne_bytes)).collect()
+                (0..PER_PASS)
+                    .map(|j| {
+                        bytes
+                            .get((i * PER_PASS + j) * 8..(i * PER_PASS + j) * 8 + 8)
+                            .and_then(|b| b.try_into().ok())
+                            .map_or(0, u64::from_ne_bytes)
+                    })
+                    .collect()
             };
             let words = |i: usize| -> String {
-                let used = if matches!(samples.marks[i].kind, Kind::Render | Kind::Clear) { PER_PASS } else { 2 };
-                raw_of(i).iter().take(used).map(|&v| if v == u64::MAX { "max".to_owned() } else { v.to_string() }).collect::<Vec<_>>().join(",")
+                let used = if matches!(samples.marks[i].kind, Kind::Render | Kind::Clear) {
+                    PER_PASS
+                } else {
+                    2
+                };
+                raw_of(i)
+                    .iter()
+                    .take(used)
+                    .map(|&v| {
+                        if v == u64::MAX {
+                            "max".to_owned()
+                        } else {
+                            v.to_string()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",")
             };
             // (The command buffer's earliest written sample, ticks.)
             let cb_first = samples
                 .marks
                 .iter()
                 .enumerate()
-                .flat_map(|(i, m)| (0..if matches!(m.kind, Kind::Render | Kind::Clear) { PER_PASS } else { 2 }).map(move |j| i * PER_PASS + j))
+                .flat_map(|(i, m)| {
+                    (0..if matches!(m.kind, Kind::Render | Kind::Clear) {
+                        PER_PASS
+                    } else {
+                        2
+                    })
+                        .map(move |j| i * PER_PASS + j)
+                })
                 .filter_map(|k| stamp(k))
                 .min()
                 .unwrap_or(0);
             let (mut cpu, mut gpu) = (0u64, 0u64);
             // SAFETY: two valid out pointers.
-            unsafe { device.sampleTimestamps_gpuTimestamp(std::ptr::NonNull::from(&mut cpu), std::ptr::NonNull::from(&mut gpu)) };
+            unsafe {
+                device.sampleTimestamps_gpuTimestamp(
+                    std::ptr::NonNull::from(&mut cpu),
+                    std::ptr::NonNull::from(&mut gpu),
+                )
+            };
             let (mach_now, numer, denom) = mach_clock();
             let npt = times.ns_per_tick;
             // A tick mapped to host seconds through the pair (cpu taken as mach ticks).
-            let host_s = |t: u64| (cpu as f64 * f64::from(numer) / f64::from(denom.max(1))) / 1e9 + (t as f64 - gpu as f64) * npt / 1e9;
+            let host_s = |t: u64| {
+                (cpu as f64 * f64::from(numer) / f64::from(denom.max(1))) / 1e9
+                    + (t as f64 - gpu as f64) * npt / 1e9
+            };
             let us = |ticks: f64| ticks * npt / 1e3;
             let mut lines = String::new();
             for (i, mark) in samples.marks.iter().enumerate() {
@@ -993,11 +1353,36 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
                 let r = raw_of(i);
                 let written = |v: u64| v != 0 && v != u64::MAX;
                 let render = matches!(mark.kind, Kind::Render | Kind::Clear);
-                let start = [Some(r[0]), render.then_some(r[2])].into_iter().flatten().filter(|&v| written(v)).min().unwrap_or(0);
-                let end = [Some(r[1]), render.then_some(r[3])].into_iter().flatten().filter(|&v| written(v)).max().unwrap_or(0);
-                let neighbour = |j: Option<usize>| j.filter(|&j| j < n).map_or_else(|| "-\t-".to_owned(), |j| format!("{}\t{}", keys[j], words(j)));
-                let encoder = if mark.encoder == u32::MAX { "-".to_owned() } else { mark.encoder.to_string() };
-                let mapped = |t: u64| if t == 0 || t == u64::MAX { "-".to_owned() } else { format!("{:.1}", (host_s(t) - gpu_start) * 1e6) };
+                let start = [Some(r[0]), render.then_some(r[2])]
+                    .into_iter()
+                    .flatten()
+                    .filter(|&v| written(v))
+                    .min()
+                    .unwrap_or(0);
+                let end = [Some(r[1]), render.then_some(r[3])]
+                    .into_iter()
+                    .flatten()
+                    .filter(|&v| written(v))
+                    .max()
+                    .unwrap_or(0);
+                let neighbour = |j: Option<usize>| {
+                    j.filter(|&j| j < n).map_or_else(
+                        || "-\t-".to_owned(),
+                        |j| format!("{}\t{}", keys[j], words(j)),
+                    )
+                };
+                let encoder = if mark.encoder == u32::MAX {
+                    "-".to_owned()
+                } else {
+                    mark.encoder.to_string()
+                };
+                let mapped = |t: u64| {
+                    if t == 0 || t == u64::MAX {
+                        "-".to_owned()
+                    } else {
+                        format!("{:.1}", (host_s(t) - gpu_start) * 1e6)
+                    }
+                };
                 let _ = std::fmt::Write::write_fmt(
                     &mut lines,
                     format_args!(
@@ -1007,8 +1392,16 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
                         keys[i],
                         verdicts[i],
                         words(i),
-                        if end > start && start != 0 && end != u64::MAX { us((end - start) as f64) } else { f64::NAN },
-                        if start != 0 && start != u64::MAX && cb_first != 0 { us(start as f64 - cb_first as f64) } else { f64::NAN },
+                        if end > start && start != 0 && end != u64::MAX {
+                            us((end - start) as f64)
+                        } else {
+                            f64::NAN
+                        },
+                        if start != 0 && start != u64::MAX && cb_first != 0 {
+                            us(start as f64 - cb_first as f64)
+                        } else {
+                            f64::NAN
+                        },
                         (gpu_end - gpu_start) * 1e6,
                         mapped(start),
                         mapped(end),
@@ -1037,7 +1430,10 @@ pub(super) fn settled(samples: Samples, encoded: &[Encoded], command_micros: u64
         times.window_command_ns += command_micros * 1000;
         times.window_commands.push((gpu_start, gpu_end));
     }
-    POOL.lock().unwrap_or_else(|e| e.into_inner()).0.push(samples.buffer);
+    POOL.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .0
+        .push(samples.buffer);
 }
 
 /// For passes `(start, end)` (GPU ticks), the ticks of each that no pass
@@ -1097,7 +1493,11 @@ fn pass_frame() {
     if times.window_frames < 60 {
         return;
     }
-    fn union<T: Copy + PartialOrd + std::ops::Sub<Output = T>>(v: &mut [(T, T)], zero: T, add: impl Fn(T, T) -> T) -> T {
+    fn union<T: Copy + PartialOrd + std::ops::Sub<Output = T>>(
+        v: &mut [(T, T)],
+        zero: T,
+        add: impl Fn(T, T) -> T,
+    ) -> T {
         v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         let mut total = zero;
         let mut open: Option<(T, T)> = None;
@@ -1153,9 +1553,16 @@ fn pass_frame() {
         wait_in_flight_settler_ms = format!("{:.1}", WAIT_US[3].swap(0, Relaxed) as f64 / 1e3 / f),
         title_flushes_by_line = {
             let mut map = WAITS.lock().unwrap_or_else(|e| e.into_inner());
-            let mut v: Vec<(String, (u64, u64))> = map.take().unwrap_or_default().into_iter().collect();
+            let mut v: Vec<(String, (u64, u64))> =
+                map.take().unwrap_or_default().into_iter().collect();
             v.sort_by_key(|(_, (us, _))| std::cmp::Reverse(*us));
-            v.iter().take(6).map(|(at, (us, n))| format!("{at}={:.1}ms/{:.1}", *us as f64 / 1e3 / f, *n as f64 / f)).collect::<Vec<_>>().join(",")
+            v.iter()
+                .take(6)
+                .map(|(at, (us, n))| {
+                    format!("{at}={:.1}ms/{:.1}", *us as f64 / 1e3 / f, *n as f64 / f)
+                })
+                .collect::<Vec<_>>()
+                .join(",")
         },
         passes_span_ms = format!("{:.1}", ms(times.window_span_ns)),
         passes_sum_ms = format!("{:.1}", ms(sampled)),
@@ -1207,39 +1614,88 @@ fn write_passes(times: &PassTimes) {
         total as f64 / 1e6 / f
     );
     for k in Kind::ALL {
-        let _ = writeln!(text, "# {}: {:.1} ms, {:.1} passes a frame", k.name(), times.ns[k.index()] as f64 / 1e6 / f, times.passes[k.index()] as f64 / f);
+        let _ = writeln!(
+            text,
+            "# {}: {:.1} ms, {:.1} passes a frame",
+            k.name(),
+            times.ns[k.index()] as f64 / 1e6 / f,
+            times.passes[k.index()] as f64 / f
+        );
     }
     let excl_all: u64 = times.groups.values().map(|g| g.excl_ns).sum();
-    let _ = writeln!(text, "# exclusive: each instant the GPU was busy counted once, for the oldest pass running then ({:.1} ms a frame); sorted by it", excl_all as f64 / 1e6 / f);
+    let _ = writeln!(
+        text,
+        "# exclusive: each instant the GPU was busy counted once, for the oldest pass running then ({:.1} ms a frame); sorted by it",
+        excl_all as f64 / 1e6 / f
+    );
     text.push_str("# starts_clamped: compute, accel and blit passes whose start sample was before the end of the pass encoded before them in their command buffer; their start was set to that end (before the exclusive rule)\n");
     text.push_str("# exclusive_ms_per_frame\tshare_of_exclusive\tms_per_frame\tpasses_per_frame\tcalls_per_frame\tclipped_passes\tstarts_clamped\tgroup\n");
     let mut groups: Vec<(&String, &PassGroup)> = times.groups.iter().collect();
     groups.sort_by_key(|(_, g)| std::cmp::Reverse(g.excl_ns));
     for (key, g) in groups.iter().take(400) {
-        let _ = writeln!(text, "{:.3}\t{:.1}%\t{:.3}\t{:.1}\t{:.1}\t{}\t{}\t{key}", g.excl_ns as f64 / 1e6 / f, g.excl_ns as f64 * 100.0 / excl_all.max(1) as f64, g.ns as f64 / 1e6 / f, g.passes as f64 / f, g.calls as f64 / f, g.clipped, g.starts_clamped);
+        let _ = writeln!(
+            text,
+            "{:.3}\t{:.1}%\t{:.3}\t{:.1}\t{:.1}\t{}\t{}\t{key}",
+            g.excl_ns as f64 / 1e6 / f,
+            g.excl_ns as f64 * 100.0 / excl_all.max(1) as f64,
+            g.ns as f64 / 1e6 / f,
+            g.passes as f64 / f,
+            g.calls as f64 / f,
+            g.clipped,
+            g.starts_clamped
+        );
     }
     let _ = std::fs::write(xenora_host::paths::state_dir().join("gpu-passes.txt"), text);
     if let Some(map) = INDIRECT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         let mut rows: Vec<(&String, &(u64, u64, u64))> = map.iter().collect();
         rows.sort_by_key(|(_, v)| std::cmp::Reverse(v.1));
-        let mut text = format!("Indirect dispatches bounded on the GPU, by program: groups that ran (read back from the bounded records), per world frame ({} frames)\n# dispatches_per_frame\tgroups_per_frame\tmost_groups_in_one\tprogram\n", times.frames);
+        let mut text = format!(
+            "Indirect dispatches bounded on the GPU, by program: groups that ran (read back from the bounded records), per world frame ({} frames)\n# dispatches_per_frame\tgroups_per_frame\tmost_groups_in_one\tprogram\n",
+            times.frames
+        );
         for (hash, (n, g, most)) in rows.iter().take(400) {
             let name = program_name(hash).map_or(String::new(), |t| format!(" {t}"));
-            let _ = writeln!(text, "{:.2}\t{:.0}\t{most}\t{hash}{name}", *n as f64 / f, *g as f64 / f);
+            let _ = writeln!(
+                text,
+                "{:.2}\t{:.0}\t{most}\t{hash}{name}",
+                *n as f64 / f,
+                *g as f64 / f
+            );
         }
-        let _ = std::fs::write(xenora_host::paths::state_dir().join("gpu-indirect.txt"), text);
+        let _ = std::fs::write(
+            xenora_host::paths::state_dir().join("gpu-indirect.txt"),
+            text,
+        );
     }
     if !times.programs.is_empty() {
         let n = times.program_frames.len().max(1) as f64;
         let all: u64 = times.programs.values().map(|g| g.ns).sum();
-        let mut text = format!("GPU time by compute program (XH_GPU_PASS_PROGRAMS: {} frames, each compute pass one program); {:.1} ms of compute a frame; sorted by exclusive time\n# ms_per_frame\tshare\tpasses_per_frame\tdispatches_per_frame\tgroups_per_frame\tindirect_records_per_frame\texclusive_ms_per_frame\tclipped_passes\tprogram\n", times.program_frames.len(), all as f64 / 1e6 / n);
+        let mut text = format!(
+            "GPU time by compute program (XH_GPU_PASS_PROGRAMS: {} frames, each compute pass one program); {:.1} ms of compute a frame; sorted by exclusive time\n# ms_per_frame\tshare\tpasses_per_frame\tdispatches_per_frame\tgroups_per_frame\tindirect_records_per_frame\texclusive_ms_per_frame\tclipped_passes\tprogram\n",
+            times.program_frames.len(),
+            all as f64 / 1e6 / n
+        );
         let mut programs: Vec<(&String, &PassGroup)> = times.programs.iter().collect();
         programs.sort_by_key(|(_, g)| std::cmp::Reverse(g.excl_ns));
         for (program, g) in programs.iter().take(400) {
             let name = program_name(program).map_or(String::new(), |t| format!(" {t}"));
-            let _ = writeln!(text, "{:.3}\t{:.1}%\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.3}\t{}\t{program}{name}", g.ns as f64 / 1e6 / n, g.ns as f64 * 100.0 / all.max(1) as f64, g.passes as f64 / n, g.calls as f64 / n, g.groups as f64 / n, g.records as f64 / n, g.excl_ns as f64 / 1e6 / n, g.clipped);
+            let _ = writeln!(
+                text,
+                "{:.3}\t{:.1}%\t{:.1}\t{:.1}\t{:.0}\t{:.1}\t{:.3}\t{}\t{program}{name}",
+                g.ns as f64 / 1e6 / n,
+                g.ns as f64 * 100.0 / all.max(1) as f64,
+                g.passes as f64 / n,
+                g.calls as f64 / n,
+                g.groups as f64 / n,
+                g.records as f64 / n,
+                g.excl_ns as f64 / 1e6 / n,
+                g.clipped
+            );
         }
-        let _ = std::fs::write(xenora_host::paths::state_dir().join("gpu-programs.txt"), text);
+        let _ = std::fs::write(
+            xenora_host::paths::state_dir().join("gpu-programs.txt"),
+            text,
+        );
     }
 }
 
@@ -1247,7 +1703,12 @@ fn write_passes(times: &PassTimes) {
 mod tests {
     use super::*;
     use objc2_foundation::NSArray;
-    use objc2_metal::{MTLAccelerationStructureCommandEncoder as _, MTLAccelerationStructureGeometryDescriptor, MTLAccelerationStructureTriangleGeometryDescriptor, MTLAttributeFormat, MTLBuffer as _, MTLCommandBuffer as _, MTLCommandEncoder as _, MTLCommandQueue as _, MTLPrimitiveAccelerationStructureDescriptor, MTLResourceOptions};
+    use objc2_metal::{
+        MTLAccelerationStructureCommandEncoder as _, MTLAccelerationStructureGeometryDescriptor,
+        MTLAccelerationStructureTriangleGeometryDescriptor, MTLAttributeFormat, MTLBuffer as _,
+        MTLCommandBuffer as _, MTLCommandEncoder as _, MTLCommandQueue as _,
+        MTLPrimitiveAccelerationStructureDescriptor, MTLResourceOptions,
+    };
 
     /// Exclusive time: overlap goes to the pass that began first, a pass
     /// that only waits inside an earlier one gets nothing, gaps count for
@@ -1257,7 +1718,14 @@ mod tests {
         // A long pass 0..100; one waiting inside it 10..90 (zero work of
         // its own); one that outlasts it 50..130; a lone one 200..210; two
         // that begin together 300..320 and 300..310.
-        let spans = [(0, 100), (10, 90), (50, 130), (200, 210), (300, 320), (300, 310)];
+        let spans = [
+            (0, 100),
+            (10, 90),
+            (50, 130),
+            (200, 210),
+            (300, 320),
+            (300, 310),
+        ];
         let owned = exclusive(&spans);
         assert_eq!(owned, vec![100, 0, 30, 10, 20, 0]);
         let mut v: Vec<(u64, u64)> = spans.to_vec();
@@ -1269,28 +1737,56 @@ mod tests {
     /// A blit pass from `blit_pass` gets real timestamps on this GPU.
     #[test]
     fn blit_passes_are_sampled() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         let mut slot = Samples::take(&host.device);
         assert!(slot.is_some(), "no counter sample buffer on this GPU");
         let buffer = slot.as_ref().unwrap().buffer.clone();
-        let a = host.device.newBufferWithLength_options(64 << 20, MTLResourceOptions::StorageModePrivate).unwrap();
-        let b = host.device.newBufferWithLength_options(64 << 20, MTLResourceOptions::StorageModePrivate).unwrap();
+        let a = host
+            .device
+            .newBufferWithLength_options(64 << 20, MTLResourceOptions::StorageModePrivate)
+            .unwrap();
+        let b = host
+            .device
+            .newBufferWithLength_options(64 << 20, MTLResourceOptions::StorageModePrivate)
+            .unwrap();
         let commands = host.queue.commandBuffer().unwrap();
-        let blit = commands.blitCommandEncoderWithDescriptor(&blit_pass(&mut slot, &host.device, 1, "copy between buffers")).unwrap();
+        let blit = commands
+            .blitCommandEncoderWithDescriptor(&blit_pass(
+                &mut slot,
+                &host.device,
+                1,
+                "copy between buffers",
+            ))
+            .unwrap();
         // SAFETY: both buffers hold the range.
-        unsafe { objc2_metal::MTLBlitCommandEncoder::copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(&*blit, &a, 0, &b, 0, 64 << 20) };
+        unsafe {
+            objc2_metal::MTLBlitCommandEncoder::copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(&*blit, &a, 0, &b, 0, 64 << 20)
+        };
         blit.endEncoding();
         commands.commit();
         commands.waitUntilCompleted();
         let marks = &slot.as_ref().unwrap().marks;
-        assert!(marks.len() == 1 && marks[0].kind == Kind::Blit && marks[0].native.as_deref() == Some("copy between buffers"));
+        assert!(
+            marks.len() == 1
+                && marks[0].kind == Kind::Blit
+                && marks[0].native.as_deref() == Some("copy between buffers")
+        );
         // SAFETY: the first two samples, shared storage.
-        let data = unsafe { buffer.resolveCounterRange(objc2_foundation::NSRange::new(0, 2)) }.expect("resolved samples");
+        let data = unsafe { buffer.resolveCounterRange(objc2_foundation::NSRange::new(0, 2)) }
+            .expect("resolved samples");
         let bytes = data.to_vec();
         let stamp = |i: usize| u64::from_ne_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap());
         let (start, end) = (stamp(0), stamp(1));
-        eprintln!("blit pass stamps: start {start} end {end} ticks {}", end.wrapping_sub(start));
-        assert!(start != 0 && start != u64::MAX && end != 0 && end != u64::MAX && end > start, "stamps {start} {end}");
+        eprintln!(
+            "blit pass stamps: start {start} end {end} ticks {}",
+            end.wrapping_sub(start)
+        );
+        assert!(
+            start != 0 && start != u64::MAX && end != 0 && end != u64::MAX && end > start,
+            "stamps {start} {end}"
+        );
     }
 
     /// An acceleration structure pass made by `accel_encoder` with a lent
@@ -1299,16 +1795,31 @@ mod tests {
     /// for it.
     #[test]
     fn accel_passes_are_sampled() {
-        let Some(host) = crate::metal::test_host() else { return };
-        let Some(buffer) = new_buffer(&host.device) else { panic!("no counter sample buffer on this GPU") };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
+        let Some(buffer) = new_buffer(&host.device) else {
+            panic!("no counter sample buffer on this GPU")
+        };
         // 4096 triangles of a grid: enough work to take measurable time.
         let n = 4096usize;
-        let vertices = host.device.newBufferWithLength_options(n * 36, MTLResourceOptions::StorageModeShared).unwrap();
+        let vertices = host
+            .device
+            .newBufferWithLength_options(n * 36, MTLResourceOptions::StorageModeShared)
+            .unwrap();
         for i in 0..n {
             let (x, y) = ((i % 64) as f32, (i / 64) as f32);
             let v: [f32; 9] = [x, y, 0.0, x + 1.0, y, 0.0, x, y + 1.0, 0.0];
             // SAFETY: triangle `i` of `n`, 36 bytes each.
-            unsafe { vertices.contents().as_ptr().cast::<u8>().add(i * 36).cast::<[f32; 9]>().write_unaligned(v) };
+            unsafe {
+                vertices
+                    .contents()
+                    .as_ptr()
+                    .cast::<u8>()
+                    .add(i * 36)
+                    .cast::<[f32; 9]>()
+                    .write_unaligned(v)
+            };
         }
         let geom = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
         geom.setVertexBuffer(Some(&vertices));
@@ -1322,26 +1833,58 @@ mod tests {
         let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
         desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[base])));
         let sizes = host.device.accelerationStructureSizesWithDescriptor(&desc);
-        let accel = host.device.newAccelerationStructureWithSize(sizes.accelerationStructureSize).unwrap();
-        let scratch = host.device.newBufferWithLength_options(sizes.buildScratchBufferSize.max(256), MTLResourceOptions::StorageModePrivate).unwrap();
+        let accel = host
+            .device
+            .newAccelerationStructureWithSize(sizes.accelerationStructureSize)
+            .unwrap();
+        let scratch = host
+            .device
+            .newBufferWithLength_options(
+                sizes.buildScratchBufferSize.max(256),
+                MTLResourceOptions::StorageModePrivate,
+            )
+            .unwrap();
         let commands = host.queue.commandBuffer().unwrap();
-        LENT.with(|l| *l.borrow_mut() = Some((Some(Samples { buffer: buffer.clone(), marks: Vec::new() }), objc2::Message::retain(&*host.device))));
+        LENT.with(|l| {
+            *l.borrow_mut() = Some((
+                Some(Samples {
+                    buffer: buffer.clone(),
+                    marks: Vec::new(),
+                }),
+                objc2::Message::retain(&*host.device),
+            ))
+        });
         let enc = accel_encoder(&commands, "blas build").unwrap();
-        enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &scratch, 0);
+        enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(
+            &accel, &desc, &scratch, 0,
+        );
         enc.endEncoding();
-        let samples = LENT.with(|l| l.borrow_mut().take()).and_then(|(s, _)| s).unwrap();
+        let samples = LENT
+            .with(|l| l.borrow_mut().take())
+            .and_then(|(s, _)| s)
+            .unwrap();
         commands.commit();
         commands.waitUntilCompleted();
         assert!(commands.error().is_none(), "{:?}", commands.error());
         assert_eq!(samples.marks.len(), 1);
-        assert!(samples.marks[0].kind == Kind::Accel && samples.marks[0].native.as_deref() == Some("blas build"));
+        assert!(
+            samples.marks[0].kind == Kind::Accel
+                && samples.marks[0].native.as_deref() == Some("blas build")
+        );
         // SAFETY: the first two samples, shared storage.
-        let data = unsafe { buffer.resolveCounterRange(objc2_foundation::NSRange::new(0, 2)) }.expect("resolved samples");
+        let data = unsafe { buffer.resolveCounterRange(objc2_foundation::NSRange::new(0, 2)) }
+            .expect("resolved samples");
         let bytes = data.to_vec();
         let stamp = |i: usize| u64::from_ne_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap());
         let (start, end) = (stamp(0), stamp(1));
-        eprintln!("accel pass stamps: start {start} end {end} ticks {}", end.wrapping_sub(start));
-        assert!(start != 0 && start != u64::MAX && end != 0 && end != u64::MAX, "stamps not written: {start} {end}");
+        eprintln!(
+            "accel pass stamps: start {start} end {end} ticks {}",
+            end.wrapping_sub(start)
+        );
+        assert!(
+            start != 0 && start != u64::MAX && end != 0 && end != u64::MAX,
+            "stamps not written: {start} {end}"
+        );
         assert!(end > start, "end {end} not after start {start}");
     }
 }

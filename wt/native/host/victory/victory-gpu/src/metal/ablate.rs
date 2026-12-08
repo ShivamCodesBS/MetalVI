@@ -78,15 +78,26 @@ fn parse(spec: &str) -> Vec<Class> {
                 })
                 .collect();
             let label = label.trim();
-            (!label.is_empty() && !patterns.is_empty()).then(|| Class { label: label.to_owned(), mode, patterns, text: rest.trim().to_owned() })
+            (!label.is_empty() && !patterns.is_empty()).then(|| Class {
+                label: label.to_owned(),
+                mode,
+                patterns,
+                text: rest.trim().to_owned(),
+            })
         })();
         match parsed {
             Some(c) => out.push(c),
-            None => tracing::warn!(class = one, "XH_GPU_ABLATE: a class not of the form <label>=<skip|scissor>:<pattern>,...: left out"),
+            None => tracing::warn!(
+                class = one,
+                "XH_GPU_ABLATE: a class not of the form <label>=<skip|scissor>:<pattern>,...: left out"
+            ),
         }
     }
     if out.len() > 63 {
-        tracing::warn!(classes = out.len(), "XH_GPU_ABLATE: more than 63 classes: the first 63 kept");
+        tracing::warn!(
+            classes = out.len(),
+            "XH_GPU_ABLATE: more than 63 classes: the first 63 kept"
+        );
         out.truncate(63);
     }
     out
@@ -163,7 +174,13 @@ pub(super) fn tag() -> Option<(u32, u32)> {
 /// A stage's program name without the title's `_xxxxxxxx` suffix.
 fn stripped(name: &str) -> &str {
     match name.rsplit_once('_') {
-        Some((head, tail)) if !head.is_empty() && tail.len() == 8 && tail.bytes().all(|b| b.is_ascii_hexdigit()) => head,
+        Some((head, tail))
+            if !head.is_empty()
+                && tail.len() == 8
+                && tail.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            head
+        }
         _ => name,
     }
 }
@@ -188,7 +205,10 @@ fn mask_of(pipeline: This) -> u64 {
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let map = cache.get_or_insert_with(HashMap::new);
     if let Some(c) = map.get(&(pipeline as usize))
-        && c.hashes.iter().map(String::as_str).eq(crate::pipeline::stages(pipeline).map(|s| s.1))
+        && c.hashes
+            .iter()
+            .map(String::as_str)
+            .eq(crate::pipeline::stages(pipeline).map(|s| s.1))
     {
         return c.mask;
     }
@@ -433,7 +453,13 @@ fn union_sum(v: &mut [(f64, f64)]) -> (f64, f64) {
 /// begun g world frames later).
 fn gap() -> u64 {
     static GAP: OnceLock<u64> = OnceLock::new();
-    *GAP.get_or_init(|| std::env::var("XH_GPU_ABLATE_GAP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1).max(1))
+    *GAP.get_or_init(|| {
+        std::env::var("XH_GPU_ABLATE_GAP")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(1)
+            .max(1)
+    })
 }
 
 impl Totals {
@@ -486,7 +512,14 @@ pub(super) fn command_buffer(frame: u32, tag: Option<(u32, u32)>, start: f64, en
             if frame < s.done_below {
                 return;
             }
-            s.frames.entry(frame).or_insert_with(|| FrameAcc { class, ..Default::default() }).cbs.push((start, end));
+            s.frames
+                .entry(frame)
+                .or_insert_with(|| FrameAcc {
+                    class,
+                    ..Default::default()
+                })
+                .cbs
+                .push((start, end));
         }
     });
 }
@@ -506,7 +539,9 @@ fn cb_frame(s: &mut State, ended: u32, world: bool) {
     ripe.sort_unstable();
     let mut wrote = false;
     for seq in ripe {
-        let Some(mut f) = s.cb.frames.remove(&seq) else { continue };
+        let Some(mut f) = s.cb.frames.remove(&seq) else {
+            continue;
+        };
         if f.ended && !f.world {
             continue;
         }
@@ -525,8 +560,14 @@ fn cb_frame(s: &mut State, ended: u32, world: bool) {
             let w = std::mem::take(&mut s.cb.window);
             let ((u, use_), (m, mse), (c, _)) = (w.mean_se(0), w.mean_se(1), w.mean_se(2));
             // (When the window closed, as the log's timestamps count: seconds since 1970, UTC.)
-            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-            s.cb.windows.push(format!("{}\t{}\t{u:.3}\t{use_:.3}\t{m:.3}\t{mse:.3}\t{c:.1}\t{seq}\t{at:.1}", s.cb.windows.len() + 1, w.n));
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_secs_f64());
+            s.cb.windows.push(format!(
+                "{}\t{}\t{u:.3}\t{use_:.3}\t{m:.3}\t{mse:.3}\t{c:.1}\t{seq}\t{at:.1}",
+                s.cb.windows.len() + 1,
+                w.n
+            ));
             tracing::info!(
                 window = s.cb.windows.len(),
                 frames = w.n,
@@ -545,7 +586,11 @@ fn cb_frame(s: &mut State, ended: u32, world: bool) {
         let ((u, use_), (m, mse), (c, _)) = (r.mean_se(0), r.mean_se(1), r.mean_se(2));
         let mut text = format!(
             "GPU time of the frame from its command buffers (XH_GPU_CB_UNION=1{}): {} world frames; per frame: command buffers {m:.3} ms (se {mse:.3}), their union {u:.3} ms (se {use_:.3}), {c:.1} command buffers\n",
-            if super::gputime::pass_times() { ", WITH XH_GPU_PASS_TIMES: passes split as in the measuring mode" } else { ", pass sampling off: encoded as in play" },
+            if super::gputime::pass_times() {
+                ", WITH XH_GPU_PASS_TIMES: passes split as in the measuring mode"
+            } else {
+                ", pass sampling off: encoded as in play"
+            },
             r.n
         );
         let _ = writeln!(
@@ -558,14 +603,23 @@ fn cb_frame(s: &mut State, ended: u32, world: bool) {
             text.push_str(line);
             text.push('\n');
         }
-        let _ = std::fs::write(xenora_host::paths::state_dir().join("gpu-cb-union.txt"), text);
+        let _ = std::fs::write(
+            xenora_host::paths::state_dir().join("gpu-cb-union.txt"),
+            text,
+        );
     }
 }
 
 /// A settled pass of a tagged frame (`gputime::settled`): its interval in GPU
 /// ticks as kept by the existing rules (`clipped`: its start moved), or
 /// `None` when the rules dropped it.
-pub(super) fn pass(tag: Option<(u32, u32)>, kind: usize, span: Option<(u64, u64)>, clipped: bool, ns_per_tick: f64) {
+pub(super) fn pass(
+    tag: Option<(u32, u32)>,
+    kind: usize,
+    span: Option<(u64, u64)>,
+    clipped: bool,
+    ns_per_tick: f64,
+) {
     let Some((frame, class)) = tag else { return };
     NS_PER_TICK.store(ns_per_tick.to_bits(), Relaxed);
     state(|s| {
@@ -575,7 +629,10 @@ pub(super) fn pass(tag: Option<(u32, u32)>, kind: usize, span: Option<(u64, u64)
             }
             return;
         }
-        let f = s.frames.entry(frame).or_insert_with(|| FrameAcc { class, ..Default::default() });
+        let f = s.frames.entry(frame).or_insert_with(|| FrameAcc {
+            class,
+            ..Default::default()
+        });
         match span {
             Some((start, end)) => {
                 f.intervals.push((start, end));
@@ -605,7 +662,10 @@ pub(super) fn frame(world: bool) {
     let write = state(|s| {
         if class != NONE && ended >= s.done_below {
             let (world_n, distance, after) = s.cur;
-            let f = s.frames.entry(ended).or_insert_with(|| FrameAcc { class, ..Default::default() });
+            let f = s.frames.entry(ended).or_insert_with(|| FrameAcc {
+                class,
+                ..Default::default()
+            });
             f.ended = true;
             f.world = world;
             f.counts = counts;
@@ -616,7 +676,11 @@ pub(super) fn frame(world: bool) {
             let w = s.world_frames;
             let pos = w % (k * (g + 1));
             s.world_frames += 1;
-            let next = if pos % (g + 1) == g { (pos / (g + 1)) as u32 + 1 } else { 0 };
+            let next = if pos % (g + 1) == g {
+                (pos / (g + 1)) as u32 + 1
+            } else {
+                0
+            };
             let (distance, after) = if next != 0 {
                 s.last_class = Some((next, 0));
                 (0, next)
@@ -647,12 +711,18 @@ pub(super) fn frame(world: bool) {
         ripe.sort_unstable();
         let passes = super::gputime::pass_times();
         for seq in ripe {
-            let Some(mut f) = s.frames.remove(&seq) else { continue };
+            let Some(mut f) = s.frames.remove(&seq) else {
+                continue;
+            };
             let class = f.class as usize;
             if class >= s.totals.len() {
                 continue;
             }
-            let measured = if passes { f.passes + f.dropped != 0 && npt > 0.0 } else { !f.cbs.is_empty() };
+            let measured = if passes {
+                f.passes + f.dropped != 0 && npt > 0.0
+            } else {
+                !f.cbs.is_empty()
+            };
             if !f.ended || !f.world || !measured {
                 s.totals[class].left_out += 1;
                 continue;
@@ -698,9 +768,16 @@ pub(super) fn frame(world: bool) {
                 }
             } else {
                 // (Its own baseline: the g control frames right before it.)
-                let before: Vec<&[f64; METRICS.len()]> = s.recent.iter().filter(|(w, _)| *w < f.world_n && *w + g >= f.world_n).map(|(_, v)| v).collect();
+                let before: Vec<&[f64; METRICS.len()]> = s
+                    .recent
+                    .iter()
+                    .filter(|(w, _)| *w < f.world_n && *w + g >= f.world_n)
+                    .map(|(_, v)| v)
+                    .collect();
                 if before.len() == g as usize {
-                    let d: [f64; METRICS.len()] = std::array::from_fn(|m| v[m] - before.iter().map(|b| b[m]).sum::<f64>() / g as f64);
+                    let d: [f64; METRICS.len()] = std::array::from_fn(|m| {
+                        v[m] - before.iter().map(|b| b[m]).sum::<f64>() / g as f64
+                    });
                     s.own[class].add(&d);
                 } else {
                     s.own_missing[class] += 1;
@@ -709,7 +786,11 @@ pub(super) fn frame(world: bool) {
             let parity = (f.world_n % 2) as usize;
             if class == 0 {
                 s.by_parity[parity].add(&v);
-                let at = if f.distance == NONE { 0 } else { f.distance as usize };
+                let at = if f.distance == NONE {
+                    0
+                } else {
+                    f.distance as usize
+                };
                 if let Some(t) = s.by_distance.get_mut(at) {
                     t.add(&v);
                 }
@@ -718,7 +799,10 @@ pub(super) fn frame(world: bool) {
                 }
                 if f.distance != NONE
                     && f.distance >= 1
-                    && let Some(t) = s.after.get_mut(f.after as usize).and_then(|a| a.get_mut(f.distance as usize - 1))
+                    && let Some(t) = s
+                        .after
+                        .get_mut(f.after as usize)
+                        .and_then(|a| a.get_mut(f.distance as usize - 1))
                 {
                     t.add(&v);
                 }
@@ -744,28 +828,49 @@ fn write_file(s: &mut State) {
     let g = gap();
     let mut text = format!(
         "GPU ablation (XH_GPU_ABLATE, {}): {} classes, XH_GPU_ABLATE_GAP={g}: a cycle of {} world frames, class k's frame at position (k-1)*{}+{g}, every other position a control frame (class 0); {} world frames scheduled\n",
-        if super::gputime::pass_times() { "with XH_GPU_PASS_TIMES: pass samples and command buffers" } else { "XH_GPU_CB_UNION only: command buffers, no pass samples (union_ms, the kind sums, passes, passes_dropped, passes_clipped not measured, rows left out)" },
+        if super::gputime::pass_times() {
+            "with XH_GPU_PASS_TIMES: pass samples and command buffers"
+        } else {
+            "XH_GPU_CB_UNION only: command buffers, no pass samples (union_ms, the kind sums, passes, passes_dropped, passes_clipped not measured, rows left out)"
+        },
         classes.len(),
         classes.len() as u64 * (g + 1),
         g + 1,
         s.world_frames
     );
     text.push_str("# Per frame: means and standard errors (sd/sqrt(n) over the class's frames). Times from the stage-boundary samples of the host's passes, by the rules of gpu-passes.txt: a render pass longer than its command buffer (x1.05 + 50 us) and a pass with a sample not written are dropped (passes_dropped, in no sum); a compute, accel or blit pass longer than that has its start clipped (passes_clipped, in the sums with the clipped start). union_ms: the union of the frame's kept pass intervals. cb_union_ms / cb_sum_ms: the union and sum of the GPUStartTime..GPUEndTime of the command buffers committed in the frame (command_buffers of them). Clear-only passes are never sampled. draws/dispatches: title calls encoded (outcome ran); calls_skipped: left out by this collector; skipped_without_host_side: matched calls of programs with no host side or kernel (not run in a control frame either).\n");
-    let _ = writeln!(text, "# class\tlabel\tmode\tframes\tframes_left_out\tpasses_late\tpatterns");
+    let _ = writeln!(
+        text,
+        "# class\tlabel\tmode\tframes\tframes_left_out\tpasses_late\tpatterns"
+    );
     for (k, t) in s.totals.iter().enumerate() {
         let (label, mode, patterns) = match k {
             0 => ("control", "-".to_owned(), "-"),
             _ => match classes.get(k - 1) {
-                Some(c) => (c.label.as_str(), format!("{:?}", c.mode).to_lowercase(), c.text.split_once(':').map_or(c.text.as_str(), |(_, p)| p)),
+                Some(c) => (
+                    c.label.as_str(),
+                    format!("{:?}", c.mode).to_lowercase(),
+                    c.text.split_once(':').map_or(c.text.as_str(), |(_, p)| p),
+                ),
                 None => ("?", "?".to_owned(), "?"),
             },
         };
-        let _ = writeln!(text, "{k}\t{label}\t{mode}\t{}\t{}\t{}\t{patterns}", t.n, t.left_out, t.late);
+        let _ = writeln!(
+            text,
+            "{k}\t{label}\t{mode}\t{}\t{}\t{}\t{patterns}",
+            t.n, t.left_out, t.late
+        );
     }
     // (Control frames: by parity of the world frame number, and by distance
     // in world frames since the last class frame.)
     let table = |text: &mut String, title: &str, cols: &[(String, &Totals)]| {
-        let _ = writeln!(text, "\n## {title}\n# metric{}", cols.iter().map(|(c, t)| format!("\t{c} mean (n={})\tse", t.n)).collect::<String>());
+        let _ = writeln!(
+            text,
+            "\n## {title}\n# metric{}",
+            cols.iter()
+                .map(|(c, t)| format!("\t{c} mean (n={})\tse", t.n))
+                .collect::<String>()
+        );
         for (m, name) in METRICS.iter().enumerate().filter(|(m, _)| available(*m)) {
             let row: String = cols
                 .iter()
@@ -777,17 +882,53 @@ fn write_file(s: &mut State) {
             let _ = writeln!(text, "{name}{row}");
         }
     };
-    table(&mut text, "control frames by parity of the world frame number", &[("even".to_owned(), &s.by_parity[0]), ("odd".to_owned(), &s.by_parity[1])]);
-    let by_distance: Vec<(String, &Totals)> = s.by_distance.iter().enumerate().skip(1).map(|(d, t)| (format!("distance {d}"), t)).chain(std::iter::once(("before any class frame".to_owned(), &s.by_distance[0]))).collect();
-    table(&mut text, "control frames by distance (world frames) since the last class frame", &by_distance);
+    table(
+        &mut text,
+        "control frames by parity of the world frame number",
+        &[
+            ("even".to_owned(), &s.by_parity[0]),
+            ("odd".to_owned(), &s.by_parity[1]),
+        ],
+    );
+    let by_distance: Vec<(String, &Totals)> = s
+        .by_distance
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(d, t)| (format!("distance {d}"), t))
+        .chain(std::iter::once((
+            "before any class frame".to_owned(),
+            &s.by_distance[0],
+        )))
+        .collect();
+    table(
+        &mut text,
+        "control frames by distance (world frames) since the last class frame",
+        &by_distance,
+    );
     if g >= 2 {
-        table(&mut text, "control frames at distance >= 2 by parity (the same-parity differences below are against these)", &[("even".to_owned(), &s.far_by_parity[0]), ("odd".to_owned(), &s.far_by_parity[1])]);
+        table(
+            &mut text,
+            "control frames at distance >= 2 by parity (the same-parity differences below are against these)",
+            &[
+                ("even".to_owned(), &s.far_by_parity[0]),
+                ("odd".to_owned(), &s.far_by_parity[1]),
+            ],
+        );
     }
     let control = s.totals.first().cloned().unwrap_or_default();
     for (k, t) in s.totals.iter().enumerate() {
-        let label = if k == 0 { "control" } else { classes.get(k - 1).map_or("?", |c| c.label.as_str()) };
+        let label = if k == 0 {
+            "control"
+        } else {
+            classes.get(k - 1).map_or("?", |c| c.label.as_str())
+        };
         if k == 0 {
-            let _ = writeln!(text, "\n## class 0 control: {} frames (all control frames)\n# metric\tmean\tse", t.n);
+            let _ = writeln!(
+                text,
+                "\n## class 0 control: {} frames (all control frames)\n# metric\tmean\tse",
+                t.n
+            );
         } else {
             let [even, odd] = &s.class_parity[k];
             let _ = writeln!(
@@ -795,7 +936,11 @@ fn write_file(s: &mut State) {
                 "\n## class {k} {label}: {} frames ({} on even world frames, {} on odd)\n# metric\tmean\tse\tdiff_from_all_control\tse\tdiff_from_same_parity_control_at_distance_ge_2\tse\t(even part, odd part)\tdiff_from_own_preceding_controls\tse",
                 t.n, even.n, odd.n
             );
-            let _ = writeln!(text, "# diff_from_own_preceding_controls: per class frame, minus the mean of the {g} control frames right before it; mean and se over the {} class frames that had all {g} ({} had not)", s.own[k].n, s.own_missing[k]);
+            let _ = writeln!(
+                text,
+                "# diff_from_own_preceding_controls: per class frame, minus the mean of the {g} control frames right before it; mean and se over the {} class frames that had all {g} ({} had not)",
+                s.own[k].n, s.own_missing[k]
+            );
         }
         for (m, name) in METRICS.iter().enumerate().filter(|(m, _)| available(*m)) {
             let (mean, se) = t.mean_se(m);
@@ -803,9 +948,18 @@ fn write_file(s: &mut State) {
                 let _ = writeln!(text, "{name}\t{mean:.3}\t{se:.3}");
             } else if diffed(m) {
                 let (c_mean, c_se) = control.mean_se(m);
-                let same = if g >= 2 { same_parity(&s.class_parity[k], &s.far_by_parity, m) } else { "-\t-\t-".to_owned() };
+                let same = if g >= 2 {
+                    same_parity(&s.class_parity[k], &s.far_by_parity, m)
+                } else {
+                    "-\t-\t-".to_owned()
+                };
                 let (o_mean, o_se) = s.own[k].mean_se(m);
-                let _ = writeln!(text, "{name}\t{mean:.3}\t{se:.3}\t{:+.3}\t{:.3}\t{same}\t{o_mean:+.3}\t{o_se:.3}", mean - c_mean, (se * se + c_se * c_se).sqrt());
+                let _ = writeln!(
+                    text,
+                    "{name}\t{mean:.3}\t{se:.3}\t{:+.3}\t{:.3}\t{same}\t{o_mean:+.3}\t{o_se:.3}",
+                    mean - c_mean,
+                    (se * se + c_se * c_se).sqrt()
+                );
             } else {
                 let _ = writeln!(text, "{name}\t{mean:.3}\t{se:.3}\t-\t-\t-\t-\t-\t-\t-");
             }
@@ -818,7 +972,16 @@ fn write_file(s: &mut State) {
             let (c_mean, c_se) = control.mean_se(m);
             for (d, a) in after.iter().enumerate() {
                 let (mean, se) = a.mean_se(m);
-                let _ = writeln!(text, "after_effect distance {}: {} of the control frame {} after this class's frame: {mean:.3} se {se:.3} over {} frames; minus all control {:+.3} se {:.3}", d + 1, METRICS[m], d + 1, a.n, mean - c_mean, (se * se + c_se * c_se).sqrt());
+                let _ = writeln!(
+                    text,
+                    "after_effect distance {}: {} of the control frame {} after this class's frame: {mean:.3} se {se:.3} over {} frames; minus all control {:+.3} se {:.3}",
+                    d + 1,
+                    METRICS[m],
+                    d + 1,
+                    a.n,
+                    mean - c_mean,
+                    (se * se + c_se * c_se).sqrt()
+                );
             }
         }
     }
@@ -846,7 +1009,12 @@ fn same_parity(class: &[Totals; 2], control: &[Totals; 2], m: usize) -> String {
     if weight == 0.0 {
         return format!("-\t-\t({})", parts.join(", "));
     }
-    format!("{:+.3}\t{:.3}\t({})", sum / weight, var.sqrt() / weight, parts.join(", "))
+    format!(
+        "{:+.3}\t{:.3}\t({})",
+        sum / weight,
+        var.sqrt() / weight,
+        parts.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -855,15 +1023,22 @@ mod tests {
 
     #[test]
     fn classes_parse_and_names_lose_their_suffix() {
-        let c = parse("shadows=skip:TraceShadowRaysCheckerboard,CS_Shadow*,559d9f0184e15fe3; fog=scissor:PS_Fog; bad=maybe:x; =skip:y");
+        let c = parse(
+            "shadows=skip:TraceShadowRaysCheckerboard,CS_Shadow*,559d9f0184e15fe3; fog=scissor:PS_Fog; bad=maybe:x; =skip:y",
+        );
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].label, "shadows");
         assert_eq!(c[0].mode, Mode::Skip);
-        assert!(matches!(&c[0].patterns[0], Pattern::Exact(e) if e == "TraceShadowRaysCheckerboard"));
+        assert!(
+            matches!(&c[0].patterns[0], Pattern::Exact(e) if e == "TraceShadowRaysCheckerboard")
+        );
         assert!(matches!(&c[0].patterns[1], Pattern::Prefix(p) if p == "CS_Shadow"));
         assert!(matches!(&c[0].patterns[2], Pattern::Hash(h) if h == "559d9f0184e15fe3"));
         assert_eq!(c[1].mode, Mode::Scissor);
-        assert_eq!(stripped("CS_TraceShadowRays_Checkerboard_1a2b3c4d"), "CS_TraceShadowRays_Checkerboard");
+        assert_eq!(
+            stripped("CS_TraceShadowRays_Checkerboard_1a2b3c4d"),
+            "CS_TraceShadowRays_Checkerboard"
+        );
         assert_eq!(stripped("CS_Foo_bar"), "CS_Foo_bar");
         assert_eq!(stripped("_1a2b3c4d"), "_1a2b3c4d");
         let names = ["CS_ShadowTileClassify", "CS_ShadowTileClassify_9991e29f"];

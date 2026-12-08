@@ -26,7 +26,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use crate::registry::Registry;
-use crate::util::{wstr, write_cstr, write_wstr};
+use crate::util::{write_cstr, write_wstr, wstr};
 use crate::{cpu, teb};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -130,7 +130,15 @@ fn new_socket(af: i32, ty: i32) -> u64 {
         return INVALID_SOCKET;
     }
     let s = NEXT_SOCKET.fetch_add(4, Ordering::SeqCst);
-    with_socks(|m| m.insert(s, Sock { ty, ..Default::default() }));
+    with_socks(|m| {
+        m.insert(
+            s,
+            Sock {
+                ty,
+                ..Default::default()
+            },
+        )
+    });
     s
 }
 
@@ -138,7 +146,10 @@ fn new_socket(af: i32, ty: i32) -> u64 {
 /// become ready on an offline machine) in bounded slices. Returns when `alive`
 /// says the wait has been cancelled (e.g. the socket was closed).
 fn block_in_slices(what: &'static str, alive: impl Fn() -> bool) {
-    stub_once(what, "blocking call with nothing that can ever become ready; sleeping in 1 s slices (offline)");
+    stub_once(
+        what,
+        "blocking call with nothing that can ever become ready; sleeping in 1 s slices (offline)",
+    );
     while alive() {
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -421,8 +432,9 @@ guest_fn! {
     }
 }
 
-const WSAID_CONNECTEX: [u8; 16] =
-    [0xb9, 0xa2, 0x07, 0x25, 0xf3, 0xdd, 0x60, 0x46, 0x8e, 0xe9, 0x76, 0xe5, 0x8c, 0x74, 0x06, 0x3e];
+const WSAID_CONNECTEX: [u8; 16] = [
+    0xb9, 0xa2, 0x07, 0x25, 0xf3, 0xdd, 0x60, 0x46, 0x8e, 0xe9, 0x76, 0xe5, 0x8c, 0x74, 0x06, 0x3e,
+];
 
 guest_fn! {
     fn ConnectEx(s: u64, _name: *const u8, _namelen: i32, _sendbuf: *const u8, _sendlen: u32, sent: *mut u32, _ov: *mut u8) -> i32 {
@@ -539,7 +551,9 @@ unsafe fn fdset_members(p: *const u8) -> Vec<u64> {
         return Vec::new();
     }
     let n = unsafe { (p as *const u32).read_unaligned() }.min(64) as usize;
-    (0..n).map(|i| unsafe { (p.add(8 + 8 * i) as *const u64).read_unaligned() }).collect()
+    (0..n)
+        .map(|i| unsafe { (p.add(8 + 8 * i) as *const u64).read_unaligned() })
+        .collect()
 }
 
 guest_fn! {
@@ -629,7 +643,8 @@ fn parse_inet_addr(s: &str) -> Option<u32> {
     }
     let mut vals = Vec::new();
     for p in &parts {
-        let (digits, radix) = if let Some(h) = p.strip_prefix("0x").or_else(|| p.strip_prefix("0X")) {
+        let (digits, radix) = if let Some(h) = p.strip_prefix("0x").or_else(|| p.strip_prefix("0X"))
+        {
             (h, 16)
         } else if p.len() > 1 && p.starts_with('0') {
             (&p[1..], 8)
@@ -880,11 +895,26 @@ struct HInet {
 static HINTERNETS: Mutex<Option<HashMap<u64, HInet>>> = Mutex::new(None);
 static NEXT_HINTERNET: AtomicU64 = AtomicU64::new(0x5748_0000);
 
-fn hnew(kind: HKind, parent: u64, is_async: bool, callback: usize, notify_flags: u32, context: usize) -> u64 {
+fn hnew(
+    kind: HKind,
+    parent: u64,
+    is_async: bool,
+    callback: usize,
+    notify_flags: u32,
+    context: usize,
+) -> u64 {
     let h = NEXT_HINTERNET.fetch_add(8, Ordering::SeqCst);
     lock(&HINTERNETS).get_or_insert_with(HashMap::new).insert(
         h,
-        HInet { kind, parent, is_async, callback, notify_flags, context, options: HashMap::new() },
+        HInet {
+            kind,
+            parent,
+            is_async,
+            callback,
+            notify_flags,
+            context,
+            options: HashMap::new(),
+        },
     );
     h
 }
@@ -906,7 +936,11 @@ fn spawn_callback(cb: usize, handle: u64, ctx: usize, status: u32, info: Vec<u8>
         unsafe { teb::setup_thread() };
         // Let the guest finish returning from the call that triggered us, as with real async I/O.
         std::thread::sleep(Duration::from_millis(2));
-        let (ptr, len) = if info.is_empty() { (0u64, 0u64) } else { (info.as_ptr() as u64, info.len() as u64) };
+        let (ptr, len) = if info.is_empty() {
+            (0u64, 0u64)
+        } else {
+            (info.as_ptr() as u64, info.len() as u64)
+        };
         unsafe { cpu::call5(cb, handle, ctx as u64, status as u64, ptr, len) };
         drop(info);
     });
@@ -1191,12 +1225,24 @@ struct CrackedUrl {
 }
 
 fn crack(url: &[u16]) -> Result<CrackedUrl, u32> {
-    let find = |from: usize, pred: &dyn Fn(u16) -> bool| url[from..].iter().position(|&c| pred(c)).map(|i| i + from).unwrap_or(url.len());
+    let find = |from: usize, pred: &dyn Fn(u16) -> bool| {
+        url[from..]
+            .iter()
+            .position(|&c| pred(c))
+            .map(|i| i + from)
+            .unwrap_or(url.len())
+    };
     if url.is_empty() {
         return Err(ERROR_WINHTTP_INVALID_URL);
     }
-    let colon = url.iter().position(|&c| c == b':' as u16).ok_or(ERROR_WINHTTP_UNRECOGNIZED_SCHEME)?;
-    let scheme: String = url[..colon].iter().map(|&c| char::from_u32(c as u32).unwrap_or('?').to_ascii_lowercase()).collect();
+    let colon = url
+        .iter()
+        .position(|&c| c == b':' as u16)
+        .ok_or(ERROR_WINHTTP_UNRECOGNIZED_SCHEME)?;
+    let scheme: String = url[..colon]
+        .iter()
+        .map(|&c| char::from_u32(c as u32).unwrap_or('?').to_ascii_lowercase())
+        .collect();
     let (n_scheme, default_port) = match scheme.as_str() {
         "http" => (1u32, 80u16),
         "https" => (2, 443),
@@ -1207,9 +1253,14 @@ fn crack(url: &[u16]) -> Result<CrackedUrl, u32> {
         return Err(ERROR_WINHTTP_INVALID_URL);
     }
     let auth_start = rest + 2;
-    let auth_end = find(auth_start, &|c| c == b'/' as u16 || c == b'?' as u16 || c == b'#' as u16);
+    let auth_end = find(auth_start, &|c| {
+        c == b'/' as u16 || c == b'?' as u16 || c == b'#' as u16
+    });
     // userinfo
-    let at = url[auth_start..auth_end].iter().rposition(|&c| c == b'@' as u16).map(|i| i + auth_start);
+    let at = url[auth_start..auth_end]
+        .iter()
+        .rposition(|&c| c == b'@' as u16)
+        .map(|i| i + auth_start);
     let (mut user, mut pass) = ((auth_start, auth_start), (auth_start, auth_start));
     let host_start = match at {
         Some(a) => {
@@ -1227,7 +1278,10 @@ fn crack(url: &[u16]) -> Result<CrackedUrl, u32> {
     // host[:port] (IPv6 literals in brackets keep their brackets)
     let hp = &url[host_start..auth_end];
     let search_from = if hp.first() == Some(&(b'[' as u16)) {
-        hp.iter().position(|&c| c == b']' as u16).ok_or(ERROR_WINHTTP_INVALID_URL)? + 1
+        hp.iter()
+            .position(|&c| c == b']' as u16)
+            .ok_or(ERROR_WINHTTP_INVALID_URL)?
+            + 1
     } else {
         0
     };
@@ -1346,7 +1400,9 @@ static NEXT_STORE: AtomicU64 = AtomicU64::new(0x4352_0000);
 
 fn new_store() -> u64 {
     let h = NEXT_STORE.fetch_add(8, Ordering::SeqCst);
-    lock(&CERT_STORES).get_or_insert_with(HashSet::new).insert(h);
+    lock(&CERT_STORES)
+        .get_or_insert_with(HashSet::new)
+        .insert(h);
     h
 }
 
@@ -1394,7 +1450,10 @@ guest_fn! {
 }
 
 unsafe fn mf_unavailable(name: &'static str, out: *mut usize) -> i32 {
-    stub_once(name, "Media Foundation object creation is not implemented (E_NOTIMPL)");
+    stub_once(
+        name,
+        "Media Foundation object creation is not implemented (E_NOTIMPL)",
+    );
     if !out.is_null() {
         unsafe { out.write_unaligned(0) };
     }
@@ -1440,30 +1499,116 @@ pub fn register(r: &mut Registry) {
         131 => inet_ntop, 132 => inet_pton,
     }
     reg!(
-        r, accept, bind, closesocket, connect, getpeername, getsockname, getsockopt, htonl, htons, ioctlsocket,
-        inet_addr, inet_ntoa, listen, ntohl, ntohs, recv, recvfrom, select, send, sendto, setsockopt, shutdown,
-        socket, gethostbyaddr, gethostbyname, getprotobyname, getservbyname, gethostname, WSAGetLastError,
-        WSASetLastError, WSAStartup, WSACleanup, __WSAFDIsSet, WSAConnect, WSAEventSelect, WSAGetOverlappedResult,
-        WSAIoctl, WSAPoll, WSARecv, WSARecvFrom, WSASend, WSASendTo, WSASocketA, WSASocketW, FreeAddrInfoExW,
-        FreeAddrInfoW, GetAddrInfoExW, GetAddrInfoW, InetNtopW, InetPtonW, freeaddrinfo, getaddrinfo, getnameinfo,
-        inet_ntop, inet_pton, GetHostNameW,
+        r,
+        accept,
+        bind,
+        closesocket,
+        connect,
+        getpeername,
+        getsockname,
+        getsockopt,
+        htonl,
+        htons,
+        ioctlsocket,
+        inet_addr,
+        inet_ntoa,
+        listen,
+        ntohl,
+        ntohs,
+        recv,
+        recvfrom,
+        select,
+        send,
+        sendto,
+        setsockopt,
+        shutdown,
+        socket,
+        gethostbyaddr,
+        gethostbyname,
+        getprotobyname,
+        getservbyname,
+        gethostname,
+        WSAGetLastError,
+        WSASetLastError,
+        WSAStartup,
+        WSACleanup,
+        __WSAFDIsSet,
+        WSAConnect,
+        WSAEventSelect,
+        WSAGetOverlappedResult,
+        WSAIoctl,
+        WSAPoll,
+        WSARecv,
+        WSARecvFrom,
+        WSASend,
+        WSASendTo,
+        WSASocketA,
+        WSASocketW,
+        FreeAddrInfoExW,
+        FreeAddrInfoW,
+        GetAddrInfoExW,
+        GetAddrInfoW,
+        InetNtopW,
+        InetPtonW,
+        freeaddrinfo,
+        getaddrinfo,
+        getnameinfo,
+        inet_ntop,
+        inet_pton,
+        GetHostNameW,
     );
     reg!(
-        r, WinHttpOpen, WinHttpConnect, WinHttpOpenRequest, WinHttpCloseHandle, WinHttpSetStatusCallback,
-        WinHttpSetTimeouts, WinHttpSetOption, WinHttpQueryOption, WinHttpAddRequestHeaders, WinHttpSendRequest,
-        WinHttpReceiveResponse, WinHttpQueryHeaders, WinHttpQueryDataAvailable, WinHttpReadData, WinHttpWriteData,
-        WinHttpGetIEProxyConfigForCurrentUser, WinHttpGetDefaultProxyConfiguration, WinHttpGetProxyForUrl,
-        WinHttpWebSocketCompleteUpgrade, WinHttpWebSocketSend, WinHttpWebSocketReceive, WinHttpWebSocketClose,
-        WinHttpWebSocketShutdown, WinHttpWebSocketQueryCloseStatus, WinHttpCrackUrl,
+        r,
+        WinHttpOpen,
+        WinHttpConnect,
+        WinHttpOpenRequest,
+        WinHttpCloseHandle,
+        WinHttpSetStatusCallback,
+        WinHttpSetTimeouts,
+        WinHttpSetOption,
+        WinHttpQueryOption,
+        WinHttpAddRequestHeaders,
+        WinHttpSendRequest,
+        WinHttpReceiveResponse,
+        WinHttpQueryHeaders,
+        WinHttpQueryDataAvailable,
+        WinHttpReadData,
+        WinHttpWriteData,
+        WinHttpGetIEProxyConfigForCurrentUser,
+        WinHttpGetDefaultProxyConfiguration,
+        WinHttpGetProxyForUrl,
+        WinHttpWebSocketCompleteUpgrade,
+        WinHttpWebSocketSend,
+        WinHttpWebSocketReceive,
+        WinHttpWebSocketClose,
+        WinHttpWebSocketShutdown,
+        WinHttpWebSocketQueryCloseStatus,
+        WinHttpCrackUrl,
     );
     reg!(
-        r, CertOpenSystemStoreW, CertOpenStore, CertCloseStore, CertEnumCertificatesInStore,
-        CertFindCertificateInStore, CertFindChainInStore, CertFreeCertificateChain, CertFreeCertificateContext,
+        r,
+        CertOpenSystemStoreW,
+        CertOpenStore,
+        CertCloseStore,
+        CertEnumCertificatesInStore,
+        CertFindCertificateInStore,
+        CertFindChainInStore,
+        CertFreeCertificateChain,
+        CertFreeCertificateContext,
     );
     reg!(
-        r, MFStartup, MFShutdown, MFGetSystemTime, MFCreateAttributes, MFCreateMediaType, MFCreateSourceResolver,
-        MFCreateSourceReaderFromMediaSource, MFCreateSourceReaderFromByteStream, MFCreateMFByteStreamOnStream,
-        MFCreateSample, MFCreateMemoryBuffer,
+        r,
+        MFStartup,
+        MFShutdown,
+        MFGetSystemTime,
+        MFCreateAttributes,
+        MFCreateMediaType,
+        MFCreateSourceResolver,
+        MFCreateSourceReaderFromMediaSource,
+        MFCreateSourceReaderFromByteStream,
+        MFCreateMFByteStreamOnStream,
+        MFCreateSample,
+        MFCreateMemoryBuffer,
     );
 }
 
@@ -1491,26 +1636,47 @@ mod tests {
         let mut r = Registry::default();
         register(&mut r);
         crate::registry::install(r);
-        let list = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../analysis/host/families/net_media.txt")).ok();
+        let list = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../analysis/host/families/net_media.txt"
+        ))
+        .ok();
         // Every ordinal the title is known to import resolves; the list file is optional (tests must not need game files).
-        let needed: [u32; 25] =
-            [1, 2, 3, 4, 6, 7, 9, 10, 11, 13, 16, 17, 18, 19, 20, 21, 22, 23, 52, 57, 111, 115, 151, 112, 116];
+        let needed: [u32; 25] = [
+            1, 2, 3, 4, 6, 7, 9, 10, 11, 13, 16, 17, 18, 19, 20, 21, 22, 23, 52, 57, 111, 115, 151,
+            112, 116,
+        ];
         for n in needed {
-            assert!(crate::registry::lookup_ordinal("ws2_32.dll", n).is_some(), "ordinal {n}");
+            assert!(
+                crate::registry::lookup_ordinal("ws2_32.dll", n).is_some(),
+                "ordinal {n}"
+            );
         }
         assert_eq!(
             crate::registry::lookup_ordinal("WS2_32.DLL", 23),
             crate::registry::lookup("socket"),
         );
-        assert_eq!(crate::registry::lookup_ordinal("ws2_32.dll", 115), Some(WSAStartup as *const () as usize));
-        assert_eq!(crate::registry::lookup_ordinal("ws2_32.dll", 9), Some(htons as *const () as usize));
+        assert_eq!(
+            crate::registry::lookup_ordinal("ws2_32.dll", 115),
+            Some(WSAStartup as *const () as usize)
+        );
+        assert_eq!(
+            crate::registry::lookup_ordinal("ws2_32.dll", 9),
+            Some(htons as *const () as usize)
+        );
         if let Some(l) = list {
             for line in l.lines() {
                 if let Some(rest) = line.strip_prefix("ws2_32.dll!#") {
                     let n: u32 = rest.parse().unwrap();
-                    assert!(crate::registry::lookup_ordinal("ws2_32.dll", n).is_some(), "listed ordinal {n}");
+                    assert!(
+                        crate::registry::lookup_ordinal("ws2_32.dll", n).is_some(),
+                        "listed ordinal {n}"
+                    );
                 } else if let Some((_, name)) = line.split_once('!') {
-                    assert!(crate::registry::lookup(name).is_some(), "listed name {name}");
+                    assert!(
+                        crate::registry::lookup(name).is_some(),
+                        "listed name {name}"
+                    );
                 }
             }
         }
@@ -1585,19 +1751,50 @@ mod tests {
             assert_eq!(__WSAFDIsSet(s + 4, set.as_ptr()), 0);
             let tv = [0i32, 20_000];
             let t0 = std::time::Instant::now();
-            assert_eq!(select(0, set.as_mut_ptr(), std::ptr::null_mut(), std::ptr::null_mut(), tv.as_ptr()), 0);
-            assert!(t0.elapsed() >= Duration::from_millis(15) && t0.elapsed() < Duration::from_secs(2));
+            assert_eq!(
+                select(
+                    0,
+                    set.as_mut_ptr(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    tv.as_ptr()
+                ),
+                0
+            );
+            assert!(
+                t0.elapsed() >= Duration::from_millis(15) && t0.elapsed() < Duration::from_secs(2)
+            );
             assert_eq!(set[0], 0);
-            assert_eq!(select(0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), tv.as_ptr()), SOCKET_ERROR);
+            assert_eq!(
+                select(
+                    0,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    tv.as_ptr()
+                ),
+                SOCKET_ERROR
+            );
             assert_eq!(WSAGetLastError(), WSAEINVAL as i32);
 
             let name = b"example.com\0";
             assert!(gethostbyname(name.as_ptr()).is_null());
             assert_eq!(WSAGetLastError(), WSAHOST_NOT_FOUND as i32);
             let mut res: *mut u8 = 1 as *mut u8;
-            assert_eq!(getaddrinfo(name.as_ptr(), std::ptr::null(), std::ptr::null(), &mut res), WSAHOST_NOT_FOUND as i32);
+            assert_eq!(
+                getaddrinfo(name.as_ptr(), std::ptr::null(), std::ptr::null(), &mut res),
+                WSAHOST_NOT_FOUND as i32
+            );
             assert!(res.is_null());
-            assert_eq!(GetAddrInfoW(w("x").as_ptr(), std::ptr::null(), std::ptr::null(), &mut res), WSAHOST_NOT_FOUND as i32);
+            assert_eq!(
+                GetAddrInfoW(
+                    w("x").as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    &mut res
+                ),
+                WSAHOST_NOT_FOUND as i32
+            );
             let mut h = [0u8; 16];
             assert_eq!(gethostname(h.as_mut_ptr(), 16), 0);
             assert_eq!(&h[..5], b"xbox\0");
@@ -1620,7 +1817,10 @@ mod tests {
             let p = inet_ntoa(0x04030201);
             assert_eq!(crate::util::cstr(p), "1.2.3.4");
             let mut d = [0u8; 16];
-            assert_eq!(inet_pton(AF_INET, b"10.0.0.255\0".as_ptr(), d.as_mut_ptr()), 1);
+            assert_eq!(
+                inet_pton(AF_INET, b"10.0.0.255\0".as_ptr(), d.as_mut_ptr()),
+                1
+            );
             assert_eq!(&d[..4], &[10, 0, 0, 255]);
             assert_eq!(inet_pton(AF_INET, b"10.0.0\0".as_ptr(), d.as_mut_ptr()), 0);
             assert_eq!(inet_pton(AF_INET6, b"::1\0".as_ptr(), d.as_mut_ptr()), 1);
@@ -1657,7 +1857,8 @@ mod tests {
         let mut c = components(false, &mut bufs);
         unsafe {
             assert_eq!(WinHttpCrackUrl(url.as_ptr(), 0, 0, c.as_mut_ptr()), 1);
-            let rd_ptr = |o: usize| u64::from_le_bytes(c[o..o + 8].try_into().unwrap()) as *const u16;
+            let rd_ptr =
+                |o: usize| u64::from_le_bytes(c[o..o + 8].try_into().unwrap()) as *const u16;
             let rd_len = |o: usize| u32::from_le_bytes(c[o..o + 4].try_into().unwrap()) as usize;
             assert_eq!(crate::util::wstr_n(rd_ptr(8), rd_len(16)), "https");
             assert_eq!(u32::from_le_bytes(c[20..24].try_into().unwrap()), 2);
@@ -1678,7 +1879,10 @@ mod tests {
         let mut bufs: [Vec<u16>; 6] = std::array::from_fn(|_| vec![0xFFFFu16; 64]);
         let mut c = components(true, &mut bufs);
         unsafe {
-            assert_eq!(WinHttpCrackUrl(url.as_ptr(), url.len() as u32 - 1, 0, c.as_mut_ptr()), 1);
+            assert_eq!(
+                WinHttpCrackUrl(url.as_ptr(), url.len() as u32 - 1, 0, c.as_mut_ptr()),
+                1
+            );
             assert_eq!(wstr(bufs[0].as_ptr()), "http");
             assert_eq!(wstr(bufs[1].as_ptr()), "localhost");
             assert_eq!(wstr(bufs[4].as_ptr()), "/");
@@ -1723,13 +1927,30 @@ mod tests {
     fn winhttp_sync_flow() {
         setup();
         unsafe {
-            let ses = WinHttpOpen(w("agent").as_ptr(), 0, std::ptr::null(), std::ptr::null(), 0);
+            let ses = WinHttpOpen(
+                w("agent").as_ptr(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+            );
             let con = WinHttpConnect(ses, w("example.com").as_ptr(), 443, 0);
-            let req = WinHttpOpenRequest(con, w("GET").as_ptr(), w("/").as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), 0);
+            let req = WinHttpOpenRequest(
+                con,
+                w("GET").as_ptr(),
+                w("/").as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+            );
             assert!(ses != 0 && con != 0 && req != 0 && ses != con && con != req);
             assert_eq!(WinHttpConnect(req, w("x").as_ptr(), 80, 0), 0);
             assert_eq!(WinHttpSetTimeouts(ses, 1000, 1000, 1000, 1000), 1);
-            assert_eq!(WinHttpAddRequestHeaders(req, w("A: b").as_ptr(), u32::MAX, 0), 1);
+            assert_eq!(
+                WinHttpAddRequestHeaders(req, w("A: b").as_ptr(), u32::MAX, 0),
+                1
+            );
             let t = 5000u32.to_le_bytes();
             assert_eq!(WinHttpSetOption(req, 3, t.as_ptr(), 4), 1);
             let mut o = [0u8; 4];
@@ -1738,7 +1959,10 @@ mod tests {
             assert_eq!(o, t);
             assert_eq!(WinHttpQueryOption(req, 9999, o.as_mut_ptr(), &mut l), 0);
             assert_eq!(teb::last_error(), ERROR_WINHTTP_INVALID_OPTION);
-            assert_eq!(WinHttpSendRequest(req, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0), 0);
+            assert_eq!(
+                WinHttpSendRequest(req, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0),
+                0
+            );
             assert_eq!(teb::last_error(), ERROR_WINHTTP_CANNOT_CONNECT);
             assert_eq!(WinHttpReceiveResponse(req, 0), 0);
             assert_eq!(teb::last_error(), ERROR_WINHTTP_INCORRECT_HANDLE_STATE);
@@ -1746,7 +1970,10 @@ mod tests {
             assert_eq!(WinHttpSetStatusCallback(ses, 0, 0, 0), 0x1234);
             assert_eq!(WinHttpCloseHandle(ses), 1);
             assert_eq!(WinHttpCloseHandle(req), 0); // children closed with the session
-            assert_eq!(WinHttpSetStatusCallback(ses, 0, 0, 0), WINHTTP_INVALID_STATUS_CALLBACK);
+            assert_eq!(
+                WinHttpSetStatusCallback(ses, 0, 0, 0),
+                WINHTTP_INVALID_STATUS_CALLBACK
+            );
         }
     }
 
@@ -1768,11 +1995,28 @@ mod tests {
     fn winhttp_async_reports_through_callback() {
         setup();
         unsafe {
-            let ses = WinHttpOpen(std::ptr::null(), 0, std::ptr::null(), std::ptr::null(), WINHTTP_FLAG_ASYNC);
+            let ses = WinHttpOpen(
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+                WINHTTP_FLAG_ASYNC,
+            );
             WinHttpSetStatusCallback(ses, test_cb as *const () as usize, 0xFFFF_FFFF, 0);
             let con = WinHttpConnect(ses, w("example.com").as_ptr(), 80, 0);
-            let req = WinHttpOpenRequest(con, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), 0);
-            assert_eq!(WinHttpSendRequest(req, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0xABCD), 1);
+            let req = WinHttpOpenRequest(
+                con,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+            );
+            assert_eq!(
+                WinHttpSendRequest(req, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0xABCD),
+                1
+            );
             for _ in 0..200 {
                 if lock(&CB_LOG).iter().any(|e| e.0 == STATUS_REQUEST_ERROR) {
                     break;
@@ -1780,7 +2024,12 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
             let log = lock(&CB_LOG).clone();
-            assert!(log.contains(&(STATUS_REQUEST_ERROR, 0xABCD, WINHTTP_API_SEND_REQUEST as u32, ERROR_WINHTTP_CANNOT_CONNECT)));
+            assert!(log.contains(&(
+                STATUS_REQUEST_ERROR,
+                0xABCD,
+                WINHTTP_API_SEND_REQUEST as u32,
+                ERROR_WINHTTP_CANNOT_CONNECT
+            )));
             WinHttpCloseHandle(ses);
         }
     }
@@ -1799,7 +2048,10 @@ mod tests {
             let mut out = 7usize;
             assert_eq!(MFCreateAttributes(&mut out, 1), E_NOTIMPL);
             assert_eq!(out, 0);
-            assert_eq!(MFCreateSourceReaderFromMediaSource(0, 0, &mut out), E_NOTIMPL);
+            assert_eq!(
+                MFCreateSourceReaderFromMediaSource(0, 0, &mut out),
+                E_NOTIMPL
+            );
             assert_eq!(MFShutdown(), S_OK);
             assert!(MFGetSystemTime() > 0);
         }

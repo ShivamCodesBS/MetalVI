@@ -642,6 +642,23 @@ impl GuestMemory {
         (end <= region.data.len()).then_some((index, offset..end))
     }
 
+    /// Check a cached instruction span against guest memory, preserving execute
+    /// permission and cross-region fetch behavior while avoiding one region
+    /// lookup per byte for the common contiguous-code case.
+    pub(crate) fn instruction_bytes_match(&self, address: u64, expected: &[u8]) -> bool {
+        if let Some((index, range)) = self.contiguous_region(address, expected.len()) {
+            let region = &self.regions[index];
+            return region.permissions.execute && region.data[range] == *expected;
+        }
+
+        expected.iter().enumerate().all(|(offset, expected)| {
+            let Some(at) = address.checked_add(offset as u64) else {
+                return false;
+            };
+            matches!(self.fetch_instruction_byte(at), Ok(actual) if actual == *expected)
+        })
+    }
+
     /// Read an instruction byte from guest memory, verifying execute permission.
     pub fn fetch_instruction_byte(&self, address: u64) -> Result<u8, MemoryError> {
         address.checked_add(1).ok_or(MemoryError::Overflow)?;
@@ -940,6 +957,42 @@ mod instruction_fetch_tests {
             m.fetch_instruction_byte(u64::MAX),
             Err(MemoryError::Overflow)
         );
+    }
+
+    #[test]
+    fn cached_instruction_span_checks_contiguous_code_and_permissions() {
+        let mut memory = GuestMemory::new();
+        memory
+            .map_region_with_data(0x1000, 8, MemoryPermissions::READ_EXECUTE, &[1, 2, 3, 4])
+            .unwrap();
+
+        assert!(memory.instruction_bytes_match(0x1000, &[1, 2, 3, 4]));
+        assert!(!memory.instruction_bytes_match(0x1000, &[1, 2, 3, 5]));
+        assert!(memory.instruction_bytes_match(0x1004, &[0, 0]));
+
+        memory
+            .map_region_with_data(0x2000, 8, MemoryPermissions::READ_WRITE, &[1, 2, 3, 4])
+            .unwrap();
+        assert!(!memory.instruction_bytes_match(0x2000, &[1, 2, 3, 4]));
+    }
+
+    #[test]
+    fn cached_instruction_span_checks_cross_region_fetches() {
+        let mut memory = GuestMemory::new();
+        memory
+            .map_region_with_data(0x1000, 2, MemoryPermissions::READ_EXECUTE, &[1, 2])
+            .unwrap();
+        memory
+            .map_region_with_data(0x1002, 2, MemoryPermissions::READ_EXECUTE, &[3, 4])
+            .unwrap();
+
+        assert!(memory.instruction_bytes_match(0x1000, &[1, 2, 3, 4]));
+        assert!(!memory.instruction_bytes_match(0x1000, &[1, 2, 3, 5]));
+
+        memory
+            .map_region_with_data(0x1004, 1, MemoryPermissions::READ_WRITE, &[5])
+            .unwrap();
+        assert!(!memory.instruction_bytes_match(0x1000, &[1, 2, 3, 4, 5]));
     }
 
     #[test]

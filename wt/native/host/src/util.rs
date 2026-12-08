@@ -13,7 +13,9 @@ pub unsafe fn wstr(p: *const u16) -> String {
 }
 
 pub unsafe fn wstr_n(p: *const u16, n: usize) -> String {
-    let v: Vec<u16> = (0..n).map(|i| unsafe { p.add(i).read_unaligned() }).collect();
+    let v: Vec<u16> = (0..n)
+        .map(|i| unsafe { p.add(i).read_unaligned() })
+        .collect();
     String::from_utf16_lossy(&v)
 }
 
@@ -22,7 +24,11 @@ pub unsafe fn cstr(p: *const u8) -> String {
     if p.is_null() {
         return String::new();
     }
-    unsafe { std::ffi::CStr::from_ptr(p as *const libc::c_char).to_string_lossy().into_owned() }
+    unsafe {
+        std::ffi::CStr::from_ptr(p as *const libc::c_char)
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 /// Write `s` as NUL-terminated UTF-16 into a buffer of `cap` code units, truncating.

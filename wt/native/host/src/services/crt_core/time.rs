@@ -5,7 +5,7 @@
 use std::cell::UnsafeCell;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{EINVAL, ERANGE, ENOMEM, set_errno};
+use super::{EINVAL, ENOMEM, ERANGE, set_errno};
 use crate::registry::Registry;
 
 /// Last second the UCRT accepts: 23:59:59 December 31, 3000 UTC.
@@ -25,10 +25,28 @@ pub struct Tm {
     isdst: i32,
 }
 
-const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const DAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
 const MONTHS: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-    "November", "December",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
 
 // Howard Hinnant's civil-date algorithms.
@@ -93,7 +111,10 @@ unsafe fn read_tm(p: *const Tm) -> Tm {
 }
 
 fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 guest_fn! {
@@ -154,7 +175,19 @@ unsafe fn tm_s(out: *mut Tm, t: *const i64) -> i32 {
         set_errno(EINVAL);
         return EINVAL;
     }
-    unsafe { out.write_unaligned(Tm { sec: -1, min: -1, hour: -1, mday: -1, mon: -1, year: -1, wday: -1, yday: -1, isdst: -1 }) };
+    unsafe {
+        out.write_unaligned(Tm {
+            sec: -1,
+            min: -1,
+            hour: -1,
+            mday: -1,
+            mon: -1,
+            year: -1,
+            wday: -1,
+            yday: -1,
+            isdst: -1,
+        })
+    };
     if t.is_null() {
         set_errno(EINVAL);
         return EINVAL;
@@ -243,7 +276,13 @@ fn format_time(fmt: &[u32], t: &Tm) -> Option<Vec<u32>> {
         }
         let spec = char::from_u32(*fmt.get(i)?)?;
         i += 1;
-        let z2 = |v: i64| if strip { v.to_string() } else { format!("{v:02}") };
+        let z2 = |v: i64| {
+            if strip {
+                v.to_string()
+            } else {
+                format!("{v:02}")
+            }
+        };
         let hour12 = if t.hour % 12 == 0 { 12 } else { t.hour % 12 } as i64;
         let (iso_y, iso_w) = iso_week(t);
         let wday = t.wday as usize;
@@ -255,9 +294,26 @@ fn format_time(fmt: &[u32], t: &Tm) -> Option<Vec<u32>> {
             'B' => push(&mut out, MONTHS[mon]),
             'c' => {
                 let s = if strip {
-                    format!("{}, {} {:02}, {} {:02}:{:02}:{:02}", DAYS[wday], MONTHS[mon], t.mday, t.year + 1900, t.hour, t.min, t.sec)
+                    format!(
+                        "{}, {} {:02}, {} {:02}:{:02}:{:02}",
+                        DAYS[wday],
+                        MONTHS[mon],
+                        t.mday,
+                        t.year + 1900,
+                        t.hour,
+                        t.min,
+                        t.sec
+                    )
                 } else {
-                    format!("{:02}/{:02}/{:02} {:02}:{:02}:{:02}", t.mon + 1, t.mday, (t.year + 1900) % 100, t.hour, t.min, t.sec)
+                    format!(
+                        "{:02}/{:02}/{:02} {:02}:{:02}:{:02}",
+                        t.mon + 1,
+                        t.mday,
+                        (t.year + 1900) % 100,
+                        t.hour,
+                        t.min,
+                        t.sec
+                    )
                 };
                 push(&mut out, &s)
             }
@@ -265,29 +321,72 @@ fn format_time(fmt: &[u32], t: &Tm) -> Option<Vec<u32>> {
             'd' => push(&mut out, &z2(t.mday as i64)),
             'D' | 'x' => {
                 let s = if strip && spec == 'x' {
-                    format!("{}, {} {:02}, {}", DAYS[wday], MONTHS[mon], t.mday, t.year + 1900)
+                    format!(
+                        "{}, {} {:02}, {}",
+                        DAYS[wday],
+                        MONTHS[mon],
+                        t.mday,
+                        t.year + 1900
+                    )
                 } else {
-                    format!("{:02}/{:02}/{:02}", t.mon + 1, t.mday, (t.year + 1900) % 100)
+                    format!(
+                        "{:02}/{:02}/{:02}",
+                        t.mon + 1,
+                        t.mday,
+                        (t.year + 1900) % 100
+                    )
                 };
                 push(&mut out, &s)
             }
-            'e' => push(&mut out, &if strip { t.mday.to_string() } else { format!("{:2}", t.mday) }),
-            'F' => push(&mut out, &format!("{}-{:02}-{:02}", t.year + 1900, t.mon + 1, t.mday)),
+            'e' => push(
+                &mut out,
+                &if strip {
+                    t.mday.to_string()
+                } else {
+                    format!("{:2}", t.mday)
+                },
+            ),
+            'F' => push(
+                &mut out,
+                &format!("{}-{:02}-{:02}", t.year + 1900, t.mon + 1, t.mday),
+            ),
             'g' => push(&mut out, &z2(iso_y.rem_euclid(100))),
             'G' => push(&mut out, &iso_y.to_string()),
             'H' => push(&mut out, &z2(t.hour as i64)),
             'I' => push(&mut out, &z2(hour12)),
-            'j' => push(&mut out, &if strip { (t.yday + 1).to_string() } else { format!("{:03}", t.yday + 1) }),
+            'j' => push(
+                &mut out,
+                &if strip {
+                    (t.yday + 1).to_string()
+                } else {
+                    format!("{:03}", t.yday + 1)
+                },
+            ),
             'm' => push(&mut out, &z2(t.mon as i64 + 1)),
             'M' => push(&mut out, &z2(t.min as i64)),
             'n' => out.push(10),
             'p' => push(&mut out, if t.hour < 12 { "AM" } else { "PM" }),
-            'r' => push(&mut out, &format!("{:02}:{:02}:{:02} {}", hour12, t.min, t.sec, if t.hour < 12 { "AM" } else { "PM" })),
+            'r' => push(
+                &mut out,
+                &format!(
+                    "{:02}:{:02}:{:02} {}",
+                    hour12,
+                    t.min,
+                    t.sec,
+                    if t.hour < 12 { "AM" } else { "PM" }
+                ),
+            ),
             'R' => push(&mut out, &format!("{:02}:{:02}", t.hour, t.min)),
             'S' => push(&mut out, &z2(t.sec as i64)),
             't' => out.push(9),
-            'T' | 'X' => push(&mut out, &format!("{:02}:{:02}:{:02}", t.hour, t.min, t.sec)),
-            'u' => push(&mut out, &(if t.wday == 0 { 7 } else { t.wday }).to_string()),
+            'T' | 'X' => push(
+                &mut out,
+                &format!("{:02}:{:02}:{:02}", t.hour, t.min, t.sec),
+            ),
+            'u' => push(
+                &mut out,
+                &(if t.wday == 0 { 7 } else { t.wday }).to_string(),
+            ),
             'U' => push(&mut out, &z2((t.yday + 7 - t.wday) as i64 / 7)),
             'V' => push(&mut out, &z2(iso_w)),
             'w' => push(&mut out, &t.wday.to_string()),
@@ -304,7 +403,13 @@ fn format_time(fmt: &[u32], t: &Tm) -> Option<Vec<u32>> {
 }
 
 /// Common front end: validates, formats, and reports the units to store (None = failure).
-unsafe fn ftime_units(buf_null: bool, max: usize, fmt_null: bool, tm: *const Tm, fmt: &[u32]) -> Option<Vec<u32>> {
+unsafe fn ftime_units(
+    buf_null: bool,
+    max: usize,
+    fmt_null: bool,
+    tm: *const Tm,
+    fmt: &[u32],
+) -> Option<Vec<u32>> {
     if buf_null || max == 0 || fmt_null || tm.is_null() {
         set_errno(EINVAL);
         return None;
@@ -322,7 +427,15 @@ unsafe fn ftime_units(buf_null: bool, max: usize, fmt_null: bool, tm: *const Tm,
 }
 
 unsafe fn narrow_strftime(buf: *mut u8, max: usize, fmt: *const u8, tm: *const Tm) -> usize {
-    let f: Vec<u32> = if fmt.is_null() { vec![] } else { unsafe { std::ffi::CStr::from_ptr(fmt as *const libc::c_char) }.to_bytes().iter().map(|b| *b as u32).collect() };
+    let f: Vec<u32> = if fmt.is_null() {
+        vec![]
+    } else {
+        unsafe { std::ffi::CStr::from_ptr(fmt as *const libc::c_char) }
+            .to_bytes()
+            .iter()
+            .map(|b| *b as u32)
+            .collect()
+    };
     let Some(units) = (unsafe { ftime_units(buf.is_null(), max, fmt.is_null(), tm, &f) }) else {
         if !buf.is_null() && max > 0 {
             unsafe { buf.write(0) };
@@ -346,7 +459,9 @@ unsafe fn wide_strftime(buf: *mut u16, max: usize, fmt: *const u16, tm: *const T
         vec![]
     } else {
         let n = unsafe { super::string::wlen(fmt) };
-        (0..n).map(|i| unsafe { fmt.add(i).read_unaligned() } as u32).collect()
+        (0..n)
+            .map(|i| unsafe { fmt.add(i).read_unaligned() } as u32)
+            .collect()
     };
     let Some(units) = (unsafe { ftime_units(buf.is_null(), max, fmt.is_null(), tm, &f) }) else {
         if !buf.is_null() && max > 0 {
@@ -434,8 +549,24 @@ guest_fn! { fn _W_Gettnames() -> *mut u8 { unsafe { libc::calloc(1, 64) as *mut 
 
 pub fn register(r: &mut Registry) {
     reg!(
-        r, _time64, _difftime64, _ftime64, _gmtime64, _gmtime64_s, _localtime64_s, _mktime64, _mkgmtime64,
-        strftime, _Strftime, _Wcsftime, _Getdays, _Getmonths, _W_Getdays, _W_Getmonths, _Gettnames, _W_Gettnames
+        r,
+        _time64,
+        _difftime64,
+        _ftime64,
+        _gmtime64,
+        _gmtime64_s,
+        _localtime64_s,
+        _mktime64,
+        _mkgmtime64,
+        strftime,
+        _Strftime,
+        _Wcsftime,
+        _Getdays,
+        _Getmonths,
+        _W_Getdays,
+        _W_Getmonths,
+        _Gettnames,
+        _W_Gettnames
     );
 }
 
@@ -454,7 +585,20 @@ mod tests {
             let t = 1_000_000_000i64; // 2001-09-09 01:46:40 UTC, a Sunday
             let mut tm = Tm::default();
             assert_eq!(_gmtime64_s(&mut tm, &t), 0);
-            assert_eq!(tm, Tm { sec: 40, min: 46, hour: 1, mday: 9, mon: 8, year: 101, wday: 0, yday: 251, isdst: 0 });
+            assert_eq!(
+                tm,
+                Tm {
+                    sec: 40,
+                    min: 46,
+                    hour: 1,
+                    mday: 9,
+                    mon: 8,
+                    year: 101,
+                    wday: 0,
+                    yday: 251,
+                    isdst: 0
+                }
+            );
             let p = _gmtime64(&0);
             assert_eq!((*p).year, 70);
             assert_eq!((*p).wday, 4);
@@ -475,19 +619,50 @@ mod tests {
     #[test]
     fn mktime_normalises() {
         unsafe {
-            let mut tm = Tm { sec: 40, min: 46, hour: 1, mday: 9, mon: 8, year: 101, wday: 0, yday: 0, isdst: -1 };
+            let mut tm = Tm {
+                sec: 40,
+                min: 46,
+                hour: 1,
+                mday: 9,
+                mon: 8,
+                year: 101,
+                wday: 0,
+                yday: 0,
+                isdst: -1,
+            };
             assert_eq!(_mkgmtime64(&mut tm), 1_000_000_000);
             assert_eq!((tm.yday, tm.wday, tm.isdst), (251, 0, 0));
             // 31 Feb 2001 25:61:61 normalises to 4 Mar 2001 02:02:01
-            let mut tm = Tm { sec: 61, min: 61, hour: 25, mday: 31, mon: 1, year: 101, ..Default::default() };
+            let mut tm = Tm {
+                sec: 61,
+                min: 61,
+                hour: 25,
+                mday: 31,
+                mon: 1,
+                year: 101,
+                ..Default::default()
+            };
             let t = _mktime64(&mut tm);
-            assert_eq!((tm.mon, tm.mday, tm.hour, tm.min, tm.sec, tm.year), (2, 4, 2, 2, 1, 101));
+            assert_eq!(
+                (tm.mon, tm.mday, tm.hour, tm.min, tm.sec, tm.year),
+                (2, 4, 2, 2, 1, 101)
+            );
             assert_eq!(t, 983_671_321);
             // month overflow rolls the year
-            let mut tm = Tm { mday: 1, mon: 14, year: 99, ..Default::default() };
+            let mut tm = Tm {
+                mday: 1,
+                mon: 14,
+                year: 99,
+                ..Default::default()
+            };
             assert!(_mktime64(&mut tm) > 0);
             assert_eq!((tm.year, tm.mon), (100, 2));
-            let mut tm = Tm { mday: 1, mon: 0, year: 50, ..Default::default() };
+            let mut tm = Tm {
+                mday: 1,
+                mon: 0,
+                year: 50,
+                ..Default::default()
+            };
             assert_eq!(_mktime64(&mut tm), -1);
             assert_eq!(_mktime64(std::ptr::null_mut()), -1);
         }
@@ -502,12 +677,34 @@ mod tests {
 
     #[test]
     fn strftime_formats() {
-        let tm = Tm { sec: 40, min: 46, hour: 13, mday: 9, mon: 8, year: 101, wday: 0, yday: 251, isdst: 0 };
-        assert_eq!(fmt("%Y-%m-%d %H:%M:%S", &tm, 64), (19, "2001-09-09 13:46:40".into()));
-        assert_eq!(fmt("%a %A %b %B %p %I %j %%", &tm, 64).1, "Sun Sunday Sep September PM 01 252 %");
+        let tm = Tm {
+            sec: 40,
+            min: 46,
+            hour: 13,
+            mday: 9,
+            mon: 8,
+            year: 101,
+            wday: 0,
+            yday: 251,
+            isdst: 0,
+        };
+        assert_eq!(
+            fmt("%Y-%m-%d %H:%M:%S", &tm, 64),
+            (19, "2001-09-09 13:46:40".into())
+        );
+        assert_eq!(
+            fmt("%a %A %b %B %p %I %j %%", &tm, 64).1,
+            "Sun Sunday Sep September PM 01 252 %"
+        );
         assert_eq!(fmt("%c", &tm, 64).1, "09/09/01 13:46:40");
-        assert_eq!(fmt("%x|%X|%D|%F|%T|%R", &tm, 80).1, "09/09/01|13:46:40|09/09/01|2001-09-09|13:46:40|13:46");
-        assert_eq!(fmt("%e|%#d|%#I|%u|%w|%U|%W|%V|%G|%g|%C|%y", &tm, 80).1, " 9|9|1|7|0|36|36|36|2001|01|20|01");
+        assert_eq!(
+            fmt("%x|%X|%D|%F|%T|%R", &tm, 80).1,
+            "09/09/01|13:46:40|09/09/01|2001-09-09|13:46:40|13:46"
+        );
+        assert_eq!(
+            fmt("%e|%#d|%#I|%u|%w|%U|%W|%V|%G|%g|%C|%y", &tm, 80).1,
+            " 9|9|1|7|0|36|36|36|2001|01|20|01"
+        );
         assert_eq!(fmt("%z %Z", &tm, 20).1, "+0000 UTC");
         // overflow returns 0
         assert_eq!(fmt("%Y-%m-%d", &tm, 10).0, 0);
@@ -517,14 +714,34 @@ mod tests {
         let bad = Tm { mon: 12, ..tm };
         assert_eq!(fmt("%Y", &bad, 10).0, 0);
         // ISO week at year boundaries: 2021-01-01 is Friday, ISO 2020-W53
-        let jan1 = Tm { sec: 0, min: 0, hour: 0, mday: 1, mon: 0, year: 121, wday: 5, yday: 0, isdst: 0 };
+        let jan1 = Tm {
+            sec: 0,
+            min: 0,
+            hour: 0,
+            mday: 1,
+            mon: 0,
+            year: 121,
+            wday: 5,
+            yday: 0,
+            isdst: 0,
+        };
         assert_eq!(fmt("%G-W%V", &jan1, 20).1, "2020-W53");
     }
 
     #[test]
     fn wide_and_tables() {
         unsafe {
-            let tm = Tm { sec: 1, min: 2, hour: 3, mday: 4, mon: 5, year: 120, wday: 4, yday: 155, isdst: 0 };
+            let tm = Tm {
+                sec: 1,
+                min: 2,
+                hour: 3,
+                mday: 4,
+                mon: 5,
+                year: 120,
+                wday: 4,
+                yday: 155,
+                isdst: 0,
+            };
             let f: Vec<u16> = "%H:%M:%S %b".encode_utf16().chain([0]).collect();
             let mut b = [0u16; 16];
             assert_eq!(_Wcsftime(b.as_mut_ptr(), 16, f.as_ptr(), &tm, 0), 12);

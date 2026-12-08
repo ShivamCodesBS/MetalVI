@@ -125,7 +125,10 @@ fn count_wake(w: &Waiter) {
 
 /// The wait counters since the last call, as text.
 pub fn wait_stats() -> String {
-    let c: Vec<u64> = COUNTS.iter().map(|c| c.swap(0, Ordering::Relaxed)).collect();
+    let c: Vec<u64> = COUNTS
+        .iter()
+        .map(|c| c.swap(0, Ordering::Relaxed))
+        .collect();
     format!(
         "waits {} ({} at once, {} empty polls, {} before parking, {} parked, {} timed out); wake after grant: mean {} us, {} over 1 ms, longest {} us",
         c[C_WAITS],
@@ -152,7 +155,14 @@ const GRANTED: u32 = 2;
 /// about a process that runs normally; there a woken thread runs after 30 to 60 us.
 fn spin_time() -> Duration {
     static SPIN: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
-    *SPIN.get_or_init(|| Duration::from_micros(std::env::var("XH_WAIT_SPIN_US").ok().and_then(|v| v.parse().ok()).unwrap_or(0)))
+    *SPIN.get_or_init(|| {
+        Duration::from_micros(
+            std::env::var("XH_WAIT_SPIN_US")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+        )
+    })
 }
 
 /// The blocked waiters, oldest first.
@@ -182,7 +192,11 @@ fn try_acquire(objs: &[Arc<dyn KObject>], all: bool, tid: u32) -> Option<u32> {
 
 pub fn insert(obj: Arc<dyn KObject>) -> u64 {
     let h = NEXT.fetch_add(4, Ordering::SeqCst);
-    TABLE.write().unwrap().get_or_insert_with(HashMap::new).insert(h, obj);
+    TABLE
+        .write()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(h, obj);
     h
 }
 
@@ -292,7 +306,8 @@ pub fn wait(objs: &[Arc<dyn KObject>], wait_all: bool, timeout_ms: u32) -> u32 {
         waiters.0.push(&raw const *me as *mut Waiter);
         me
     };
-    let deadline = (timeout_ms != INFINITE).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
+    let deadline =
+        (timeout_ms != INFINITE).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
     // First look for the grant without sleeping.
     let spin = spin_time();
     if !spin.is_zero() {
@@ -310,7 +325,11 @@ pub fn wait(objs: &[Arc<dyn KObject>], wait_all: bool, timeout_ms: u32) -> u32 {
             std::hint::spin_loop();
         }
     }
-    if me.state.compare_exchange(WAITING, PARKED, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+    if me
+        .state
+        .compare_exchange(WAITING, PARKED, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
         count(C_SPUN);
         return me.result.load(Ordering::Relaxed);
     }
@@ -418,20 +437,34 @@ mod tests {
         let at = Arc::as_ptr(s) as *const u8;
         let waiters = WAITERS.lock().unwrap();
         // SAFETY: under the wait lock, as `signal_state_change` reads them.
-        waiters.0.iter().filter(|&&w| unsafe { (&*(*w).objs).iter().any(|o| Arc::as_ptr(o) as *const u8 == at) }).count()
+        waiters
+            .0
+            .iter()
+            .filter(|&&w| unsafe {
+                (&*(*w).objs)
+                    .iter()
+                    .any(|o| Arc::as_ptr(o) as *const u8 == at)
+            })
+            .count()
     }
     /// Waits (bounded) until `n` threads are parked on `s`.
     fn until_blocked(s: &Arc<Sem>, n: usize) {
         let start = Instant::now();
         while blocked_on(s) < n {
-            assert!(start.elapsed() < Duration::from_secs(10), "waiters did not block");
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "waiters did not block"
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
     }
 
     #[test]
     fn a_unit_goes_to_one_waiter_and_the_others_stay_blocked() {
-        let (a, b) = (Arc::new(Sem(AtomicI32::new(0))), Arc::new(Sem(AtomicI32::new(0))));
+        let (a, b) = (
+            Arc::new(Sem(AtomicI32::new(0))),
+            Arc::new(Sem(AtomicI32::new(0))),
+        );
         let done = Arc::new(AtomicUsize::new(0));
         let spawn = |s: &Arc<Sem>| {
             let (s, done) = (s.clone(), done.clone());
@@ -455,7 +488,11 @@ mod tests {
         }
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(done.load(Ordering::SeqCst), 1);
-        assert_eq!(a.0.load(Ordering::Relaxed), 0, "the unit was consumed for the waiter");
+        assert_eq!(
+            a.0.load(Ordering::Relaxed),
+            0,
+            "the unit was consumed for the waiter"
+        );
         assert_eq!((blocked_on(&a), blocked_on(&b)), (2, 1));
         // Two more: the rest of `a`'s waiters; then `b`'s.
         release(&a, 2);
@@ -464,13 +501,25 @@ mod tests {
         }
         release(&b, 1);
         assert_eq!(on_b.join().unwrap(), WAIT_OBJECT_0);
-        assert_eq!((a.0.load(Ordering::Relaxed), b.0.load(Ordering::Relaxed), blocked_on(&a), blocked_on(&b)), (0, 0, 0, 0));
+        assert_eq!(
+            (
+                a.0.load(Ordering::Relaxed),
+                b.0.load(Ordering::Relaxed),
+                blocked_on(&a),
+                blocked_on(&b)
+            ),
+            (0, 0, 0, 0)
+        );
     }
 
     #[test]
     fn wait_any_and_wait_all_are_granted_by_whoever_completes_them() {
-        let (a, b) = (Arc::new(Sem(AtomicI32::new(0))), Arc::new(Sem(AtomicI32::new(0))));
-        let objs = |a: &Arc<Sem>, b: &Arc<Sem>| -> Vec<Arc<dyn KObject>> { vec![a.clone(), b.clone()] };
+        let (a, b) = (
+            Arc::new(Sem(AtomicI32::new(0))),
+            Arc::new(Sem(AtomicI32::new(0))),
+        );
+        let objs =
+            |a: &Arc<Sem>, b: &Arc<Sem>| -> Vec<Arc<dyn KObject>> { vec![a.clone(), b.clone()] };
         let (o1, o2) = (objs(&a, &b), objs(&a, &b));
         let all = std::thread::spawn(move || wait(&o1, true, INFINITE));
         until_blocked(&a, 1);
@@ -480,13 +529,20 @@ mod tests {
         assert_eq!((a.0.load(Ordering::Relaxed), blocked_on(&a)), (1, 1));
         release(&b, 1);
         assert_eq!(all.join().unwrap(), WAIT_OBJECT_0);
-        assert_eq!((a.0.load(Ordering::Relaxed), b.0.load(Ordering::Relaxed)), (0, 0));
+        assert_eq!(
+            (a.0.load(Ordering::Relaxed), b.0.load(Ordering::Relaxed)),
+            (0, 0)
+        );
         // Wait-any reports which object, and takes only that one.
         let any = std::thread::spawn(move || wait(&o2, false, INFINITE));
         until_blocked(&b, 1);
         release(&b, 1);
         assert_eq!(any.join().unwrap(), WAIT_OBJECT_0 + 1);
-        assert_eq!(wait(&objs(&a, &b), false, 0), WAIT_TIMEOUT, "a poll does not block");
+        assert_eq!(
+            wait(&objs(&a, &b), false, 0),
+            WAIT_TIMEOUT,
+            "a poll does not block"
+        );
         assert_eq!(wait(&objs(&a, &b), false, 20), WAIT_TIMEOUT);
         assert_eq!(blocked_on(&a), 0, "a timed-out waiter leaves the list");
     }

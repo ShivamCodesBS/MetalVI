@@ -49,7 +49,13 @@ use super::{Buffer, Host, Shared, Texture};
 /// own memory instead, `super::directory`.)
 pub(crate) fn empty_bvh_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("XH_GPU_EMPTY_BVH").map_or(true, |v| v.trim() != "0" && !v.eq_ignore_ascii_case("off") && !v.trim().eq_ignore_ascii_case("real")))
+    *ON.get_or_init(|| {
+        std::env::var("XH_GPU_EMPTY_BVH").map_or(true, |v| {
+            v.trim() != "0"
+                && !v.eq_ignore_ascii_case("off")
+                && !v.trim().eq_ignore_ascii_case("real")
+        })
+    })
 }
 
 /// `XH_GPU_RT_RESOLVE`: whether the `CS_RaytracingResolve*` hit shaders (~1,000
@@ -59,15 +65,24 @@ pub(crate) fn empty_bvh_enabled() -> bool {
 /// reflections; set `XH_GPU_RT_RESOLVE=0` to force off or `=1` to force on.
 fn rt_resolve_from(env: Option<&str>, rt_metal: bool) -> bool {
     match env.map(str::trim) {
-        Some(v) if v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on") => true,
-        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off") => false,
+        Some(v) if v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on") => {
+            true
+        }
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off") => {
+            false
+        }
         _ => rt_metal,
     }
 }
 
 pub(crate) fn rt_resolve_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| rt_resolve_from(std::env::var("XH_GPU_RT_RESOLVE").ok().as_deref(), super::rt_accel::on()))
+    *ON.get_or_init(|| {
+        rt_resolve_from(
+            std::env::var("XH_GPU_RT_RESOLVE").ok().as_deref(),
+            super::rt_accel::on(),
+        )
+    })
 }
 
 /// Shared buffers backing `SLOT_MEMORY` (16 MiB of zeros) and `SLOT_FAULTS`
@@ -93,14 +108,21 @@ pub(crate) fn empty_bvh(host: &Host) -> Option<&'static EmptyBvh> {
 fn make_empty_bvh(host: &Host) -> Option<EmptyBvh> {
     let dir_bytes = (MEMORY_PAGES as usize) * 8;
     let fault_bytes = (MEMORY_FAULTS as usize) * 4;
-    let directory = host.device.newBufferWithLength_options(dir_bytes, MTLResourceOptions::StorageModeShared)?;
-    let faults = host.device.newBufferWithLength_options(fault_bytes, MTLResourceOptions::StorageModeShared)?;
+    let directory = host
+        .device
+        .newBufferWithLength_options(dir_bytes, MTLResourceOptions::StorageModeShared)?;
+    let faults = host
+        .device
+        .newBufferWithLength_options(fault_bytes, MTLResourceOptions::StorageModeShared)?;
     tracing::info!(
         directory_mb = dir_bytes >> 20,
         fault_kb = fault_bytes >> 10,
         "empty BVH directory ready: read-only ray-tracing shaders run with every ray missing"
     );
-    Some(EmptyBvh { directory: Shared(directory), faults: Shared(faults) })
+    Some(EmptyBvh {
+        directory: Shared(directory),
+        faults: Shared(faults),
+    })
 }
 
 /// Finds a descriptor index in `mirror` that holds the null view entry (64 KiB
@@ -125,7 +147,11 @@ pub(crate) fn empty_bvh_null_slot(host: &Host, mirror: Option<&super::heaps::Mir
         // slice references over concurrently mutated slots.
         let entry = unsafe {
             let p = base.add(i * 3);
-            [p.read_volatile(), p.add(1).read_volatile(), p.add(2).read_volatile()]
+            [
+                p.read_volatile(),
+                p.add(1).read_volatile(),
+                p.add(2).read_volatile(),
+            ]
         };
         if entry == want {
             return i as u32;
@@ -184,7 +210,12 @@ fn parse(set: &str) -> Set {
     if set.is_empty() || set == "0" || set.eq_ignore_ascii_case("off") {
         return Set::Off;
     }
-    let number = |t: &str| t.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0);
+    let number = |t: &str| {
+        t.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.0)
+    };
     match set.strip_prefix("constant:") {
         Some(level) => number(level).map_or(Set::Off, Set::Constant),
         None => number(set).map_or(Set::Off, Set::Estimate),
@@ -211,7 +242,12 @@ fn set_from(env: Option<&str>, rt_real: bool) -> Set {
 
 fn set() -> Set {
     static SET: OnceLock<Set> = OnceLock::new();
-    *SET.get_or_init(|| set_from(std::env::var("XH_GPU_AMBIENT").ok().as_deref(), rt_real_active()))
+    *SET.get_or_init(|| {
+        set_from(
+            std::env::var("XH_GPU_AMBIENT").ok().as_deref(),
+            rt_real_active(),
+        )
+    })
 }
 
 fn knee_from(env: Option<&str>, rt_real: bool) -> f32 {
@@ -222,7 +258,12 @@ fn knee_from(env: Option<&str>, rt_real: bool) -> f32 {
 
 fn knee() -> f32 {
     static SET: OnceLock<f32> = OnceLock::new();
-    *SET.get_or_init(|| knee_from(std::env::var("XH_GPU_AMBIENT_KNEE").ok().as_deref(), rt_real_active()))
+    *SET.get_or_init(|| {
+        knee_from(
+            std::env::var("XH_GPU_AMBIENT_KNEE").ok().as_deref(),
+            rt_real_active(),
+        )
+    })
 }
 
 /// `XH_GPU_AMBIENT_CAP`: smooth soft-shoulder ceiling (`rsqrt`) on the
@@ -233,14 +274,29 @@ fn knee() -> f32 {
 fn cap_from(env: Option<&str>, rt_real: bool) -> f32 {
     match env.map(str::trim) {
         Some(v) if v.is_empty() || v == "0" || v.eq_ignore_ascii_case("off") => 0.0,
-        Some(v) => v.parse::<f32>().ok().filter(|x| x.is_finite() && *x > 0.0).unwrap_or(0.0),
-        None => if rt_real { 0.88 } else { 0.0 },
+        Some(v) => v
+            .parse::<f32>()
+            .ok()
+            .filter(|x| x.is_finite() && *x > 0.0)
+            .unwrap_or(0.0),
+        None => {
+            if rt_real {
+                0.88
+            } else {
+                0.0
+            }
+        }
     }
 }
 
 fn cap() -> f32 {
     static SET: OnceLock<f32> = OnceLock::new();
-    *SET.get_or_init(|| cap_from(std::env::var("XH_GPU_AMBIENT_CAP").ok().as_deref(), rt_real_active()))
+    *SET.get_or_init(|| {
+        cap_from(
+            std::env::var("XH_GPU_AMBIENT_CAP").ok().as_deref(),
+            rt_real_active(),
+        )
+    })
 }
 
 /// `XH_GPU_AMBIENT_HOLD`: downward room-memory retention time constant in ms
@@ -250,14 +306,29 @@ fn cap() -> f32 {
 fn hold_from(env: Option<&str>, rt_real: bool) -> f32 {
     match env.map(str::trim) {
         Some(v) if v.is_empty() || v == "0" || v.eq_ignore_ascii_case("off") => 0.0,
-        Some(v) => v.parse::<f32>().ok().filter(|x| x.is_finite() && *x > 0.0).unwrap_or(0.0),
-        None => if rt_real { 120000.0 } else { 0.0 },
+        Some(v) => v
+            .parse::<f32>()
+            .ok()
+            .filter(|x| x.is_finite() && *x > 0.0)
+            .unwrap_or(0.0),
+        None => {
+            if rt_real {
+                120000.0
+            } else {
+                0.0
+            }
+        }
     }
 }
 
 fn hold_ms() -> f32 {
     static SET: OnceLock<f32> = OnceLock::new();
-    *SET.get_or_init(|| hold_from(std::env::var("XH_GPU_AMBIENT_HOLD").ok().as_deref(), rt_real_active()))
+    *SET.get_or_init(|| {
+        hold_from(
+            std::env::var("XH_GPU_AMBIENT_HOLD").ok().as_deref(),
+            rt_real_active(),
+        )
+    })
 }
 
 /// What the estimate is multiplied by to be in the diffuse light image's
@@ -272,7 +343,11 @@ static GAIN: AtomicU32 = AtomicU32::new(0x3f80_0000);
 fn gain() -> f32 {
     static BY_HAND: OnceLock<Option<f32>> = OnceLock::new();
     BY_HAND
-        .get_or_init(|| std::env::var("XH_GPU_AMBIENT_GAIN").ok().and_then(|v| v.trim().parse().ok()))
+        .get_or_init(|| {
+            std::env::var("XH_GPU_AMBIENT_GAIN")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+        })
         .unwrap_or_else(|| f32::from_bits(GAIN.load(Ordering::Relaxed)))
 }
 
@@ -290,7 +365,12 @@ fn tint_from(env: Option<&str>, rt_real: bool) -> f32 {
 
 fn tint() -> f32 {
     static SET: OnceLock<f32> = OnceLock::new();
-    *SET.get_or_init(|| tint_from(std::env::var("XH_GPU_AMBIENT_TINT").ok().as_deref(), rt_real_active()))
+    *SET.get_or_init(|| {
+        tint_from(
+            std::env::var("XH_GPU_AMBIENT_TINT").ok().as_deref(),
+            rt_real_active(),
+        )
+    })
 }
 
 /// The title's exposure: the first word of its exposure buffer. Decoded from
@@ -316,7 +396,9 @@ fn exposure() -> f32 {
 /// `reference / exposure`: what it adds on screen stays what it adds at the
 /// reference. Below the reference it is unchanged.
 fn exposure_ref_from(env: Option<&str>) -> f32 {
-    env.and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0)
+    env.and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(0.0)
 }
 
 fn exposure_ref() -> f32 {
@@ -347,7 +429,9 @@ const LIFT_DEFAULT: f32 = 1.5;
 /// Bounded, the stand-in's light follows the scene's own light, and the loop
 /// through the lit scene it measures stays below a gain of one.
 fn lift_from(env: Option<&str>) -> f32 {
-    env.and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(LIFT_DEFAULT)
+    env.and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(LIFT_DEFAULT)
 }
 
 /// Tests set the bound directly (under `GPU_TEST_LOCK`); `u32::MAX` = none.
@@ -384,7 +468,12 @@ pub(crate) fn note_exposure(first: f32, second: f32) {
     GAIN.store(gain.to_bits(), Ordering::Relaxed);
     static SAID: AtomicU32 = AtomicU32::new(0);
     if SAID.fetch_add(1, Ordering::Relaxed) % 600 == 0 {
-        tracing::info!(first, second, gain, "ambient stand-in: the title's exposure scalars (its estimate is multiplied by the gain)");
+        tracing::info!(
+            first,
+            second,
+            gain,
+            "ambient stand-in: the title's exposure scalars (its estimate is multiplied by the gain)"
+        );
     }
 }
 
@@ -397,7 +486,11 @@ fn air() -> f32 {
     static SET: OnceLock<f32> = OnceLock::new();
     *SET.get_or_init(|| {
         let raw = std::env::var("XH_GPU_AMBIENT_AIR").unwrap_or_default();
-        raw.trim().parse().ok().filter(|v: &f32| v.is_finite() && *v > 0.0).unwrap_or(0.0)
+        raw.trim()
+            .parse()
+            .ok()
+            .filter(|v: &f32| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0)
     })
 }
 
@@ -411,13 +504,23 @@ struct Settle {
 fn settle() -> Option<Settle> {
     static SET: OnceLock<Option<Settle>> = OnceLock::new();
     *SET.get_or_init(|| {
-        let raw = std::env::var("XH_GPU_AMBIENT_SETTLE").unwrap_or_else(|_| {
-            if rt_real_active() { "1500,0" } else { "250,3" }.to_owned()
-        });
+        let raw = std::env::var("XH_GPU_AMBIENT_SETTLE")
+            .unwrap_or_else(|_| if rt_real_active() { "1500,0" } else { "250,3" }.to_owned());
         let mut parts = raw.split(',').map(|p| p.trim().parse::<f32>().ok());
-        let ms = parts.next().flatten().filter(|v| v.is_finite() && *v > 0.0)?;
-        let jump = parts.next().flatten().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(3.0);
-        let fresh = parts.next().flatten().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+        let ms = parts
+            .next()
+            .flatten()
+            .filter(|v| v.is_finite() && *v > 0.0)?;
+        let jump = parts
+            .next()
+            .flatten()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(3.0);
+        let fresh = parts
+            .next()
+            .flatten()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(0.0);
         Some(Settle { ms, jump, fresh })
     })
 }
@@ -961,7 +1064,10 @@ fn build_pass(host: &Host) -> Option<Pass> {
             .ok()
     };
     let buf = |len: usize| -> Option<Buffer> {
-        Some(Shared(host.device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)?))
+        Some(Shared(host.device.newBufferWithLength_options(
+            len,
+            MTLResourceOptions::StorageModeShared,
+        )?))
     };
     Some(Pass {
         keep: pipe("xh_ambient_keep")?,
@@ -1027,7 +1133,20 @@ pub(crate) fn after(
         Set::Constant(level) => (0.0, level),
     };
     let most = if rt_real_active() { -1.0 } else { 4.0 };
-    after_with(host, commands, role, views, level, constant, air(), &KEPT, most, knee(), cap(), hold_ms())
+    after_with(
+        host,
+        commands,
+        role,
+        views,
+        level,
+        constant,
+        air(),
+        &KEPT,
+        most,
+        knee(),
+        cap(),
+        hold_ms(),
+    )
 }
 
 /// `XH_GPU_AMBIENT_SKIPPED=1` (off by default): when a
@@ -1041,7 +1160,8 @@ pub(crate) fn after(
 pub(crate) fn instead_of_skipped(role: Role, hash: &str) -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     role == Role::Resolve
-        && *ON.get_or_init(|| std::env::var("XH_GPU_AMBIENT_SKIPPED").is_ok_and(|v| v.trim() == "1"))
+        && *ON
+            .get_or_init(|| std::env::var("XH_GPU_AMBIENT_SKIPPED").is_ok_and(|v| v.trim() == "1"))
         && super::blame::skipped(hash)
 }
 
@@ -1059,7 +1179,20 @@ pub(crate) fn instead(
         Set::Constant(level) => (0.0, level),
     };
     // (`most` 0: the raise bounds what was there by 0 times the estimate.)
-    after_with(host, commands, role, views, level, constant, air(), &KEPT, 0.0, knee(), cap(), hold_ms())
+    after_with(
+        host,
+        commands,
+        role,
+        views,
+        level,
+        constant,
+        air(),
+        &KEPT,
+        0.0,
+        knee(),
+        cap(),
+        hold_ms(),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1094,7 +1227,14 @@ fn after_with(
     }
     static SAID: AtomicU32 = AtomicU32::new(0);
     if SAID.fetch_add(1, Ordering::Relaxed) < 4 {
-        tracing::info!(?role, width, height, level, constant, "ambient stand-in active on Metal");
+        tracing::info!(
+            ?role,
+            width,
+            height,
+            level,
+            constant,
+            "ambient stand-in active on Metal"
+        );
     }
 
     let air_snapshot = if role == Role::Air {
@@ -1119,8 +1259,12 @@ fn after_with(
             desc.setStorageMode(MTLStorageMode::Private);
             *slot = host.device.newTextureWithDescriptor(&desc).map(Shared);
         }
-        let Some(copy) = slot.clone() else { return false };
-        let Some(blit) = commands.blitCommandEncoder() else { return false };
+        let Some(copy) = slot.clone() else {
+            return false;
+        };
+        let Some(blit) = commands.blitCommandEncoder() else {
+            return false;
+        };
         // SAFETY: identical 3D dimensions and pixel format.
         unsafe {
             blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
@@ -1177,7 +1321,11 @@ fn after_with(
     // SAFETY: `params` is copied by Metal; buffers are live `StorageModeShared`
     // allocations owned by `pass`.
     unsafe {
-        encoder.setBytes_length_atIndex(NonNull::from(&params).cast(), size_of::<AmbientParams>(), 0);
+        encoder.setBytes_length_atIndex(
+            NonNull::from(&params).cast(),
+            size_of::<AmbientParams>(),
+            0,
+        );
         encoder.setBuffer_offset_atIndex(Some(&pass.cells.0), 0, 1);
         encoder.setBuffer_offset_atIndex(Some(&pass.points.0), 0, 2);
         encoder.setBuffer_offset_atIndex(Some(&pass.stats.0), 0, 3);
@@ -1185,11 +1333,22 @@ fn after_with(
         encoder.setTexture_atIndex(Some(&views.image.0), 1);
     }
 
-    let dispatch = |pso: &ProtocolObject<dyn MTLComputePipelineState>, groups: (u32, u32, u32), threads: (usize, usize, usize), barrier_after: bool| {
+    let dispatch = |pso: &ProtocolObject<dyn MTLComputePipelineState>,
+                    groups: (u32, u32, u32),
+                    threads: (usize, usize, usize),
+                    barrier_after: bool| {
         encoder.setComputePipelineState(pso);
         encoder.dispatchThreadgroups_threadsPerThreadgroup(
-            MTLSize { width: groups.0 as usize, height: groups.1 as usize, depth: groups.2 as usize },
-            MTLSize { width: threads.0, height: threads.1, depth: threads.2 },
+            MTLSize {
+                width: groups.0 as usize,
+                height: groups.1 as usize,
+                depth: groups.2 as usize,
+            },
+            MTLSize {
+                width: threads.0,
+                height: threads.1,
+                depth: threads.2,
+            },
         );
         if barrier_after {
             encoder.memoryBarrierWithScope(MTLBarrierScope::Buffers);
@@ -1212,7 +1371,11 @@ fn after_with(
                 }
                 dispatch(
                     &pass.air,
-                    (width.div_ceil(8), height.div_ceil(8), slices.max(1).div_ceil(2)),
+                    (
+                        width.div_ceil(8),
+                        height.div_ceil(8),
+                        slices.max(1).div_ceil(2),
+                    ),
                     (8, 8, 2),
                     false,
                 );
@@ -1220,13 +1383,30 @@ fn after_with(
         }
         Role::Resolve => {
             if constant == 0.0 {
-                let place = if depth_tex { &pass.place_depth } else { &pass.place_color };
-                let gather = if depth_tex { &pass.gather_depth } else { &pass.gather_color };
+                let place = if depth_tex {
+                    &pass.place_depth
+                } else {
+                    &pass.place_color
+                };
+                let gather = if depth_tex {
+                    &pass.gather_depth
+                } else {
+                    &pass.gather_color
+                };
                 dispatch(place, (8, 9, 1), (8, 4, 1), true);
                 dispatch(gather, (20, 45, 1), (8, 2, 1), true);
             }
-            let raise = if depth_tex { &pass.raise_depth } else { &pass.raise_color };
-            dispatch(raise, (width.div_ceil(8), height.div_ceil(8), 1), (8, 8, 1), false);
+            let raise = if depth_tex {
+                &pass.raise_depth
+            } else {
+                &pass.raise_color
+            };
+            dispatch(
+                raise,
+                (width.div_ceil(8), height.div_ceil(8), 1),
+                (8, 8, 1),
+                false,
+            );
         }
     }
     encoder.endEncoding();
@@ -1251,12 +1431,17 @@ fn probe_line(pass: &Pass, width: u32, height: u32) {
     CALLS.fetch_add(1, Ordering::Relaxed);
     let now = now_ms();
     let last = LAST.load(Ordering::Relaxed);
-    if now.saturating_sub(last) < 1000 || LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+    if now.saturating_sub(last) < 1000
+        || LAST
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+    {
         return;
     }
     let words = pass.stats.0.contents().as_ptr().cast::<AtomicU32>();
     // SAFETY: `pass.stats` holds 64 u32 words in shared memory, accessed as atomics.
-    let [n, was, found, written] = [0, 1, 2, 3].map(|i| unsafe { (*words.add(i)).swap(0, Ordering::Relaxed) });
+    let [n, was, found, written] =
+        [0, 1, 2, 3].map(|i| unsafe { (*words.add(i)).swap(0, Ordering::Relaxed) });
     let calls = CALLS.swap(0, Ordering::Relaxed);
     if n == 0 {
         return;
@@ -1311,9 +1496,18 @@ mod tests {
         assert_eq!(parse("constant:0.3"), Set::Constant(0.3));
         assert_eq!(parse("constant:nan"), Set::Off);
 
-        assert_eq!(role(b"..CS_ScreenProbes_TemporalResolve_a911b49c_Wrapped.."), Some(Role::Resolve));
-        assert_eq!(role(b"..CS_CacheScreenSpaceRadiance_eed2fc35.."), Some(Role::Radiance));
-        assert_eq!(role(b"CS_AccumulateLocalLightInscatteringVolume_7e2f5eef"), Some(Role::Air));
+        assert_eq!(
+            role(b"..CS_ScreenProbes_TemporalResolve_a911b49c_Wrapped.."),
+            Some(Role::Resolve)
+        );
+        assert_eq!(
+            role(b"..CS_CacheScreenSpaceRadiance_eed2fc35.."),
+            Some(Role::Radiance)
+        );
+        assert_eq!(
+            role(b"CS_AccumulateLocalLightInscatteringVolume_7e2f5eef"),
+            Some(Role::Air)
+        );
         assert_eq!(role(b"CS_TemporalResolve"), None);
     }
 
@@ -1361,13 +1555,24 @@ mod tests {
             )
         };
         rad_desc.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
-        let radiance = Shared(host.device.newTextureWithDescriptor(&rad_desc).expect("radiance texture"));
+        let radiance = Shared(
+            host.device
+                .newTextureWithDescriptor(&rad_desc)
+                .expect("radiance texture"),
+        );
         // 0x3c00 in 11-bit float (~1.0): r=1.0 (0x3c0), g=1.0 (0x3c0 << 11), b=1.0 (0x1e0 << 22).
         let one_r11g11b10: u32 = 0x3c0 | (0x3c0 << 11) | (0x1e0 << 22);
         let rad_pixels = vec![one_r11g11b10; w * h];
         unsafe {
             radiance.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
                 NonNull::new(rad_pixels.as_ptr().cast_mut()).unwrap().cast(),
                 w * 4,
@@ -1385,13 +1590,26 @@ mod tests {
         };
         depth_desc.setUsage(MTLTextureUsage::ShaderRead);
         depth_desc.setStorageMode(MTLStorageMode::Shared);
-        let depth = Shared(host.device.newTextureWithDescriptor(&depth_desc).expect("depth texture"));
+        let depth = Shared(
+            host.device
+                .newTextureWithDescriptor(&depth_desc)
+                .expect("depth texture"),
+        );
         let depth_pixels = vec![0.02f32; w * h]; // z = 0.1 / 0.02 = 5m
         unsafe {
             depth.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
-                NonNull::new(depth_pixels.as_ptr().cast_mut()).unwrap().cast(),
+                NonNull::new(depth_pixels.as_ptr().cast_mut())
+                    .unwrap()
+                    .cast(),
                 w * 4,
             );
         }
@@ -1406,13 +1624,26 @@ mod tests {
         };
         light_desc.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
         light_desc.setStorageMode(MTLStorageMode::Shared);
-        let light = Shared(host.device.newTextureWithDescriptor(&light_desc).expect("light texture"));
+        let light = Shared(
+            host.device
+                .newTextureWithDescriptor(&light_desc)
+                .expect("light texture"),
+        );
         let zero_pixels = vec![0u32; w * h];
         unsafe {
             light.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
-                NonNull::new(zero_pixels.as_ptr().cast_mut()).unwrap().cast(),
+                NonNull::new(zero_pixels.as_ptr().cast_mut())
+                    .unwrap()
+                    .cast(),
                 w * 4,
             );
         }
@@ -1423,7 +1654,10 @@ mod tests {
             host,
             &commands,
             Role::Radiance,
-            &Views { image: radiance.clone(), depth: radiance },
+            &Views {
+                image: radiance.clone(),
+                depth: radiance
+            },
             0.8,
             0.0,
             0.0,
@@ -1437,7 +1671,10 @@ mod tests {
             host,
             &commands,
             Role::Resolve,
-            &Views { image: light.clone(), depth },
+            &Views {
+                image: light.clone(),
+                depth
+            },
             0.8,
             0.0,
             0.0,
@@ -1455,12 +1692,22 @@ mod tests {
             light.0.getBytes_bytesPerRow_fromRegion_mipmapLevel(
                 NonNull::new(out.as_mut_ptr()).unwrap().cast(),
                 w * 4,
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
             );
         }
         // Previously all-zero indoor diffuse texels must now hold non-zero R9G9B9E5 bounce light.
-        assert!(out.iter().all(|&px| px != 0), "expected raised non-zero R9G9B9E5 diffuse light");
+        assert!(
+            out.iter().all(|&px| px != 0),
+            "expected raised non-zero R9G9B9E5 diffuse light"
+        );
     }
 
     fn unpack_rgb9e5_cpu(v: u32) -> [f32; 3] {
@@ -1507,12 +1754,23 @@ mod tests {
             )
         };
         rad_desc.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
-        let radiance = Shared(host.device.newTextureWithDescriptor(&rad_desc).expect("radiance"));
+        let radiance = Shared(
+            host.device
+                .newTextureWithDescriptor(&rad_desc)
+                .expect("radiance"),
+        );
         let one_r11g11b10: u32 = 0x3c0 | (0x3c0 << 11) | (0x1e0 << 22);
         let rad_pixels = vec![one_r11g11b10; w * h];
         unsafe {
             radiance.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
                 NonNull::new(rad_pixels.as_ptr().cast_mut()).unwrap().cast(),
                 w * 4,
@@ -1529,14 +1787,27 @@ mod tests {
         };
         depth_desc.setUsage(MTLTextureUsage::ShaderRead);
         depth_desc.setStorageMode(MTLStorageMode::Shared);
-        let depth = Shared(host.device.newTextureWithDescriptor(&depth_desc).expect("depth"));
+        let depth = Shared(
+            host.device
+                .newTextureWithDescriptor(&depth_desc)
+                .expect("depth"),
+        );
         let mut depth_pixels = vec![0.02f32; w * h];
         depth_pixels[10 * w + 30] = 0.0; // reversed-Z sky pixel at (30, 10)
         unsafe {
             depth.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
-                NonNull::new(depth_pixels.as_ptr().cast_mut()).unwrap().cast(),
+                NonNull::new(depth_pixels.as_ptr().cast_mut())
+                    .unwrap()
+                    .cast(),
                 w * 4,
             );
         }
@@ -1551,13 +1822,24 @@ mod tests {
         };
         light_desc.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
         light_desc.setStorageMode(MTLStorageMode::Shared);
-        let light = Shared(host.device.newTextureWithDescriptor(&light_desc).expect("light"));
+        let light = Shared(
+            host.device
+                .newTextureWithDescriptor(&light_desc)
+                .expect("light"),
+        );
         let mut init_light = vec![pack_rgb9e5_cpu([0.004, 0.002, 0.001]); w * h];
         init_light[10 * w + 10] = pack_rgb9e5_cpu([8.0, 6.0, 5.0]); // bright sunlit RT pixel
         init_light[10 * w + 30] = 0; // sky pixel cleared to 0
         unsafe {
             light.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
                 NonNull::new(init_light.as_ptr().cast_mut()).unwrap().cast(),
                 w * 4,
@@ -1570,7 +1852,10 @@ mod tests {
             host,
             &commands,
             Role::Radiance,
-            &Views { image: radiance.clone(), depth: radiance },
+            &Views {
+                image: radiance.clone(),
+                depth: radiance
+            },
             3.8,
             0.0,
             0.0,
@@ -1584,7 +1869,10 @@ mod tests {
             host,
             &commands,
             Role::Resolve,
-            &Views { image: light.clone(), depth },
+            &Views {
+                image: light.clone(),
+                depth
+            },
             3.8,
             0.0,
             0.0,
@@ -1602,14 +1890,27 @@ mod tests {
             light.0.getBytes_bytesPerRow_fromRegion_mipmapLevel(
                 NonNull::new(out.as_mut_ptr()).unwrap().cast(),
                 w * 4,
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
             );
         }
         let bright = unpack_rgb9e5_cpu(out[10 * w + 10]);
         let shaded = unpack_rgb9e5_cpu(out[20 * w + 20]);
-        assert!(bright[0] >= 7.9 && bright[1] >= 5.9, "bright RT pixel must stay unclamped: {bright:?}");
-        assert!(shaded[0] > 0.45 && shaded[0] <= 0.88, "shaded indoor pixel must rise within cap: {shaded:?}");
+        assert!(
+            bright[0] >= 7.9 && bright[1] >= 5.9,
+            "bright RT pixel must stay unclamped: {bright:?}"
+        );
+        assert!(
+            shaded[0] > 0.45 && shaded[0] <= 0.88,
+            "shaded indoor pixel must rise within cap: {shaded:?}"
+        );
         assert_eq!(out[10 * w + 30], 0, "reversed-Z sky pixel must stay zero");
     }
 
@@ -1635,7 +1936,11 @@ mod tests {
             )
         };
         rad_desc.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
-        let radiance = Shared(host.device.newTextureWithDescriptor(&rad_desc).expect("radiance"));
+        let radiance = Shared(
+            host.device
+                .newTextureWithDescriptor(&rad_desc)
+                .expect("radiance"),
+        );
 
         let depth_desc = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
@@ -1647,13 +1952,26 @@ mod tests {
         };
         depth_desc.setUsage(MTLTextureUsage::ShaderRead);
         depth_desc.setStorageMode(MTLStorageMode::Shared);
-        let depth = Shared(host.device.newTextureWithDescriptor(&depth_desc).expect("depth"));
+        let depth = Shared(
+            host.device
+                .newTextureWithDescriptor(&depth_desc)
+                .expect("depth"),
+        );
         let depth_pixels = vec![0.02f32; w * h];
         unsafe {
             depth.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
-                NonNull::new(depth_pixels.as_ptr().cast_mut()).unwrap().cast(),
+                NonNull::new(depth_pixels.as_ptr().cast_mut())
+                    .unwrap()
+                    .cast(),
                 w * 4,
             );
         }
@@ -1668,19 +1986,37 @@ mod tests {
         };
         light_desc.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
         light_desc.setStorageMode(MTLStorageMode::Shared);
-        let light = Shared(host.device.newTextureWithDescriptor(&light_desc).expect("light"));
+        let light = Shared(
+            host.device
+                .newTextureWithDescriptor(&light_desc)
+                .expect("light"),
+        );
 
         let run_step = |rad_pixels: &[u32], kept: &AtomicBool| -> [f32; 3] {
             let zero_light = vec![0u32; w * h];
             unsafe {
                 radiance.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                    MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                    MTLRegion {
+                        origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                        size: MTLSize {
+                            width: w,
+                            height: h,
+                            depth: 1,
+                        },
+                    },
                     0,
                     NonNull::new(rad_pixels.as_ptr().cast_mut()).unwrap().cast(),
                     w * 4,
                 );
                 light.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                    MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                    MTLRegion {
+                        origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                        size: MTLSize {
+                            width: w,
+                            height: h,
+                            depth: 1,
+                        },
+                    },
                     0,
                     NonNull::new(zero_light.as_ptr().cast_mut()).unwrap().cast(),
                     w * 4,
@@ -1691,7 +2027,10 @@ mod tests {
                 host,
                 &commands,
                 Role::Radiance,
-                &Views { image: radiance.clone(), depth: radiance.clone() },
+                &Views {
+                    image: radiance.clone(),
+                    depth: radiance.clone()
+                },
                 3.8,
                 0.0,
                 0.0,
@@ -1705,7 +2044,10 @@ mod tests {
                 host,
                 &commands,
                 Role::Resolve,
-                &Views { image: light.clone(), depth: depth.clone() },
+                &Views {
+                    image: light.clone(),
+                    depth: depth.clone()
+                },
                 3.8,
                 0.0,
                 0.0,
@@ -1722,7 +2064,14 @@ mod tests {
                 light.0.getBytes_bytesPerRow_fromRegion_mipmapLevel(
                     NonNull::new(out.as_mut_ptr()).unwrap().cast(),
                     w * 4,
-                    MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                    MTLRegion {
+                        origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                        size: MTLSize {
+                            width: w,
+                            height: h,
+                            depth: 1,
+                        },
+                    },
                     0,
                 );
             }
@@ -1750,8 +2099,14 @@ mod tests {
         let cold_kept = AtomicBool::new(false);
         let cold = run_step(&dark_blue_door, &cold_kept);
         let cold_luma = 0.2126 * cold[0] + 0.7152 * cold[1] + 0.0722 * cold[2];
-        assert!(cold_luma >= 0.40, "cold-start dim room must lift skin bounce >= 0.40: {cold:?} (luma={cold_luma})");
-        assert!(cold[0] >= cold[2], "cool-blue door walls must not turn bounce blue: {cold:?}");
+        assert!(
+            cold_luma >= 0.40,
+            "cold-start dim room must lift skin bounce >= 0.40: {cold:?} (luma={cold_luma})"
+        );
+        assert!(
+            cold[0] >= cold[2],
+            "cool-blue door walls must not turn bounce blue: {cold:?}"
+        );
 
         // 0b. The default bound: the light follows the measured scene instead of
         // jumping to a lit room's level (the night-street brightening, CHAT.md
@@ -1765,7 +2120,10 @@ mod tests {
             bounded_luma > 0.0 && bounded_luma <= 0.5 * cold_luma,
             "bounded cold start must follow the dim scene, well under the unbounded lift: {bounded:?} (luma={bounded_luma}, unbounded {cold_luma})"
         );
-        assert!(bounded[0] >= bounded[2], "cool-blue door walls must not turn bounce blue: {bounded:?}");
+        assert!(
+            bounded[0] >= bounded[2],
+            "cool-blue door walls must not turn bounce blue: {bounded:?}"
+        );
 
         // Reset before testing window -> pan -> black fade sequence.
         unsafe {
@@ -1782,7 +2140,10 @@ mod tests {
         }
         let lit = run_step(&window_rad, &kept);
         let lit_luma = 0.2126 * lit[0] + 0.7152 * lit[1] + 0.0722 * lit[2];
-        assert!(lit_luma > 0.48 && lit_luma <= 0.88, "window surge must stay within cap: {lit:?} (luma={lit_luma})");
+        assert!(
+            lit_luma > 0.48 && lit_luma <= 0.88,
+            "window surge must stay within cap: {lit:?} (luma={lit_luma})"
+        );
 
         // 2. Immediate camera pan to a cool-blue dark steel door — room bounce must hold >80% and stay warm (R >= B).
         let panned = run_step(&dark_blue_door, &kept);
@@ -1791,7 +2152,10 @@ mod tests {
             panned_luma >= 0.80 * lit_luma,
             "dark-corner pan must retain >80% of room bounce: panned={panned_luma} vs lit={lit_luma}"
         );
-        assert!(panned[0] >= panned[2], "panned bounce must stay warm/neutral (R >= B): {panned:?}");
+        assert!(
+            panned[0] >= panned[2],
+            "panned bounce must stay warm/neutral (R >= B): {panned:?}"
+        );
 
         // 3. True black screen / fade-to-black frames must decay room mean cleanly toward zero.
         let black_rad = vec![0u32; w * h];
@@ -1800,7 +2164,10 @@ mod tests {
             faded = run_step(&black_rad, &kept);
         }
         let faded_luma = 0.2126 * faded[0] + 0.7152 * faded[1] + 0.0722 * faded[2];
-        assert!(faded_luma < 0.02, "black fade must clear room bounce toward zero: {faded_luma}");
+        assert!(
+            faded_luma < 0.02,
+            "black fade must clear room bounce toward zero: {faded_luma}"
+        );
     }
 
     #[test]
@@ -1826,11 +2193,22 @@ mod tests {
             )
         };
         rad_desc.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
-        let radiance = Shared(host.device.newTextureWithDescriptor(&rad_desc).expect("radiance"));
+        let radiance = Shared(
+            host.device
+                .newTextureWithDescriptor(&rad_desc)
+                .expect("radiance"),
+        );
         let bright_rad = vec![pack_r11g11b10_cpu(4.0, 4.0, 4.0); w * h];
         unsafe {
             radiance.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
                 NonNull::new(bright_rad.as_ptr().cast_mut()).unwrap().cast(),
                 w * 4,
@@ -1847,13 +2225,26 @@ mod tests {
         };
         depth_desc.setUsage(MTLTextureUsage::ShaderRead);
         depth_desc.setStorageMode(MTLStorageMode::Shared);
-        let depth = Shared(host.device.newTextureWithDescriptor(&depth_desc).expect("depth"));
+        let depth = Shared(
+            host.device
+                .newTextureWithDescriptor(&depth_desc)
+                .expect("depth"),
+        );
         let depth_pixels = vec![0.02f32; w * h];
         unsafe {
             depth.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
-                NonNull::new(depth_pixels.as_ptr().cast_mut()).unwrap().cast(),
+                NonNull::new(depth_pixels.as_ptr().cast_mut())
+                    .unwrap()
+                    .cast(),
                 w * 4,
             );
         }
@@ -1868,7 +2259,11 @@ mod tests {
         };
         light_desc.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
         light_desc.setStorageMode(MTLStorageMode::Shared);
-        let light = Shared(host.device.newTextureWithDescriptor(&light_desc).expect("light"));
+        let light = Shared(
+            host.device
+                .newTextureWithDescriptor(&light_desc)
+                .expect("light"),
+        );
 
         let mut outdoor_light = vec![pack_rgb9e5_cpu([3.0, 3.0, 3.0]); w * h];
         outdoor_light[20 * w + 20] = pack_rgb9e5_cpu([0.05, 0.05, 0.05]);
@@ -1877,9 +2272,18 @@ mod tests {
         for _ in 0..6 {
             unsafe {
                 light.0.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                    MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                    MTLRegion {
+                        origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                        size: MTLSize {
+                            width: w,
+                            height: h,
+                            depth: 1,
+                        },
+                    },
                     0,
-                    NonNull::new(outdoor_light.as_ptr().cast_mut()).unwrap().cast(),
+                    NonNull::new(outdoor_light.as_ptr().cast_mut())
+                        .unwrap()
+                        .cast(),
                     w * 4,
                 );
             }
@@ -1888,7 +2292,10 @@ mod tests {
                 host,
                 &commands,
                 Role::Radiance,
-                &Views { image: radiance.clone(), depth: radiance.clone() },
+                &Views {
+                    image: radiance.clone(),
+                    depth: radiance.clone()
+                },
                 3.8,
                 0.0,
                 0.0,
@@ -1902,7 +2309,10 @@ mod tests {
                 host,
                 &commands,
                 Role::Resolve,
-                &Views { image: light.clone(), depth: depth.clone() },
+                &Views {
+                    image: light.clone(),
+                    depth: depth.clone()
+                },
                 3.8,
                 0.0,
                 0.0,
@@ -1921,14 +2331,24 @@ mod tests {
             light.0.getBytes_bytesPerRow_fromRegion_mipmapLevel(
                 NonNull::new(out.as_mut_ptr()).unwrap().cast(),
                 w * 4,
-                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: w,
+                        height: h,
+                        depth: 1,
+                    },
+                },
                 0,
             );
         }
         let sky_lit = unpack_rgb9e5_cpu(out[80 * w + 80]);
         let shaded = unpack_rgb9e5_cpu(out[20 * w + 20]);
         let shaded_luma = 0.2126 * shaded[0] + 0.7152 * shaded[1] + 0.0722 * shaded[2];
-        assert!(sky_lit[0] >= 2.95, "outdoor RT pixel must remain >= 2.95: {sky_lit:?}");
+        assert!(
+            sky_lit[0] >= 2.95,
+            "outdoor RT pixel must remain >= 2.95: {sky_lit:?}"
+        );
         assert!(
             shaded_luma <= 0.26,
             "outdoor shaded pixel must stay capped <= 0.26 when rt_mean > 1.60: {shaded:?} (luma={shaded_luma})"

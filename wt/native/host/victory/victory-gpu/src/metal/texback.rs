@@ -47,7 +47,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLBlitCommandEncoder, MTLBlitOption, MTLBuffer, MTLDevice, MTLOrigin, MTLResourceOptions, MTLSize, MTLTextureType};
+use objc2_metal::{
+    MTLBlitCommandEncoder, MTLBlitOption, MTLBuffer, MTLDevice, MTLOrigin, MTLResourceOptions,
+    MTLSize, MTLTextureType,
+};
 
 use super::Host;
 use super::format::{self, Class};
@@ -125,7 +128,9 @@ fn wanted(t: &HostTexture) -> bool {
     }
     match kinds() {
         Kinds::Off => false,
-        Kinds::Small(side) => t.mips == 1 && t.width <= *side && t.height <= *side && t.format.class == Class::Color,
+        Kinds::Small(side) => {
+            t.mips == 1 && t.width <= *side && t.height <= *side && t.format.class == Class::Color
+        }
         Kinds::List(list) => list.contains(&(t.width, t.height, t.dxgi)),
     }
 }
@@ -172,7 +177,8 @@ fn buffer(host: &Host, len: usize) -> Option<Buffer> {
             return Some(pool.swap_remove(i).1.0);
         }
     }
-    host.device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
+    host.device
+        .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
 }
 
 /// The pipe configuration XOR tiling modes are addressed with
@@ -231,10 +237,16 @@ pub(crate) fn record(host: &Host, blit: &ProtocolObject<dyn MTLBlitCommandEncode
         let mut levels = Vec::with_capacity(texture.mips as usize);
         let mut len = 0usize;
         for level in 0..texture.mips {
-            let Some(mip) = layout.mips.get(level as usize) else { break };
+            let Some(mip) = layout.mips.get(level as usize) else {
+                break;
+            };
             let row = mip.width as usize * element;
             let image = row * mip.height as usize;
-            levels.push(Level { offset: len, row, image });
+            levels.push(Level {
+                offset: len,
+                row,
+                image,
+            });
             len += image.next_multiple_of(16);
         }
         if levels.len() != texture.mips as usize || len == 0 {
@@ -268,7 +280,14 @@ pub(crate) fn record(host: &Host, blit: &ProtocolObject<dyn MTLBlitCommandEncode
                 );
             }
         }
-        backs.push(Back { texture, buffer, len, levels, layout, at });
+        backs.push(Back {
+            texture,
+            buffer,
+            len,
+            levels,
+            layout,
+            at,
+        });
     }
     backs
 }
@@ -302,7 +321,9 @@ fn land_one(back: &Back) {
     if t.gone() {
         return;
     }
-    let Ok(size) = usize::try_from(back.layout.size) else { return };
+    let Ok(size) = usize::try_from(back.layout.size) else {
+        return;
+    };
     let mut tiled = vec![0u8; size];
     // Keep title bytes the levels do not cover.
     if !crate::null::read_into(back.at as *const u8, &mut tiled) {
@@ -312,12 +333,26 @@ fn land_one(back: &Back) {
     let before = not_finite(t.dxgi, &tiled);
     let was_zero = tiled.iter().all(|&b| b == 0);
     // SAFETY: a shared buffer of `len` bytes the GPU is done with.
-    let linear = unsafe { std::slice::from_raw_parts(back.buffer.contents().as_ptr().cast::<u8>(), back.len) };
+    let linear = unsafe {
+        std::slice::from_raw_parts(back.buffer.contents().as_ptr().cast::<u8>(), back.len)
+    };
     for (level, l) in back.levels.iter().enumerate() {
         let part = &linear[l.offset..l.offset + l.image];
-        if let Err(e) = back.layout.tile(&mut tiled, level as u32, 0, part, l.row, l.image) {
+        if let Err(e) = back
+            .layout
+            .tile(&mut tiled, level as u32, 0, part, l.row, l.image)
+        {
             static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| tracing::warn!(?e, level, width = t.width, height = t.height, format = format::name(t.dxgi), "XH_GPU_TEXTURE_BACK: a texture copied back could not be tiled"));
+            ONCE.call_once(|| {
+                tracing::warn!(
+                    ?e,
+                    level,
+                    width = t.width,
+                    height = t.height,
+                    format = format::name(t.dxgi),
+                    "XH_GPU_TEXTURE_BACK: a texture copied back could not be tiled"
+                )
+            });
             return;
         }
     }
@@ -376,7 +411,15 @@ fn unwritable(back: &Back, why: &'static str) {
     let n = UNWRITABLE.fetch_add(1, Relaxed) + 1;
     if n.is_power_of_two() {
         let t = &back.texture;
-        tracing::warn!(n, why, at = format_args!("{:#x}", back.at), width = t.width, height = t.height, format = format::name(t.dxgi), "XH_GPU_TEXTURE_BACK: a texture could not be copied back");
+        tracing::warn!(
+            n,
+            why,
+            at = format_args!("{:#x}", back.at),
+            width = t.width,
+            height = t.height,
+            format = format::name(t.dxgi),
+            "XH_GPU_TEXTURE_BACK: a texture could not be copied back"
+        );
     }
 }
 
@@ -403,7 +446,8 @@ mod waves {
 
     fn quad(at: usize) -> Option<usize> {
         let mut b = [0u8; 8];
-        (at != 0 && crate::null::read_into(at as *const u8, &mut b)).then(|| u64::from_le_bytes(b) as usize)
+        (at != 0 && crate::null::read_into(at as *const u8, &mut b))
+            .then(|| u64::from_le_bytes(b) as usize)
     }
 
     /// The memory of the texture of keyframe `k` of `cascade`, and its size.
@@ -413,7 +457,11 @@ mod waves {
         let memory = quad(texture + 24)?;
         let mut d = [0u8; 4];
         crate::null::read_into((texture + 56) as *const u8, &mut d).then_some(())?;
-        Some((memory, u16::from_le_bytes([d[0], d[1]]), u16::from_le_bytes([d[2], d[3]])))
+        Some((
+            memory,
+            u16::from_le_bytes([d[0], d[1]]),
+            u16::from_le_bytes([d[2], d[3]]),
+        ))
     }
 
     pub(super) fn report(at: usize, dxgi: u32) {
@@ -426,7 +474,9 @@ mod waves {
         }
         for cascade in 0..3 {
             for k in 0..5 {
-                let Some((memory, w, h)) = keyframe(cascade, k) else { continue };
+                let Some((memory, w, h)) = keyframe(cascade, k) else {
+                    continue;
+                };
                 if memory != at {
                     continue;
                 }

@@ -217,7 +217,9 @@ const SRW_READER: u64 = 4;
 
 pub(super) fn srw_try_exclusive(l: &AtomicU64) -> bool {
     let s = l.load(Relaxed);
-    s & !SRW_WAITERS == 0 && l.compare_exchange(s, s | SRW_WRITER, Acquire, Relaxed).is_ok()
+    s & !SRW_WAITERS == 0
+        && l.compare_exchange(s, s | SRW_WRITER, Acquire, Relaxed)
+            .is_ok()
 }
 
 pub(super) fn srw_exclusive(l: &AtomicU64) {
@@ -225,7 +227,9 @@ pub(super) fn srw_exclusive(l: &AtomicU64) {
     loop {
         let s = l.load(Relaxed);
         if s & !SRW_WAITERS == 0 {
-            if l.compare_exchange_weak(s, s | SRW_WRITER, Acquire, Relaxed).is_ok() {
+            if l.compare_exchange_weak(s, s | SRW_WRITER, Acquire, Relaxed)
+                .is_ok()
+            {
                 return;
             }
             continue;
@@ -235,7 +239,10 @@ pub(super) fn srw_exclusive(l: &AtomicU64) {
             std::hint::spin_loop();
             continue;
         }
-        if s & SRW_WAITERS != 0 || l.compare_exchange_weak(s, s | SRW_WAITERS, Relaxed, Relaxed).is_ok() {
+        if s & SRW_WAITERS != 0
+            || l.compare_exchange_weak(s, s | SRW_WAITERS, Relaxed, Relaxed)
+                .is_ok()
+        {
             futex::wait64(l, s | SRW_WAITERS, None);
         }
     }
@@ -274,7 +281,10 @@ pub(super) fn srw_shared(l: &AtomicU64) {
             std::hint::spin_loop();
             continue;
         }
-        if s & SRW_WAITERS != 0 || l.compare_exchange_weak(s, s | SRW_WAITERS, Relaxed, Relaxed).is_ok() {
+        if s & SRW_WAITERS != 0
+            || l.compare_exchange_weak(s, s | SRW_WAITERS, Relaxed, Relaxed)
+                .is_ok()
+        {
             futex::wait64(l, s | SRW_WAITERS, None);
         }
     }
@@ -333,7 +343,9 @@ fn cv_prepare(cv: &AtomicU64) -> u64 {
 fn cv_wake(cv: &AtomicU64, all: bool) {
     if all {
         let mut old = cv.load(Relaxed);
-        while let Err(v) = cv.compare_exchange_weak(old, old.wrapping_add(CV_SEQ) & !CV_WAITERS, SeqCst, Relaxed) {
+        while let Err(v) =
+            cv.compare_exchange_weak(old, old.wrapping_add(CV_SEQ) & !CV_WAITERS, SeqCst, Relaxed)
+        {
             old = v;
         }
         if old & CV_WAITERS != 0 {
@@ -437,7 +449,8 @@ fn init_once_complete(io: &AtomicU64, failed: bool, ctx: u64) -> Result<(), u32>
         return Err(ERROR_INVALID_PARAMETER);
     }
     let new = if failed { 0 } else { ctx | IO_DONE };
-    io.compare_exchange(IO_BUSY, new, Release, Relaxed).map_err(|_| ERROR_GEN_FAILURE)?;
+    io.compare_exchange(IO_BUSY, new, Release, Relaxed)
+        .map_err(|_| ERROR_GEN_FAILURE)?;
     futex::wake64(io, true);
     Ok(())
 }
@@ -543,7 +556,12 @@ struct Bucket {
 }
 
 const BUCKETS: usize = 256;
-static LOT: [Bucket; BUCKETS] = [const { Bucket { seq: AtomicU32::new(0), waiters: AtomicU32::new(0) } }; BUCKETS];
+static LOT: [Bucket; BUCKETS] = [const {
+    Bucket {
+        seq: AtomicU32::new(0),
+        waiters: AtomicU32::new(0),
+    }
+}; BUCKETS];
 
 fn bucket(addr: usize) -> &'static Bucket {
     let h = (addr as u64 >> 2).wrapping_mul(0x9E37_79B9_7F4A_7C15);

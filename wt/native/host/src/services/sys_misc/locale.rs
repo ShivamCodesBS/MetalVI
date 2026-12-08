@@ -6,9 +6,28 @@ use crate::registry::Registry;
 use crate::teb::set_last_error;
 use crate::util::{cstr, wstr};
 
-const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const DAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
 const MONTHS: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
 
 fn is_en_us(name: Option<&str>) -> bool {
@@ -157,8 +176,24 @@ fn dow(y: i32, m: i32, d: i32) -> usize {
 
 fn valid_date(st: &SystemTime) -> bool {
     let leap = (st.year % 4 == 0 && st.year % 100 != 0) || st.year % 400 == 0;
-    let dim = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    (1601..=30827).contains(&st.year) && (1..=12).contains(&st.month) && st.day >= 1 && st.day <= dim[(st.month - 1) as usize].max(1)
+    let dim = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    (1601..=30827).contains(&st.year)
+        && (1..=12).contains(&st.month)
+        && st.day >= 1
+        && st.day <= dim[(st.month - 1) as usize].max(1)
 }
 
 fn valid_time(st: &SystemTime) -> bool {
@@ -235,13 +270,33 @@ pub fn format_date(pic: &str, st: &SystemTime) -> String {
 pub fn format_time(pic: &str, st: &SystemTime) -> String {
     let h12 = if st.hour % 12 == 0 { 12 } else { st.hour % 12 };
     picture(pic, |c, n| match c {
-        'h' => Some(if n == 1 { h12.to_string() } else { format!("{h12:02}") }),
-        'H' => Some(if n == 1 { st.hour.to_string() } else { format!("{:02}", st.hour) }),
-        'm' => Some(if n == 1 { st.minute.to_string() } else { format!("{:02}", st.minute) }),
-        's' => Some(if n == 1 { st.second.to_string() } else { format!("{:02}", st.second) }),
+        'h' => Some(if n == 1 {
+            h12.to_string()
+        } else {
+            format!("{h12:02}")
+        }),
+        'H' => Some(if n == 1 {
+            st.hour.to_string()
+        } else {
+            format!("{:02}", st.hour)
+        }),
+        'm' => Some(if n == 1 {
+            st.minute.to_string()
+        } else {
+            format!("{:02}", st.minute)
+        }),
+        's' => Some(if n == 1 {
+            st.second.to_string()
+        } else {
+            format!("{:02}", st.second)
+        }),
         't' => {
             let s = if st.hour < 12 { "AM" } else { "PM" };
-            Some(if n == 1 { s[..1].to_string() } else { s.to_string() })
+            Some(if n == 1 {
+                s[..1].to_string()
+            } else {
+                s.to_string()
+            })
         }
         _ => None,
     })
@@ -336,7 +391,11 @@ unsafe fn expand_inserts(msg: &[u8], args: *const u64) -> Result<Vec<u8>, u32> {
                     return Err(ERROR_INVALID_PARAMETER);
                 }
                 let a = args.add(n - 1).read_unaligned();
-                let width: usize = fmt.trim_start_matches('0').trim_end_matches(|c: char| c.is_alphabetic()).parse().unwrap_or(0);
+                let width: usize = fmt
+                    .trim_start_matches('0')
+                    .trim_end_matches(|c: char| c.is_alphabetic())
+                    .parse()
+                    .unwrap_or(0);
                 let zero = fmt.starts_with('0');
                 let s = match fmt.trim_start_matches(|c: char| c.is_ascii_digit()) {
                     "d" | "i" => (a as i32).to_string(),
@@ -346,10 +405,18 @@ unsafe fn expand_inserts(msg: &[u8], args: *const u64) -> Result<Vec<u8>, u32> {
                     "c" => ((a as u8) as char).to_string(),
                     "p" => format!("{a:016X}"),
                     "ls" | "S" | "ws" => {
-                        if a == 0 { "(null)".into() } else { wstr(a as *const u16) }
+                        if a == 0 {
+                            "(null)".into()
+                        } else {
+                            wstr(a as *const u16)
+                        }
                     }
                     _ => {
-                        if a == 0 { "(null)".into() } else { cstr(a as *const u8) }
+                        if a == 0 {
+                            "(null)".into()
+                        } else {
+                            cstr(a as *const u8)
+                        }
                     }
                 };
                 let pad = width.saturating_sub(s.chars().count());
@@ -428,7 +495,16 @@ guest_fn! {
 
 pub fn register(r: &mut Registry) {
     let _ = wlen;
-    reg!(r, GetLocaleInfoEx, GetUserDefaultLocaleName, GetUserDefaultGeoName, LocaleNameToLCID, GetDateFormatEx, GetTimeFormatEx, FormatMessageA);
+    reg!(
+        r,
+        GetLocaleInfoEx,
+        GetUserDefaultLocaleName,
+        GetUserDefaultGeoName,
+        LocaleNameToLCID,
+        GetDateFormatEx,
+        GetTimeFormatEx,
+        FormatMessageA
+    );
 }
 
 #[cfg(test)]
@@ -443,7 +519,16 @@ mod tests {
         String::from_utf16_lossy(&b[..n])
     }
     fn st(y: u16, mo: u16, d: u16, h: u16, mi: u16, s: u16) -> SystemTime {
-        SystemTime { year: y, month: mo, day_of_week: 0, day: d, hour: h, minute: mi, second: s, millis: 0 }
+        SystemTime {
+            year: y,
+            month: mo,
+            day_of_week: 0,
+            day: d,
+            hour: h,
+            minute: mi,
+            second: s,
+            millis: 0,
+        }
     }
 
     #[test]
@@ -456,15 +541,30 @@ mod tests {
             assert_eq!(GetUserDefaultLocaleName(b.as_mut_ptr(), 3), 0);
             assert_eq!(crate::teb::last_error(), 122);
             assert_eq!(GetUserDefaultGeoName(std::ptr::null_mut(), 0), 3);
-            assert_eq!(GetLocaleInfoEx(w("en-US").as_ptr(), 0x5C, b.as_mut_ptr(), 32), 6);
-            assert_eq!(GetLocaleInfoEx(std::ptr::null(), 0x0E, b.as_mut_ptr(), 32), 2);
+            assert_eq!(
+                GetLocaleInfoEx(w("en-US").as_ptr(), 0x5C, b.as_mut_ptr(), 32),
+                6
+            );
+            assert_eq!(
+                GetLocaleInfoEx(std::ptr::null(), 0x0E, b.as_mut_ptr(), 32),
+                2
+            );
             assert_eq!(rd(&b), ".");
             let mut n = [0u16; 2];
-            assert_eq!(GetLocaleInfoEx(std::ptr::null(), 0x2000_0000 | 0x1004, n.as_mut_ptr(), 2), 2);
+            assert_eq!(
+                GetLocaleInfoEx(std::ptr::null(), 0x2000_0000 | 0x1004, n.as_mut_ptr(), 2),
+                2
+            );
             assert_eq!(n[0], 1252);
-            assert_eq!(GetLocaleInfoEx(std::ptr::null(), 0x2A, b.as_mut_ptr(), 32), 7);
+            assert_eq!(
+                GetLocaleInfoEx(std::ptr::null(), 0x2A, b.as_mut_ptr(), 32),
+                7
+            );
             assert_eq!(rd(&b), "Monday");
-            assert_eq!(GetLocaleInfoEx(std::ptr::null(), 0xDEAD, b.as_mut_ptr(), 32), 0);
+            assert_eq!(
+                GetLocaleInfoEx(std::ptr::null(), 0xDEAD, b.as_mut_ptr(), 32),
+                0
+            );
             assert_eq!(crate::teb::last_error(), 87);
             assert_eq!(LocaleNameToLCID(w("en-US").as_ptr(), 0), 0x409);
         }
@@ -477,7 +577,10 @@ mod tests {
         unsafe {
             crate::teb::setup_thread();
             let mut b = [0xffffu16; 2];
-            assert_eq!(GetLocaleInfoEx(std::ptr::null(), 0x22, b.as_mut_ptr(), 2), 2);
+            assert_eq!(
+                GetLocaleInfoEx(std::ptr::null(), 0x22, b.as_mut_ptr(), 2),
+                2
+            );
             assert_eq!(rd(&b), "0");
             // "C" is not a Windows locale name.
             assert_eq!(GetLocaleInfoEx(w("C").as_ptr(), 0x22, b.as_mut_ptr(), 2), 0);
@@ -489,20 +592,78 @@ mod tests {
     fn date_time() {
         let d = st(2024, 3, 5, 14, 7, 9);
         assert_eq!(format_date("M/d/yyyy", &d), "3/5/2024");
-        assert_eq!(format_date("dddd, MMMM d, yyyy", &d), "Tuesday, March 5, 2024");
-        assert_eq!(format_date("ddd dd-MMM-yy 'on' 'it''s'", &d), "Tue 05-Mar-24 on it's");
+        assert_eq!(
+            format_date("dddd, MMMM d, yyyy", &d),
+            "Tuesday, March 5, 2024"
+        );
+        assert_eq!(
+            format_date("ddd dd-MMM-yy 'on' 'it''s'", &d),
+            "Tue 05-Mar-24 on it's"
+        );
         assert_eq!(format_time("h:mm:ss tt", &d), "2:07:09 PM");
         assert_eq!(format_time("HH:mm t", &d), "14:07 P");
         unsafe {
             let mut b = [0u16; 32];
-            assert_eq!(GetDateFormatEx(std::ptr::null(), 2, &d, std::ptr::null(), b.as_mut_ptr(), 32, std::ptr::null()), 23);
-            assert_eq!(GetTimeFormatEx(std::ptr::null(), 0, &d, std::ptr::null(), b.as_mut_ptr(), 32), 11);
+            assert_eq!(
+                GetDateFormatEx(
+                    std::ptr::null(),
+                    2,
+                    &d,
+                    std::ptr::null(),
+                    b.as_mut_ptr(),
+                    32,
+                    std::ptr::null()
+                ),
+                23
+            );
+            assert_eq!(
+                GetTimeFormatEx(
+                    std::ptr::null(),
+                    0,
+                    &d,
+                    std::ptr::null(),
+                    b.as_mut_ptr(),
+                    32
+                ),
+                11
+            );
             assert_eq!(rd(&b), "2:07:09 PM");
-            assert_eq!(GetTimeFormatEx(std::ptr::null(), 2 | 4, &d, std::ptr::null(), b.as_mut_ptr(), 32), 5);
+            assert_eq!(
+                GetTimeFormatEx(
+                    std::ptr::null(),
+                    2 | 4,
+                    &d,
+                    std::ptr::null(),
+                    b.as_mut_ptr(),
+                    32
+                ),
+                5
+            );
             assert_eq!(rd(&b), "2:07");
-            assert_eq!(GetTimeFormatEx(std::ptr::null(), 0, &d, std::ptr::null(), std::ptr::null_mut(), 0), 11);
+            assert_eq!(
+                GetTimeFormatEx(
+                    std::ptr::null(),
+                    0,
+                    &d,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    0
+                ),
+                11
+            );
             let bad = st(2024, 13, 1, 0, 0, 0);
-            assert_eq!(GetDateFormatEx(std::ptr::null(), 0, &bad, std::ptr::null(), b.as_mut_ptr(), 32, std::ptr::null()), 0);
+            assert_eq!(
+                GetDateFormatEx(
+                    std::ptr::null(),
+                    0,
+                    &bad,
+                    std::ptr::null(),
+                    b.as_mut_ptr(),
+                    32,
+                    std::ptr::null()
+                ),
+                0
+            );
         }
     }
 
@@ -511,17 +672,60 @@ mod tests {
         unsafe {
             crate::teb::setup_thread();
             let mut b = [0u8; 64];
-            let n = FormatMessageA(0x1000, std::ptr::null(), 5, 0, b.as_mut_ptr(), 64, std::ptr::null());
+            let n = FormatMessageA(
+                0x1000,
+                std::ptr::null(),
+                5,
+                0,
+                b.as_mut_ptr(),
+                64,
+                std::ptr::null(),
+            );
             assert_eq!(&b[..n as usize], b"Error 0x00000005");
-            assert_eq!(FormatMessageA(0x1000, std::ptr::null(), 5, 0, b.as_mut_ptr(), 4, std::ptr::null()), 0);
+            assert_eq!(
+                FormatMessageA(
+                    0x1000,
+                    std::ptr::null(),
+                    5,
+                    0,
+                    b.as_mut_ptr(),
+                    4,
+                    std::ptr::null()
+                ),
+                0
+            );
             assert_eq!(crate::teb::last_error(), 122);
-            let n = FormatMessageA(0x400 | 0x200, c"hi %1 %%".as_ptr() as *const u8, 0, 0, b.as_mut_ptr(), 64, std::ptr::null());
+            let n = FormatMessageA(
+                0x400 | 0x200,
+                c"hi %1 %%".as_ptr() as *const u8,
+                0,
+                0,
+                b.as_mut_ptr(),
+                64,
+                std::ptr::null(),
+            );
             assert_eq!(&b[..n as usize], b"hi %1 %%");
             let args = [c"bob".as_ptr() as u64, 42u64];
-            let n = FormatMessageA(0x400, c"hi %1, %2!03d!%n".as_ptr() as *const u8, 0, 0, b.as_mut_ptr(), 64, args.as_ptr());
+            let n = FormatMessageA(
+                0x400,
+                c"hi %1, %2!03d!%n".as_ptr() as *const u8,
+                0,
+                0,
+                b.as_mut_ptr(),
+                64,
+                args.as_ptr(),
+            );
             assert_eq!(&b[..n as usize], b"hi bob, 042\r\n");
             let mut p = 0usize;
-            let n = FormatMessageA(0x100 | 0x400, c"abc".as_ptr() as *const u8, 0, 0, &mut p as *mut usize as *mut u8, 0, std::ptr::null());
+            let n = FormatMessageA(
+                0x100 | 0x400,
+                c"abc".as_ptr() as *const u8,
+                0,
+                0,
+                &mut p as *mut usize as *mut u8,
+                0,
+                std::ptr::null(),
+            );
             assert_eq!(n, 3);
             assert_eq!(cstr(p as *const u8), "abc");
             libc::free(p as *mut libc::c_void);

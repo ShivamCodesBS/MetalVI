@@ -28,7 +28,10 @@ pub fn is_metallib(bytes: &[u8]) -> bool {
 }
 
 /// Where Xcode is looked for when `DEVELOPER_DIR` does not lead to a `metal` compiler.
-pub(crate) const DEVELOPER_DIRS: [&str; 2] = ["/Applications/Xcode.app/Contents/Developer", "/Applications/Xcode.app/Contents/Developer"];
+pub(crate) const DEVELOPER_DIRS: [&str; 2] = [
+    "/Applications/Xcode.app/Contents/Developer",
+    "/Applications/Xcode.app/Contents/Developer",
+];
 
 /// Whether `XH_METAL_COMPILER=0` asks for no compiler: sources are compiled on the device
 /// when a library is made (the MSL chain only; the AIR chain cannot work without the
@@ -104,7 +107,10 @@ pub fn compiler_identity() -> Vec<u8> {
 /// without the mount folder's suffix (`None`: no compiler).
 pub fn compiler_name() -> Option<&'static str> {
     static NAME: OnceLock<Option<String>> = OnceLock::new();
-    NAME.get_or_init(|| compiler().map(|path| version_line(path).unwrap_or_else(|| without_mount_suffix(path)))).as_deref()
+    NAME.get_or_init(|| {
+        compiler().map(|path| version_line(path).unwrap_or_else(|| without_mount_suffix(path)))
+    })
+    .as_deref()
 }
 
 /// The first line of `compiler --version`.
@@ -211,7 +217,9 @@ pub static CARRIED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 pub(crate) fn count_carried() {
     let n = CARRIED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     if n.is_power_of_two() {
-        eprintln!("[xhost] shader-metal: {n} cache entries carried over from the compiler's path-keyed name (hard links; nothing compiled)");
+        eprintln!(
+            "[xhost] shader-metal: {n} cache entries carried over from the compiler's path-keyed name (hard links; nothing compiled)"
+        );
     }
 }
 
@@ -221,10 +229,20 @@ pub fn compile(compiler: &Path, source: &str) -> Result<Vec<u8>, String> {
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir();
     let stem = format!("xsm-msl-{}-{n}", std::process::id());
-    let (input, output) = (dir.join(format!("{stem}.metal")), dir.join(format!("{stem}.metallib")));
+    let (input, output) = (
+        dir.join(format!("{stem}.metal")),
+        dir.join(format!("{stem}.metallib")),
+    );
     std::fs::write(&input, source).map_err(|e| format!("{}: {e}", input.display()))?;
     let ran = Command::new(compiler)
-        .args(["-w", &format!("-std={LANGUAGE}"), "-fmetal-math-mode=safe", "-fmetal-math-fp32-functions=fast", "-mmacosx-version-min=15.0", "-o"])
+        .args([
+            "-w",
+            &format!("-std={LANGUAGE}"),
+            "-fmetal-math-mode=safe",
+            "-fmetal-math-fp32-functions=fast",
+            "-mmacosx-version-min=15.0",
+            "-o",
+        ])
         .arg(&output)
         .arg(&input)
         .output();
@@ -256,16 +274,30 @@ fn air_opt_enabled() -> bool {
 pub fn compile_kept(dir: Option<&Path>, compiler: &Path, source: &str) -> Result<Vec<u8>, String> {
     // (AIR text starts with its file name line; source with an include)
     let is_air = source.starts_with("source_filename");
-    let compile = |compiler: &Path, source: &str| if is_air { assemble(compiler, source) } else { compile(compiler, source) };
-    let Some(dir) = dir else { return compile(compiler, source) };
+    let compile = |compiler: &Path, source: &str| {
+        if is_air {
+            assemble(compiler, source)
+        } else {
+            compile(compiler, source)
+        }
+    };
+    let Some(dir) = dir else {
+        return compile(compiler, source);
+    };
     let kept_at = |identity: &[u8]| {
         let mut h = blake3::Hasher::new();
-        h.update(if is_air && air_opt_enabled() { b"msl library 2 air-opt-O2" } else { b"msl library 1" });
+        h.update(if is_air && air_opt_enabled() {
+            b"msl library 2 air-opt-O2"
+        } else {
+            b"msl library 1"
+        });
         h.update(LANGUAGE.as_bytes());
         h.update(identity);
         h.update(source.as_bytes());
         let hex = h.finalize().to_hex();
-        dir.join("msl-libraries").join(&hex[..2]).join(format!("{}.metallib", &hex[2..]))
+        dir.join("msl-libraries")
+            .join(&hex[..2])
+            .join(format!("{}.metallib", &hex[2..]))
     };
     let path = kept_at(&compiler_identity());
     if let Ok(bytes) = std::fs::read(&path)
@@ -308,7 +340,11 @@ pub fn compile_kept(dir: Option<&Path>, compiler: &Path, source: &str) -> Result
     {
         // (written whole, then renamed: two writers of one library both leave it whole)
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let temp = parent.join(format!(".{}.{}.tmp", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let temp = parent.join(format!(
+            ".{}.{}.tmp",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         if std::fs::write(&temp, &bytes).is_ok() && std::fs::rename(&temp, &path).is_err() {
             let _ = std::fs::remove_file(&temp);
         }
@@ -335,8 +371,18 @@ pub fn assemble(compiler: &Path, text: &str) -> Result<Vec<u8>, String> {
     );
     std::fs::write(&input, text).map_err(|e| format!("{}: {e}", input.display()))?;
     let run = |tool: &str, extra: &[&str], from: &Path, to: &Path| -> Result<(), String> {
-        let out = Command::new(tools.join(tool)).args(extra).arg(from).arg("-o").arg(to).output().map_err(|e| format!("{tool}: {e}"))?;
-        if out.status.success() { Ok(()) } else { Err(format!("{tool}: {}", String::from_utf8_lossy(&out.stderr))) }
+        let out = Command::new(tools.join(tool))
+            .args(extra)
+            .arg(from)
+            .arg("-o")
+            .arg(to)
+            .output()
+            .map_err(|e| format!("{tool}: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(format!("{tool}: {}", String::from_utf8_lossy(&out.stderr)))
+        }
     };
     let result = if air_opt_enabled() {
         run("air-as", &[], &input, &object)
@@ -364,12 +410,24 @@ mod tests {
 
     #[test]
     fn mount_suffix_is_taken_off_and_nothing_else() {
-        let boot = |s: &str| format!("/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0.{s}/Metal.xctoolchain/usr/bin/metal");
+        let boot = |s: &str| {
+            format!(
+                "/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0.{s}/Metal.xctoolchain/usr/bin/metal"
+            )
+        };
         let a = without_mount_suffix(Path::new(&boot("kIp8e8")));
         assert_eq!(a, without_mount_suffix(Path::new(&boot("X6SSAr"))));
-        assert_eq!(a, "/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0/Metal.xctoolchain/usr/bin/metal");
+        assert_eq!(
+            a,
+            "/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0/Metal.xctoolchain/usr/bin/metal"
+        );
         // (another toolchain version stays another name)
-        assert_ne!(a, without_mount_suffix(Path::new(&boot("X6SSAr").replace("v27.2.47.0", "v27.3.1.0"))));
+        assert_ne!(
+            a,
+            without_mount_suffix(Path::new(
+                &boot("X6SSAr").replace("v27.2.47.0", "v27.3.1.0")
+            ))
+        );
         let xcode = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/metal";
         assert_eq!(without_mount_suffix(Path::new(xcode)), xcode);
     }

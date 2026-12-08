@@ -174,8 +174,8 @@ static CAPTURE_VTABLE: Methods<6> = Methods([
     crate::missing_slot!(0),
     xh_guest::slot!(add_ref),
     xh_guest::slot!(add_ref),
-    crate::missing_slot!(3),    // 0x18 diagnostic screenshot
-    crate::missing_slot!(4),    // 0x20 diagnostic clip
+    crate::missing_slot!(3),          // 0x18 diagnostic screenshot
+    crate::missing_slot!(4),          // 0x20 diagnostic clip
     xh_guest::slot!(take_screenshot), // 0x28
 ]);
 

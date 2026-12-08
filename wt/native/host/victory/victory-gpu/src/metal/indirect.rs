@@ -37,7 +37,10 @@ use std::sync::{Mutex, OnceLock};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
-use objc2_metal::{MTLBuffer, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLibrary, MTLResourceOptions, MTLResourceUsage, MTLSize};
+use objc2_metal::{
+    MTLBuffer, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLibrary,
+    MTLResourceOptions, MTLResourceUsage, MTLSize,
+};
 
 use super::exec::Run;
 use super::record::{Call, IndexView, Op, Recording};
@@ -88,9 +91,16 @@ pub(crate) fn bound(kind: u32, mut r: [u32; 5], indices: u64) -> ([u32; 5], u32)
     }
     let (nothing, valid) = match kind {
         DRAW => (r[0] == 0 || r[1] == 0, r[0] < 1 << 23),
-        INDEXED => (r[0] == 0 || r[1] == 0, r[0] < 1 << 23 && u64::from(r[2]) + u64::from(r[0]) <= indices),
+        INDEXED => (
+            r[0] == 0 || r[1] == 0,
+            r[0] < 1 << 23 && u64::from(r[2]) + u64::from(r[0]) <= indices,
+        ),
         MESH => (r[..3].contains(&0), r[0] <= 65535),
-        _ => (r[..3].contains(&0), r[..3].iter().all(|&n| n <= 65535) && r[..3].iter().map(|&n| u64::from(n)).product::<u64>() <= 1 << 20),
+        _ => (
+            r[..3].contains(&0),
+            r[..3].iter().all(|&n| n <= 65535)
+                && r[..3].iter().map(|&n| u64::from(n)).product::<u64>() <= 1 << 20,
+        ),
     };
     if nothing {
         return ([0; 5], EMPTY);
@@ -718,32 +728,77 @@ pub(crate) struct Clamps {
 impl Clamps {
     /// Jobs for `count` records `stride` bytes apart from GPU address
     /// `source` on; none if a chunk cannot be made.
-    fn jobs(&mut self, host: &Host, source: u64, stride: usize, count: usize, kind: u32, indices: u32, arguments: u64) -> Option<Slots> {
+    fn jobs(
+        &mut self,
+        host: &Host,
+        source: u64,
+        stride: usize,
+        count: usize,
+        kind: u32,
+        indices: u32,
+        arguments: u64,
+    ) -> Option<Slots> {
         if count == 0 || count > CHUNK {
             return None;
         }
-        if self.chunks.last().is_none_or(|c| c.made.len() + count > CHUNK) {
+        if self
+            .chunks
+            .last()
+            .is_none_or(|c| c.made.len() + count > CHUNK)
+        {
             let pooled = POOL.lock().unwrap_or_else(|e| e.into_inner()).pop();
             let (jobs, slots) = match pooled {
                 Some(pair) => pair,
                 None => (
-                    Shared(host.device.newBufferWithLength_options(CHUNK * JOB, MTLResourceOptions::StorageModeShared)?),
-                    Shared(host.device.newBufferWithLength_options(CHUNK * SLOT, MTLResourceOptions::StorageModeShared)?),
+                    Shared(host.device.newBufferWithLength_options(
+                        CHUNK * JOB,
+                        MTLResourceOptions::StorageModeShared,
+                    )?),
+                    Shared(host.device.newBufferWithLength_options(
+                        CHUNK * SLOT,
+                        MTLResourceOptions::StorageModeShared,
+                    )?),
                 ),
             };
-            self.chunks.push(Chunk { jobs, slots, made: Vec::with_capacity(CHUNK) });
+            self.chunks.push(Chunk {
+                jobs,
+                slots,
+                made: Vec::with_capacity(CHUNK),
+            });
         }
         let chunk = self.chunks.len() - 1;
         let c = self.chunks.last_mut()?;
         let first = c.made.len();
         for i in 0..count {
-            let job: [u64; 2] = [source + (i * stride) as u64, u64::from(kind) | u64::from(indices) << 32];
+            let job: [u64; 2] = [
+                source + (i * stride) as u64,
+                u64::from(kind) | u64::from(indices) << 32,
+            ];
             // SAFETY: the table holds `CHUNK` jobs of two words, and
             // `first + i` is below that (checked above).
-            unsafe { c.jobs.contents().as_ptr().cast::<[u64; 2]>().add(first + i).write_unaligned(job) };
-            c.made.push(Made { kind, indices, arguments: arguments + (i * stride) as u64, used: false, pipeline: 0 });
+            unsafe {
+                c.jobs
+                    .contents()
+                    .as_ptr()
+                    .cast::<[u64; 2]>()
+                    .add(first + i)
+                    .write_unaligned(job)
+            };
+            c.made.push(Made {
+                kind,
+                indices,
+                arguments: arguments + (i * stride) as u64,
+                used: false,
+                pipeline: 0,
+            });
         }
-        Some(Slots { buffer: c.slots.clone(), offset: first * SLOT, count, chunk, first })
+        Some(Slots {
+            buffer: c.slots.clone(),
+            offset: first * SLOT,
+            count,
+            chunk,
+            first,
+        })
     }
 
     /// The command buffers have been waited for, or nothing of them is
@@ -762,19 +817,38 @@ impl Clamps {
             for (i, made) in chunk.made.iter().enumerate().filter(|(_, made)| made.used) {
                 // SAFETY: slot `i` of `CHUNK`, eight words each; the GPU is
                 // done with the buffer.
-                let slot = unsafe { chunk.slots.contents().as_ptr().cast::<[u32; 8]>().add(i).read_unaligned() };
+                let slot = unsafe {
+                    chunk
+                        .slots
+                        .contents()
+                        .as_ptr()
+                        .cast::<[u32; 8]>()
+                        .add(i)
+                        .read_unaligned()
+                };
                 add(&C.indirect_records, 1);
                 add(&C.indirect_records_on_gpu, 1);
                 match slot[5] & 0xff {
                     EMPTY => add(&C.indirect_records_empty, 1),
                     VALID => {
-                        add(&C.indirect_mesh_not_along_x, u64::from(slot[5] & NOT_ALONG_X != 0));
-                        add(&C.indirect_instances_clamped, u64::from(slot[5] & INSTANCES_CLAMPED != 0));
+                        add(
+                            &C.indirect_mesh_not_along_x,
+                            u64::from(slot[5] & NOT_ALONG_X != 0),
+                        );
+                        add(
+                            &C.indirect_instances_clamped,
+                            u64::from(slot[5] & INSTANCES_CLAMPED != 0),
+                        );
                     }
                     _ => {
-                        let n = C.indirect_records_invalid.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let n = C
+                            .indirect_records_invalid
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if n < 64 || n.is_power_of_two() {
-                            let shaders: Vec<String> = crate::pipeline::stages(made.pipeline as crate::object::This).map(|(stage, hash, _)| format!("{stage} {hash}")).collect();
+                            let shaders: Vec<String> =
+                                crate::pipeline::stages(made.pipeline as crate::object::This)
+                                    .map(|(stage, hash, _)| format!("{stage} {hash}"))
+                                    .collect();
                             tracing::error!(
                                 n,
                                 kind = made.kind,
@@ -799,7 +873,9 @@ impl Clamps {
 
 /// How many indices the bound index buffer holds.
 pub(crate) fn indices_of(index: Option<IndexView>) -> u64 {
-    index.filter(|i| i.address != 0).map_or(0, |i| u64::from(i.bytes) / if i.format == 57 { 2 } else { 4 })
+    index.filter(|i| i.address != 0).map_or(0, |i| {
+        u64::from(i.bytes) / if i.format == 57 { 2 } else { 4 }
+    })
 }
 
 impl Run<'_> {
@@ -808,17 +884,37 @@ impl Run<'_> {
     /// kernel cannot read them (memory that is not there or that Metal
     /// would not wrap, an address that is not a dword's): the caller reads
     /// them on the CPU.
-    fn clamp_jobs(&mut self, kind: u32, stride: usize, commands: usize, arguments: u64, indices: u64) -> Option<Slots> {
+    fn clamp_jobs(
+        &mut self,
+        kind: u32,
+        stride: usize,
+        commands: usize,
+        arguments: u64,
+        indices: u64,
+    ) -> Option<Slots> {
         kernel(self.host)?;
         if commands == 0 || arguments % 4 != 0 || stride % 4 != 0 {
             return None;
         }
-        let view = self.views.of(self.host, arguments as usize, stride * (commands - 1) + words(kind) * 4, false)?;
+        let view = self.views.of(
+            self.host,
+            arguments as usize,
+            stride * (commands - 1) + words(kind) * 4,
+            false,
+        )?;
         if view.copy {
             return None;
         }
         let source = view.buffer.gpuAddress() + view.offset as u64;
-        let slots = self.clamps.jobs(self.host, source, stride, commands, kind, indices.min(u64::from(u32::MAX)) as u32, arguments)?;
+        let slots = self.clamps.jobs(
+            self.host,
+            source,
+            stride,
+            commands,
+            kind,
+            indices.min(u64::from(u32::MAX)) as u32,
+            arguments,
+        )?;
         self.clamps.sources.push(view.buffer);
         Some(slots)
     }
@@ -831,19 +927,32 @@ impl Run<'_> {
     /// the CPU could only change after waiting for the GPU. False if it
     /// cannot be done (the memory is not there or Metal would not wrap
     /// it): nothing was encoded.
-    pub(super) fn edit_words(&mut self, at: u64, count: usize, [clear, which, which_clear, set]: [u32; 4]) -> bool {
-        let Some(kernel) = words_kernel(self.host) else { return false };
+    pub(super) fn edit_words(
+        &mut self,
+        at: u64,
+        count: usize,
+        [clear, which, which_clear, set]: [u32; 4],
+    ) -> bool {
+        let Some(kernel) = words_kernel(self.host) else {
+            return false;
+        };
         if count == 0 || at % 4 != 0 {
             return false;
         }
-        let Some(view) = self.views.of(self.host, at as usize, count * 4, true) else { return false };
+        let Some(view) = self.views.of(self.host, at as usize, count * 4, true) else {
+            return false;
+        };
         if view.copy {
             return false;
         }
-        let Ok(encoder) = self.compute_encoder() else { return false };
+        let Ok(encoder) = self.compute_encoder() else {
+            return false;
+        };
         // (In a concurrent pass: after the buffer writes before, and before
         // the reads after; preserve any dirty texture scope for later readers.)
-        if (self.compute_concurrent || super::untracked_buffers()) && (self.compute_dirty_scope & super::exec::SCOPE_BUFFERS) != 0 {
+        if (self.compute_concurrent || super::untracked_buffers())
+            && (self.compute_dirty_scope & super::exec::SCOPE_BUFFERS) != 0
+        {
             encoder.memoryBarrierWithScope(objc2_metal::MTLBarrierScope::Buffers);
             add(&C.concurrent_barriers, 1);
             self.compute_dirty_scope &= !super::exec::SCOPE_BUFFERS;
@@ -857,12 +966,33 @@ impl Run<'_> {
         // copied by the call.
         unsafe {
             encoder.setBuffer_offset_atIndex(Some(&view.buffer), view.offset, 0);
-            encoder.setBytes_length_atIndex(std::ptr::NonNull::from(&edit).cast(), size_of::<[u32; 4]>(), 1);
+            encoder.setBytes_length_atIndex(
+                std::ptr::NonNull::from(&edit).cast(),
+                size_of::<[u32; 4]>(),
+                1,
+            );
         }
-        if self.compute_resident.insert(Retained::as_ptr(&view.buffer.0) as usize) {
-            encoder.useResource_usage(ProtocolObject::from_ref(&*view.buffer.0), MTLResourceUsage::Read | MTLResourceUsage::Write);
+        if self
+            .compute_resident
+            .insert(Retained::as_ptr(&view.buffer.0) as usize)
+        {
+            encoder.useResource_usage(
+                ProtocolObject::from_ref(&*view.buffer.0),
+                MTLResourceUsage::Read | MTLResourceUsage::Write,
+            );
         }
-        encoder.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: count, height: 1, depth: 1 }, MTLSize { width: 1, height: 1, depth: 1 });
+        encoder.dispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize {
+                width: count,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 1,
+                height: 1,
+                depth: 1,
+            },
+        );
         if self.compute_concurrent || super::untracked_buffers() {
             encoder.memoryBarrierWithScope(objc2_metal::MTLBarrierScope::Buffers);
             add(&C.concurrent_barriers, 1);
@@ -875,17 +1005,31 @@ impl Run<'_> {
     /// Encodes the kernel over jobs `first..first + count` of chunk
     /// `chunk`, into the compute pass that is open (after what it holds)
     /// or a new one.
-    fn clamp_encode(&mut self, chunk: usize, first: usize, count: usize, post_barrier: bool) -> bool {
-        let Some(kernel) = kernel(self.host) else { return false };
-        let Ok(encoder) = self.compute_encoder() else { return false };
+    fn clamp_encode(
+        &mut self,
+        chunk: usize,
+        first: usize,
+        count: usize,
+        post_barrier: bool,
+    ) -> bool {
+        let Some(kernel) = kernel(self.host) else {
+            return false;
+        };
+        let Ok(encoder) = self.compute_encoder() else {
+            return false;
+        };
         // In a concurrent pass, wait for any prior concurrent buffer writes
         // before reading the indirect argument buffer they may have filled.
-        if (self.compute_concurrent || super::untracked_buffers()) && (self.compute_dirty_scope & super::exec::SCOPE_BUFFERS) != 0 {
+        if (self.compute_concurrent || super::untracked_buffers())
+            && (self.compute_dirty_scope & super::exec::SCOPE_BUFFERS) != 0
+        {
             encoder.memoryBarrierWithScope(objc2_metal::MTLBarrierScope::Buffers);
             add(&C.concurrent_barriers, 1);
             self.compute_dirty_scope &= !super::exec::SCOPE_BUFFERS;
         }
-        let Some(c) = self.clamps.chunks.get(chunk) else { return false };
+        let Some(c) = self.clamps.chunks.get(chunk) else {
+            return false;
+        };
         encoder.setComputePipelineState(&kernel.0);
         // (Its pipeline and buffers 0 and 1 replace what the dispatch
         // before left: the next one sets its own again.)
@@ -896,14 +1040,31 @@ impl Run<'_> {
             encoder.setBuffer_offset_atIndex(Some(&c.slots), first * SLOT, 1);
         }
         for source in self.clamps.sources.drain(..) {
-            if self.compute_resident.insert(Retained::as_ptr(&source.0) as usize) {
-                encoder.useResource_usage(ProtocolObject::from_ref(&*source.0), MTLResourceUsage::Read);
+            if self
+                .compute_resident
+                .insert(Retained::as_ptr(&source.0) as usize)
+            {
+                encoder.useResource_usage(
+                    ProtocolObject::from_ref(&*source.0),
+                    MTLResourceUsage::Read,
+                );
             }
         }
         // (One thread a job, 64 to a group: the grid ends at `count`, so
         // the last group is partly empty. Was one thread a group, a lane
         // in 32 used.)
-        encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: count, height: 1, depth: 1 }, MTLSize { width: count.clamp(1, 64), height: 1, depth: 1 });
+        encoder.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: count,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: count.clamp(1, 64),
+                height: 1,
+                depth: 1,
+            },
+        );
         // Emit the post-barrier only when a compute dispatch in this pass will
         // read `c.slots`; `clamp_ahead_parts` ends the pass immediately before
         // a render pass, where `end_pass()` synchronizes via fence.
@@ -922,13 +1083,28 @@ impl Run<'_> {
 
     /// The records of an indirect dispatch, bounded on the GPU just before
     /// it, in the compute pass it goes into.
-    pub(super) fn clamp_now(&mut self, kind: u32, stride: usize, commands: usize, arguments: u64, pipeline: usize) -> Option<Slots> {
+    pub(super) fn clamp_now(
+        &mut self,
+        kind: u32,
+        stride: usize,
+        commands: usize,
+        arguments: u64,
+        pipeline: usize,
+    ) -> Option<Slots> {
         self.clamp_now_with_indices(kind, stride, commands, arguments, 0, pipeline)
     }
 
     /// The records of any indirect draw or dispatch, bounded on the GPU now
     /// (ending any open render pass if needed, avoiding a CPU `flush()`).
-    pub(super) fn clamp_now_with_indices(&mut self, kind: u32, stride: usize, commands: usize, arguments: u64, indices: u64, pipeline: usize) -> Option<Slots> {
+    pub(super) fn clamp_now_with_indices(
+        &mut self,
+        kind: u32,
+        stride: usize,
+        commands: usize,
+        arguments: u64,
+        indices: u64,
+        pipeline: usize,
+    ) -> Option<Slots> {
         let slots = self.clamp_jobs(kind, stride, commands, arguments, indices)?;
         if !self.clamp_encode(slots.chunk, slots.first, slots.count, true) {
             return None;
@@ -938,12 +1114,28 @@ impl Run<'_> {
     }
 
     /// The slots made ahead for the indirect draw at the op being run.
-    pub(super) fn clamp_made_ahead(&mut self, kind: u32, stride: usize, commands: usize, arguments: u64, indices: u64, pipeline: usize) -> Option<Slots> {
-        let slots = self.clamps.ahead.get(&(self.at_recording, self.at_op))?.clone();
+    pub(super) fn clamp_made_ahead(
+        &mut self,
+        kind: u32,
+        stride: usize,
+        commands: usize,
+        arguments: u64,
+        indices: u64,
+        pipeline: usize,
+    ) -> Option<Slots> {
+        let slots = self
+            .clamps
+            .ahead
+            .get(&(self.at_recording, self.at_op))?
+            .clone();
         // (What was made is what the draw is: the op's own call, and the
         // index buffer bound at it.)
         let made = self.clamps.chunks.get(slots.chunk)?.made.get(slots.first)?;
-        if slots.count != commands || made.kind != kind || made.arguments != arguments || u64::from(made.indices) != indices.min(u64::from(u32::MAX)) {
+        if slots.count != commands
+            || made.kind != kind
+            || made.arguments != arguments
+            || u64::from(made.indices) != indices.min(u64::from(u32::MAX))
+        {
             return None;
         }
         let _ = stride;
@@ -961,7 +1153,12 @@ impl Run<'_> {
     }
 
     #[cfg(test)]
-    pub(super) fn clamp_ahead(&mut self, recording: &Recording, at: usize, index: Option<IndexView>) {
+    pub(super) fn clamp_ahead(
+        &mut self,
+        recording: &Recording,
+        at: usize,
+        index: Option<IndexView>,
+    ) {
         self.at_recording = recording as *const Recording as usize;
         self.clamp_ahead_parts(recording, at, &[], index);
     }
@@ -972,39 +1169,75 @@ impl Run<'_> {
     /// records bounded now, in one dispatch, before the render pass opens.
     /// This keeps 6-MRT G-Buffer and shadow passes merged across multi-list
     /// submissions and already-met `Op::Wait`s instead of splitting TBDR passes.
-    pub(super) fn clamp_ahead_parts(&mut self, recording: &Recording, at: usize, tail: &[(&Recording, usize)], mut index: Option<IndexView>) {
+    pub(super) fn clamp_ahead_parts(
+        &mut self,
+        recording: &Recording,
+        at: usize,
+        tail: &[(&Recording, usize)],
+        mut index: Option<IndexView>,
+    ) {
         self.clamps.ahead.clear();
         if kernel(self.host).is_none() {
             return;
         }
         let mut made: Vec<(usize, usize, usize)> = Vec::new();
-        let mut scan_one = |this: &mut Self, rec: &Recording, start: usize, idx: &mut Option<IndexView>| -> bool {
-            let rec_key = rec as *const Recording as usize;
-            for (j, op) in rec.ops.iter().enumerate().skip(start) {
-                match op {
-                    Op::IndexBuffer(view) => *idx = *view,
-                    Op::Call(Call::Indirect { stride, kind, max, arguments, count: 0, .. }) if matches!(*kind, DRAW | INDEXED | MESH) => {
-                        if *arguments == 0 || (*stride as usize) < words(*kind) * 4 || *max == 0 || *max > CHUNK as u32 {
-                            continue;
-                        }
-                        let indices = if *kind == INDEXED { indices_of(*idx) } else { 0 };
-                        if let Some(slots) = this.clamp_jobs(*kind, *stride as usize, *max as usize, *arguments, indices) {
-                            match made.last_mut() {
-                                Some((chunk, first, count)) if *chunk == slots.chunk && *first + *count == slots.first => *count += slots.count,
-                                _ => made.push((slots.chunk, slots.first, slots.count)),
+        let mut scan_one =
+            |this: &mut Self, rec: &Recording, start: usize, idx: &mut Option<IndexView>| -> bool {
+                let rec_key = rec as *const Recording as usize;
+                for (j, op) in rec.ops.iter().enumerate().skip(start) {
+                    match op {
+                        Op::IndexBuffer(view) => *idx = *view,
+                        Op::Call(Call::Indirect {
+                            stride,
+                            kind,
+                            max,
+                            arguments,
+                            count: 0,
+                            ..
+                        }) if matches!(*kind, DRAW | INDEXED | MESH) => {
+                            if *arguments == 0
+                                || (*stride as usize) < words(*kind) * 4
+                                || *max == 0
+                                || *max > CHUNK as u32
+                            {
+                                continue;
                             }
-                            this.clamps.ahead.insert((rec_key, j), slots);
+                            let indices = if *kind == INDEXED {
+                                indices_of(*idx)
+                            } else {
+                                0
+                            };
+                            if let Some(slots) = this.clamp_jobs(
+                                *kind,
+                                *stride as usize,
+                                *max as usize,
+                                *arguments,
+                                indices,
+                            ) {
+                                match made.last_mut() {
+                                    Some((chunk, first, count))
+                                        if *chunk == slots.chunk
+                                            && *first + *count == slots.first =>
+                                    {
+                                        *count += slots.count
+                                    }
+                                    _ => made.push((slots.chunk, slots.first, slots.count)),
+                                }
+                                this.clamps.ahead.insert((rec_key, j), slots);
+                            }
                         }
+                        // What may write records: those after it are bounded after it.
+                        Op::Call(call) if call.compute() => return false,
+                        Op::CopyMemory { .. }
+                        | Op::CopyTexture(_)
+                        | Op::RtBuild(_)
+                        | Op::RtCopy { .. } => return false,
+                        Op::Wait(w) if !w.met() => return false,
+                        _ => {}
                     }
-                    // What may write records: those after it are bounded after it.
-                    Op::Call(call) if call.compute() => return false,
-                    Op::CopyMemory { .. } | Op::CopyTexture(_) | Op::RtBuild(_) | Op::RtCopy { .. } => return false,
-                    Op::Wait(w) if !w.met() => return false,
-                    _ => {}
                 }
-            }
-            true
-        };
+                true
+            };
         if scan_one(self, recording, at, &mut index) {
             for &(next_rec, next_from) in tail {
                 let mut next_idx = None;
@@ -1031,20 +1264,40 @@ impl Run<'_> {
     /// Stops at any barrier, plain dispatch, draw, copy, wait, upscale, or RT op.
     pub(super) fn clamp_ahead_compute(&mut self, recording: &Recording, at: usize) {
         let rec_key = recording as *const Recording as usize;
-        if !clamp_batch() || kernel(self.host).is_none() || self.clamps.ahead.contains_key(&(rec_key, at)) {
+        if !clamp_batch()
+            || kernel(self.host).is_none()
+            || self.clamps.ahead.contains_key(&(rec_key, at))
+        {
             return;
         }
         let mut made: Vec<(usize, usize, usize)> = Vec::new();
         let mut count_ops = 0usize;
         for (j, op) in recording.ops.iter().enumerate().skip(at) {
             match op {
-                Op::Call(Call::Indirect { stride, kind, max, arguments, count: 0, .. }) if matches!(*kind, DISPATCH | DISPATCH_SINGLE) => {
-                    if *arguments == 0 || (*stride as usize) < words(*kind) * 4 || *max == 0 || *max > CHUNK as u32 {
+                Op::Call(Call::Indirect {
+                    stride,
+                    kind,
+                    max,
+                    arguments,
+                    count: 0,
+                    ..
+                }) if matches!(*kind, DISPATCH | DISPATCH_SINGLE) => {
+                    if *arguments == 0
+                        || (*stride as usize) < words(*kind) * 4
+                        || *max == 0
+                        || *max > CHUNK as u32
+                    {
                         continue;
                     }
-                    if let Some(slots) = self.clamp_jobs(*kind, *stride as usize, *max as usize, *arguments, 0) {
+                    if let Some(slots) =
+                        self.clamp_jobs(*kind, *stride as usize, *max as usize, *arguments, 0)
+                    {
                         match made.last_mut() {
-                            Some((chunk, first, count)) if *chunk == slots.chunk && *first + *count == slots.first => *count += slots.count,
+                            Some((chunk, first, count))
+                                if *chunk == slots.chunk && *first + *count == slots.first =>
+                            {
+                                *count += slots.count
+                            }
                             _ => made.push((slots.chunk, slots.first, slots.count)),
                         }
                         self.clamps.ahead.insert((rec_key, j), slots);
@@ -1112,25 +1365,44 @@ impl Run<'_> {
         let kernel = rect_expand_kernel(self.host)?;
         let out_args = if write_args {
             let bytes = commands.checked_mul(16)?;
-            let buf = Shared(self.host.device.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)?);
+            let buf = Shared(
+                self.host
+                    .device
+                    .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)?,
+            );
             self.scratch.push(buf.clone());
             Some(buf)
         } else {
             None
         };
-        let dummy_out = if out_args.is_none() { Some(super::heaps::unbound(self.host)?) } else { None };
+        let dummy_out = if out_args.is_none() {
+            Some(super::heaps::unbound(self.host)?)
+        } else {
+            None
+        };
         let mut out_slots: Vec<(u32, Buffer, usize)> = Vec::with_capacity(slots.len());
         for s in slots {
             if s.stride == 0 || s.elems.len() > RECT_MAX_ELEMS {
                 return None;
             }
-            let dst_bytes = commands.checked_mul(max_rects)?.checked_mul(6)?.checked_mul(s.stride)?;
-            let dst_vb = Shared(self.host.device.newBufferWithLength_options(dst_bytes, MTLResourceOptions::StorageModeShared)?);
+            let dst_bytes = commands
+                .checked_mul(max_rects)?
+                .checked_mul(6)?
+                .checked_mul(s.stride)?;
+            let dst_vb =
+                Shared(self.host.device.newBufferWithLength_options(
+                    dst_bytes,
+                    MTLResourceOptions::StorageModeShared,
+                )?);
             self.scratch.push(dst_vb.clone());
             out_slots.push((s.slot, dst_vb, s.stride));
         }
-        let Ok(encoder) = self.compute_encoder() else { return None };
-        if (self.compute_concurrent || super::untracked_buffers()) && (self.compute_dirty_scope & super::exec::SCOPE_BUFFERS) != 0 {
+        let Ok(encoder) = self.compute_encoder() else {
+            return None;
+        };
+        if (self.compute_concurrent || super::untracked_buffers())
+            && (self.compute_dirty_scope & super::exec::SCOPE_BUFFERS) != 0
+        {
             encoder.memoryBarrierWithScope(objc2_metal::MTLBarrierScope::Buffers);
             add(&C.concurrent_barriers, 1);
             self.compute_dirty_scope &= !super::exec::SCOPE_BUFFERS;
@@ -1143,18 +1415,19 @@ impl Run<'_> {
             for (dst, &src) in elems.iter_mut().zip(&s.elems) {
                 *dst = src;
             }
-            let (has_pos, pos_buf, pos_off, pos_stride, pos_bytes, pos_elem_off, pos_kind) = match pos {
-                Some(p) => (
-                    1u32,
-                    &p.buffer,
-                    p.offset,
-                    p.stride as u32,
-                    p.bytes.min(u32::MAX as usize) as u32,
-                    p.elem_offset,
-                    p.kind,
-                ),
-                None => (0u32, &s.buffer, s.offset, 0u32, 0u32, 0u32, 0u32),
-            };
+            let (has_pos, pos_buf, pos_off, pos_stride, pos_bytes, pos_elem_off, pos_kind) =
+                match pos {
+                    Some(p) => (
+                        1u32,
+                        &p.buffer,
+                        p.offset,
+                        p.stride as u32,
+                        p.bytes.min(u32::MAX as usize) as u32,
+                        p.elem_offset,
+                        p.kind,
+                    ),
+                    None => (0u32, &s.buffer, s.offset, 0u32, 0u32, 0u32, 0u32),
+                };
             let params = RectExpandParams {
                 in_args_stride_words: (in_args_stride_bytes / 4) as u32,
                 commands: commands as u32,
@@ -1176,7 +1449,11 @@ impl Run<'_> {
             };
             // SAFETY: live Metal buffers at validated offsets; `setBytes` copies `params` at call time.
             unsafe {
-                encoder.setBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), size_of::<RectExpandParams>(), 0);
+                encoder.setBytes_length_atIndex(
+                    std::ptr::NonNull::from(&params).cast(),
+                    size_of::<RectExpandParams>(),
+                    0,
+                );
                 encoder.setBuffer_offset_atIndex(Some(&in_args.0), in_args_offset, 1);
                 encoder.setBuffer_offset_atIndex(Some(&index_buf.0), index_offset, 2);
                 encoder.setBuffer_offset_atIndex(Some(&s.buffer.0), s.offset, 3);
@@ -1185,15 +1462,26 @@ impl Run<'_> {
                 encoder.setBuffer_offset_atIndex(Some(&out_args_buf.0), 0, 6);
             }
             encoder.dispatchThreads_threadsPerThreadgroup(
-                MTLSize { width: max_rects, height: commands, depth: 1 },
-                MTLSize { width: max_rects.clamp(1, 64), height: 1, depth: 1 },
+                MTLSize {
+                    width: max_rects,
+                    height: commands,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: max_rects.clamp(1, 64),
+                    height: 1,
+                    depth: 1,
+                },
             );
         }
         if self.compute_concurrent {
             self.compute_dirty_scope |= super::exec::SCOPE_BUFFERS;
         }
         self.gpu_writes_pending = true;
-        Some(ExpandedRects { slots: out_slots, out_args })
+        Some(ExpandedRects {
+            slots: out_slots,
+            out_args,
+        })
     }
 }
 
@@ -1208,20 +1496,38 @@ mod tests {
         assert_eq!(bound(DRAW, [3, 0, 7, 9, 5], 0), ([0; 5], EMPTY));
         assert_eq!(bound(DRAW, [3, 2, 7, 9, 5], 0), ([3, 2, 7, 9, 0], VALID));
         assert_eq!(bound(DRAW, [u32::MAX; 5], 0), ([0; 5], INVALID));
-        assert_eq!(bound(DRAW, [1 << 22, 1 << 10, 0, 0, 0], 0), ([1 << 22, 16, 0, 0, 0], VALID | INSTANCES_CLAMPED));
+        assert_eq!(
+            bound(DRAW, [1 << 22, 1 << 10, 0, 0, 0], 0),
+            ([1 << 22, 16, 0, 0, 0], VALID | INSTANCES_CLAMPED)
+        );
         // Indexed: inside the index buffer or not run.
-        assert_eq!(bound(INDEXED, [6, 1, 10, 2, 1], 16), ([6, 1, 10, 2, 1], VALID));
+        assert_eq!(
+            bound(INDEXED, [6, 1, 10, 2, 1], 16),
+            ([6, 1, 10, 2, 1], VALID)
+        );
         assert_eq!(bound(INDEXED, [6, 1, 11, 2, 1], 16), ([0; 5], INVALID));
-        assert_eq!(bound(INDEXED, [6, 1, u32::MAX, 2, 1], u64::from(u32::MAX)), ([0; 5], INVALID));
+        assert_eq!(
+            bound(INDEXED, [6, 1, u32::MAX, 2, 1], u64::from(u32::MAX)),
+            ([0; 5], INVALID)
+        );
         // Mesh: along x.
         assert_eq!(bound(MESH, [5, 1, 1, 9, 9], 0), ([5, 1, 1, 0, 0], VALID));
-        assert_eq!(bound(MESH, [5, 2, 3, 0, 0], 0), ([5, 1, 1, 0, 0], VALID | NOT_ALONG_X));
+        assert_eq!(
+            bound(MESH, [5, 2, 3, 0, 0], 0),
+            ([5, 1, 1, 0, 0], VALID | NOT_ALONG_X)
+        );
         assert_eq!(bound(MESH, [65536, 1, 1, 0, 0], 0), ([0; 5], INVALID));
         assert_eq!(bound(MESH, [5, 0, 1, 0, 0], 0), ([0; 5], EMPTY));
         // Dispatches: 65535 a dimension, 2^20 in all.
-        assert_eq!(bound(DISPATCH, [1024, 1024, 1, 0, 0], 0), ([1024, 1024, 1, 0, 0], VALID));
+        assert_eq!(
+            bound(DISPATCH, [1024, 1024, 1, 0, 0], 0),
+            ([1024, 1024, 1, 0, 0], VALID)
+        );
         assert_eq!(bound(DISPATCH, [1024, 1025, 1, 0, 0], 0), ([0; 5], INVALID));
-        assert_eq!(bound(DISPATCH_SINGLE, [65536, 1, 1, 0, 0], 0), ([0; 5], INVALID));
+        assert_eq!(
+            bound(DISPATCH_SINGLE, [65536, 1, 1, 0, 0], 0),
+            ([0; 5], INVALID)
+        );
         assert_eq!(bound(DISPATCH, [4, 4, 0, 0, 0], 0), ([0; 5], EMPTY));
     }
 
@@ -1229,11 +1535,32 @@ mod tests {
     /// kind and some thousands of random records, each run through both.
     #[test]
     fn the_kernel_bounds_records_as_the_cpu_does() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         let kernel = kernel(host).expect("the kernel");
         // Records: (kind, words, indices).
         let mut cases: Vec<(u32, [u32; 5], u32)> = Vec::new();
-        let edges = [0u32, 1, 2, 3, 16, 65535, 65536, (1 << 20) - 1, 1 << 20, (1 << 20) + 1, (1 << 23) - 1, 1 << 23, (1 << 26) - 1, 1 << 26, (1 << 26) + 1, 1 << 31, u32::MAX - 1, u32::MAX];
+        let edges = [
+            0u32,
+            1,
+            2,
+            3,
+            16,
+            65535,
+            65536,
+            (1 << 20) - 1,
+            1 << 20,
+            (1 << 20) + 1,
+            (1 << 23) - 1,
+            1 << 23,
+            (1 << 26) - 1,
+            1 << 26,
+            (1 << 26) + 1,
+            1 << 31,
+            u32::MAX - 1,
+            u32::MAX,
+        ];
         for kind in [DRAW, INDEXED, DISPATCH, MESH, DISPATCH_SINGLE] {
             for &a in &edges {
                 for &b in &edges {
@@ -1267,17 +1594,48 @@ mod tests {
         // The records lie 24 bytes apart in "title" memory; the jobs name
         // them by address.
         let stride = 24usize;
-        let records = host.device.newBufferWithLength_options(cases.len() * stride, MTLResourceOptions::StorageModeShared).unwrap();
-        let jobs = host.device.newBufferWithLength_options(cases.len() * JOB, MTLResourceOptions::StorageModeShared).unwrap();
-        let slots = host.device.newBufferWithLength_options(cases.len() * SLOT, MTLResourceOptions::StorageModeShared).unwrap();
+        let records = host
+            .device
+            .newBufferWithLength_options(
+                cases.len() * stride,
+                MTLResourceOptions::StorageModeShared,
+            )
+            .unwrap();
+        let jobs = host
+            .device
+            .newBufferWithLength_options(cases.len() * JOB, MTLResourceOptions::StorageModeShared)
+            .unwrap();
+        let slots = host
+            .device
+            .newBufferWithLength_options(cases.len() * SLOT, MTLResourceOptions::StorageModeShared)
+            .unwrap();
         for (i, (kind, r, indices)) in cases.iter().enumerate() {
             // SAFETY: the buffers hold `cases.len()` records and jobs.
             unsafe {
-                records.contents().as_ptr().cast::<u8>().add(i * stride).cast::<[u32; 5]>().write_unaligned(*r);
+                records
+                    .contents()
+                    .as_ptr()
+                    .cast::<u8>()
+                    .add(i * stride)
+                    .cast::<[u32; 5]>()
+                    .write_unaligned(*r);
                 // (Past the record: what a record of fewer words must not read as its own.)
-                records.contents().as_ptr().cast::<u8>().add(i * stride + 20).cast::<u32>().write_unaligned(0xdead_beef);
-                let job: [u64; 2] = [records.gpuAddress() + (i * stride) as u64, u64::from(*kind) | u64::from(*indices) << 32];
-                jobs.contents().as_ptr().cast::<[u64; 2]>().add(i).write_unaligned(job);
+                records
+                    .contents()
+                    .as_ptr()
+                    .cast::<u8>()
+                    .add(i * stride + 20)
+                    .cast::<u32>()
+                    .write_unaligned(0xdead_beef);
+                let job: [u64; 2] = [
+                    records.gpuAddress() + (i * stride) as u64,
+                    u64::from(*kind) | u64::from(*indices) << 32,
+                ];
+                jobs.contents()
+                    .as_ptr()
+                    .cast::<[u64; 2]>()
+                    .add(i)
+                    .write_unaligned(job);
             }
         }
         let commands = host.queue.commandBuffer().unwrap();
@@ -1289,7 +1647,18 @@ mod tests {
             encoder.setBuffer_offset_atIndex(Some(&slots), 0, 1);
         }
         encoder.useResource_usage(ProtocolObject::from_ref(&*records), MTLResourceUsage::Read);
-        encoder.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: cases.len(), height: 1, depth: 1 }, MTLSize { width: 1, height: 1, depth: 1 });
+        encoder.dispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize {
+                width: cases.len(),
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 1,
+                height: 1,
+                depth: 1,
+            },
+        );
         encoder.endEncoding();
         commands.commit();
         commands.waitUntilCompleted();
@@ -1297,15 +1666,37 @@ mod tests {
         let mut by_status = [0usize; 3];
         for (i, (kind, r, indices)) in cases.iter().enumerate() {
             // SAFETY: slot `i` of `cases.len()`.
-            let slot = unsafe { slots.contents().as_ptr().cast::<[u32; 8]>().add(i).read_unaligned() };
+            let slot = unsafe {
+                slots
+                    .contents()
+                    .as_ptr()
+                    .cast::<[u32; 8]>()
+                    .add(i)
+                    .read_unaligned()
+            };
             let (record, status) = bound(*kind, *r, u64::from(*indices));
-            assert_eq!((&slot[..5], slot[5]), (&record[..], status), "kind {kind} record {r:?} indices {indices}");
+            assert_eq!(
+                (&slot[..5], slot[5]),
+                (&record[..], status),
+                "kind {kind} record {r:?} indices {indices}"
+            );
             assert_eq!((slot[6], slot[7]), (r[0], r[1]));
             // (`XH_GPU_PASS_TIMES` reads the groups that ran from these slots.)
             if matches!(*kind, DISPATCH | DISPATCH_SINGLE) {
                 // SAFETY: the shared slots buffer, `length()` bytes.
-                let read = unsafe { crate::metal::gputime::bounded_groups(slots.contents().as_ptr().cast::<u8>(), slots.length(), i * SLOT, 1) };
-                assert_eq!(read, record[..3].iter().map(|&n| u64::from(n)).product::<u64>(), "groups read for kind {kind} record {r:?}");
+                let read = unsafe {
+                    crate::metal::gputime::bounded_groups(
+                        slots.contents().as_ptr().cast::<u8>(),
+                        slots.length(),
+                        i * SLOT,
+                        1,
+                    )
+                };
+                assert_eq!(
+                    read,
+                    record[..3].iter().map(|&n| u64::from(n)).product::<u64>(),
+                    "groups read for kind {kind} record {r:?}"
+                );
             }
             by_status[(status & 0xff) as usize] += 1;
         }
@@ -1317,7 +1708,9 @@ mod tests {
     /// batched `clamp_encode` dispatch instead of one per op, and stop at `Op::Barrier`.
     #[test]
     fn clamp_ahead_compute_batches_barrier_free_dispatches() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         let size = 16384usize;
         let ptr = unsafe {
             libc::mmap(
@@ -1357,27 +1750,49 @@ mod tests {
             count: 0,
         }));
 
-        let before = C.indirect_clamp_dispatches.load(std::sync::atomic::Ordering::Relaxed);
+        let before = C
+            .indirect_clamp_dispatches
+            .load(std::sync::atomic::Ordering::Relaxed);
         let mut run = Run::new(host);
         run.gpu_writes_pending = true;
         run.at_recording = &recording as *const Recording as usize;
         run.clamp_ahead_compute(&recording, 0);
-        let after = C.indirect_clamp_dispatches.load(std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(after - before, 1, "3 barrier-free indirect compute ops must coalesce into 1 clamp dispatch");
+        let after = C
+            .indirect_clamp_dispatches
+            .load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            after - before,
+            1,
+            "3 barrier-free indirect compute ops must coalesce into 1 clamp dispatch"
+        );
 
         // Ops 0..3 must be present in `ahead`; op 4 (after Op::Barrier) must NOT be.
         let mut slots = Vec::new();
         for i in 0..3 {
             run.at_op = i;
-            let s = run.clamp_made_ahead(DISPATCH, 12, 1, base + (i * 64) as u64, 0, 0).expect("batched slot");
+            let s = run
+                .clamp_made_ahead(DISPATCH, 12, 1, base + (i * 64) as u64, 0, 0)
+                .expect("batched slot");
             slots.push(s);
         }
         run.at_op = 4;
-        assert!(run.clamp_made_ahead(DISPATCH, 12, 1, base + (3 * 64) as u64, 0, 0).is_none(), "must stop at Op::Barrier");
+        assert!(
+            run.clamp_made_ahead(DISPATCH, 12, 1, base + (3 * 64) as u64, 0, 0)
+                .is_none(),
+            "must stop at Op::Barrier"
+        );
 
         run.flush();
         for (i, s) in slots.iter().enumerate() {
-            let word = unsafe { s.buffer.contents().as_ptr().cast::<u8>().add(s.offset).cast::<[u32; 6]>().read_unaligned() };
+            let word = unsafe {
+                s.buffer
+                    .contents()
+                    .as_ptr()
+                    .cast::<u8>()
+                    .add(s.offset)
+                    .cast::<[u32; 6]>()
+                    .read_unaligned()
+            };
             let (want, status) = bound(DISPATCH, [recs[i][0], recs[i][1], recs[i][2], 0, 0], 0);
             assert_eq!((&word[..3], word[5]), (&want[..3], status), "slot {i}");
         }
@@ -1390,7 +1805,9 @@ mod tests {
     /// indirect indexed records into 4-word non-indexed draw records.
     #[test]
     fn rect_expand_kernel_expands_indexed_rectangles() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         let make_vert = |x: f32, y: f32, rgba: [u8; 4]| -> [u8; 12] {
             let mut b = [0u8; 12];
             b[0..4].copy_from_slice(&x.to_le_bytes());
@@ -1401,7 +1818,13 @@ mod tests {
         let read_vert = |buf: &Buffer, index: usize| -> ([f32; 2], [u8; 4]) {
             let mut b = [0u8; 12];
             // SAFETY: shared buffer sized for all expanded vertices.
-            unsafe { std::ptr::copy_nonoverlapping(buf.contents().as_ptr().cast::<u8>().add(index * 12), b.as_mut_ptr(), 12) };
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    buf.contents().as_ptr().cast::<u8>().add(index * 12),
+                    b.as_mut_ptr(),
+                    12,
+                )
+            };
             let x = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
             let y = f32::from_le_bytes([b[4], b[5], b[6], b[7]]);
             ([x, y], [b[8], b[9], b[10], b[11]])
@@ -1423,8 +1846,18 @@ mod tests {
             make_vert(3.0, 2.0, [40, 20, 40, 255]),
         ];
         let vb_bytes: Vec<u8> = verts.iter().flat_map(|v| v.iter().copied()).collect();
-        let vb = Shared(host.device.newBufferWithLength_options(vb_bytes.len(), MTLResourceOptions::StorageModeShared).unwrap());
-        unsafe { std::ptr::copy_nonoverlapping(vb_bytes.as_ptr(), vb.contents().as_ptr().cast::<u8>(), vb_bytes.len()) };
+        let vb = Shared(
+            host.device
+                .newBufferWithLength_options(vb_bytes.len(), MTLResourceOptions::StorageModeShared)
+                .unwrap(),
+        );
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                vb_bytes.as_ptr(),
+                vb.contents().as_ptr().cast::<u8>(),
+                vb_bytes.len(),
+            )
+        };
 
         // u16 index buffer:
         // [99, 0, 1, 2,  5, 6, 7,  4, 5, 6]
@@ -1433,8 +1866,21 @@ mod tests {
         // cmd 2: first_index=7, base_vertex=+2 -> indices 6, 7, 8 (corner 2)
         // cmd 3: index_count=0 (empty)
         let indices_u16: [u16; 10] = [99, 0, 1, 2, 5, 6, 7, 4, 5, 6];
-        let ib_u16 = Shared(host.device.newBufferWithLength_options(indices_u16.len() * 2, MTLResourceOptions::StorageModeShared).unwrap());
-        unsafe { std::ptr::copy_nonoverlapping(indices_u16.as_ptr().cast::<u8>(), ib_u16.contents().as_ptr().cast::<u8>(), indices_u16.len() * 2) };
+        let ib_u16 = Shared(
+            host.device
+                .newBufferWithLength_options(
+                    indices_u16.len() * 2,
+                    MTLResourceOptions::StorageModeShared,
+                )
+                .unwrap(),
+        );
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                indices_u16.as_ptr().cast::<u8>(),
+                ib_u16.contents().as_ptr().cast::<u8>(),
+                indices_u16.len() * 2,
+            )
+        };
 
         // 4 indirect indexed records in `SLOT`-strided (32-byte) layout, as `xh_bound_records` produces.
         let recs: [[u32; 5]; 4] = [
@@ -1443,9 +1889,24 @@ mod tests {
             [3, 4, 7, 2, 9],
             [0, 1, 0, 0, 0],
         ];
-        let in_args = Shared(host.device.newBufferWithLength_options(recs.len() * SLOT, MTLResourceOptions::StorageModeShared).unwrap());
+        let in_args = Shared(
+            host.device
+                .newBufferWithLength_options(
+                    recs.len() * SLOT,
+                    MTLResourceOptions::StorageModeShared,
+                )
+                .unwrap(),
+        );
         for (i, r) in recs.iter().enumerate() {
-            unsafe { in_args.contents().as_ptr().cast::<u8>().add(i * SLOT).cast::<[u32; 5]>().write_unaligned(*r) };
+            unsafe {
+                in_args
+                    .contents()
+                    .as_ptr()
+                    .cast::<u8>()
+                    .add(i * SLOT)
+                    .cast::<[u32; 5]>()
+                    .write_unaligned(*r)
+            };
         }
 
         let (pos_comps, pos_kind) = rect_elem_format(16).unwrap();
@@ -1457,21 +1918,58 @@ mod tests {
             bytes: vb_bytes.len(),
             stride: 12,
             elems: vec![
-                RectElem { offset: 0, kind: pos_kind, comps: pos_comps, pad: 0 },
-                RectElem { offset: 8, kind: col_kind, comps: col_comps, pad: 0 },
+                RectElem {
+                    offset: 0,
+                    kind: pos_kind,
+                    comps: pos_comps,
+                    pad: 0,
+                },
+                RectElem {
+                    offset: 8,
+                    kind: col_kind,
+                    comps: col_comps,
+                    pad: 0,
+                },
             ],
         };
-        let pos_in = RectPosInput { buffer: vb.clone(), offset: 0, bytes: vb_bytes.len(), stride: 12, elem_offset: 0, kind: pos_kind };
+        let pos_in = RectPosInput {
+            buffer: vb.clone(),
+            offset: 0,
+            bytes: vb_bytes.len(),
+            stride: 12,
+            elem_offset: 0,
+            kind: pos_kind,
+        };
 
         let mut run = Run::new(host);
         let expanded = run
-            .expand_indexed_rects(&in_args, 0, SLOT, 4, 1, &ib_u16, 0, indices_u16.len() as u32, true, &[slot_in], Some(&pos_in), true)
+            .expand_indexed_rects(
+                &in_args,
+                0,
+                SLOT,
+                4,
+                1,
+                &ib_u16,
+                0,
+                indices_u16.len() as u32,
+                true,
+                &[slot_in],
+                Some(&pos_in),
+                true,
+            )
             .expect("expand_indexed_rects");
         run.flush();
 
         let out_args = expanded.out_args.as_ref().expect("out_args");
         let read_arg = |cmd: usize| -> [u32; 4] {
-            unsafe { out_args.contents().as_ptr().cast::<[u32; 4]>().add(cmd).read_unaligned() }
+            unsafe {
+                out_args
+                    .contents()
+                    .as_ptr()
+                    .cast::<[u32; 4]>()
+                    .add(cmd)
+                    .read_unaligned()
+            }
         };
         assert_eq!(read_arg(0), [6, 7, 0, 2]);
         assert_eq!(read_arg(1), [6, 5, 6, 3]);
@@ -1508,11 +2006,34 @@ mod tests {
 
         // Also verify u32 index buffers with 2 rectangles in one command.
         let indices_u32: [u32; 6] = [0, 1, 2, 3, 4, 5];
-        let ib_u32 = Shared(host.device.newBufferWithLength_options(indices_u32.len() * 4, MTLResourceOptions::StorageModeShared).unwrap());
-        unsafe { std::ptr::copy_nonoverlapping(indices_u32.as_ptr().cast::<u8>(), ib_u32.contents().as_ptr().cast::<u8>(), indices_u32.len() * 4) };
+        let ib_u32 = Shared(
+            host.device
+                .newBufferWithLength_options(
+                    indices_u32.len() * 4,
+                    MTLResourceOptions::StorageModeShared,
+                )
+                .unwrap(),
+        );
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                indices_u32.as_ptr().cast::<u8>(),
+                ib_u32.contents().as_ptr().cast::<u8>(),
+                indices_u32.len() * 4,
+            )
+        };
         let rec_u32: [u32; 5] = [6, 1, 0, 0, 0];
-        let args_u32 = Shared(host.device.newBufferWithLength_options(20, MTLResourceOptions::StorageModeShared).unwrap());
-        unsafe { args_u32.contents().as_ptr().cast::<[u32; 5]>().write_unaligned(rec_u32) };
+        let args_u32 = Shared(
+            host.device
+                .newBufferWithLength_options(20, MTLResourceOptions::StorageModeShared)
+                .unwrap(),
+        );
+        unsafe {
+            args_u32
+                .contents()
+                .as_ptr()
+                .cast::<[u32; 5]>()
+                .write_unaligned(rec_u32)
+        };
         let slot_u32 = RectSlotInput {
             slot: 0,
             buffer: vb.clone(),
@@ -1520,18 +2041,56 @@ mod tests {
             bytes: vb_bytes.len(),
             stride: 12,
             elems: vec![
-                RectElem { offset: 0, kind: pos_kind, comps: pos_comps, pad: 0 },
-                RectElem { offset: 8, kind: col_kind, comps: col_comps, pad: 0 },
+                RectElem {
+                    offset: 0,
+                    kind: pos_kind,
+                    comps: pos_comps,
+                    pad: 0,
+                },
+                RectElem {
+                    offset: 8,
+                    kind: col_kind,
+                    comps: col_comps,
+                    pad: 0,
+                },
             ],
         };
         let mut run = Run::new(host);
         let exp_u32 = run
-            .expand_indexed_rects(&args_u32, 0, 20, 1, 2, &ib_u32, 0, 6, false, &[slot_u32], Some(&pos_in), true)
+            .expand_indexed_rects(
+                &args_u32,
+                0,
+                20,
+                1,
+                2,
+                &ib_u32,
+                0,
+                6,
+                false,
+                &[slot_u32],
+                Some(&pos_in),
+                true,
+            )
             .expect("expand u32");
         run.flush();
-        let out_u32 = unsafe { exp_u32.out_args.as_ref().unwrap().contents().as_ptr().cast::<[u32; 4]>().read_unaligned() };
+        let out_u32 = unsafe {
+            exp_u32
+                .out_args
+                .as_ref()
+                .unwrap()
+                .contents()
+                .as_ptr()
+                .cast::<[u32; 4]>()
+                .read_unaligned()
+        };
         assert_eq!(out_u32, [12, 1, 0, 0]);
-        assert_eq!(read_vert(&exp_u32.slots[0].1, 2), ([2.0, 0.0], [200, 100, 50, 255]));
-        assert_eq!(read_vert(&exp_u32.slots[0].1, 11), ([1.0, 1.0], [150, 50, 0, 255]));
+        assert_eq!(
+            read_vert(&exp_u32.slots[0].1, 2),
+            ([2.0, 0.0], [200, 100, 50, 255])
+        );
+        assert_eq!(
+            read_vert(&exp_u32.slots[0].1, 11),
+            ([1.0, 1.0], [150, 50, 0, 255])
+        );
     }
 }

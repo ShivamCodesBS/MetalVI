@@ -364,13 +364,23 @@ fn feature_levels(data: *mut c_void) -> HRESULT {
 /// shortcut: not implemented. Answering `S_OK` here without making the
 /// pipeline would hand the title whatever its stack held as an object.
 #[xh_guest::guest]
-extern "win64" fn unknown_pipeline_1c8(this: This, desc: *const u8, iid: *const Iid, out: *mut This) -> HRESULT {
+extern "win64" fn unknown_pipeline_1c8(
+    this: This,
+    desc: *const u8,
+    iid: *const Iid,
+    out: *mut This,
+) -> HRESULT {
     unknown_pipeline::<0x1c8>(this, desc, iid, out)
 }
 
 /// [`unknown_pipeline`] as method 0x218.
 #[xh_guest::guest]
-extern "win64" fn unknown_pipeline_218(this: This, desc: *const u8, iid: *const Iid, out: *mut This) -> HRESULT {
+extern "win64" fn unknown_pipeline_218(
+    this: This,
+    desc: *const u8,
+    iid: *const Iid,
+    out: *mut This,
+) -> HRESULT {
     unknown_pipeline::<0x218>(this, desc, iid, out)
 }
 
@@ -396,7 +406,9 @@ fn unknown_pipeline<const SLOT: usize>(
             let mut bytes = [0u8; 128];
             (at != 0 && crate::host::read_into(at as *const u8, &mut bytes)).then(|| {
                 bytes
-                    .as_chunks::<8>().0.iter()
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
                     .map(|c| c.iter().rev().fold(0u64, |v, &b| v << 8 | u64::from(b)))
                     .collect()
             })
@@ -404,9 +416,7 @@ fn unknown_pipeline<const SLOT: usize>(
         #[cfg(not(windows))]
         let words = |_: usize| None::<Vec<u64>>;
         let description = words(desc as usize);
-        let first = description
-            .as_ref()
-            .and_then(|w| words(w[0] as usize));
+        let first = description.as_ref().and_then(|w| words(w[0] as usize));
         tracing::warn!(
             slot = format_args!("{:#x}", SLOT),
             calls,
@@ -514,10 +524,7 @@ mod tests {
         // SAFETY: the device is 0x58 bytes.
         assert_ne!(unsafe { device.cast::<u8>().add(0x18).read() }, 0);
         assert_eq!(create_as(&[0; 16]).0, E_NOINTERFACE);
-        assert_eq!(
-            slot::<test_fn!(fn(This) -> u32)>(device, 0x38)(device),
-            1
-        );
+        assert_eq!(slot::<test_fn!(fn(This) -> u32)>(device, 0x38)(device), 1);
         assert_eq!(crate::object::call_missing(device, 0xf0), E_NOTIMPL);
     }
 

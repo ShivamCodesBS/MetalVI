@@ -72,7 +72,11 @@ fn args() -> Result<Args, String> {
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--cache" => cache = Some(PathBuf::from(value("--cache")?)),
             "--no-cache" => no_cache = true,
-            "--jobs" => jobs = value("--jobs")?.parse().map_err(|_| "--jobs takes a number")?,
+            "--jobs" => {
+                jobs = value("--jobs")?
+                    .parse()
+                    .map_err(|_| "--jobs takes a number")?
+            }
             "--only" => only = Some(value("--only")?),
             "--probe" => probe = Some(value("--probe")?),
             "--stage" => stage = Some(value("--stage")?),
@@ -93,32 +97,62 @@ fn args() -> Result<Args, String> {
                 }
             }
             "--min-macos" => options.convert.min_macos = value("--min-macos")?,
-            "--compat" => options.convert.compatibility_flags = value("--compat")?.parse().map_err(|_| "--compat takes a number")?,
-            "--gpu-family" => {
-                options.convert.gpu_family =
-                    Some(value("--gpu-family")?.parse().map_err(|_| "--gpu-family takes a number")?)
+            "--compat" => {
+                options.convert.compatibility_flags = value("--compat")?
+                    .parse()
+                    .map_err(|_| "--compat takes a number")?
             }
-            "--wave" => options.host_max_wave = value("--wave")?.parse().map_err(|_| "--wave takes a number")?,
+            "--gpu-family" => {
+                options.convert.gpu_family = Some(
+                    value("--gpu-family")?
+                        .parse()
+                        .map_err(|_| "--gpu-family takes a number")?,
+                )
+            }
+            "--wave" => {
+                options.host_max_wave = value("--wave")?
+                    .parse()
+                    .map_err(|_| "--wave takes a number")?
+            }
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             _ => capture = Some(PathBuf::from(a)),
         }
     }
     let capture = capture.ok_or("usage: xsm-validate <capture dir> [options]")?;
-    let out = out.unwrap_or_else(|| capture.parent().unwrap_or(Path::new(".")).join("validation.tsv"));
+    let out = out.unwrap_or_else(|| {
+        capture
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join("validation.tsv")
+    });
     let cache = if no_cache {
         None
     } else {
         // (without a loaded game there is no state directory to ask xhost for)
         Some(cache.unwrap_or_else(|| {
             match std::env::var_os("XH_SHADER_METAL_CACHE").or_else(|| {
-                std::env::var_os("XH_STATE_DIR").map(|d| PathBuf::from(d).join("shader-metal").into_os_string())
+                std::env::var_os("XH_STATE_DIR")
+                    .map(|d| PathBuf::from(d).join("shader-metal").into_os_string())
             }) {
                 Some(dir) => PathBuf::from(dir),
-                None => capture.parent().unwrap_or(Path::new(".")).join("shader-metal-cache"),
+                None => capture
+                    .parent()
+                    .unwrap_or(Path::new("."))
+                    .join("shader-metal-cache"),
             }
         }))
     };
-    Ok(Args { probe, capture, out, cache, jobs: jobs.max(1), only, stage, pipelines, options })
+    Ok(Args {
+        probe,
+        capture,
+        out,
+        cache,
+        jobs: jobs.max(1),
+        only,
+        stage,
+        pipelines,
+        options,
+    })
 }
 
 /// Runs `work` over `0..count` on `jobs` threads, each item inside an autorelease pool.
@@ -185,20 +219,34 @@ fn pipeline(path: &Path) -> Result<Pipeline, String> {
     let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let u = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0) as u32;
     let b = |v: &Value, key: &str| v.get(key).and_then(Value::as_bool).unwrap_or(false);
-    let list = |v: &Value, key: &str| v.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+    let list = |v: &Value, key: &str| {
+        v.get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
     let shaders = list(&v, "shaders")
         .iter()
         .map(|s| {
             (
-                s.get("stage").and_then(Value::as_str).unwrap_or("").to_owned(),
-                s.get("hash").and_then(Value::as_str).unwrap_or("").to_owned(),
+                s.get("stage")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                s.get("hash")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
             )
         })
         .collect();
     let blend = v.get("blend").cloned().unwrap_or(Value::Null);
     let state = GraphicsState {
         topology_type: u(&v, "topology_type"),
-        rt_formats: list(&v, "rt_formats_host").iter().map(|f| f.as_u64().unwrap_or(0) as u32).collect(),
+        rt_formats: list(&v, "rt_formats_host")
+            .iter()
+            .map(|f| f.as_u64().unwrap_or(0) as u32)
+            .collect(),
         depth_format: u(&v, "depth_format_host"),
         sample_count: u(&v, "sample_count").max(1),
         alpha_to_coverage: b(&blend, "alpha_to_coverage"),
@@ -219,7 +267,11 @@ fn pipeline(path: &Path) -> Result<Pipeline, String> {
         inputs: list(&v, "input_layout")
             .iter()
             .map(|e| InputElement {
-                semantic: e.get("semantic").and_then(Value::as_str).unwrap_or("").to_owned(),
+                semantic: e
+                    .get("semantic")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
                 index: u(e, "index"),
                 format: u(e, "format_host"),
                 slot: u(e, "slot"),
@@ -230,8 +282,16 @@ fn pipeline(path: &Path) -> Result<Pipeline, String> {
             .collect(),
     };
     Ok(Pipeline {
-        key: path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_owned(),
-        kind: v.get("kind").and_then(Value::as_str).unwrap_or("").to_owned(),
+        key: path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_owned(),
+        kind: v
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
         shaders,
         state,
     })
@@ -261,17 +321,27 @@ fn build(device: &metal::Device, p: &Pipeline, shaders: &HashMap<&str, ShaderRes
         if let Some(why) = r.unusable() {
             return Built::Skipped(format!("{stage} shader: {why}"));
         }
-        let (Ok(shader), Some(Ok(function))) = (&r.shader, &r.function) else { unreachable!() };
+        let (Ok(shader), Some(Ok(function))) = (&r.shader, &r.function) else {
+            unreachable!()
+        };
         found.push((stage, shader, function));
     }
-    let find = |stage: &str| found.iter().find(|(s, ..)| *s == stage).map(|(_, shader, f)| (*shader, *f));
+    let find = |stage: &str| {
+        found
+            .iter()
+            .find(|(s, ..)| *s == stage)
+            .map(|(_, shader, f)| (*shader, *f))
+    };
     let started = Instant::now();
     let made = if p.kind == "compute" {
         match find("compute") {
             Some((_, f)) => metal::compute_pipeline(device, f).map(drop),
             None => Err("no compute shader".into()),
         }
-    } else if found.iter().any(|(s, ..)| !matches!(*s, "vertex" | "pixel" | "mesh")) {
+    } else if found
+        .iter()
+        .any(|(s, ..)| !matches!(*s, "vertex" | "pixel" | "mesh"))
+    {
         return Built::Skipped(format!(
             "stages {:?}: only vertex, mesh, pixel and compute are translated",
             found.iter().map(|(s, ..)| *s).collect::<Vec<_>>()
@@ -362,13 +432,19 @@ fn main() {
         std::process::exit(1);
     };
     let mut summary = String::new();
-    let _ = writeln!(summary, "converter: {}", translator.converter_path().display());
+    let _ = writeln!(
+        summary,
+        "converter: {}",
+        translator.converter_path().display()
+    );
     let _ = writeln!(summary, "device: {}", device.name());
     let _ = writeln!(summary, "options: {:?}", args.options);
     let _ = writeln!(
         summary,
         "cache: {}",
-        args.cache.as_ref().map_or("none".to_owned(), |d| d.display().to_string())
+        args.cache
+            .as_ref()
+            .map_or("none".to_owned(), |d| d.display().to_string())
     );
 
     // The shaders.
@@ -379,7 +455,11 @@ fn main() {
                     let name = e.file_name().into_string().ok()?;
                     let mut parts = name.strip_suffix(".dxbc")?.split('.');
                     let (hash, stage) = (parts.next()?.to_owned(), parts.next()?.to_owned());
-                    Some(ShaderFile { hash, stage_name: stage, path: e.path() })
+                    Some(ShaderFile {
+                        hash,
+                        stage_name: stage,
+                        path: e.path(),
+                    })
                 })
                 .collect()
         })
@@ -406,9 +486,25 @@ fn main() {
             // (`XSM_MESH_CAP=<n>`: mesh shaders declare at most n vertices, as the runtime does for one Metal refuses as too large.)
             // (`XH_SHADER_CLAMP_LOADS`, `XH_SHADER_SQUARE_PLAIN`: the forms the runtime asks for, so
             // that a warm with the game's settings fills the entries the game reads: `policy`)
-            Some(stage) => victory_shader::emit::with_load_form(xenora_shader_metal::policy::load_form(&f.hash, &bytes, stage).0, || {
-                translator.translate_variant(&bytes, stage, None, std::env::var("XSM_MESH_CAP").ok().and_then(|v| v.parse().ok()).filter(|_| stage == xenora_shader_metal::Stage::Mesh).unwrap_or(0), None, std::env::var("XSM_RECT_CONT").ok().and_then(|v| v.parse().ok()))
-            }),
+            Some(stage) => victory_shader::emit::with_load_form(
+                xenora_shader_metal::policy::load_form(&f.hash, &bytes, stage).0,
+                || {
+                    translator.translate_variant(
+                        &bytes,
+                        stage,
+                        None,
+                        std::env::var("XSM_MESH_CAP")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            .filter(|_| stage == xenora_shader_metal::Stage::Mesh)
+                            .unwrap_or(0),
+                        None,
+                        std::env::var("XSM_RECT_CONT")
+                            .ok()
+                            .and_then(|v| v.parse().ok()),
+                    )
+                },
+            ),
             None => Err(Error::Translate(victory_shader::ShaderError::Unsupported {
                 offset: 0,
                 what: "a stage victory-shader does not translate",
@@ -427,20 +523,31 @@ fn main() {
         return;
     }
     // Markers of conversions under way, and the shaders known to kill the converter.
-    let state = args.cache.clone().unwrap_or_else(|| std::env::temp_dir().join("xsm-validate"));
+    let state = args
+        .cache
+        .clone()
+        .unwrap_or_else(|| std::env::temp_dir().join("xsm-validate"));
     let (inflight, crashed_dir) = (state.join("inflight"), state.join("crashed"));
     for dir in [&inflight, &crashed_dir] {
         let _ = std::fs::create_dir_all(dir);
     }
     let names = |dir: &Path| -> Vec<String> {
         std::fs::read_dir(dir)
-            .map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).collect())
+            .map(|d| {
+                d.flatten()
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .collect()
+            })
             .unwrap_or_default()
     };
     for hash in names(&inflight) {
         eprintln!("{hash} was being converted when a run died: converting it alone");
-        let status = std::env::current_exe()
-            .and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).args(["--probe", &hash]).status());
+        let status = std::env::current_exe().and_then(|exe| {
+            std::process::Command::new(exe)
+                .args(std::env::args_os().skip(1))
+                .args(["--probe", &hash])
+                .status()
+        });
         match status {
             Ok(s) if s.success() => {}
             Ok(s) => {
@@ -483,22 +590,36 @@ fn main() {
         if let (Some(dir), Ok(s)) = (std::env::var_os("XSM_DUMP_LIBS"), &shader) {
             let dir = PathBuf::from(dir);
             let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::write(dir.join(format!("{}.{}.metallib", f.hash, s.entry_point)), &s.metallib);
+            let _ = std::fs::write(
+                dir.join(format!("{}.{}.metallib", f.hash, s.entry_point)),
+                &s.metallib,
+            );
             let _ = std::fs::write(dir.join(format!("{}.json", f.hash)), &s.reflection_json);
         }
         let library_started = Instant::now();
         let function = shader.as_ref().ok().map(|s| Function::new(&device, s));
         let _ = std::fs::remove_file(&marker);
-        ShaderResult { container_len, shader, function, library_time: library_started.elapsed() }
+        ShaderResult {
+            container_len,
+            shader,
+            function,
+            library_time: library_started.elapsed(),
+        }
     });
     let shader_wall = started.elapsed();
-    let by_hash: HashMap<&str, ShaderResult> = files.iter().map(|f| f.hash.as_str()).zip(results).collect();
+    let by_hash: HashMap<&str, ShaderResult> =
+        files.iter().map(|f| f.hash.as_str()).zip(results).collect();
 
     // The pipelines.
     let mut pipelines: Vec<Pipeline> = Vec::new();
     if args.pipelines {
         let mut paths: Vec<PathBuf> = std::fs::read_dir(args.capture.join("pipelines"))
-            .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect())
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "json"))
+                    .collect()
+            })
             .unwrap_or_default();
         paths.sort();
         let parsed = parallel(paths.len(), args.jobs, |i| pipeline(&paths[i]));
@@ -506,7 +627,9 @@ fn main() {
             match p {
                 Ok(p) => {
                     if (args.only.is_none() && args.stage.is_none())
-                        || p.shaders.iter().all(|(_, h)| by_hash.contains_key(h.as_str()))
+                        || p.shaders
+                            .iter()
+                            .all(|(_, h)| by_hash.contains_key(h.as_str()))
                     {
                         pipelines.push(p);
                     }
@@ -527,13 +650,20 @@ fn main() {
             slot_of.push(slot);
         }
     }
-    eprintln!("{} captured pipelines, {} distinct Metal pipeline states", pipelines.len(), distinct.len());
+    eprintln!(
+        "{} captured pipelines, {} distinct Metal pipeline states",
+        pipelines.len(),
+        distinct.len()
+    );
     let started = Instant::now();
     let progress = AtomicUsize::new(0);
     let built: Vec<Built> = parallel(distinct.len(), args.jobs, |i| {
         let n = progress.fetch_add(1, Ordering::Relaxed) + 1;
         if n.is_multiple_of(2000) {
-            eprintln!("  {n} pipeline states, {:.1} s", started.elapsed().as_secs_f64());
+            eprintln!(
+                "  {n} pipeline states, {:.1} s",
+                started.elapsed().as_secs_f64()
+            );
         }
         build(&device, &pipelines[distinct[i]], &by_hash)
     });
@@ -544,7 +674,9 @@ fn main() {
     let mut first_failure: HashMap<&str, String> = HashMap::new();
     for (p, &slot) in pipelines.iter().zip(&slot_of) {
         for (_, hash) in &p.shaders {
-            let Some((hash, _)) = by_hash.get_key_value(hash.as_str()) else { continue };
+            let Some((hash, _)) = by_hash.get_key_value(hash.as_str()) else {
+                continue;
+            };
             let counts = per_shader.entry(hash).or_default();
             match &built[slot] {
                 Built::Ok(_) => counts[0] += 1,
@@ -580,10 +712,17 @@ fn main() {
             ),
             Err(e) => {
                 let result = match e {
-                    Error::Convert(_) | Error::Reflection(_) | Error::ConverterDied(_) => "convert_failed",
+                    Error::Convert(_) | Error::Reflection(_) | Error::ConverterDied(_) => {
+                        "convert_failed"
+                    }
                     _ => "translate_failed",
                 };
-                (result, e.category(), clean(&e.to_string()), "\t\t\t\t".to_owned())
+                (
+                    result,
+                    e.category(),
+                    clean(&e.to_string()),
+                    "\t\t\t\t".to_owned(),
+                )
             }
         };
         let (library, library_error) = match &r.function {
@@ -593,7 +732,8 @@ fn main() {
         };
         let (threads, arguments) = match &r.shader {
             Ok(s) => (
-                s.threads_per_group().map_or(String::new(), |t| format!("{}x{}x{}", t[0], t[1], t[2])),
+                s.threads_per_group()
+                    .map_or(String::new(), |t| format!("{}x{}x{}", t[0], t[1], t[2])),
                 s.arguments.size.to_string(),
             ),
             Err(_) => (String::new(), String::new()),
@@ -607,7 +747,9 @@ fn main() {
             counts[0],
             counts[1],
             counts[2],
-            first_failure.get(f.hash.as_str()).map_or(String::new(), |e| clean(e))
+            first_failure
+                .get(f.hash.as_str())
+                .map_or(String::new(), |e| clean(e))
         );
     }
     if let Some(parent) = args.out.parent() {
@@ -621,11 +763,21 @@ fn main() {
         for (p, &slot) in pipelines.iter().zip(&slot_of) {
             let shaders: Vec<String> = p.shaders.iter().map(|(s, h)| format!("{s}:{h}")).collect();
             let (result, detail, ms) = match &built[slot] {
-                Built::Ok(t) => ("built", String::new(), format!("{:.3}", t.as_secs_f64() * 1e3)),
+                Built::Ok(t) => (
+                    "built",
+                    String::new(),
+                    format!("{:.3}", t.as_secs_f64() * 1e3),
+                ),
                 Built::Skipped(why) => ("not_built", clean(why), String::new()),
                 Built::Failed(e) => ("failed", clean(e), String::new()),
             };
-            let _ = writeln!(tsv, "{}\t{}\t{}\t{result}\t{detail}\t{ms}", p.key, p.kind, shaders.join("+"));
+            let _ = writeln!(
+                tsv,
+                "{}\t{}\t{}\t{result}\t{detail}\t{ms}",
+                p.key,
+                p.kind,
+                shaders.join("+")
+            );
         }
         let path = args.out.with_file_name("validation-pipelines.tsv");
         if let Err(e) = std::fs::write(&path, &tsv) {
@@ -641,7 +793,10 @@ fn main() {
         s
     };
     let count = |stage: &str, pred: &dyn Fn(&ShaderResult) -> bool| {
-        files.iter().filter(|f| f.stage_name == stage && pred(&by_hash[f.hash.as_str()])).count()
+        files
+            .iter()
+            .filter(|f| f.stage_name == stage && pred(&by_hash[f.hash.as_str()]))
+            .count()
     };
     let _ = writeln!(summary, "\nSHADERS by stage");
     let _ = writeln!(
@@ -653,17 +808,27 @@ fn main() {
     for stage in &stages {
         let row = [
             count(stage, &|_| true),
+            count(
+                stage,
+                &|r| matches!(&r.shader, Err(e) if !matches!(e, Error::Convert(_) | Error::Reflection(_) | Error::ConverterDied(_))),
+            ),
             count(stage, &|r| {
-                matches!(&r.shader, Err(e) if !matches!(e, Error::Convert(_) | Error::Reflection(_) | Error::ConverterDied(_)))
+                matches!(
+                    &r.shader,
+                    Err(Error::Convert(_) | Error::Reflection(_) | Error::ConverterDied(_))
+                )
             }),
-            count(stage, &|r| matches!(&r.shader, Err(Error::Convert(_) | Error::Reflection(_) | Error::ConverterDied(_)))),
             count(stage, &|r| matches!(&r.function, Some(Err(_)))),
             count(stage, &|r| r.unusable().is_none()),
         ];
         for (t, v) in totals.iter_mut().zip(row) {
             *t += v;
         }
-        let _ = writeln!(summary, "{:<10} {:>9} {:>17} {:>15} {:>15} {:>9}", stage, row[0], row[1], row[2], row[3], row[4]);
+        let _ = writeln!(
+            summary,
+            "{:<10} {:>9} {:>17} {:>15} {:>15} {:>9}",
+            stage, row[0], row[1], row[2], row[3], row[4]
+        );
     }
     let _ = writeln!(
         summary,
@@ -677,10 +842,18 @@ fn main() {
     for f in &files {
         let r = &by_hash[f.hash.as_str()];
         if let Err(e) = &r.shader {
-            *categories.entry((e.category(), f.stage_name.as_str())).or_default() += 1;
+            *categories
+                .entry((e.category(), f.stage_name.as_str()))
+                .or_default() += 1;
             if let Error::Convert(c) = e {
                 let entry = payloads
-                    .entry(format!("{} {} ({}): {}", c.step, c.code, c.code_name(), generalize(&c.payload)))
+                    .entry(format!(
+                        "{} {} ({}): {}",
+                        c.step,
+                        c.code,
+                        c.code_name(),
+                        generalize(&c.payload)
+                    ))
                     .or_insert((0, f.hash.clone()));
                 entry.0 += 1;
             }
@@ -696,7 +869,10 @@ fn main() {
         let _ = writeln!(summary, "{n:>6}  {stage:<8} {category}");
     }
     if !payloads.is_empty() {
-        let _ = writeln!(summary, "\nCONVERTER ERRORS (code and payload, numbers generalized; an example shader)");
+        let _ = writeln!(
+            summary,
+            "\nCONVERTER ERRORS (code and payload, numbers generalized; an example shader)"
+        );
         let mut sorted: Vec<_> = payloads.into_iter().collect();
         sorted.sort_by_key(|a| std::cmp::Reverse(a.1.0));
         for (text, (n, example)) in sorted {
@@ -713,16 +889,44 @@ fn main() {
     let fresh = |r: &ShaderResult| matches!(&r.shader, Ok(s) if !s.timing.cached);
     let converted: Vec<&ShaderResult> = by_hash.values().filter(|r| r.shader.is_ok()).collect();
     let timing = |pick: &dyn Fn(&MetalShader) -> Duration| {
-        Stats::of(converted.iter().filter_map(|r| r.shader.as_ref().ok()).map(pick).collect())
+        Stats::of(
+            converted
+                .iter()
+                .filter_map(|r| r.shader.as_ref().ok())
+                .map(pick)
+                .collect(),
+        )
     };
-    let _ = writeln!(summary, "\nTIMES (converted shaders; as measured when each was converted)");
-    let _ = writeln!(summary, "victory-shader translate   {}", timing(&|s| s.timing.translate).line());
-    let _ = writeln!(summary, "converter compile          {}", timing(&|s| s.timing.convert).line());
-    let _ = writeln!(summary, "both                       {}", timing(&|s| s.timing.translate + s.timing.convert).line());
+    let _ = writeln!(
+        summary,
+        "\nTIMES (converted shaders; as measured when each was converted)"
+    );
+    let _ = writeln!(
+        summary,
+        "victory-shader translate   {}",
+        timing(&|s| s.timing.translate).line()
+    );
+    let _ = writeln!(
+        summary,
+        "converter compile          {}",
+        timing(&|s| s.timing.convert).line()
+    );
+    let _ = writeln!(
+        summary,
+        "both                       {}",
+        timing(&|s| s.timing.translate + s.timing.convert).line()
+    );
     let _ = writeln!(
         summary,
         "newLibraryWithData+function {}",
-        Stats::of(by_hash.values().filter(|r| r.function.is_some()).map(|r| r.library_time).collect()).line()
+        Stats::of(
+            by_hash
+                .values()
+                .filter(|r| r.function.is_some())
+                .map(|r| r.library_time)
+                .collect()
+        )
+        .line()
     );
     let _ = writeln!(
         summary,
@@ -733,7 +937,11 @@ fn main() {
         args.jobs
     );
     let sizes = |pick: &dyn Fn(&MetalShader) -> usize| -> usize {
-        converted.iter().filter_map(|r| r.shader.as_ref().ok()).map(pick).sum()
+        converted
+            .iter()
+            .filter_map(|r| r.shader.as_ref().ok())
+            .map(pick)
+            .sum()
     };
     let _ = writeln!(
         summary,
@@ -744,12 +952,24 @@ fn main() {
     );
 
     if args.pipelines {
-        let _ = writeln!(summary, "\nPIPELINES by kind (captured; distinct Metal pipeline states in brackets)");
-        let _ = writeln!(summary, "{:<14} {:>16} {:>16} {:>26} {:>16}", "stages", "captured", "built", "not built (shader failed)", "failed in Metal");
+        let _ = writeln!(
+            summary,
+            "\nPIPELINES by kind (captured; distinct Metal pipeline states in brackets)"
+        );
+        let _ = writeln!(
+            summary,
+            "{:<14} {:>16} {:>16} {:>26} {:>16}",
+            "stages", "captured", "built", "not built (shader failed)", "failed in Metal"
+        );
         let mut rows: BTreeMap<String, [[usize; 2]; 4]> = BTreeMap::new();
         let mut first_of_slot = vec![true; distinct.len()];
         for (p, &slot) in pipelines.iter().zip(&slot_of) {
-            let kind = p.shaders.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>().join("+");
+            let kind = p
+                .shaders
+                .iter()
+                .map(|(s, _)| s.as_str())
+                .collect::<Vec<_>>()
+                .join("+");
             let first = std::mem::replace(&mut first_of_slot[slot], false);
             let column = match &built[slot] {
                 Built::Ok(_) => 1,
@@ -767,11 +987,27 @@ fn main() {
         let cell = |c: [usize; 2]| format!("{} [{}]", c[0], c[1]);
         for (kind, row) in &rows {
             if kind != "all" {
-                let _ = writeln!(summary, "{:<14} {:>16} {:>16} {:>26} {:>16}", kind, cell(row[0]), cell(row[1]), cell(row[2]), cell(row[3]));
+                let _ = writeln!(
+                    summary,
+                    "{:<14} {:>16} {:>16} {:>26} {:>16}",
+                    kind,
+                    cell(row[0]),
+                    cell(row[1]),
+                    cell(row[2]),
+                    cell(row[3])
+                );
             }
         }
         if let Some(row) = rows.get("all") {
-            let _ = writeln!(summary, "{:<14} {:>16} {:>16} {:>26} {:>16}", "all", cell(row[0]), cell(row[1]), cell(row[2]), cell(row[3]));
+            let _ = writeln!(
+                summary,
+                "{:<14} {:>16} {:>16} {:>26} {:>16}",
+                "all",
+                cell(row[0]),
+                cell(row[1]),
+                cell(row[2]),
+                cell(row[3])
+            );
         }
         let mut reasons: BTreeMap<String, [usize; 2]> = BTreeMap::new();
         let mut first_of_slot = vec![true; distinct.len()];
@@ -792,9 +1028,19 @@ fn main() {
         for (reason, n) in sorted {
             let _ = writeln!(summary, "{:>6} [{:>5}]  {reason}", n[0], n[1]);
         }
-        let times = Stats::of(built.iter().filter_map(|b| if let Built::Ok(t) = b { Some(*t) } else { None }).collect());
+        let times = Stats::of(
+            built
+                .iter()
+                .filter_map(|b| if let Built::Ok(t) = b { Some(*t) } else { None })
+                .collect(),
+        );
         let _ = writeln!(summary, "\npipeline state creation    {}", times.line());
-        let _ = writeln!(summary, "pipeline phase {:.1} s wall on {} threads", pipeline_wall.as_secs_f64(), args.jobs);
+        let _ = writeln!(
+            summary,
+            "pipeline phase {:.1} s wall on {} threads",
+            pipeline_wall.as_secs_f64(),
+            args.jobs
+        );
     }
     print!("{summary}");
     let path = args.out.with_file_name("validation-summary.txt");

@@ -1,10 +1,10 @@
 # MetalVI
 
-**Native Apple Silicon runtime research and Metal graphics tooling.**
+**MetalVI explores how to translate and run Xbox Series X|S games on Apple Silicon Macs using Metal.**
 
-MetalVI is an experimental macOS launcher and ARM64 runtime for investigating translated graphics workloads, shader compilation, resource handling, and game-session diagnostics. The launcher configures the runtime, manages shader warm-up and settings, and packages logs for review.
+The native ARM64 runtime runs test programs and translates supported GPU shader instructions for Metal. The macOS launcher lets you configure a run, warm up the shader cache, and collect logs.
 
-> **Status:** Experimental. Visual correctness, compatibility, and performance vary by scene, shader, and configuration. A shader compiling is not proof that it renders correctly. The project does not claim general game compatibility or visual completeness.
+> **What runs today?** The [verified examples](wt/native/docs/progress.md) include a C++ guest program and a textured triangle rendered on an M4 Mac. These tests cover parts of the path a game needs; booting a retail Xbox game is not a supported feature of this release.
 
 ## Reported performance
 

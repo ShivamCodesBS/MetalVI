@@ -24,7 +24,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLBuffer, MTLDevice, MTLFunction, MTLLibrary, MTLResourceOptions, MTLSamplerState};
+use objc2_metal::{
+    MTLBuffer, MTLDevice, MTLFunction, MTLLibrary, MTLResourceOptions, MTLSamplerState,
+};
 use victory_shader::UsedResource;
 use xenora_shader_metal as xsm;
 
@@ -42,11 +44,17 @@ pub(crate) struct TableGroup {
 
 fn group_table_used(used: &[UsedResource]) -> Vec<TableGroup> {
     let mut groups: Vec<TableGroup> = Vec::new();
-    for u in used.iter().filter(|u| u.root == victory_shader::RootType::Table) {
+    for u in used
+        .iter()
+        .filter(|u| u.root == victory_shader::RootType::Table)
+    {
         if let Some(g) = groups.iter_mut().find(|g| g.slot == u.slot) {
             g.entries.push(u.clone());
         } else {
-            groups.push(TableGroup { slot: u.slot, entries: vec![u.clone()] });
+            groups.push(TableGroup {
+                slot: u.slot,
+                entries: vec![u.clone()],
+            });
         }
     }
     groups
@@ -61,9 +69,11 @@ struct CompiledFn {
 }
 
 /// Cumulative count of `MTLLibrary`+`MTLFunction` pairs released after PSO creation.
-pub(crate) static LIBRARIES_DROPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static LIBRARIES_DROPPED: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 /// Cumulative count of `MTLLibrary`+`MTLFunction` pairs re-hydrated from spill on demand.
-pub(crate) static LIBRARIES_REHYDRATED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static LIBRARIES_REHYDRATED: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 /// A translated stage.
 pub(crate) struct MetalShader {
@@ -147,30 +157,48 @@ impl MetalShader {
     /// Returns the `MTLFunction` for pipeline compilation, transparently
     /// re-hydrating the `MTLLibrary` from the zero-footprint spill file if it
     /// was previously released by [`Self::release_library`].
-    pub(crate) fn function(&self, host: &Host) -> Result<Retained<ProtocolObject<dyn MTLFunction>>, Unavailable> {
+    pub(crate) fn function(
+        &self,
+        host: &Host,
+    ) -> Result<Retained<ProtocolObject<dyn MTLFunction>>, Unavailable> {
         use std::sync::atomic::Ordering::Relaxed;
-        self.last_fn_frame.store(super::stats::C.frames.load(Relaxed) as u32, Relaxed);
+        self.last_fn_frame
+            .store(super::stats::C.frames.load(Relaxed) as u32, Relaxed);
         let mut g = self.compiled.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = g.as_ref() {
             return Ok(c.function.clone());
         }
         let Some(kept) = self.spilled_metallib else {
-            return Err(Unavailable::Library("shader library was released without spill backing".to_owned()));
+            return Err(Unavailable::Library(
+                "shader library was released without spill backing".to_owned(),
+            ));
         };
         let (lib, func) = objc2::rc::autoreleasepool(|_| {
             let data = dispatch2::DispatchData::from_static_bytes(kept);
-            let lib = host
-                .device
-                .newLibraryWithData_error(&data)
-                .map_err(|e| Unavailable::Library(format!("rehydrate newLibraryWithData: {}", e.localizedDescription())))?;
+            let lib = host.device.newLibraryWithData_error(&data).map_err(|e| {
+                Unavailable::Library(format!(
+                    "rehydrate newLibraryWithData: {}",
+                    e.localizedDescription()
+                ))
+            })?;
             let func = lib
-                .newFunctionWithName(&objc2_foundation::NSString::from_str(&self.info.entry_point))
-                .ok_or_else(|| Unavailable::Library(format!("rehydrate: missing function {:?}", self.info.entry_point)))?;
+                .newFunctionWithName(&objc2_foundation::NSString::from_str(
+                    &self.info.entry_point,
+                ))
+                .ok_or_else(|| {
+                    Unavailable::Library(format!(
+                        "rehydrate: missing function {:?}",
+                        self.info.entry_point
+                    ))
+                })?;
             Ok((lib, func))
         })?;
         LIBRARIES_REHYDRATED.fetch_add(1, Relaxed);
         let out = func.clone();
-        *g = Some(CompiledFn { function: func, _library: lib });
+        *g = Some(CompiledFn {
+            function: func,
+            _library: lib,
+        });
         Ok(out)
     }
 
@@ -181,7 +209,12 @@ impl MetalShader {
         if self.spilled_metallib.is_none() {
             return false;
         }
-        let dropped = self.compiled.lock().unwrap_or_else(|e| e.into_inner()).take().is_some();
+        let dropped = self
+            .compiled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .is_some();
         if dropped {
             LIBRARIES_DROPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -193,7 +226,9 @@ impl MetalShader {
 /// function has not been needed to compile a new PSO variant for >= 120 frames.
 pub(crate) fn trim_idle_libraries(frame: u32) {
     use std::sync::atomic::Ordering::Relaxed;
-    let Ok(guard) = SHADERS.try_lock() else { return };
+    let Ok(guard) = SHADERS.try_lock() else {
+        return;
+    };
     let Some(map) = guard.as_ref() else { return };
     let mut dropped = 0u64;
     for slot in map.values() {
@@ -202,7 +237,10 @@ pub(crate) fn trim_idle_libraries(frame: u32) {
                 continue;
             }
             let last = shader.last_fn_frame.load(Relaxed);
-            if frame.wrapping_sub(last) >= 120 && frame.wrapping_sub(last) < u32::MAX / 2 && shader.release_library() {
+            if frame.wrapping_sub(last) >= 120
+                && frame.wrapping_sub(last) < u32::MAX / 2
+                && shader.release_library()
+            {
                 dropped += 1;
             }
         }
@@ -223,17 +261,27 @@ impl MetalShader {
     /// A stage written by hand in the Metal Shading Language to the
     /// converter's binding model, for tests of the encoding: `info` says
     /// what it binds as a translation's would.
-    pub(crate) fn for_test(host: &Host, source: &str, info: xsm::MetalShader, used: Vec<UsedResource>) -> MetalShader {
+    pub(crate) fn for_test(
+        host: &Host,
+        source: &str,
+        info: xsm::MetalShader,
+        used: Vec<UsedResource>,
+    ) -> MetalShader {
         let library = host
             .device
             .newLibraryWithSource_options_error(&objc2_foundation::NSString::from_str(source), None)
             .unwrap_or_else(|e| panic!("{}", e.localizedDescription()));
-        let function = library.newFunctionWithName(&objc2_foundation::NSString::from_str(&info.entry_point)).expect("the function");
+        let function = library
+            .newFunctionWithName(&objc2_foundation::NSString::from_str(&info.entry_point))
+            .expect("the function");
         let table_groups = group_table_used(&used);
         MetalShader {
             stage: info.stage,
             hash: "test".to_owned(),
-            compiled: Mutex::new(Some(CompiledFn { function, _library: library })),
+            compiled: Mutex::new(Some(CompiledFn {
+                function,
+                _library: library,
+            })),
             spilled_metallib: None,
             last_fn_frame: std::sync::atomic::AtomicU32::new(0),
             info,
@@ -280,7 +328,9 @@ impl Unavailable {
     /// text Metal adds, which varies by shader).
     pub(crate) fn reason(&self) -> String {
         match self {
-            Unavailable::NoTranslator(_) => "no shader translator (Metal Shader Converter not loaded)".to_owned(),
+            Unavailable::NoTranslator(_) => {
+                "no shader translator (Metal Shader Converter not loaded)".to_owned()
+            }
             Unavailable::Stage(stage) => format!("a {stage} stage, which nothing translates"),
             Unavailable::Translate(what) | Unavailable::Convert(what) => what.clone(),
             Unavailable::Library(_) => "Metal refused the shader library".to_owned(),
@@ -294,7 +344,9 @@ impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Unavailable::NoTranslator(why) => write!(f, "no shader translator available: {why}"),
-            Unavailable::Library(why) | Unavailable::Pipeline(why) => write!(f, "{}: {why}", self.reason()),
+            Unavailable::Library(why) | Unavailable::Pipeline(why) => {
+                write!(f, "{}: {why}", self.reason())
+            }
             _ => f.write_str(&self.reason()),
         }
     }
@@ -311,8 +363,13 @@ fn translator() -> Result<&'static xsm::Translator, Unavailable> {
 /// draws: they differ in the converter's bounds checks.
 /// `direct`: for direct bind (`super::direct`, `xsm::COMPAT_DIRECT_BIND`): a program that
 /// reads the title's view records and the host's two tables.
-fn translator_for(checked: bool, dual: bool, direct: bool) -> Result<&'static xsm::Translator, Unavailable> {
-    static TRANSLATORS: [OnceLock<Result<xsm::Translator, String>>; 8] = [const { OnceLock::new() }; 8];
+fn translator_for(
+    checked: bool,
+    dual: bool,
+    direct: bool,
+) -> Result<&'static xsm::Translator, Unavailable> {
+    static TRANSLATORS: [OnceLock<Result<xsm::Translator, String>>; 8] =
+        [const { OnceLock::new() }; 8];
     TRANSLATORS[usize::from(checked) + 2 * usize::from(dual) + 4 * usize::from(direct)]
         .get_or_init(|| {
             // (This crate's own tests keep no cache: the state directory
@@ -393,7 +450,8 @@ static SHADERS: Mutex<Option<HashMap<(Stage, String), Slot>>> = Mutex::new(None)
 
 /// Translations made, failed, and the time they took (microseconds):
 /// for the totals line.
-pub(crate) static COUNTS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+pub(crate) static COUNTS: [std::sync::atomic::AtomicU64; 4] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// What the translated stages need of the backend, counted by stage
 /// (vertex, pixel, compute, mesh): how many there are; how many pick
@@ -401,8 +459,17 @@ pub(crate) static COUNTS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync
 /// views, have immediate samplers, read vertex inputs, read the draw
 /// arguments. For the totals line: it says how much of the title's shaders
 /// each part of the binding model carries.
-pub(crate) static NEEDS: [[std::sync::atomic::AtomicU64; 7]; 4] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 7] }; 4];
-pub(crate) const NEED_NAMES: [&str; 7] = ["translated", "pick from the heap", "memory by address", "root views", "immediate samplers", "vertex inputs", "draw arguments"];
+pub(crate) static NEEDS: [[std::sync::atomic::AtomicU64; 7]; 4] =
+    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 7] }; 4];
+pub(crate) const NEED_NAMES: [&str; 7] = [
+    "translated",
+    "pick from the heap",
+    "memory by address",
+    "root views",
+    "immediate samplers",
+    "vertex inputs",
+    "draw arguments",
+];
 
 fn note_needs(shader: &MetalShader) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -418,8 +485,21 @@ fn note_needs(shader: &MetalShader) {
         _ => (false, false),
     };
     let own = |slot: &&u8| **slot < victory_shader::emit::SLOT_FAULTS;
-    let root_views = host.root_cbvs.iter().chain(&host.root_srvs).chain(&host.root_uavs).any(|slot| own(&slot));
-    let needs = [true, shader.picks_from_heap, shader.memory_by_address, root_views, !host.static_samplers.is_empty(), inputs, draw_arguments];
+    let root_views = host
+        .root_cbvs
+        .iter()
+        .chain(&host.root_srvs)
+        .chain(&host.root_uavs)
+        .any(|slot| own(&slot));
+    let needs = [
+        true,
+        shader.picks_from_heap,
+        shader.memory_by_address,
+        root_views,
+        !host.static_samplers.is_empty(),
+        inputs,
+        draw_arguments,
+    ];
     for (i, need) in needs.into_iter().enumerate() {
         NEEDS[stage][i].fetch_add(u64::from(need), Relaxed);
     }
@@ -430,20 +510,34 @@ fn note_needs(shader: &MetalShader) {
 /// `xsm::metal::Function::new`, but with `XH_MEM_SPILL=1` the metallib Metal's
 /// library keeps is the host's spill file's copy (clean file pages, out of the
 /// footprint) instead of a copy on the heap (`DispatchData::from_bytes`).
-fn library(host: &Host, info: &xsm::MetalShader) -> Result<(xsm::metal::Function, Option<&'static [u8]>), String> {
+fn library(
+    host: &Host,
+    info: &xsm::MetalShader,
+) -> Result<(xsm::metal::Function, Option<&'static [u8]>), String> {
     // (the direct chain's source, where no `metal` compiler made a metallib of it: compiled here)
-    let Some(kept) = (!info.reflection.needs_function_constants && xsm::msl::is_metallib(&info.metallib)).then(|| xenora_host::services::memory::spill::keep(&info.metallib)).flatten() else {
+    let Some(kept) = (!info.reflection.needs_function_constants
+        && xsm::msl::is_metallib(&info.metallib))
+    .then(|| xenora_host::services::memory::spill::keep(&info.metallib))
+    .flatten() else {
         return Ok((xsm::metal::Function::new(&host.device, info)?, None));
     };
     let data = dispatch2::DispatchData::from_static_bytes(kept);
-    let library = host.device.newLibraryWithData_error(&data).map_err(|e| format!("newLibraryWithData: {}", e.localizedDescription()))?;
+    let library = host
+        .device
+        .newLibraryWithData_error(&data)
+        .map_err(|e| format!("newLibraryWithData: {}", e.localizedDescription()))?;
     let function = library
         .newFunctionWithName(&objc2_foundation::NSString::from_str(&info.entry_point))
         .ok_or_else(|| format!("the library has no function named {:?}", info.entry_point))?;
     Ok((xsm::metal::Function { library, function }, Some(kept)))
 }
 
-pub(crate) fn translate(host: &Host, stage: &'static str, hash: &str, container: &[u8]) -> Result<Arc<MetalShader>, Unavailable> {
+pub(crate) fn translate(
+    host: &Host,
+    stage: &'static str,
+    hash: &str,
+    container: &[u8],
+) -> Result<Arc<MetalShader>, Unavailable> {
     let Some(stage) = Stage::from_name(stage).filter(|s| *s != Stage::Amplification) else {
         return Err(Unavailable::Stage(stage));
     };
@@ -488,14 +582,24 @@ pub(crate) fn translate(host: &Host, stage: &'static str, hash: &str, container:
 
 /// What pixel programs read of their inputs (semantic name, index), by hash:
 /// for [`translate_mesh_linked`].
-static PIXEL_READS: Mutex<Option<HashMap<String, Arc<Option<Vec<(String, u32)>>>>>> = Mutex::new(None);
+static PIXEL_READS: Mutex<Option<HashMap<String, Arc<Option<Vec<(String, u32)>>>>>> =
+    Mutex::new(None);
 
 fn pixel_reads(hash: &str, container: &[u8]) -> Arc<Option<Vec<(String, u32)>>> {
-    if let Some(found) = PIXEL_READS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(hash) {
+    if let Some(found) = PIXEL_READS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .get(hash)
+    {
         return found.clone();
     }
     let read = Arc::new(xsm::Translator::pixel_reads(container).ok());
-    PIXEL_READS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(hash.to_owned(), read.clone());
+    PIXEL_READS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(hash.to_owned(), read.clone());
     read
 }
 
@@ -528,17 +632,37 @@ fn mesh_link_all() -> bool {
 /// only the outputs that pixel program reads, and fewer vertices only if it
 /// is still too large then. One Metal function per mesh program and set of
 /// outputs read; a mesh that fits as it is has one for all its pipelines.
-pub(crate) fn translate_mesh_linked(host: &Host, hash: &str, container: &[u8], pixel: (&str, &[u8])) -> Result<Arc<MetalShader>, Unavailable> {
+pub(crate) fn translate_mesh_linked(
+    host: &Host,
+    hash: &str,
+    container: &[u8],
+    pixel: (&str, &[u8]),
+) -> Result<Arc<MetalShader>, Unavailable> {
     let plain = translate(host, "mesh", hash, container);
-    if !mesh_link() || !(mesh_link_all() || LARGE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).contains(hash)) {
+    if !mesh_link()
+        || !(mesh_link_all()
+            || LARGE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(Default::default)
+                .contains(hash))
+    {
         return plain;
     }
     let read = pixel_reads(pixel.0, pixel.1);
-    let Some(read) = read.as_ref() else { return plain };
+    let Some(read) = read.as_ref() else {
+        return plain;
+    };
     let mut h = std::collections::hash_map::DefaultHasher::new();
     std::hash::Hash::hash(read, &mut h);
     let name = format!("{hash}-{:016x}", std::hash::Hasher::finish(&h));
-    let slot = SHADERS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry((Stage::Mesh, name.clone())).or_default().clone();
+    let slot = SHADERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .entry((Stage::Mesh, name.clone()))
+        .or_default()
+        .clone();
     slot.get_or_init(|| {
         let made = objc2::rc::autoreleasepool(|_| make(host, Stage::Mesh, hash, container, Some((&name, read)), None, false));
         match &made {
@@ -554,7 +678,11 @@ pub(crate) fn translate_mesh_linked(host: &Host, hash: &str, container: &[u8], p
 /// rectangle lists (`victory_shader::emit::with_rect_continuation`): drawn
 /// after the plain stage with the same vertex numbers, it covers the other
 /// triangle of each rectangle.
-pub(crate) fn translate_rect_continuation(host: &Host, hash: &str, container: &[u8]) -> Result<Arc<MetalShader>, Unavailable> {
+pub(crate) fn translate_rect_continuation(
+    host: &Host,
+    hash: &str,
+    container: &[u8],
+) -> Result<Arc<MetalShader>, Unavailable> {
     // Which of a rectangle's three vertices is its corner (the one between
     // the other two) differs by vertex program: the title's tiled lighting
     // comes as top left, bottom left, top right (the first; with 1 its
@@ -571,7 +699,10 @@ pub(crate) fn translate_rect_continuation(host: &Host, hash: &str, container: &[
     let (known, other) = CORNERS.get_or_init(|| {
         let mut known: HashMap<String, u32> = HashMap::new();
         let mut other = 0;
-        for pair in std::env::var("XH_GPU_RECT_CORNERS").unwrap_or_default().split(',') {
+        for pair in std::env::var("XH_GPU_RECT_CORNERS")
+            .unwrap_or_default()
+            .split(',')
+        {
             if let Some((hash, corner)) = pair.trim().split_once(':')
                 && let Ok(corner) = corner.parse::<u32>()
                 && corner < 3
@@ -586,7 +717,13 @@ pub(crate) fn translate_rect_continuation(host: &Host, hash: &str, container: &[
         (known, other)
     });
     let corner = known.get(hash).copied().unwrap_or(*other);
-    let slot = SHADERS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry((Stage::Vertex, format!("{hash}-rect{corner}"))).or_default().clone();
+    let slot = SHADERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .entry((Stage::Vertex, format!("{hash}-rect{corner}")))
+        .or_default()
+        .clone();
     slot.get_or_init(|| {
         let made = objc2::rc::autoreleasepool(|_| make(host, Stage::Vertex, hash, container, None, Some(corner), false));
         if let Err(e) = &made {
@@ -602,8 +739,18 @@ pub(crate) fn translate_rect_continuation(host: &Host, hash: &str, container: &[
 /// converter's dual-source form). The plain form has no such output and
 /// Metal refused those pipelines (35 of the world's: lighting of some
 /// material classes, transmittance blends).
-pub(crate) fn translate_pixel_dual(host: &Host, hash: &str, container: &[u8]) -> Result<Arc<MetalShader>, Unavailable> {
-    let slot = SHADERS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry((Stage::Pixel, format!("{hash}-dual"))).or_default().clone();
+pub(crate) fn translate_pixel_dual(
+    host: &Host,
+    hash: &str,
+    container: &[u8],
+) -> Result<Arc<MetalShader>, Unavailable> {
+    let slot = SHADERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .entry((Stage::Pixel, format!("{hash}-dual")))
+        .or_default()
+        .clone();
     slot.get_or_init(|| {
         let made = objc2::rc::autoreleasepool(|_| make(host, Stage::Pixel, hash, container, None, None, true));
         match &made {
@@ -623,7 +770,11 @@ static LARGE: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None
 /// function): asked of Metal itself, with a pipeline of the function and a
 /// fragment function of ours (Metal lays the vertex out with its own
 /// padding; no formula here matched it).
-fn mesh_too_large(host: &Host, function: &ProtocolObject<dyn MTLFunction>, info: &xsm::reflection::MeshInfo) -> Option<(u64, u64)> {
+fn mesh_too_large(
+    host: &Host,
+    function: &ProtocolObject<dyn MTLFunction>,
+    info: &xsm::reflection::MeshInfo,
+) -> Option<(u64, u64)> {
     use objc2_metal::{MTLMeshRenderPipelineDescriptor, MTLPipelineOption, MTLPixelFormat};
     struct Probe(Option<Retained<ProtocolObject<dyn MTLFunction>>>);
     // SAFETY: a Metal function is used from any thread.
@@ -648,8 +799,16 @@ fn mesh_too_large(host: &Host, function: &ProtocolObject<dyn MTLFunction>, info:
     d.setMaxTotalThreadsPerMeshThreadgroup(info.num_threads.iter().product::<u32>().max(1) as usize);
     d.setPayloadMemoryLength(info.max_payload_size_in_bytes as usize);
     // SAFETY: one of eight attachments.
-    unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::RGBA8Unorm);
-    let error = host.device.newRenderPipelineStateWithMeshDescriptor_options_reflection_error(&d, MTLPipelineOption::None, None).err()?;
+    unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }
+        .setPixelFormat(MTLPixelFormat::RGBA8Unorm);
+    let error = host
+        .device
+        .newRenderPipelineStateWithMeshDescriptor_options_reflection_error(
+            &d,
+            MTLPipelineOption::None,
+            None,
+        )
+        .err()?;
     mesh_size_error(&error.localizedDescription().to_string())
 }
 
@@ -659,7 +818,10 @@ fn mesh_size_error(text: &str) -> Option<(u64, u64)> {
         let rest = &text[text.find(after)? + after.len()..];
         rest[..rest.find(')')?].trim().parse().ok()
     };
-    Some((number("Total mesh size (")?, number("maximum mesh size allowed (")?))
+    Some((
+        number("Total mesh size (")?,
+        number("maximum mesh size allowed (")?,
+    ))
 }
 
 /// Where the vertex cap found for a mesh shader is kept between runs (the
@@ -669,7 +831,11 @@ fn mesh_size_error(text: &str) -> Option<(u64, u64)> {
 fn mesh_cap_file(hash: &str) -> Option<std::path::PathBuf> {
     let t = translator().ok()?;
     let dir = if t.options().backend.direct() {
-        let print = victory_shader::emit::msl_fingerprint().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
+        let print = victory_shader::emit::msl_fingerprint()
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+            });
         format!("mesh-caps-{print:016x}")
     } else {
         "mesh-caps".to_owned()
@@ -679,7 +845,8 @@ fn mesh_cap_file(hash: &str) -> Option<std::path::PathBuf> {
 
 /// Programs built clamped, those `xsm::policy` excluded (`all,-...`), and draw stages
 /// built with `x * x` plain: counted per translation asked (logged with the run's totals).
-pub(crate) static CLAMP_COUNTS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+pub(crate) static CLAMP_COUNTS: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// The exact forms the host asks for this program (`xsm::policy`, `XH_SHADER_CLAMP_LOADS`,
 /// `XH_SHADER_SQUARE_PLAIN`): `None` asks for nothing, the form and cache key of before.
@@ -702,16 +869,33 @@ fn load_form(hash: &str, stage: Stage, container: &[u8]) -> Option<(u8, bool)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn translated(hash: &str, container: &[u8], stage: Stage, cap: u32, link: Option<&[(String, u32)]>, rect: Option<u32>, dual: bool, direct: bool) -> Result<xsm::MetalShader, Unavailable> {
+fn translated(
+    hash: &str,
+    container: &[u8],
+    stage: Stage,
+    cap: u32,
+    link: Option<&[(String, u32)]>,
+    rect: Option<u32>,
+    dual: bool,
+    direct: bool,
+) -> Result<xsm::MetalShader, Unavailable> {
     // (A draw stage that writes through a view keeps the bounds checks:
     // its stores past a view's end went into title memory, the title's
     // allocator then faulted, runs q3 to q6.)
-    let checked = stage == Stage::Compute || used_resources(container).iter().any(|u| u.kind == victory_shader::native::ResourceType::Uav);
+    let checked = stage == Stage::Compute
+        || used_resources(container)
+            .iter()
+            .any(|u| u.kind == victory_shader::native::ResourceType::Uav);
     let translator = translator_for(checked, dual, direct)?;
     let form = load_form(hash, stage, container);
-    victory_shader::emit::with_load_form(form, || translator.translate_variant(container, stage, None, cap, link, rect)).map_err(|e| match &e {
+    victory_shader::emit::with_load_form(form, || {
+        translator.translate_variant(container, stage, None, cap, link, rect)
+    })
+    .map_err(|e| match &e {
         xsm::Error::Load(_) => Unavailable::NoTranslator(e.to_string()),
-        xsm::Error::Translate(_) | xsm::Error::StageMismatch { .. } => Unavailable::Translate(e.category()),
+        xsm::Error::Translate(_) | xsm::Error::StageMismatch { .. } => {
+            Unavailable::Translate(e.category())
+        }
         _ => Unavailable::Convert(e.category()),
     })
 }
@@ -721,22 +905,43 @@ fn metallib_override(stage: Stage, hash: &str) -> Option<Vec<u8>> {
         return None;
     }
     static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
-    let dir = DIR.get_or_init(|| std::env::var_os("XH_GPU_METALLIB_DIR").filter(|s| !s.is_empty()).map(std::path::PathBuf::from)).as_ref()?;
+    let dir = DIR
+        .get_or_init(|| {
+            std::env::var_os("XH_GPU_METALLIB_DIR")
+                .filter(|s| !s.is_empty())
+                .map(std::path::PathBuf::from)
+        })
+        .as_ref()?;
     let path = dir.join(format!("{hash}.compute.metallib"));
     std::fs::read(path).ok()
 }
 
 /// `linked`: the name the linked form's vertex cap is kept under, and the
 /// outputs its pixel program reads ([`translate_mesh_linked`]).
-fn make(host: &Host, stage: Stage, hash: &str, container: &[u8], linked: Option<(&str, &[(String, u32)])>, rect: Option<u32>, dual: bool) -> Result<MetalShader, Unavailable> {
+fn make(
+    host: &Host,
+    stage: Stage,
+    hash: &str,
+    container: &[u8],
+    linked: Option<(&str, &[(String, u32)])>,
+    rect: Option<u32>,
+    dual: bool,
+) -> Result<MetalShader, Unavailable> {
     let (cap_name, link) = match linked {
         Some((name, read)) => (name, Some(read)),
         None => (hash, None),
     };
     // A mesh shader's vertex cap (0: none), `XH_GPU_MESH_FIT=0`: never one.
     static FIT: OnceLock<bool> = OnceLock::new();
-    let fit = stage == Stage::Mesh && *FIT.get_or_init(|| std::env::var("XH_GPU_MESH_FIT").map_or(true, |v| v != "0"));
-    let known: Option<u32> = if fit { mesh_cap_file(cap_name).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|v| v.trim().parse().ok()) } else { None };
+    let fit = stage == Stage::Mesh
+        && *FIT.get_or_init(|| std::env::var("XH_GPU_MESH_FIT").map_or(true, |v| v != "0"));
+    let known: Option<u32> = if fit {
+        mesh_cap_file(cap_name)
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|v| v.trim().parse().ok())
+    } else {
+        None
+    };
     let mut cap = known.unwrap_or(0);
     // Direct bind (`XH_GPU_DIRECT_BIND=compute`): compute programs. A hand-written kernel
     // says by its entry point's name which binding it was written for; one written for
@@ -744,22 +949,42 @@ fn make(host: &Host, stage: Stage, hash: &str, container: &[u8], linked: Option<
     // (`XH_GPU_DIRECT_NOT=<hashes>`: these programs keep the old binding and the old
     // translation inside a direct-bind session, without a hand-written kernel.)
     let classic = super::direct::kept_classic(hash);
-    let over = if classic { None } else { metallib_override(stage, hash) };
+    let over = if classic {
+        None
+    } else {
+        metallib_override(stage, hash)
+    };
     // (`XH_GPU_DIRECT_BIND=all`, stage 2: the stages of draws too.)
     let direct = if classic {
         false
     } else if stage == Stage::Compute {
-        super::direct::compute() && over.as_ref().is_none_or(|bytes| bytes.windows(victory_shader::emit::MSL_ENTRY_DIRECT.len()).any(|w| w == victory_shader::emit::MSL_ENTRY_DIRECT.as_bytes()))
+        super::direct::compute()
+            && over.as_ref().is_none_or(|bytes| {
+                bytes
+                    .windows(victory_shader::emit::MSL_ENTRY_DIRECT.len())
+                    .any(|w| w == victory_shader::emit::MSL_ENTRY_DIRECT.as_bytes())
+            })
     } else {
         super::direct::draws()
     };
     let mut info = translated(hash, container, stage, cap, link, rect, dual, direct)?;
     if let Some(bytes) = over {
-        tracing::info!(hash, bytes = bytes.len(), direct, "XH_GPU_METALLIB_DIR: loaded override compute metallib");
+        tracing::info!(
+            hash,
+            bytes = bytes.len(),
+            direct,
+            "XH_GPU_METALLIB_DIR: loaded override compute metallib"
+        );
         info.metallib = bytes;
-        info.entry_point = if direct { victory_shader::emit::MSL_ENTRY_DIRECT } else { victory_shader::emit::MSL_ENTRY }.to_owned();
+        info.entry_point = if direct {
+            victory_shader::emit::MSL_ENTRY_DIRECT
+        } else {
+            victory_shader::emit::MSL_ENTRY
+        }
+        .to_owned();
     }
-    let (mut function, mut spilled_metallib) = library(host, &info).map_err(Unavailable::Library)?;
+    let (mut function, mut spilled_metallib) =
+        library(host, &info).map_err(Unavailable::Library)?;
     if fit && known.is_none() {
         // Metal refuses a mesh whose outputs at the declared maxima pass
         // its 32 KiB (757 of the world's pipelines, the ground and the
@@ -767,14 +992,26 @@ fn make(host: &Host, stage: Stage, hash: &str, container: &[u8], linked: Option<
         // takes it. The whole excess is taken off the vertices (the
         // primitives' share is small), so a second round is rare.
         for _ in 0..6 {
-            let xsm::StageInfo::Mesh(mesh) = &info.reflection.stage else { break };
-            let Some((total, limit)) = mesh_too_large(host, &function.function, mesh) else { break };
+            let xsm::StageInfo::Mesh(mesh) = &info.reflection.stage else {
+                break;
+            };
+            let Some((total, limit)) = mesh_too_large(host, &function.function, mesh) else {
+                break;
+            };
             let vertices = u64::from(mesh.max_vertex_output_count);
             let next = (vertices * limit / total.max(1)).min(vertices.saturating_sub(1)) as u32;
             if next == 0 {
                 break;
             }
-            tracing::info!(hash, linked = link.is_some(), total, limit, vertices, cap = next, "a mesh shader past Metal's mesh size: fewer vertices declared");
+            tracing::info!(
+                hash,
+                linked = link.is_some(),
+                total,
+                limit,
+                vertices,
+                cap = next,
+                "a mesh shader past Metal's mesh size: fewer vertices declared"
+            );
             cap = next;
             info = translated(hash, container, stage, cap, link, rect, dual, direct)?;
             let next_lib = library(host, &info).map_err(Unavailable::Library)?;
@@ -789,13 +1026,23 @@ fn make(host: &Host, stage: Stage, hash: &str, container: &[u8], linked: Option<
     // (Past the mesh size as it is: its pipelines with a pixel stage get
     // the linked form.)
     if link.is_none() && cap != 0 {
-        LARGE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(hash.to_owned());
+        LARGE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(Default::default)
+            .insert(hash.to_owned());
     }
     if link.is_some() {
         static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if n < 8 || n.is_power_of_two() {
-            tracing::info!(hash, n, cap, outputs_read = link.map_or(0, <[_]>::len), "a mesh shader linked to its pixel program's reads (cap 0: all its vertices fit)");
+            tracing::info!(
+                hash,
+                n,
+                cap,
+                outputs_read = link.map_or(0, <[_]>::len),
+                "a mesh shader linked to its pixel program's reads (cap 0: all its vertices fit)"
+            );
         }
     }
     // (`XH_GPU_CONSERVATIVE_MSAA=all`: whether a pixel program shades per sample, read
@@ -811,40 +1058,70 @@ fn make(host: &Host, stage: Stage, hash: &str, container: &[u8], linked: Option<
     let mut entries: Vec<[u64; 3]> = Vec::new();
     for s in &info.host.static_samplers {
         let desc = sampler::Desc::of_static(s);
-        let state = sampler::state(host, &desc).ok_or_else(|| Unavailable::Library("no sampler state for an immediate sampler".to_owned()))?;
-        entries.push([state.gpuResourceID().to_raw(), 0, u64::from(desc.bias.to_bits())]);
+        let state = sampler::state(host, &desc).ok_or_else(|| {
+            Unavailable::Library("no sampler state for an immediate sampler".to_owned())
+        })?;
+        entries.push([
+            state.gpuResourceID().to_raw(),
+            0,
+            u64::from(desc.bias.to_bits()),
+        ]);
         states.push(state);
     }
     let samplers = match NonNull::new(entries.as_mut_ptr()) {
         Some(bytes) if !entries.is_empty() => {
             // SAFETY: `entries` holds the bytes copied.
             let buffer = unsafe {
-                host.device.newBufferWithBytes_length_options(bytes.cast(), entries.len() * 24, MTLResourceOptions::StorageModeShared)
+                host.device.newBufferWithBytes_length_options(
+                    bytes.cast(),
+                    entries.len() * 24,
+                    MTLResourceOptions::StorageModeShared,
+                )
             };
-            Some(Shared(buffer.ok_or_else(|| Unavailable::Library("no buffer for the immediate samplers".to_owned()))?))
+            Some(Shared(buffer.ok_or_else(|| {
+                Unavailable::Library("no buffer for the immediate samplers".to_owned())
+            })?))
         }
         _ => None,
     };
     use victory_shader::emit::{SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES};
     let own = |slot: u8| info.host.root_srvs.contains(&slot) || info.host.root_uavs.contains(&slot);
     let (bvh_builder, atomic_sites) = cached_meta(hash, stage, container);
-    let ambient = (stage == Stage::Compute).then(|| super::ambient::role(container)).flatten();
+    let ambient = (stage == Stage::Compute)
+        .then(|| super::ambient::role(container))
+        .flatten();
     if super::heaps::tables_own_asked() {
         use std::sync::atomic::Ordering::Relaxed;
         // (On the thread that makes the pipeline: a pipeline worker.)
         let closed = tables_closed_kept(hash, container);
         if !closed && super::heaps::own::OPEN.fetch_add(1, Relaxed) < 8 {
-            tracing::warn!(hash, "XH_GPU_HEAP_TABLES_OWN: this program reads a root table at a computed offset or outside its listed resources (or could not be analysed): the transient part of the heap is looked at by every sync again, from now on");
+            tracing::warn!(
+                hash,
+                "XH_GPU_HEAP_TABLES_OWN: this program reads a root table at a computed offset or outside its listed resources (or could not be analysed): the transient part of the heap is looked at by every sync again, from now on"
+            );
         }
     }
-    let upscaler = stage == Stage::Compute && [&b"fsr4_model"[..], b"ffx_fsr"].iter().any(|name| container.windows(name.len()).any(|w| w == *name));
-    let wire_skip = stage == Stage::Compute && (upscaler || super::wire::skip_compute_container(container));
+    let upscaler = stage == Stage::Compute
+        && [&b"fsr4_model"[..], b"ffx_fsr"]
+            .iter()
+            .any(|name| container.windows(name.len()).any(|w| w == *name));
+    let wire_skip =
+        stage == Stage::Compute && (upscaler || super::wire::skip_compute_container(container));
     let concurrent_family = if stage == Stage::Compute {
-        if container.windows(b"CS_RaytracingResolve".len()).any(|w| w == b"CS_RaytracingResolve") {
+        if container
+            .windows(b"CS_RaytracingResolve".len())
+            .any(|w| w == b"CS_RaytracingResolve")
+        {
             1
-        } else if container.windows(b"CS_Gather_Classified".len()).any(|w| w == b"CS_Gather_Classified") {
+        } else if container
+            .windows(b"CS_Gather_Classified".len())
+            .any(|w| w == b"CS_Gather_Classified")
+        {
             2
-        } else if container.windows(b"CS_GatherRaymarchedLocalLights".len()).any(|w| w == b"CS_GatherRaymarchedLocalLights") {
+        } else if container
+            .windows(b"CS_GatherRaymarchedLocalLights".len())
+            .any(|w| w == b"CS_GatherRaymarchedLocalLights")
+        {
             3
         } else if [
             &b"CS_BatchCullMeshlets"[..],
@@ -896,9 +1173,16 @@ fn make(host: &Host, stage: Stage, hash: &str, container: &[u8], linked: Option<
     Ok(MetalShader {
         stage,
         hash: hash.to_owned(),
-        compiled: Mutex::new(Some(CompiledFn { function: function.function, _library: function.library })),
+        compiled: Mutex::new(Some(CompiledFn {
+            function: function.function,
+            _library: function.library,
+        })),
         spilled_metallib,
-        last_fn_frame: std::sync::atomic::AtomicU32::new(super::stats::C.frames.load(std::sync::atomic::Ordering::Relaxed) as u32),
+        last_fn_frame: std::sync::atomic::AtomicU32::new(
+            super::stats::C
+                .frames
+                .load(std::sync::atomic::Ordering::Relaxed) as u32,
+        ),
         atomic_sites,
         picks_from_heap,
         cpu_picks,
@@ -920,7 +1204,11 @@ fn make(host: &Host, stage: Stage, hash: &str, container: &[u8], linked: Option<
 
 /// Cached `(bvh_builder, atomic_sites)` per shader hash beside the shader cache
 /// (`shader-meta-v1/<hash>`), avoiding ~18,000 full GFX10 decodes on warm startup.
-fn cached_meta(hash: &str, stage: Stage, container: &[u8]) -> (bool, Vec<super::atomic_textures::Site>) {
+fn cached_meta(
+    hash: &str,
+    stage: Stage,
+    container: &[u8],
+) -> (bool, Vec<super::atomic_textures::Site>) {
     use super::atomic_textures::Site;
     static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     let dir = DIR.get_or_init(|| {
@@ -939,9 +1227,17 @@ fn cached_meta(hash: &str, stage: Stage, container: &[u8]) -> (bool, Vec<super::
             for i in 0..n {
                 let off = 2 + i * 6;
                 let has_off = bytes[off] != 0;
-                let dword = u32::from_le_bytes([bytes[off + 1], bytes[off + 2], bytes[off + 3], bytes[off + 4]]);
+                let dword = u32::from_le_bytes([
+                    bytes[off + 1],
+                    bytes[off + 2],
+                    bytes[off + 3],
+                    bytes[off + 4],
+                ]);
                 let sz = u64::from(bytes[off + 5]);
-                sites.push(Site { offset_dwords: has_off.then_some(dword), bytes: sz });
+                sites.push(Site {
+                    offset_dwords: has_off.then_some(dword),
+                    bytes: sz,
+                });
             }
             return (stage == Stage::Compute && bvh, sites);
         }
@@ -969,9 +1265,15 @@ fn cached_meta(hash: &str, stage: Stage, container: &[u8]) -> (bool, Vec<super::
 pub(crate) fn is_bvh_builder_or_stores(container: &[u8]) -> bool {
     use victory_shader::gfx10::{Encoding, decode};
     use victory_shader::{Container, FourCC};
-    let Ok(c) = Container::parse(container) else { return false };
-    let Some(part) = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) else { return false };
-    let Ok(programs) = victory_shader::native_programs(part.data) else { return false };
+    let Ok(c) = Container::parse(container) else {
+        return false;
+    };
+    let Some(part) = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) else {
+        return false;
+    };
+    let Ok(programs) = victory_shader::native_programs(part.data) else {
+        return false;
+    };
     programs.iter().any(|p| {
         if victory_shader::spill::is_spilled(p) {
             return true;
@@ -981,7 +1283,9 @@ pub(crate) fn is_bvh_builder_or_stores(container: &[u8]) -> bool {
         };
         code.iter().any(|i| {
             matches!(i.encoding, Encoding::Flat | Encoding::Global)
-                && i.name().is_none_or(|n| (n.contains("store") || n.contains("atomic")) && !n.contains("scratch"))
+                && i.name().is_none_or(|n| {
+                    (n.contains("store") || n.contains("atomic")) && !n.contains("scratch")
+                })
         })
     })
 }
@@ -991,7 +1295,9 @@ pub(crate) fn is_bvh_builder_or_stores(container: &[u8]) -> bool {
 pub(crate) fn skip_rt_resolve(stage: &str, container: &[u8]) -> bool {
     stage == "compute"
         && !super::ambient::rt_resolve_enabled()
-        && container.windows(b"CS_RaytracingResolve".len()).any(|w| w == b"CS_RaytracingResolve")
+        && container
+            .windows(b"CS_RaytracingResolve".len())
+            .any(|w| w == b"CS_RaytracingResolve")
 }
 
 /// The descriptors the container's program reads, as its metadata lists
@@ -1014,29 +1320,57 @@ pub(crate) fn tables_closed(container: &[u8]) -> bool {
     use victory_shader::{HwStage, ResourceType, RootType, resource};
     let closed = || -> Option<bool> {
         let c = victory_shader::Container::parse(container).ok()?;
-        let part = c.part(victory_shader::FourCC::DXIL).or(c.part(victory_shader::FourCC::ACCC))?;
-        let native = victory_shader::native_programs(part.data).ok()?.into_iter().find(|p| matches!(p.stage, HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms))?;
+        let part = c
+            .part(victory_shader::FourCC::DXIL)
+            .or(c.part(victory_shader::FourCC::ACCC))?;
+        let native = victory_shader::native_programs(part.data)
+            .ok()?
+            .into_iter()
+            .find(|p| {
+                matches!(
+                    p.stage,
+                    HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms
+                )
+            })?;
         let p = victory_shader::spill::build(&native).ok()?;
         let st = (container.len() <= 32_768).then(|| victory_shader::structure::structure(&p));
-        let res = resource::track(&p, &native.layout, native.stage, st.as_ref().and_then(|r| r.as_ref().ok())).ok()?;
-        let samplers: Vec<resource::Site> = res
-            .descriptors
-            .iter()
-            .filter(|d| d.role == resource::Role::Sampler)
-            .flat_map(|d| d.source.leaves())
-            .filter_map(|leaf| match leaf {
-                resource::Source::Loaded { load, .. } | resource::Source::Fetched { load, .. } => Some(*load),
-                _ => None,
-            })
-            .collect();
+        let res = resource::track(
+            &p,
+            &native.layout,
+            native.stage,
+            st.as_ref().and_then(|r| r.as_ref().ok()),
+        )
+        .ok()?;
+        let samplers: Vec<resource::Site> =
+            res.descriptors
+                .iter()
+                .filter(|d| d.role == resource::Role::Sampler)
+                .flat_map(|d| d.source.leaves())
+                .filter_map(|leaf| match leaf {
+                    resource::Source::Loaded { load, .. }
+                    | resource::Source::Fetched { load, .. } => Some(*load),
+                    _ => None,
+                })
+                .collect();
         Some(res.scalar.iter().all(|(site, a)| {
-            let Some(param) = native.layout.get(a.param).filter(|p| p.root == RootType::Table) else { return true };
+            let Some(param) = native
+                .layout
+                .get(a.param)
+                .filter(|p| p.root == RootType::Table)
+            else {
+                return true;
+            };
             if a.dynamic.is_some() {
                 return false;
             }
             let sampler = samplers.contains(site);
             let record = if sampler { 16 } else { 32 };
-            native.used.iter().any(|u| u.root == RootType::Table && u.slot == param.slot && (u.kind == ResourceType::Sampler) == sampler && u.table_offset_dwords * 4 / record == a.offset / record)
+            native.used.iter().any(|u| {
+                u.root == RootType::Table
+                    && u.slot == param.slot
+                    && (u.kind == ResourceType::Sampler) == sampler
+                    && u.table_offset_dwords * 4 / record == a.offset / record
+            })
         }))
     };
     closed().unwrap_or(false)
@@ -1053,15 +1387,28 @@ pub(crate) fn tables_closed(container: &[u8]) -> bool {
 fn tables_closed_kept(hash: &str, container: &[u8]) -> bool {
     use super::heaps::own;
     use std::sync::atomic::Ordering::Relaxed;
-    static KNOWN: std::sync::Mutex<Option<std::collections::HashMap<String, bool>>> = std::sync::Mutex::new(None);
-    if let Some(&closed) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).get(hash) {
+    static KNOWN: std::sync::Mutex<Option<std::collections::HashMap<String, bool>>> =
+        std::sync::Mutex::new(None);
+    if let Some(&closed) = KNOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(Default::default)
+        .get(hash)
+    {
         own::KNOWN_HITS.fetch_add(1, Relaxed);
         return closed;
     }
     static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     let dir = DIR.get_or_init(|| {
-        let print = victory_shader::emit::translation_fingerprint().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
-        let dir = translator().ok()?.cache_dir()?.join(format!("tables-closed-{print:016x}"));
+        let print = victory_shader::emit::translation_fingerprint()
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+            });
+        let dir = translator()
+            .ok()?
+            .cache_dir()?
+            .join(format!("tables-closed-{print:016x}"));
         std::fs::create_dir_all(&dir).ok()?;
         Some(dir)
     });
@@ -1080,7 +1427,11 @@ fn tables_closed_kept(hash: &str, container: &[u8]) -> bool {
     });
     if list.contains(hash) {
         own::LIST_HITS.fetch_add(1, Relaxed);
-        KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(hash.to_owned(), true);
+        KNOWN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(Default::default)
+            .insert(hash.to_owned(), true);
         return true;
     }
     let file = dir.as_ref().map(|d| d.join(hash));
@@ -1104,7 +1455,11 @@ fn tables_closed_kept(hash: &str, container: &[u8]) -> bool {
             closed
         }
     };
-    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(hash.to_owned(), closed);
+    KNOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(Default::default)
+        .insert(hash.to_owned(), closed);
     closed
 }
 
@@ -1115,7 +1470,13 @@ fn tables_closed_kept(hash: &str, container: &[u8]) -> bool {
 fn closed_list(text: &str, fingerprint: &[u8]) -> Option<std::collections::HashSet<String>> {
     let mut lines = text.lines();
     let source = lines.next()?.strip_prefix("# victory-shader ")?.trim();
-    (source.len() == 32 && fingerprint.starts_with(source.as_bytes())).then(|| lines.map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect())
+    (source.len() == 32 && fingerprint.starts_with(source.as_bytes())).then(|| {
+        lines
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// `XH_GPU_HEAP_PICKS_COMPUTED=0`: a pick whose index the CPU works out
@@ -1125,7 +1486,9 @@ fn closed_list(text: &str, fingerprint: &[u8]) -> Option<std::collections::HashS
 /// its slots are still said to be read.
 fn computed_picks_exact() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("XH_GPU_HEAP_PICKS_COMPUTED").map_or(true, |v| v.trim() != "0"))
+    *ON.get_or_init(|| {
+        std::env::var("XH_GPU_HEAP_PICKS_COMPUTED").map_or(true, |v| v.trim() != "0")
+    })
 }
 
 /// A program's picks from the resource heap: all of them when the CPU knows
@@ -1134,35 +1497,58 @@ fn computed_picks_exact() -> bool {
 /// analysis (`victory_shader::resource::heap_picks`, which structures the
 /// whole program) is kept as text beside the shader cache, by the
 /// translator's fingerprint.
-fn cpu_picks(hash: &str, container: &[u8]) -> (Option<Vec<victory_shader::resource::HeapPick>>, Vec<victory_shader::resource::HeapPick>) {
+fn cpu_picks(
+    hash: &str,
+    container: &[u8],
+) -> (
+    Option<Vec<victory_shader::resource::HeapPick>>,
+    Vec<victory_shader::resource::HeapPick>,
+) {
     use victory_shader::resource::PickIndex;
     // Huge ray-tracing/material shaders (>32 KiB, e.g. CS_RaytracingResolve*)
     // always index the resource heap with GPU-computed material/hit indices
     // (`PickIndex::Gpu`), while running full BDD `structure()` on them
     // pegs all pipeline worker threads for minutes. Skip them directly.
-    if container.len() > 32_768 || container.windows(b"CS_RaytracingResolve".len()).any(|w| w == b"CS_RaytracingResolve") {
+    if container.len() > 32_768
+        || container
+            .windows(b"CS_RaytracingResolve".len())
+            .any(|w| w == b"CS_RaytracingResolve")
+    {
         return (None, Vec::new());
     }
     static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     let file = DIR
         .get_or_init(|| {
-            let print = victory_shader::emit::translation_fingerprint().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
-            let dir = translator().ok()?.cache_dir()?.join(format!("cpu-picks-{print:016x}"));
+            let print = victory_shader::emit::translation_fingerprint()
+                .iter()
+                .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+                    (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+                });
+            let dir = translator()
+                .ok()?
+                .cache_dir()?
+                .join(format!("cpu-picks-{print:016x}"));
             std::fs::create_dir_all(&dir).ok()?;
             Some(dir)
         })
         .as_ref()
         .map(|d| d.join(hash));
-    let kept = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|text| picks_text::read(&text));
+    let kept = file
+        .as_ref()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|text| picks_text::read(&text));
     let picks = match kept {
         Some(picks) => picks,
         None => {
-            let mut picks = victory_shader::resource::heap_picks_of_container(container).unwrap_or_default();
+            let mut picks =
+                victory_shader::resource::heap_picks_of_container(container).unwrap_or_default();
             // (Each distinct pick once: a material reads one index for many
             // samples, 47 picks of 12 slots in `PS_DeferredTextured` 659fd970.)
             let mut distinct: Vec<victory_shader::resource::HeapPick> = Vec::new();
             for pick in picks.drain(..) {
-                if !distinct.iter().any(|d| d.offset == pick.offset && d.shift == pick.shift && d.index == pick.index) {
+                if !distinct.iter().any(|d| {
+                    d.offset == pick.offset && d.shift == pick.shift && d.index == pick.index
+                }) {
                     distinct.push(pick);
                 }
             }
@@ -1172,11 +1558,20 @@ fn cpu_picks(hash: &str, container: &[u8]) -> (Option<Vec<victory_shader::resour
             distinct
         }
     };
-    let unknown = |p: &victory_shader::resource::HeapPick| p.index == PickIndex::Gpu || (!computed_picks_exact() && matches!(p.index, PickIndex::Computed(_)));
+    let unknown = |p: &victory_shader::resource::HeapPick| {
+        p.index == PickIndex::Gpu
+            || (!computed_picks_exact() && matches!(p.index, PickIndex::Computed(_)))
+    };
     if !picks.is_empty() && !picks.iter().any(unknown) {
         return (Some(picks), Vec::new());
     }
-    (None, picks.into_iter().filter(|p| p.index != PickIndex::Gpu).collect())
+    (
+        None,
+        picks
+            .into_iter()
+            .filter(|p| p.index != PickIndex::Gpu)
+            .collect(),
+    )
 }
 
 /// [`cpu_picks`] kept as text: a pick a line, `offset shift dwords index`,
@@ -1206,7 +1601,11 @@ mod picks_text {
                 Ok(())
             }
             D::Shl(a, n) | D::Shr(a, n) => {
-                let _ = write!(out, " {} {n}", if matches!(d, D::Shl(..)) { "<" } else { ">" });
+                let _ = write!(
+                    out,
+                    " {} {n}",
+                    if matches!(d, D::Shl(..)) { "<" } else { ">" }
+                );
                 dword(a, out);
                 Ok(())
             }
@@ -1223,7 +1622,11 @@ mod picks_text {
                 PickIndex::RootConstant { slot, dword } => {
                     let _ = write!(out, " R {slot} {dword}");
                 }
-                PickIndex::TableConstantBuffer { table, entry, field } => {
+                PickIndex::TableConstantBuffer {
+                    table,
+                    entry,
+                    field,
+                } => {
                     let _ = write!(out, " T {table} {entry} {field}");
                 }
                 PickIndex::Computed(d) => {
@@ -1247,10 +1650,20 @@ mod picks_text {
         }
         Some(match words.next()? {
             "k" => D::Const(number(words)?),
-            "r" => D::RootConstant { slot: number(words)?, dword: number(words)? },
-            "b" => D::TableBuffer { table: number(words)?, entry: number(words)?, at: Box::new(parse(words, depth + 1)?) },
+            "r" => D::RootConstant {
+                slot: number(words)?,
+                dword: number(words)?,
+            },
+            "b" => D::TableBuffer {
+                table: number(words)?,
+                entry: number(words)?,
+                at: Box::new(parse(words, depth + 1)?),
+            },
             op @ ("+" | "|" | "&" | "*") => {
-                let (a, b) = (Box::new(parse(words, depth + 1)?), Box::new(parse(words, depth + 1)?));
+                let (a, b) = (
+                    Box::new(parse(words, depth + 1)?),
+                    Box::new(parse(words, depth + 1)?),
+                );
                 match op {
                     "+" => D::Add(a, b),
                     "|" => D::Or(a, b),
@@ -1261,7 +1674,11 @@ mod picks_text {
             op @ ("<" | ">") => {
                 let n = number(words)?;
                 let a = Box::new(parse(words, depth + 1)?);
-                if op == "<" { D::Shl(a, n) } else { D::Shr(a, n) }
+                if op == "<" {
+                    D::Shl(a, n)
+                } else {
+                    D::Shr(a, n)
+                }
             }
             _ => return None,
         })
@@ -1276,11 +1693,22 @@ mod picks_text {
         let mut out = Vec::new();
         for line in lines {
             let mut words = line.split_ascii_whitespace();
-            let (offset, shift, dwords) = (number(&mut words)?, number(&mut words)?, number(&mut words)?);
+            let (offset, shift, dwords) = (
+                number(&mut words)?,
+                number(&mut words)?,
+                number(&mut words)?,
+            );
             let index = match words.next()? {
                 "F" => PickIndex::Fixed,
-                "R" => PickIndex::RootConstant { slot: number(&mut words)?, dword: number(&mut words)? },
-                "T" => PickIndex::TableConstantBuffer { table: number(&mut words)?, entry: number(&mut words)?, field: number(&mut words)? },
+                "R" => PickIndex::RootConstant {
+                    slot: number(&mut words)?,
+                    dword: number(&mut words)?,
+                },
+                "T" => PickIndex::TableConstantBuffer {
+                    table: number(&mut words)?,
+                    entry: number(&mut words)?,
+                    field: number(&mut words)?,
+                },
                 "C" => PickIndex::Computed(Box::new(parse(&mut words, 0)?)),
                 "G" => PickIndex::Gpu,
                 _ => return None,
@@ -1288,7 +1716,13 @@ mod picks_text {
             if words.next().is_some() {
                 return None;
             }
-            out.push(HeapPick { site: (0, 0), offset, shift, dwords, index });
+            out.push(HeapPick {
+                site: (0, 0),
+                offset,
+                shift,
+                dwords,
+                index,
+            });
         }
         Some(out)
     }
@@ -1299,19 +1733,82 @@ mod picks_text {
 
         #[test]
         fn picks_kept_as_text_read_back_the_same() {
-            let row = D::Add(Box::new(D::RootConstant { slot: 4, dword: 1 }), Box::new(D::Const(28)));
+            let row = D::Add(
+                Box::new(D::RootConstant { slot: 4, dword: 1 }),
+                Box::new(D::Const(28)),
+            );
             let nested = D::TableBuffer {
                 table: 0,
                 entry: 640,
-                at: Box::new(D::And(Box::new(D::Shr(Box::new(D::Mul(Box::new(D::TableBuffer { table: 1, entry: 224, at: Box::new(D::Const(28)) }), Box::new(D::Const(12)))), 3)), Box::new(D::Or(Box::new(D::Shl(Box::new(D::Const(1)), 4)), Box::new(D::Const(u32::MAX)))))),
+                at: Box::new(D::And(
+                    Box::new(D::Shr(
+                        Box::new(D::Mul(
+                            Box::new(D::TableBuffer {
+                                table: 1,
+                                entry: 224,
+                                at: Box::new(D::Const(28)),
+                            }),
+                            Box::new(D::Const(12)),
+                        )),
+                        3,
+                    )),
+                    Box::new(D::Or(
+                        Box::new(D::Shl(Box::new(D::Const(1)), 4)),
+                        Box::new(D::Const(u32::MAX)),
+                    )),
+                )),
             };
             let picks = vec![
-                HeapPick { site: (0, 0), offset: 0, shift: 5, dwords: 8, index: PickIndex::Computed(Box::new(D::TableBuffer { table: 0, entry: 2752, at: Box::new(row) })) },
-                HeapPick { site: (0, 0), offset: 64, shift: 0, dwords: 4, index: PickIndex::Fixed },
-                HeapPick { site: (0, 0), offset: 0, shift: 5, dwords: 8, index: PickIndex::RootConstant { slot: 3, dword: 2 } },
-                HeapPick { site: (0, 0), offset: 0, shift: 5, dwords: 8, index: PickIndex::TableConstantBuffer { table: 1, entry: 224, field: 44 } },
-                HeapPick { site: (0, 0), offset: 0, shift: 5, dwords: 8, index: PickIndex::Computed(Box::new(nested)) },
-                HeapPick { site: (0, 0), offset: 0, shift: 0, dwords: 8, index: PickIndex::Gpu },
+                HeapPick {
+                    site: (0, 0),
+                    offset: 0,
+                    shift: 5,
+                    dwords: 8,
+                    index: PickIndex::Computed(Box::new(D::TableBuffer {
+                        table: 0,
+                        entry: 2752,
+                        at: Box::new(row),
+                    })),
+                },
+                HeapPick {
+                    site: (0, 0),
+                    offset: 64,
+                    shift: 0,
+                    dwords: 4,
+                    index: PickIndex::Fixed,
+                },
+                HeapPick {
+                    site: (0, 0),
+                    offset: 0,
+                    shift: 5,
+                    dwords: 8,
+                    index: PickIndex::RootConstant { slot: 3, dword: 2 },
+                },
+                HeapPick {
+                    site: (0, 0),
+                    offset: 0,
+                    shift: 5,
+                    dwords: 8,
+                    index: PickIndex::TableConstantBuffer {
+                        table: 1,
+                        entry: 224,
+                        field: 44,
+                    },
+                },
+                HeapPick {
+                    site: (0, 0),
+                    offset: 0,
+                    shift: 5,
+                    dwords: 8,
+                    index: PickIndex::Computed(Box::new(nested)),
+                },
+                HeapPick {
+                    site: (0, 0),
+                    offset: 0,
+                    shift: 0,
+                    dwords: 8,
+                    index: PickIndex::Gpu,
+                },
             ];
             assert_eq!(read(&write(&picks)).as_deref(), Some(&picks[..]));
             assert_eq!(read("picks 0\n"), None);
@@ -1323,11 +1820,22 @@ mod picks_text {
 
 pub(crate) fn used_resources(container: &[u8]) -> Vec<UsedResource> {
     use victory_shader::{Container, FourCC, HwStage};
-    let Ok(c) = Container::parse(container) else { return Vec::new() };
-    let Some(part) = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) else { return Vec::new() };
+    let Ok(c) = Container::parse(container) else {
+        return Vec::new();
+    };
+    let Some(part) = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) else {
+        return Vec::new();
+    };
     victory_shader::native_programs(part.data)
         .ok()
-        .and_then(|programs| programs.into_iter().find(|p| matches!(p.stage, HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms)))
+        .and_then(|programs| {
+            programs.into_iter().find(|p| {
+                matches!(
+                    p.stage,
+                    HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms
+                )
+            })
+        })
         .map(|p| p.used)
         .unwrap_or_default()
 }
@@ -1343,8 +1851,14 @@ mod tests {
         let text = format!("# victory-shader {source}\n512416d975ace48b\n\n000113cc1e1aa543\n");
         let list = super::closed_list(&text, &print).expect("this translator's list");
         assert!(list.len() == 2 && list.contains("512416d975ace48b"));
-        assert!(super::closed_list(&text.replacen(source, &"0".repeat(32), 1), &print).is_none(), "another translator's");
-        assert!(super::closed_list("512416d975ace48b\n", &print).is_none(), "no header");
+        assert!(
+            super::closed_list(&text.replacen(source, &"0".repeat(32), 1), &print).is_none(),
+            "another translator's"
+        );
+        assert!(
+            super::closed_list("512416d975ace48b\n", &print).is_none(),
+            "no header"
+        );
     }
 
     /// `tables_closed`: what cannot be analysed is not closed; a captured
@@ -1354,7 +1868,8 @@ mod tests {
     #[test]
     fn a_program_is_closed_when_the_binds_cover_its_table_reads() {
         assert!(!super::tables_closed(b"not a container"));
-        let path = "/path/to/GTA/analysis/shaders/captured-world/shaders/512416d975ace48b.compute.dxbc";
+        let path =
+            "/path/to/GTA/analysis/shaders/captured-world/shaders/512416d975ace48b.compute.dxbc";
         match std::fs::read(path) {
             Ok(container) => assert!(super::tables_closed(&container)),
             Err(_) => eprintln!("no capture on this machine: only the refusal was tested"),
@@ -1364,11 +1879,24 @@ mod tests {
 
     #[test]
     fn reasons_are_what_is_counted() {
-        assert_eq!(Unavailable::Stage("hull").reason(), "a hull stage, which nothing translates");
-        assert_eq!(Unavailable::Convert("convert: compile 6 (UnsupportedWaveSize)".into()).reason(), "convert: compile 6 (UnsupportedWaveSize)");
+        assert_eq!(
+            Unavailable::Stage("hull").reason(),
+            "a hull stage, which nothing translates"
+        );
+        assert_eq!(
+            Unavailable::Convert("convert: compile 6 (UnsupportedWaveSize)".into()).reason(),
+            "convert: compile 6 (UnsupportedWaveSize)"
+        );
         // Metal's own text is not part of the reason: it differs by shader.
-        assert_eq!(Unavailable::Pipeline("a".into()).reason(), Unavailable::Pipeline("b".into()).reason());
-        assert!(Unavailable::Pipeline("vertex function is missing".into()).to_string().ends_with("vertex function is missing"));
+        assert_eq!(
+            Unavailable::Pipeline("a".into()).reason(),
+            Unavailable::Pipeline("b".into()).reason()
+        );
+        assert!(
+            Unavailable::Pipeline("vertex function is missing".into())
+                .to_string()
+                .ends_with("vertex function is missing")
+        );
     }
 
     /// What is not a shader container is refused by the translator (when
@@ -1376,9 +1904,17 @@ mod tests {
     /// said to be one before anything is looked at.
     #[test]
     fn what_does_not_translate_says_why() {
-        let Some(host) = crate::metal::test_host() else { return };
-        assert_eq!(translate(host, "hull", "00", b"").err(), Some(Unavailable::Stage("hull")));
-        assert_eq!(translate(host, "amplification", "00", b"").err(), Some(Unavailable::Stage("amplification")));
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
+        assert_eq!(
+            translate(host, "hull", "00", b"").err(),
+            Some(Unavailable::Stage("hull"))
+        );
+        assert_eq!(
+            translate(host, "amplification", "00", b"").err(),
+            Some(Unavailable::Stage("amplification"))
+        );
         match translate(host, "vertex", "not-a-container", b"junk").err() {
             Some(Unavailable::Translate(what)) => assert!(what.starts_with("translate:"), "{what}"),
             Some(Unavailable::NoTranslator(_)) => {}
@@ -1392,7 +1928,9 @@ mod tests {
     /// with their paired pixel shader into a real Metal mesh render pipeline.
     #[test]
     fn air_packed_mesh_shaders_fit_full_128_vertices_and_link_with_pixel() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         let dir = "/path/to/GTA/analysis/shaders/captured-world/shaders";
         let mut opts = xsm::Options::default();
         opts.backend = xsm::Backend::Air;
@@ -1403,56 +1941,103 @@ mod tests {
         let mut mesh_fns = Vec::new();
         for hash in ["093c64546c55554e", "ef5409053e14aa82", "2475023fb5517763"] {
             let path = format!("{dir}/{hash}.mesh.dxbc");
-            let Ok(container) = std::fs::read(&path) else { return };
-            let compiled = t.translate_variant(&container, Stage::Mesh, None, 0, None, None).unwrap_or_else(|e| panic!("{hash}: {e}"));
+            let Ok(container) = std::fs::read(&path) else {
+                return;
+            };
+            let compiled = t
+                .translate_variant(&container, Stage::Mesh, None, 0, None, None)
+                .unwrap_or_else(|e| panic!("{hash}: {e}"));
             let xsm::StageInfo::Mesh(mesh) = &compiled.reflection.stage else {
                 panic!("{hash}: expected mesh reflection");
             };
-            assert_eq!(mesh.max_vertex_output_count, 128, "{hash}: expected full v128");
-            let (lib, _) = library(host, &compiled).unwrap_or_else(|e| panic!("{hash} library: {e}"));
+            assert_eq!(
+                mesh.max_vertex_output_count, 128,
+                "{hash}: expected full v128"
+            );
+            let (lib, _) =
+                library(host, &compiled).unwrap_or_else(|e| panic!("{hash} library: {e}"));
             let over = mesh_too_large(host, &lib.function, mesh);
-            assert!(over.is_none(), "{hash} still exceeds Metal 32 KiB mesh limit: {over:?}");
+            assert!(
+                over.is_none(),
+                "{hash} still exceeds Metal 32 KiB mesh limit: {over:?}"
+            );
             mesh_fns.push((hash, lib, mesh.clone()));
         }
         // Also verify real Metal mesh+pixel pipeline linking with paired ped PS 9e54331999ed9a11.
         let ps_path = format!("{dir}/9e54331999ed9a11.pixel.dxbc");
-        let Ok(ps_bytes) = std::fs::read(&ps_path) else { return };
-        let ps_compiled = t.translate_variant(&ps_bytes, Stage::Pixel, None, 0, None, None).expect("ped pixel shader");
+        let Ok(ps_bytes) = std::fs::read(&ps_path) else {
+            return;
+        };
+        let ps_compiled = t
+            .translate_variant(&ps_bytes, Stage::Pixel, None, 0, None, None)
+            .expect("ped pixel shader");
         let (ps_lib, _) = library(host, &ps_compiled).expect("ped pixel library");
         for (hash, ms_lib, mesh) in &mesh_fns[..2] {
             let desc = objc2_metal::MTLMeshRenderPipelineDescriptor::new();
             unsafe {
                 desc.setMeshFunction(Some(&ms_lib.function));
                 desc.setFragmentFunction(Some(&ps_lib.function));
-                desc.setMaxTotalThreadsPerMeshThreadgroup(mesh.num_threads.iter().product::<u32>().max(1) as usize);
+                desc.setMaxTotalThreadsPerMeshThreadgroup(
+                    mesh.num_threads.iter().product::<u32>().max(1) as usize,
+                );
                 let color = desc.colorAttachments().objectAtIndexedSubscript(0);
                 color.setPixelFormat(objc2_metal::MTLPixelFormat::RGBA8Unorm);
-                let res = host.device.newRenderPipelineStateWithMeshDescriptor_options_reflection_error(&desc, objc2_metal::MTLPipelineOption::None, None);
-                assert!(res.is_ok(), "mesh {hash} + pixel 9e54331999ed9a11 failed to link: {:?}", res.err());
+                let res = host
+                    .device
+                    .newRenderPipelineStateWithMeshDescriptor_options_reflection_error(
+                        &desc,
+                        objc2_metal::MTLPipelineOption::None,
+                        None,
+                    );
+                assert!(
+                    res.is_ok(),
+                    "mesh {hash} + pixel 9e54331999ed9a11 failed to link: {:?}",
+                    res.err()
+                );
             }
         }
     }
 
     #[test]
     fn shader_release_library_and_rehydrate_from_spilled_metallib() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         let dir = "/path/to/GTA/analysis/shaders/captured-world/shaders";
         let ps_path = format!("{dir}/9e54331999ed9a11.pixel.dxbc");
-        let Ok(ps_bytes) = std::fs::read(&ps_path) else { return };
+        let Ok(ps_bytes) = std::fs::read(&ps_path) else {
+            return;
+        };
         let mut opts = xsm::Options::default();
         opts.backend = xsm::Backend::Air;
         opts.convert.compatibility_flags = 16;
-        let Ok(t) = xsm::Translator::with_cache(opts, None) else { return };
-        let mut compiled = t.translate_variant(&ps_bytes, Stage::Pixel, None, 0, None, None).expect("pixel shader");
-        assert!(xsm::msl::is_metallib(&compiled.metallib), "expected AIR metallib");
-        let leaked: &'static [u8] = Box::leak(std::mem::take(&mut compiled.metallib).into_boxed_slice());
+        let Ok(t) = xsm::Translator::with_cache(opts, None) else {
+            return;
+        };
+        let mut compiled = t
+            .translate_variant(&ps_bytes, Stage::Pixel, None, 0, None, None)
+            .expect("pixel shader");
+        assert!(
+            xsm::msl::is_metallib(&compiled.metallib),
+            "expected AIR metallib"
+        );
+        let leaked: &'static [u8] =
+            Box::leak(std::mem::take(&mut compiled.metallib).into_boxed_slice());
         let data = dispatch2::DispatchData::from_static_bytes(leaked);
-        let lib = host.device.newLibraryWithData_error(&data).expect("initial library");
-        let func = lib.newFunctionWithName(&objc2_foundation::NSString::from_str(&compiled.entry_point)).expect("initial fn");
+        let lib = host
+            .device
+            .newLibraryWithData_error(&data)
+            .expect("initial library");
+        let func = lib
+            .newFunctionWithName(&objc2_foundation::NSString::from_str(&compiled.entry_point))
+            .expect("initial fn");
         let shader = MetalShader {
             stage: Stage::Pixel,
             hash: "test-rehydrate".to_owned(),
-            compiled: Mutex::new(Some(CompiledFn { function: func, _library: lib })),
+            compiled: Mutex::new(Some(CompiledFn {
+                function: func,
+                _library: lib,
+            })),
             spilled_metallib: Some(leaked),
             last_fn_frame: std::sync::atomic::AtomicU32::new(0),
             info: compiled,
@@ -1472,8 +2057,14 @@ mod tests {
             concurrent_family: 0,
             write_scope: 0,
         };
-        assert!(shader.release_library(), "first release_library should drop live library");
-        assert!(!shader.release_library(), "second release_library should be a no-op");
+        assert!(
+            shader.release_library(),
+            "first release_library should drop live library"
+        );
+        assert!(
+            !shader.release_library(),
+            "second release_library should be a no-op"
+        );
         let rehydrated = shader.function(host).expect("rehydrate from spill slice");
         assert_eq!(rehydrated.name().to_string(), shader.info.entry_point);
     }

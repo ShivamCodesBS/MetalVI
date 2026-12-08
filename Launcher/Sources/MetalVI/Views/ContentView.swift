@@ -73,7 +73,7 @@ struct ContentView: View {
         }
     }
 
-    private var metalviBrandImage: NSImage? {
+    private var capriBrandImage: NSImage? {
         if let url = Bundle.main.url(forResource: "MetalVILogo", withExtension: "png") {
             return NSImage(contentsOf: url)
         }
@@ -85,7 +85,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 14) {
             // App Brand Header (clears traffic lights cleanly)
             HStack(spacing: 10) {
-                if let brandImg = metalviBrandImage {
+                if let brandImg = capriBrandImage {
                     Image(nsImage: brandImg)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
@@ -101,7 +101,7 @@ struct ContentView: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(VicePalette.accentGradient)
                             .frame(width: 36, height: 36)
-                        Text("M")
+                        Text("C")
                             .font(.system(size: 16, weight: .black, design: .rounded))
                             .foregroundStyle(.white)
                     }

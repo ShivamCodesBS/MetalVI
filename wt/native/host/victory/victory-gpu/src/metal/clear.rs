@@ -17,9 +17,10 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLCommandBuffer, MTLCommandEncoder, MTLCompareFunction, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice,
-    MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLScissorRect, MTLStencilDescriptor, MTLStencilOperation,
+    MTLCommandBuffer, MTLCommandEncoder, MTLCompareFunction, MTLDepthStencilDescriptor,
+    MTLDepthStencilState, MTLDevice, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
+    MTLRenderPipelineState, MTLScissorRect, MTLStencilDescriptor, MTLStencilOperation,
     MTLStoreAction, MTLViewport,
 };
 
@@ -159,10 +160,20 @@ fn scissor(rect: &Rect, (w, h): (u32, u32)) -> Option<MTLScissorRect> {
     let clamp = |v: i32, most: u32| v.clamp(0, most as i32) as usize;
     let (left, right) = (clamp(rect.left, w), clamp(rect.right, w));
     let (top, bottom) = (clamp(rect.top, h), clamp(rect.bottom, h));
-    (left < right && top < bottom).then_some(MTLScissorRect { x: left, y: top, width: right - left, height: bottom - top })
+    (left < right && top < bottom).then_some(MTLScissorRect {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+    })
 }
 
-fn draw(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, size: (u32, u32), parameters: Parameters, rects: &[Rect]) {
+fn draw(
+    encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    size: (u32, u32),
+    parameters: Parameters,
+    rects: &[Rect],
+) {
     encoder.setViewport(MTLViewport {
         originX: 0.0,
         originY: 0.0,
@@ -173,8 +184,16 @@ fn draw(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, size: (u32, u32),
     });
     // SAFETY: Metal copies the parameters at the calls.
     unsafe {
-        encoder.setVertexBytes_length_atIndex(NonNull::from(&parameters).cast(), size_of::<Parameters>(), 0);
-        encoder.setFragmentBytes_length_atIndex(NonNull::from(&parameters).cast(), size_of::<Parameters>(), 0);
+        encoder.setVertexBytes_length_atIndex(
+            NonNull::from(&parameters).cast(),
+            size_of::<Parameters>(),
+            0,
+        );
+        encoder.setFragmentBytes_length_atIndex(
+            NonNull::from(&parameters).cast(),
+            size_of::<Parameters>(),
+            0,
+        );
     }
     for rect in rects.iter().filter_map(|r| scissor(r, size)) {
         encoder.setScissorRect(rect);
@@ -185,7 +204,13 @@ fn draw(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, size: (u32, u32),
 
 /// Clears `rects` of a colour view to `color`; false if it could not be
 /// encoded (nothing is cleared then).
-pub(crate) fn color(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>, target: &Target, color: [f32; 4], rects: &[Rect]) -> bool {
+pub(crate) fn color(
+    host: &Host,
+    commands: &ProtocolObject<dyn MTLCommandBuffer>,
+    target: &Target,
+    color: [f32; 4],
+    rects: &[Rect],
+) -> bool {
     let Some(pipeline) = clears(host).and_then(|c| c.pipeline(host, target, false)) else {
         return false;
     };
@@ -202,7 +227,16 @@ pub(crate) fn color(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>
         return false;
     };
     encoder.setRenderPipelineState(&pipeline);
-    draw(&encoder, target.size(), Parameters { color, depth: 0.0, _pad: [0.0; 3] }, rects);
+    draw(
+        &encoder,
+        target.size(),
+        Parameters {
+            color,
+            depth: 0.0,
+            _pad: [0.0; 3],
+        },
+        rects,
+    );
     encoder.endEncoding();
     true
 }
@@ -219,8 +253,13 @@ pub(crate) fn depth(
 ) -> bool {
     let has_stencil = target.texture.format.class == Class::DepthStencil;
     let flags = if has_stencil { flags & 3 } else { flags & 1 };
-    let Some(clears) = clears(host) else { return false };
-    let (Some(pipeline), Some(state)) = (clears.pipeline(host, target, true), clears.depth_states[flags as usize].as_ref()) else {
+    let Some(clears) = clears(host) else {
+        return false;
+    };
+    let (Some(pipeline), Some(state)) = (
+        clears.pipeline(host, target, true),
+        clears.depth_states[flags as usize].as_ref(),
+    ) else {
         return false;
     };
     let pass = MTLRenderPassDescriptor::new();
@@ -244,7 +283,16 @@ pub(crate) fn depth(
     encoder.setRenderPipelineState(&pipeline);
     encoder.setDepthStencilState(Some(state));
     encoder.setStencilReferenceValue(u32::from(stencil));
-    draw(&encoder, target.size(), Parameters { color: [0.0; 4], depth: depth.clamp(0.0, 1.0), _pad: [0.0; 3] }, rects);
+    draw(
+        &encoder,
+        target.size(),
+        Parameters {
+            color: [0.0; 4],
+            depth: depth.clamp(0.0, 1.0),
+            _pad: [0.0; 3],
+        },
+        rects,
+    );
     encoder.endEncoding();
     true
 }
@@ -255,9 +303,40 @@ mod tests {
 
     #[test]
     fn rectangles_are_clamped_to_the_view() {
-        let s = scissor(&Rect { left: -4, top: 2, right: 100, bottom: 10 }, (64, 32)).unwrap();
+        let s = scissor(
+            &Rect {
+                left: -4,
+                top: 2,
+                right: 100,
+                bottom: 10,
+            },
+            (64, 32),
+        )
+        .unwrap();
         assert_eq!((s.x, s.y, s.width, s.height), (0, 2, 64, 8));
-        assert!(scissor(&Rect { left: 70, top: 0, right: 90, bottom: 10 }, (64, 32)).is_none());
-        assert!(scissor(&Rect { left: 5, top: 5, right: 5, bottom: 9 }, (64, 32)).is_none());
+        assert!(
+            scissor(
+                &Rect {
+                    left: 70,
+                    top: 0,
+                    right: 90,
+                    bottom: 10
+                },
+                (64, 32)
+            )
+            .is_none()
+        );
+        assert!(
+            scissor(
+                &Rect {
+                    left: 5,
+                    top: 5,
+                    right: 5,
+                    bottom: 9
+                },
+                (64, 32)
+            )
+            .is_none()
+        );
     }
 }

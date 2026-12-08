@@ -30,7 +30,9 @@ const WIDE_LEGACY: u64 = format::OPT_LEGACY_WIDE;
 fn fmt_n(opts: u64, f: &str, args: &[u64]) -> Option<String> {
     let fu: Vec<u16> = f.bytes().map(|b| b as u16).collect();
     let r = unsafe { fmt_core(false, opts, &fu, args.as_ptr()) };
-    r.ok.then(|| String::from_utf8_lossy(&r.out.iter().map(|&u| u as u8).collect::<Vec<u8>>()).into_owned())
+    r.ok.then(|| {
+        String::from_utf8_lossy(&r.out.iter().map(|&u| u as u8).collect::<Vec<u8>>()).into_owned()
+    })
 }
 fn fmt_w(opts: u64, f: &str, args: &[u64]) -> Option<String> {
     let fu: Vec<u16> = f.encode_utf16().collect();
@@ -64,7 +66,11 @@ fn printf_integers_and_strings() {
         ("%I32d", vec![0x1_0000_0005], "5"),
         ("%Id", vec![(-7i64) as u64], "-7"),
         ("%Iu", vec![u64::MAX], "18446744073709551615"),
-        ("%zu %ju %tu", vec![1 << 40, 1 << 41, 1 << 42], "1099511627776 2199023255552 4398046511104"),
+        (
+            "%zu %ju %tu",
+            vec![1 << 40, 1 << 41, 1 << 42],
+            "1099511627776 2199023255552 4398046511104",
+        ),
         ("%hd", vec![0x12345], "9029"),
         ("%hu", vec![0x1ffff], "65535"),
         ("%hhd", vec![300], "44"),
@@ -75,7 +81,11 @@ fn printf_integers_and_strings() {
         ("%.*d", vec![4, 7], "0007"),
         ("%c%c", vec![b'o' as u64, b'k' as u64], "ok"),
         ("%3c|%-3c|", vec![b'a' as u64, b'b' as u64], "  a|b  |"),
-        ("%s|%10s|%-10s|%.2s", vec![pc(&hello), pc(&abc), pc(&abc), pc(&hello)], "hello|       abc|abc       |he"),
+        (
+            "%s|%10s|%-10s|%.2s",
+            vec![pc(&hello), pc(&abc), pc(&abc), pc(&hello)],
+            "hello|       abc|abc       |he",
+        ),
         ("%.*s", vec![3, pc(&hello)], "hel"),
         ("%s", vec![0], "(null)"),
         ("%10s|", vec![0], "    (null)|"),
@@ -142,12 +152,35 @@ fn printf_floats() {
         ("%lf %Lf", vec![d(1.5), d(2.5)], "1.500000 2.500000"),
     ];
     for (f, a, want) in cases {
-        assert_eq!(fmt_n(WIDE_LEGACY, f, &a).as_deref(), Some(want), "format {f:?}");
+        assert_eq!(
+            fmt_n(WIDE_LEGACY, f, &a).as_deref(),
+            Some(want),
+            "format {f:?}"
+        );
     }
     // option bits
-    assert_eq!(fmt_n(format::OPT_STD_ROUNDING, "%.0f %.2f %.0f", &[d(0.5), d(0.125), d(2.5)]).as_deref(), Some("0 0.12 2"));
-    assert_eq!(fmt_n(format::OPT_STD_ROUNDING, "%.20f", &[d(0.1)]).as_deref(), Some("0.10000000000000000555"));
-    assert_eq!(fmt_n(format::OPT_THREE_DIGIT_EXP, "%e|%E|%g", &[d(1e5), d(1e-5), d(1e20)]).as_deref(), Some("1.000000e+005|1.000000E-005|1e+020"));
+    assert_eq!(
+        fmt_n(
+            format::OPT_STD_ROUNDING,
+            "%.0f %.2f %.0f",
+            &[d(0.5), d(0.125), d(2.5)]
+        )
+        .as_deref(),
+        Some("0 0.12 2")
+    );
+    assert_eq!(
+        fmt_n(format::OPT_STD_ROUNDING, "%.20f", &[d(0.1)]).as_deref(),
+        Some("0.10000000000000000555")
+    );
+    assert_eq!(
+        fmt_n(
+            format::OPT_THREE_DIGIT_EXP,
+            "%e|%E|%g",
+            &[d(1e5), d(1e-5), d(1e20)]
+        )
+        .as_deref(),
+        Some("1.000000e+005|1.000000E-005|1e+020")
+    );
 }
 
 #[test]
@@ -156,23 +189,55 @@ fn printf_wide_and_narrow_specifiers() {
     let wd = w("wid");
     let eacute = w("\u{e9}");
     // narrow functions
-    assert_eq!(fmt_n(0, "%s %ls %ws %hs", &[pc(&n), pw(&wd), pw(&wd), pc(&n)]).as_deref(), Some("nar wid wid nar"));
+    assert_eq!(
+        fmt_n(0, "%s %ls %ws %hs", &[pc(&n), pw(&wd), pw(&wd), pc(&n)]).as_deref(),
+        Some("nar wid wid nar")
+    );
     assert_eq!(fmt_n(0, "%S", &[pw(&wd)]).as_deref(), Some("wid"));
-    assert_eq!(fmt_n(0, "%lc|%C|%wc", &[b'x' as u64, b'y' as u64, b'z' as u64]).as_deref(), Some("x|y|z"));
+    assert_eq!(
+        fmt_n(0, "%lc|%C|%wc", &[b'x' as u64, b'y' as u64, b'z' as u64]).as_deref(),
+        Some("x|y|z")
+    );
     assert_eq!(fmt_n(0, "%ls", &[pw(&eacute)]).as_deref(), Some("\u{e9}")); // UTF-8 bytes, decoded by the helper
-    assert_eq!(fmt_n(0, "%.2ls|%6ls|", &[pw(&wd), pw(&wd)]).as_deref(), Some("wi|   wid|"));
+    assert_eq!(
+        fmt_n(0, "%.2ls|%6ls|", &[pw(&wd), pw(&wd)]).as_deref(),
+        Some("wi|   wid|")
+    );
     // wide functions, legacy (MS) specifiers: %s wide, %S narrow
-    assert_eq!(fmt_w(WIDE_LEGACY, "%s %S %hs %ls", &[pw(&wd), pc(&n), pc(&n), pw(&wd)]).as_deref(), Some("wid nar nar wid"));
-    assert_eq!(fmt_w(WIDE_LEGACY, "%c%C", &[b'a' as u64, b'b' as u64]).as_deref(), Some("ab"));
-    assert_eq!(fmt_w(WIDE_LEGACY, "%s", &[pw(&eacute)]).as_deref(), Some("\u{e9}"));
-    assert_eq!(fmt_w(WIDE_LEGACY, "%d|%5.2f|%-4s|", &[7, d(1.0), pw(&wd)]).as_deref(), Some("7| 1.00|wid |"));
+    assert_eq!(
+        fmt_w(
+            WIDE_LEGACY,
+            "%s %S %hs %ls",
+            &[pw(&wd), pc(&n), pc(&n), pw(&wd)]
+        )
+        .as_deref(),
+        Some("wid nar nar wid")
+    );
+    assert_eq!(
+        fmt_w(WIDE_LEGACY, "%c%C", &[b'a' as u64, b'b' as u64]).as_deref(),
+        Some("ab")
+    );
+    assert_eq!(
+        fmt_w(WIDE_LEGACY, "%s", &[pw(&eacute)]).as_deref(),
+        Some("\u{e9}")
+    );
+    assert_eq!(
+        fmt_w(WIDE_LEGACY, "%d|%5.2f|%-4s|", &[7, d(1.0), pw(&wd)]).as_deref(),
+        Some("7| 1.00|wid |")
+    );
     // ISO wide specifiers: %s narrow
-    assert_eq!(fmt_w(0, "%s %S %ls", &[pc(&n), pw(&wd), pw(&wd)]).as_deref(), Some("nar wid wid"));
+    assert_eq!(
+        fmt_w(0, "%s %S %ls", &[pc(&n), pw(&wd), pw(&wd)]).as_deref(),
+        Some("nar wid wid")
+    );
     // narrow string with UTF-8 into wide output
     let u = cs("\u{e9}t\u{e9}");
     assert_eq!(fmt_w(0, "%s", &[pc(&u)]).as_deref(), Some("\u{e9}t\u{e9}"));
     // wide-format literal text
-    assert_eq!(fmt_w(WIDE_LEGACY, "caf\u{e9} %d", &[1]).as_deref(), Some("caf\u{e9} 1"));
+    assert_eq!(
+        fmt_w(WIDE_LEGACY, "caf\u{e9} %d", &[1]).as_deref(),
+        Some("caf\u{e9} 1")
+    );
 }
 
 #[test]
@@ -195,7 +260,16 @@ fn sprintf_return_values_and_truncation() {
     unsafe {
         let args: [u64; 0] = [];
         let f = cs("abcdef");
-        let call = |opts: u64, count: usize, buf: &mut [u8]| __stdio_common_vsprintf(opts, buf.as_mut_ptr(), count, f.as_ptr().cast(), 0, args.as_ptr());
+        let call = |opts: u64, count: usize, buf: &mut [u8]| {
+            __stdio_common_vsprintf(
+                opts,
+                buf.as_mut_ptr(),
+                count,
+                f.as_ptr().cast(),
+                0,
+                args.as_ptr(),
+            )
+        };
         // legacy _vsnprintf (bit 1)
         let mut b = [0xFFu8; 16];
         assert_eq!(call(1, 16, &mut b), 6);
@@ -210,7 +284,17 @@ fn sprintf_return_values_and_truncation() {
         let mut b = [0xFFu8; 16];
         assert_eq!(call(2, 3, &mut b), 6);
         assert_eq!(&b[..4], b"ab\0\xFF");
-        assert_eq!(__stdio_common_vsprintf(2, std::ptr::null_mut(), 0, f.as_ptr().cast(), 0, args.as_ptr()), 6);
+        assert_eq!(
+            __stdio_common_vsprintf(
+                2,
+                std::ptr::null_mut(),
+                0,
+                f.as_ptr().cast(),
+                0,
+                args.as_ptr()
+            ),
+            6
+        );
         let mut b = [0xFFu8; 16];
         assert_eq!(call(2, 0, &mut b), 6);
         assert_eq!(b[0], 0xFF);
@@ -223,7 +307,16 @@ fn sprintf_return_values_and_truncation() {
         assert_eq!(&b[..7], b"abcdef\0");
 
         // _s
-        let s_call = |count: usize, buf: &mut [u8]| __stdio_common_vsprintf_s(0, buf.as_mut_ptr(), count, f.as_ptr().cast(), 0, args.as_ptr());
+        let s_call = |count: usize, buf: &mut [u8]| {
+            __stdio_common_vsprintf_s(
+                0,
+                buf.as_mut_ptr(),
+                count,
+                f.as_ptr().cast(),
+                0,
+                args.as_ptr(),
+            )
+        };
         let mut b = [0xFFu8; 16];
         assert_eq!(s_call(7, &mut b), 6);
         assert_eq!(&b[..7], b"abcdef\0");
@@ -237,7 +330,17 @@ fn sprintf_return_values_and_truncation() {
         assert_eq!(get_errno(), EINVAL);
 
         // vsnprintf_s
-        let sn = |count: usize, max: usize, buf: &mut [u8]| __stdio_common_vsnprintf_s(0, buf.as_mut_ptr(), count, max, f.as_ptr().cast(), 0, args.as_ptr());
+        let sn = |count: usize, max: usize, buf: &mut [u8]| {
+            __stdio_common_vsnprintf_s(
+                0,
+                buf.as_mut_ptr(),
+                count,
+                max,
+                f.as_ptr().cast(),
+                0,
+                args.as_ptr(),
+            )
+        };
         let mut b = [0xFFu8; 16];
         assert_eq!(sn(16, 3, &mut b), -1);
         assert_eq!(&b[..5], b"abc\0\xFF");
@@ -259,21 +362,72 @@ fn sprintf_return_values_and_truncation() {
         let wf = w("ab%d");
         let a = [12u64];
         let mut wb = [0xFFFFu16; 8];
-        assert_eq!(__stdio_common_vswprintf(WIDE_LEGACY | 2, wb.as_mut_ptr(), 8, wf.as_ptr(), 0, a.as_ptr()), 4);
-        assert_eq!(&wb[..5], &[b'a' as u16, b'b' as u16, b'1' as u16, b'2' as u16, 0]);
+        assert_eq!(
+            __stdio_common_vswprintf(
+                WIDE_LEGACY | 2,
+                wb.as_mut_ptr(),
+                8,
+                wf.as_ptr(),
+                0,
+                a.as_ptr()
+            ),
+            4
+        );
+        assert_eq!(
+            &wb[..5],
+            &[b'a' as u16, b'b' as u16, b'1' as u16, b'2' as u16, 0]
+        );
         let mut wb = [0xFFFFu16; 8];
-        assert_eq!(__stdio_common_vswprintf(WIDE_LEGACY | 2, wb.as_mut_ptr(), 3, wf.as_ptr(), 0, a.as_ptr()), 4);
+        assert_eq!(
+            __stdio_common_vswprintf(
+                WIDE_LEGACY | 2,
+                wb.as_mut_ptr(),
+                3,
+                wf.as_ptr(),
+                0,
+                a.as_ptr()
+            ),
+            4
+        );
         assert_eq!(&wb[..4], &[b'a' as u16, b'b' as u16, 0, 0xFFFF]);
         let mut wb = [0xFFFFu16; 8];
-        assert_eq!(__stdio_common_vswprintf_s(WIDE_LEGACY, wb.as_mut_ptr(), 4, wf.as_ptr(), 0, a.as_ptr()), -1);
+        assert_eq!(
+            __stdio_common_vswprintf_s(WIDE_LEGACY, wb.as_mut_ptr(), 4, wf.as_ptr(), 0, a.as_ptr()),
+            -1
+        );
         assert_eq!(wb[0], 0);
         let mut wb = [0xFFFFu16; 8];
-        assert_eq!(__stdio_common_vswprintf_s(WIDE_LEGACY, wb.as_mut_ptr(), 5, wf.as_ptr(), 0, a.as_ptr()), 4);
+        assert_eq!(
+            __stdio_common_vswprintf_s(WIDE_LEGACY, wb.as_mut_ptr(), 5, wf.as_ptr(), 0, a.as_ptr()),
+            4
+        );
         let mut wb = [0xFFFFu16; 8];
-        assert_eq!(__stdio_common_vsnwprintf_s(WIDE_LEGACY, wb.as_mut_ptr(), 8, usize::MAX, wf.as_ptr(), 0, a.as_ptr()), 4);
+        assert_eq!(
+            __stdio_common_vsnwprintf_s(
+                WIDE_LEGACY,
+                wb.as_mut_ptr(),
+                8,
+                usize::MAX,
+                wf.as_ptr(),
+                0,
+                a.as_ptr()
+            ),
+            4
+        );
         assert_eq!(wb[4], 0);
         let mut wb = [0xFFFFu16; 8];
-        assert_eq!(__stdio_common_vsnwprintf_s(WIDE_LEGACY, wb.as_mut_ptr(), 3, usize::MAX, wf.as_ptr(), 0, a.as_ptr()), -1);
+        assert_eq!(
+            __stdio_common_vsnwprintf_s(
+                WIDE_LEGACY,
+                wb.as_mut_ptr(),
+                3,
+                usize::MAX,
+                wf.as_ptr(),
+                0,
+                a.as_ptr()
+            ),
+            -1
+        );
         assert_eq!(&wb[..3], &[b'a' as u16, b'b' as u16, 0]);
     }
 }
@@ -283,7 +437,15 @@ fn sprintf_return_values_and_truncation() {
 fn sscanf(opts: u64, input: &str, f: &str, args: &[u64]) -> i32 {
     let i = cs(input);
     let ff = cs(f);
-    unsafe { scan::sscanf_narrow(opts, i.as_ptr().cast(), usize::MAX, ff.as_ptr().cast(), args.as_ptr()) }
+    unsafe {
+        scan::sscanf_narrow(
+            opts,
+            i.as_ptr().cast(),
+            usize::MAX,
+            ff.as_ptr().cast(),
+            args.as_ptr(),
+        )
+    }
 }
 fn p<T>(x: &mut T) -> u64 {
     x as *mut T as u64
@@ -293,18 +455,42 @@ fn p<T>(x: &mut T) -> u64 {
 fn scanf_cases() {
     unsafe {
         let (mut a, mut f, mut s) = (0i32, 0f64, [0u8; 16]);
-        assert_eq!(sscanf(0, "42 hello 2.5", "%d %s %lf", &[p(&mut a), s.as_mut_ptr() as u64, p(&mut f)]), 3);
+        assert_eq!(
+            sscanf(
+                0,
+                "42 hello 2.5",
+                "%d %s %lf",
+                &[p(&mut a), s.as_mut_ptr() as u64, p(&mut f)]
+            ),
+            3
+        );
         assert_eq!((a, f), (42, 2.5));
         assert_eq!(&s[..6], b"hello\0");
 
         let (mut x, mut o, mut i) = (0u32, 0u32, 0i32);
-        assert_eq!(sscanf(0, "ff 17 0x1F", "%x %o %i", &[p(&mut x), p(&mut o), p(&mut i)]), 3);
+        assert_eq!(
+            sscanf(
+                0,
+                "ff 17 0x1F",
+                "%x %o %i",
+                &[p(&mut x), p(&mut o), p(&mut i)]
+            ),
+            3
+        );
         assert_eq!((x, o, i), (255, 15, 31));
         assert_eq!(sscanf(0, "010", "%i", &[p(&mut i)]), 1);
         assert_eq!(i, 8);
 
         let (mut l1, mut l2) = (0i64, 0i64);
-        assert_eq!(sscanf(0, "-9000000000 123456789012", "%lld %I64d", &[p(&mut l1), p(&mut l2)]), 2);
+        assert_eq!(
+            sscanf(
+                0,
+                "-9000000000 123456789012",
+                "%lld %I64d",
+                &[p(&mut l1), p(&mut l2)]
+            ),
+            2
+        );
         assert_eq!((l1, l2), (-9_000_000_000, 123_456_789_012));
 
         let (mut h, mut hh) = (0i16, 0i8);
@@ -323,7 +509,15 @@ fn scanf_cases() {
         assert_eq!(&c3[..3], b"xyz");
 
         let (mut s1, mut s2) = ([0u8; 16], [0u8; 16]);
-        assert_eq!(sscanf(0, "abcabcxyz,rest", "%[abc]%[^,],", &[s1.as_mut_ptr() as u64, s2.as_mut_ptr() as u64]), 2);
+        assert_eq!(
+            sscanf(
+                0,
+                "abcabcxyz,rest",
+                "%[abc]%[^,],",
+                &[s1.as_mut_ptr() as u64, s2.as_mut_ptr() as u64]
+            ),
+            2
+        );
         assert_eq!(&s1[..7], b"abcabc\0");
         assert_eq!(&s2[..4], b"xyz\0");
         assert_eq!(sscanf(0, "a-z]B", "%[]a-z-]", &[s1.as_mut_ptr() as u64]), 1);
@@ -334,7 +528,10 @@ fn scanf_cases() {
         assert_eq!(b, 2);
 
         let mut n = 0i32;
-        assert_eq!(sscanf(0, "12 34", "%d %d%n", &[p(&mut a), p(&mut b), p(&mut n)]), 2);
+        assert_eq!(
+            sscanf(0, "12 34", "%d %d%n", &[p(&mut a), p(&mut b), p(&mut n)]),
+            2
+        );
         assert_eq!((a, b, n), (12, 34, 5));
 
         assert_eq!(sscanf(0, "1234567", "%5d%d", &[p(&mut a), p(&mut b)]), 2);
@@ -352,7 +549,15 @@ fn scanf_cases() {
 
         // floats
         let (mut f32v, mut d1, mut d2) = (0f32, 0f64, 0f64);
-        assert_eq!(sscanf(0, "1.5 -2e3 inf", "%f %lf %lg", &[p(&mut f32v), p(&mut d1), p(&mut d2)]), 3);
+        assert_eq!(
+            sscanf(
+                0,
+                "1.5 -2e3 inf",
+                "%f %lf %lg",
+                &[p(&mut f32v), p(&mut d1), p(&mut d2)]
+            ),
+            3
+        );
         assert_eq!((f32v, d1), (1.5, -2000.0));
         assert!(d2.is_infinite());
         assert_eq!(sscanf(0, "3.25abc", "%lf", &[p(&mut d1)]), 1);
@@ -375,17 +580,45 @@ fn scanf_cases() {
         let wi = w("17 wide");
         let wf = w("%d %ls");
         let mut ws = [0u16; 8];
-        assert_eq!(scan::sscanf_wide(0, wi.as_ptr(), usize::MAX, wf.as_ptr(), [p(&mut a), ws.as_mut_ptr() as u64].as_ptr()), 2);
+        assert_eq!(
+            scan::sscanf_wide(
+                0,
+                wi.as_ptr(),
+                usize::MAX,
+                wf.as_ptr(),
+                [p(&mut a), ws.as_mut_ptr() as u64].as_ptr()
+            ),
+            2
+        );
         assert_eq!(a, 17);
         assert_eq!(&ws[..5], &w("wide")[..]);
         let wf2 = w("%d %s");
         let mut ws = [0u16; 8];
-        assert_eq!(scan::sscanf_wide(scan::SCANF_LEGACY_WIDE, wi.as_ptr(), usize::MAX, wf2.as_ptr(), [p(&mut a), ws.as_mut_ptr() as u64].as_ptr()), 2);
+        assert_eq!(
+            scan::sscanf_wide(
+                scan::SCANF_LEGACY_WIDE,
+                wi.as_ptr(),
+                usize::MAX,
+                wf2.as_ptr(),
+                [p(&mut a), ws.as_mut_ptr() as u64].as_ptr()
+            ),
+            2
+        );
         assert_eq!(&ws[..5], &w("wide")[..]);
         // via the guest entry point with an explicit count
         let ci = cs("5 6 7");
         let cf = cs("%d %d %d");
-        assert_eq!(scan::__stdio_common_vsscanf(0, ci.as_ptr().cast(), 3, cf.as_ptr().cast(), 0, [p(&mut a), p(&mut b), p(&mut n)].as_ptr()), 2);
+        assert_eq!(
+            scan::__stdio_common_vsscanf(
+                0,
+                ci.as_ptr().cast(),
+                3,
+                cf.as_ptr().cast(),
+                0,
+                [p(&mut a), p(&mut b), p(&mut n)].as_ptr()
+            ),
+            2
+        );
     }
 }
 
@@ -491,7 +724,11 @@ fn fd_round_trip() {
     init();
     unsafe {
         let path = cs("T:\\fd.bin");
-        let fd = _open(path.as_ptr().cast(), O_CREAT | O_RDWR | O_BINARY | O_TRUNC, 0);
+        let fd = _open(
+            path.as_ptr().cast(),
+            O_CREAT | O_RDWR | O_BINARY | O_TRUNC,
+            0,
+        );
         assert!(fd >= 3, "fd {fd}");
         assert_eq!(_write(fd, b"hello\nworld".as_ptr(), 11), 11);
         assert_eq!(_lseeki64(fd, 0, 0), 0);
@@ -517,7 +754,10 @@ fn fd_round_trip() {
         set_errno(0);
         assert_eq!(_open(cs("T:\\absent.bin").as_ptr().cast(), O_RDONLY, 0), -1);
         assert_eq!(get_errno(), ENOENT);
-        assert_eq!(_open(path.as_ptr().cast(), O_CREAT | O_EXCL | O_WRONLY, 0), -1);
+        assert_eq!(
+            _open(path.as_ptr().cast(), O_CREAT | O_EXCL | O_WRONLY, 0),
+            -1
+        );
         assert_eq!(get_errno(), EEXIST);
 
         // text mode fd
@@ -612,7 +852,11 @@ fn text_mode_translation_and_streams() {
         let wb = _wfopen(w("T:\\bin.txt").as_ptr(), w("wb").as_ptr());
         assert_eq!(fwrite(b"a\nb".as_ptr(), 1, 3, wb), 3);
         assert_eq!(fclose(wb), 0);
-        let ap = _fsopen(cs("T:\\bin.txt").as_ptr().cast(), cs("ab").as_ptr().cast(), 0x40);
+        let ap = _fsopen(
+            cs("T:\\bin.txt").as_ptr().cast(),
+            cs("ab").as_ptr().cast(),
+            0x40,
+        );
         assert_eq!(fwrite(b"!".as_ptr(), 1, 1, ap), 1);
         assert_eq!(fclose(ap), 0);
         assert_eq!(read_host("T:\\bin.txt"), b"a\nb!");
@@ -637,7 +881,10 @@ fn text_mode_translation_and_streams() {
         assert_eq!(get_errno(), ENOENT);
         assert!(fopen(path.as_ptr().cast(), cs("q").as_ptr().cast()).is_null());
         assert_eq!(get_errno(), EINVAL);
-        assert_eq!(setvbuf(std::ptr::null_mut(), std::ptr::null_mut(), 0, 0), -1);
+        assert_eq!(
+            setvbuf(std::ptr::null_mut(), std::ptr::null_mut(), 0, 0),
+            -1
+        );
 
         for f in ["text.txt", "bin.txt", "ctrlz.txt"] {
             let _ = std::fs::remove_file(resolve(&format!("T:\\{f}")));
@@ -653,11 +900,21 @@ fn std_streams_and_misc() {
         assert!(i != o && o != e);
         assert!(__acrt_iob_func(3).is_null());
         assert_eq!(_fileno(o as *mut Stream), 1);
-        assert_eq!(fputs(cs("[test] stdout line\n").as_ptr().cast(), o as *mut Stream), 0);
+        assert_eq!(
+            fputs(cs("[test] stdout line\n").as_ptr().cast(), o as *mut Stream),
+            0
+        );
         assert_eq!(fflush(o as *mut Stream), 0);
         assert_eq!(fflush(std::ptr::null_mut()), 0);
-        let (mut b, mut pp, mut c) = (std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
-        assert_eq!(_get_stream_buffer_pointers(o as *mut Stream, &mut b, &mut pp, &mut c), 1);
+        let (mut b, mut pp, mut c) = (
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        assert_eq!(
+            _get_stream_buffer_pointers(o as *mut Stream, &mut b, &mut pp, &mut c),
+            1
+        );
         assert_eq!(*c, 0);
         _lock_file(o as *mut Stream);
         _lock_file(o as *mut Stream);
@@ -676,9 +933,15 @@ fn vfprintf_to_stream_and_wide_chars() {
         let s = cs("str");
         let args = [7u64, pc(&s), d(1.5)];
         let fm = cs("%d %s %.1f\n");
-        assert_eq!(__stdio_common_vfprintf(0, f, fm.as_ptr().cast(), 0, args.as_ptr()), 10);
+        assert_eq!(
+            __stdio_common_vfprintf(0, f, fm.as_ptr().cast(), 0, args.as_ptr()),
+            10
+        );
         let wfm = w("w%d");
-        assert_eq!(__stdio_common_vfwprintf(WIDE_LEGACY, f, wfm.as_ptr(), 0, [5u64].as_ptr()), 2);
+        assert_eq!(
+            __stdio_common_vfwprintf(WIDE_LEGACY, f, wfm.as_ptr(), 0, [5u64].as_ptr()),
+            2
+        );
         assert_eq!(fputwc(0xE9, f), 0xE9);
         assert_eq!(fclose(f), 0);
         assert_eq!(read_host("T:\\pf.txt"), "7 str 1.5\nw5\u{e9}".as_bytes());
@@ -695,12 +958,18 @@ fn vfprintf_to_stream_and_wide_chars() {
         assert_eq!(fclose(f), 0);
 
         // UTF-16 stream
-        let f = fopen(cs("T:\\u16.txt").as_ptr().cast(), cs("wb,ccs=UNICODE").as_ptr().cast());
+        let f = fopen(
+            cs("T:\\u16.txt").as_ptr().cast(),
+            cs("wb,ccs=UNICODE").as_ptr().cast(),
+        );
         assert!(!f.is_null());
         assert_eq!(fputwc(0x41, f), 0x41);
         assert_eq!(fclose(f), 0);
         assert_eq!(read_host("T:\\u16.txt"), [0xFF, 0xFE, 0x41, 0]); // BOM + unit
-        let f = fopen(cs("T:\\u16.txt").as_ptr().cast(), cs("rb,ccs=UNICODE").as_ptr().cast());
+        let f = fopen(
+            cs("T:\\u16.txt").as_ptr().cast(),
+            cs("rb,ccs=UNICODE").as_ptr().cast(),
+        );
         assert_eq!(fgetwc(f), 0x41);
         assert_eq!(fclose(f), 0);
         let _ = std::fs::remove_file(resolve("T:\\pf.txt"));

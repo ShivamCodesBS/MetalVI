@@ -3,7 +3,7 @@ import Foundation
 /// The game's prepared shaders: where they are kept, and whether they were prepared for
 /// the runtime in use.
 enum ShaderStore {
-    /// Where prior releases kept them: inside the game folder.
+    /// Where earlier MetalVI builds kept them: inside the game folder.
     static func earlierURL(dumpFolder: String) -> URL {
         URL(fileURLWithPath: dumpFolder, isDirectory: true)
             .appendingPathComponent("analysis/shaders/shader-metal-cache", isDirectory: true)

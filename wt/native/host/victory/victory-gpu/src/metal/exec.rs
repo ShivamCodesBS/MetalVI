@@ -22,11 +22,12 @@ use std::hash::{Hash, Hasher};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
-    MTLBlitCommandEncoder, MTLBlitOption, MTLClearColor, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
-    MTLCommandQueue, MTLDevice, MTLLoadAction, MTLOrigin, MTLRenderPassDescriptor, MTLResourceOptions, MTLSize,
-    MTLStoreAction, MTLTexture,
+    MTLBlitCommandEncoder, MTLBlitOption, MTLClearColor, MTLCommandBuffer, MTLCommandBufferStatus,
+    MTLCommandEncoder, MTLCommandQueue, MTLDevice, MTLLoadAction, MTLOrigin,
+    MTLRenderPassDescriptor, MTLResourceOptions, MTLSize, MTLStoreAction, MTLTexture,
 };
 
+use super::Host;
 use super::buffers::Views;
 use super::clear;
 use super::format::{self, Class};
@@ -34,7 +35,6 @@ use super::pipeline::Kind;
 use super::record::{Call, CopyEnd, DrawCall, DrawState, Op, Recording, Rect, TextureCopy};
 use super::stats::{self, C, Outcome, add};
 use super::textures::{HostTexture, Target};
-use super::Host;
 use crate::object::This;
 use crate::queue::Written;
 
@@ -137,12 +137,17 @@ pub(super) struct Run<'h> {
     pub(super) frame: u32,
     /// View heaps whose buffer views were all made current for this
     /// command buffer, with what their entries point at.
-    pub(super) heaps_synced: std::collections::HashMap<usize, super::draw::Named, super::pipeline::FxBuild>,
+    pub(super) heaps_synced:
+        std::collections::HashMap<usize, super::draw::Named, super::pipeline::FxBuild>,
     /// `XH_GPU_BIND_MEMO`: what a table entry (view heap, index) pointed
     /// at when first resolved in this frame (`(desc_key, valid_stale_gen, Use)`).
     /// Persists across submissions of the same frame, validated lock-free against
     /// `mirror.key(index)`, `buffers::kept_generation()`, and `textures::STALED`.
-    pub(super) bind_memo: std::collections::HashMap<(usize, u32), (u64, u64, Option<super::heaps::Use>), super::pipeline::FxBuild>,
+    pub(super) bind_memo: std::collections::HashMap<
+        (usize, u32),
+        (u64, u64, Option<super::heaps::Use>),
+        super::pipeline::FxBuild,
+    >,
     pub(super) bind_memo_kept_gen: u64,
     /// Stage 3 of direct bind: the encoder the last bind was in (its address) and the
     /// number it was given (`draw.rs` `bind_fresh`, `direct::settle_named`).
@@ -162,9 +167,17 @@ pub(super) struct Run<'h> {
     pub(super) bind_view_address: std::collections::HashMap<u64, u64, super::pipeline::FxBuild>,
     pub(super) bind_noted: std::collections::HashSet<u64, super::pipeline::FxBuild>,
     /// The residency set each of `heaps_synced` came with.
-    pub(super) heaps_synced_set: std::collections::HashMap<usize, Option<Retained<ProtocolObject<dyn objc2_metal::MTLResidencySet>>>, super::pipeline::FxBuild>,
+    pub(super) heaps_synced_set: std::collections::HashMap<
+        usize,
+        Option<Retained<ProtocolObject<dyn objc2_metal::MTLResidencySet>>>,
+        super::pipeline::FxBuild,
+    >,
     /// The memory root views name, found once per command buffer.
-    pub(super) roots: std::collections::HashMap<(u64, bool), Option<super::buffers::View>, super::pipeline::FxBuild>,
+    pub(super) roots: std::collections::HashMap<
+        (u64, bool),
+        Option<super::buffers::View>,
+        super::pipeline::FxBuild,
+    >,
     pub(super) nothing: Option<super::Buffer>,
     /// Buffers of the backend's own that this command buffer reads.
     pub(super) scratch: Vec<super::Buffer>,
@@ -263,7 +276,13 @@ impl WaitFence for ProtocolObject<dyn objc2_metal::MTLRenderCommandEncoder> {
     const ENGINE_BIT: u8 = FENCE_RENDER;
     fn wait_fence(&self, fence: &ProtocolObject<dyn objc2_metal::MTLFence>) {
         use objc2_metal::{MTLRenderCommandEncoder as _, MTLRenderStages};
-        self.waitForFence_beforeStages(fence, MTLRenderStages::Vertex | MTLRenderStages::Fragment | MTLRenderStages::Object | MTLRenderStages::Mesh);
+        self.waitForFence_beforeStages(
+            fence,
+            MTLRenderStages::Vertex
+                | MTLRenderStages::Fragment
+                | MTLRenderStages::Object
+                | MTLRenderStages::Mesh,
+        );
     }
 }
 impl WaitFence for ProtocolObject<dyn objc2_metal::MTLComputeCommandEncoder> {
@@ -296,7 +315,15 @@ impl PendingClear {
     pub(super) fn key(&self) -> ((usize, u32, u32, u32), usize) {
         let t = &self.target;
         let plane = if self.depth.is_some() { 0 } else { t.plane };
-        ((std::sync::Arc::as_ptr(&t.texture) as usize, t.level, t.slice, plane), (Retained::as_ptr(&t.view.0) as usize))
+        (
+            (
+                std::sync::Arc::as_ptr(&t.texture) as usize,
+                t.level,
+                t.slice,
+                plane,
+            ),
+            (Retained::as_ptr(&t.view.0) as usize),
+        )
     }
 }
 
@@ -340,7 +367,10 @@ fn fault_report() -> bool {
 /// for the GPU from then on, the earlier ones still running included.
 pub(crate) mod in_flight {
     use super::Commands;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
+    use std::sync::atomic::{
+        AtomicU64, AtomicUsize,
+        Ordering::{Acquire, Relaxed, Release},
+    };
 
     struct Entry(u64, Commands, Given);
 
@@ -398,7 +428,11 @@ pub(crate) mod in_flight {
         prune(&mut list);
         let open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
         let whole = open.as_ref().is_some_and(|g| g.whole) || list.iter().any(|e| e.2.whole);
-        let holds = |key: usize| whole || open.as_ref().is_some_and(|g| g.keys.contains(&key)) || list.iter().any(|e| e.2.keys.contains(&key));
+        let holds = |key: usize| {
+            whole
+                || open.as_ref().is_some_and(|g| g.keys.contains(&key))
+                || list.iter().any(|e| e.2.keys.contains(&key))
+        };
         f(&holds)
     }
 
@@ -414,17 +448,23 @@ pub(crate) mod in_flight {
         let last = SERIAL.load(Relaxed);
         let open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
         let holds = |until: u64, key: usize| {
-            if until > last && open.as_ref().is_some_and(|g| g.whole || g.keys.contains(&key)) {
+            if until > last
+                && open
+                    .as_ref()
+                    .is_some_and(|g| g.whole || g.keys.contains(&key))
+            {
                 return true;
             }
-            list.iter().any(|e| e.0 <= until && (e.2.whole || e.2.keys.contains(&key)))
+            list.iter()
+                .any(|e| e.0 <= until && (e.2.whole || e.2.keys.contains(&key)))
         };
         f(&holds)
     }
     // SAFETY: only `status` is asked of them, which any thread may.
     unsafe impl Send for Entry {}
 
-    static LIST: std::sync::Mutex<std::collections::VecDeque<Entry>> = std::sync::Mutex::new(std::collections::VecDeque::new());
+    static LIST: std::sync::Mutex<std::collections::VecDeque<Entry>> =
+        std::sync::Mutex::new(std::collections::VecDeque::new());
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     /// The most found unfinished at once.
     static DEEPEST: AtomicU64 = AtomicU64::new(0);
@@ -435,7 +475,11 @@ pub(crate) mod in_flight {
         let serial = SERIAL.fetch_add(1, Relaxed) + 1;
         let _ = OPEN_BUFFERS.fetch_update(Release, Relaxed, |n| Some(n.saturating_sub(1)));
         prune(&mut list);
-        let given = OPEN.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+        let given = OPEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or_default();
         list.push_back(Entry(serial, commands.clone(), given));
         DEEPEST.fetch_max(list.len() as u64, Relaxed);
         serial
@@ -449,7 +493,9 @@ pub(crate) mod in_flight {
         // a list that is longer with more work in flight costs more of them at every
         // commit and residency decision.)
         if super::retire::counters_on() {
-            super::C.in_flight_status_asks.fetch_add(list.len() as u64, Relaxed);
+            super::C
+                .in_flight_status_asks
+                .fetch_add(list.len() as u64, Relaxed);
         }
         list.retain(|e| !super::done(objc2_metal::MTLCommandBuffer::status(&*e.1)));
     }
@@ -472,7 +518,8 @@ pub(crate) mod in_flight {
     /// decided now MUST NOT execute until `done_through() >= barrier_serial()`.
     pub(crate) fn barrier_serial() -> u64 {
         let last = SERIAL.load(Relaxed);
-        let has_open = OPEN_BUFFERS.load(Acquire) > 0 || OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let has_open = OPEN_BUFFERS.load(Acquire) > 0
+            || OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         if has_open { last + 1 } else { last }
     }
 
@@ -485,7 +532,8 @@ pub(crate) mod in_flight {
         let last = SERIAL.load(Relaxed);
         let done = list.front().map_or(last, |e| e.0 - 1);
         let unfinished = list.len();
-        let has_open = OPEN_BUFFERS.load(Acquire) > 0 || OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let has_open = OPEN_BUFFERS.load(Acquire) > 0
+            || OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         let barrier = if has_open { last + 1 } else { last };
         (done, last, barrier, unfinished)
     }
@@ -499,8 +547,24 @@ pub(crate) mod in_flight {
 
     pub(crate) fn report() -> String {
         let list = LIST.lock().unwrap_or_else(|e| e.into_inner());
-        let states: Vec<String> = list.iter().take(16).map(|e| format!("{}:{:?}", e.0, objc2_metal::MTLCommandBuffer::status(&*e.1).0)).collect();
-        format!("in flight now: {} command buffers (deepest so far {}; last committed {}): {}\n", list.len(), DEEPEST.load(Relaxed), SERIAL.load(Relaxed), states.join(" "))
+        let states: Vec<String> = list
+            .iter()
+            .take(16)
+            .map(|e| {
+                format!(
+                    "{}:{:?}",
+                    e.0,
+                    objc2_metal::MTLCommandBuffer::status(&*e.1).0
+                )
+            })
+            .collect();
+        format!(
+            "in flight now: {} command buffers (deepest so far {}; last committed {}): {}\n",
+            list.len(),
+            DEEPEST.load(Relaxed),
+            SERIAL.load(Relaxed),
+            states.join(" ")
+        )
     }
 }
 
@@ -510,7 +574,12 @@ pub(crate) mod in_flight {
 /// rest of the submission is encoded.
 fn split_calls() -> usize {
     static CALLS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *CALLS.get_or_init(|| std::env::var("XH_GPU_SPLIT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4096))
+    *CALLS.get_or_init(|| {
+        std::env::var("XH_GPU_SPLIT")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(4096)
+    })
 }
 
 /// One call encoded into a command buffer.
@@ -644,12 +713,21 @@ impl Run<'_> {
 
     /// A blit pass for the title's copies (`what`: for `gpu-passes.txt`,
     /// `XH_GPU_PASS_TIMES`), after whatever pass was open.
-    fn blit_encoder(&mut self, what: &'static str) -> Option<Retained<ProtocolObject<dyn objc2_metal::MTLBlitCommandEncoder>>> {
+    fn blit_encoder(
+        &mut self,
+        what: &'static str,
+    ) -> Option<Retained<ProtocolObject<dyn objc2_metal::MTLBlitCommandEncoder>>> {
         self.commands()?;
         if super::gputime::pass_times() {
             let host = self.host;
-            let descriptor = super::gputime::blit_pass(&mut self.samples, &host.device, self.encoder_n + 1, what);
-            self.commands_raw().and_then(|c| c.blitCommandEncoderWithDescriptor(&descriptor))
+            let descriptor = super::gputime::blit_pass(
+                &mut self.samples,
+                &host.device,
+                self.encoder_n + 1,
+                what,
+            );
+            self.commands_raw()
+                .and_then(|c| c.blitCommandEncoderWithDescriptor(&descriptor))
         } else {
             self.commands_raw().and_then(|c| c.blitCommandEncoder())
         }
@@ -664,21 +742,32 @@ impl Run<'_> {
             if super::watch::on() && self.committed.is_empty() {
                 let submission = WATCH_BETWEEN.swap(0, std::sync::atomic::Ordering::Relaxed);
                 if submission != 0 {
-                    super::watch::check(self.frame, submission, "BETWEEN submissions, the GPU idle", &Vec::new);
+                    super::watch::check(
+                        self.frame,
+                        submission,
+                        "BETWEEN submissions, the GPU idle",
+                        &Vec::new,
+                    );
                 }
             }
             // (`XH_TRACK_LOADS`: the loaded chunks' heads, before anything of this
             // submission is with the GPU.)
             if self.committed.is_empty() && xenora_host::services::memory::track::on() {
                 let frame = self.frame;
-                xenora_host::services::memory::track::heads(&|| format!("found BEFORE a submission's first command buffer (frame {frame}): changed while the GPU had nothing of ours since the last submission ran"));
+                xenora_host::services::memory::track::heads(&|| {
+                    format!(
+                        "found BEFORE a submission's first command buffer (frame {frame}): changed while the GPU had nothing of ours since the last submission ran"
+                    )
+                });
             }
             // (With what the GPU says of each encoder, should it fail;
             // `XH_GPU_ENCODER_STATUS=0`: without, and a failed command
             // buffer's report then names no encoder.)
             let descriptor = objc2_metal::MTLCommandBufferDescriptor::new();
             if encoder_status() {
-                descriptor.setErrorOptions(objc2_metal::MTLCommandBufferErrorOption::EncoderExecutionStatus);
+                descriptor.setErrorOptions(
+                    objc2_metal::MTLCommandBufferErrorOption::EncoderExecutionStatus,
+                );
             }
             self.commands = self.host.queue.commandBufferWithDescriptor(&descriptor);
             add(&C.command_buffers, 1);
@@ -713,7 +802,15 @@ impl Run<'_> {
             }
             commands.commit();
             let serial = in_flight::committed(&commands);
-            self.committed.push(Committed { commands, serial, encoded: std::mem::take(&mut self.encoded), alone: self.alone.clone(), samples: self.samples.take(), passes: std::mem::take(&mut self.passes), frame: (super::ablate::seq(), super::ablate::tag()) });
+            self.committed.push(Committed {
+                commands,
+                serial,
+                encoded: std::mem::take(&mut self.encoded),
+                alone: self.alone.clone(),
+                samples: self.samples.take(),
+                passes: std::mem::take(&mut self.passes),
+                frame: (super::ablate::seq(), super::ablate::tag()),
+            });
             self.encoder_n = 0;
             // Consecutive command buffers on the same queue are strictly ordered by Metal.
             self.fence_pending = [0; 4];
@@ -728,11 +825,20 @@ impl Run<'_> {
     /// GPU (the window server's included) busy behind it.
     fn cap_in_flight(&self) {
         static MOST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        let most = *MOST.get_or_init(|| std::env::var("XH_GPU_IN_FLIGHT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(3));
+        let most = *MOST.get_or_init(|| {
+            std::env::var("XH_GPU_IN_FLIGHT")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(3)
+        });
         if most == 0 {
             return;
         }
-        let unfinished: Vec<&Committed> = self.committed.iter().filter(|c| !done(c.commands.status())).collect();
+        let unfinished: Vec<&Committed> = self
+            .committed
+            .iter()
+            .filter(|c| !done(c.commands.status()))
+            .collect();
         if unfinished.len() <= most {
             return;
         }
@@ -743,14 +849,23 @@ impl Run<'_> {
         }
         add(&C.wait_micros, started.elapsed().as_micros() as u64);
         add(&C.in_flight_waits, 1);
-        super::gputime::waited(super::gputime::Wait::InFlightCap, SETTLER.get(), started.elapsed().as_micros() as u64, None);
+        super::gputime::waited(
+            super::gputime::Wait::InFlightCap,
+            SETTLER.get(),
+            started.elapsed().as_micros() as u64,
+            None,
+        );
     }
 
     /// Before a new pass: a command buffer that holds enough goes to the
     /// GPU ([`split_calls`]).
     pub(super) fn split_if_full(&mut self) {
         let most = split_calls();
-        let full = if super::gputime::enabled() { self.encoder_n != 0 } else { most != 0 && self.encoded.len() >= most };
+        let full = if super::gputime::enabled() {
+            self.encoder_n != 0
+        } else {
+            most != 0 && self.encoded.len() >= most
+        };
         if full && self.alone.is_none() && self.commands.is_some() {
             add(&C.splits, 1);
             self.split();
@@ -764,7 +879,9 @@ impl Run<'_> {
         if !super::texback::pending() {
             return;
         }
-        let Some(blit) = self.blit_encoder("texture back") else { return };
+        let Some(blit) = self.blit_encoder("texture back") else {
+            return;
+        };
         self.label(&*blit, "blit");
         let host = self.host;
         let backs = super::texback::record(host, &blit);
@@ -816,7 +933,12 @@ impl Run<'_> {
             if done(last.commands.status()) {
                 DONE_FRAME.fetch_max(u64::from(self.frame), std::sync::atomic::Ordering::Relaxed);
             }
-            super::gputime::waited(super::gputime::Wait::Flush, SETTLER.get(), started.elapsed().as_micros() as u64, Some(caller));
+            super::gputime::waited(
+                super::gputime::Wait::Flush,
+                SETTLER.get(),
+                started.elapsed().as_micros() as u64,
+                Some(caller),
+            );
             let mut renew = false;
             for one in &mut committed {
                 renew |= self.settle(one, started, patience);
@@ -828,11 +950,22 @@ impl Run<'_> {
                 // ends rather than go on.
                 static FAILED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-                let most = *MOST.get_or_init(|| std::env::var("XH_GPU_MAX_FAILURES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4));
+                let most = *MOST.get_or_init(|| {
+                    std::env::var("XH_GPU_MAX_FAILURES")
+                        .ok()
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(4)
+                });
                 let failed = FAILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 if most != 0 && failed >= most {
-                    tracing::error!(failed, frame = self.frame, "XH_GPU_MAX_FAILURES: the GPU gave up this many command buffers; ending the process before it locks the display");
-                    eprintln!("[xhost] FATAL: {failed} failed Metal command buffers (XH_GPU_MAX_FAILURES={most}); exiting");
+                    tracing::error!(
+                        failed,
+                        frame = self.frame,
+                        "XH_GPU_MAX_FAILURES: the GPU gave up this many command buffers; ending the process before it locks the display"
+                    );
+                    eprintln!(
+                        "[xhost] FATAL: {failed} failed Metal command buffers (XH_GPU_MAX_FAILURES={most}); exiting"
+                    );
                     std::process::exit(86);
                 }
                 // The GPU ignores what this queue submits after a failure:
@@ -840,7 +973,11 @@ impl Run<'_> {
                 let renewed = self.host.queue.renew(&self.host.device);
                 static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 16 {
-                    tracing::error!(renewed, frame = self.frame, "after a failed command buffer: a new command queue (what the failed one was to draw and write is lost)");
+                    tracing::error!(
+                        renewed,
+                        frame = self.frame,
+                        "after a failed command buffer: a new command queue (what the failed one was to draw and write is lost)"
+                    );
                 }
             }
             if STUCK_NOW.load(std::sync::atomic::Ordering::Relaxed) != 0 {
@@ -855,10 +992,16 @@ impl Run<'_> {
                 let mut calls: Vec<String> = Vec::new();
                 for (b, c) in committed.iter().enumerate() {
                     for e in &c.encoded {
-                        calls.push(format!("{b}:{}:{}:{}", e.encoder, e.what.split(' ').next().unwrap_or(""), e.shader.hash));
+                        calls.push(format!(
+                            "{b}:{}:{}:{}",
+                            e.encoder,
+                            e.what.split(' ').next().unwrap_or(""),
+                            e.shader.hash
+                        ));
                     }
                 }
-                let mut names: Vec<&str> = calls.iter().filter_map(|c| c.rsplit(':').next()).collect();
+                let mut names: Vec<&str> =
+                    calls.iter().filter_map(|c| c.rsplit(':').next()).collect();
                 names.sort_unstable();
                 names.dedup();
                 format!(
@@ -874,13 +1017,28 @@ impl Run<'_> {
         if super::watch::on() {
             static SUBMISSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let programs = || {
-                let mut names: Vec<String> = committed.iter().flat_map(|c| c.encoded.iter()).map(|e| format!("{}:{}", e.what.split(' ').next().unwrap_or(""), e.shader.hash)).collect();
+                let mut names: Vec<String> = committed
+                    .iter()
+                    .flat_map(|c| c.encoded.iter())
+                    .map(|e| {
+                        format!(
+                            "{}:{}",
+                            e.what.split(' ').next().unwrap_or(""),
+                            e.shader.hash
+                        )
+                    })
+                    .collect();
                 names.sort_unstable();
                 names.dedup();
                 names
             };
             let submission = SUBMISSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            super::watch::check(self.frame, submission, "after the submission ran", &programs);
+            super::watch::check(
+                self.frame,
+                submission,
+                "after the submission ran",
+                &programs,
+            );
             WATCH_BETWEEN.store(submission + 1, std::sync::atomic::Ordering::Relaxed);
         }
         drop(committed);
@@ -900,7 +1058,11 @@ impl Run<'_> {
         self.views.finish();
         {
             let mut sets = std::mem::take(&mut self.heaps_synced_set);
-            let synced: Vec<_> = self.heaps_synced.drain().map(|(key, named)| (key, named, sets.remove(&key).flatten())).collect();
+            let synced: Vec<_> = self
+                .heaps_synced
+                .drain()
+                .map(|(key, named)| (key, named, sets.remove(&key).flatten()))
+                .collect();
             super::draw::keep_syncs(self.frame, synced);
         }
         self.heaps_synced.clear();
@@ -923,7 +1085,12 @@ impl Run<'_> {
     /// times are counted; one the GPU did not finish or gave up is reported
     /// and its programs blamed. True if the GPU gave it up (the queue is to
     /// be renewed).
-    fn settle(&self, one: &mut Committed, started: std::time::Instant, patience: std::time::Duration) -> bool {
+    fn settle(
+        &self,
+        one: &mut Committed,
+        started: std::time::Instant,
+        patience: std::time::Duration,
+    ) -> bool {
         let commands = &one.commands;
         let status = commands.status();
         if done(status) {
@@ -932,22 +1099,43 @@ impl Run<'_> {
             // "time" would be the machine's uptime (run gm_conc2's
             // command_buffers_ms of 378,538 a frame). Counted as none.)
             let raw = ((commands.GPUEndTime() - commands.GPUStartTime()).max(0.0) * 1e6) as u64;
-            let gpu = if commands.GPUStartTime() > 0.0 { raw } else { 0 };
+            let gpu = if commands.GPUStartTime() > 0.0 {
+                raw
+            } else {
+                0
+            };
             add(&C.gpu_micros, gpu);
-            add(&C.kernel_micros, ((commands.kernelEndTime() - commands.kernelStartTime()).max(0.0) * 1e6) as u64);
+            add(
+                &C.kernel_micros,
+                ((commands.kernelEndTime() - commands.kernelStartTime()).max(0.0) * 1e6) as u64,
+            );
             super::gputime::command_buffer(gpu, &one.encoded);
             if super::ablate::counting() {
-                super::ablate::command_buffer(one.frame.0, one.frame.1, commands.GPUStartTime(), commands.GPUEndTime());
+                super::ablate::command_buffer(
+                    one.frame.0,
+                    one.frame.1,
+                    commands.GPUStartTime(),
+                    commands.GPUEndTime(),
+                );
             }
             if let Some(samples) = one.samples.take() {
-                super::gputime::settled(samples, &one.encoded, raw.max(1), (commands.GPUStartTime(), commands.GPUEndTime()), &self.host.device);
+                super::gputime::settled(
+                    samples,
+                    &one.encoded,
+                    raw.max(1),
+                    (commands.GPUStartTime(), commands.GPUEndTime()),
+                    &self.host.device,
+                );
             }
         }
         if !done(status) {
             let n = UNFINISHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             add(&C.host_errors, 1);
             if n < 8 {
-                tracing::error!(seconds = patience.as_secs(), "a Metal command buffer did not finish in time: the list goes on without it (what it was to write is not there)");
+                tracing::error!(
+                    seconds = patience.as_secs(),
+                    "a Metal command buffer did not finish in time: the list goes on without it (what it was to write is not there)"
+                );
             }
             // What was in it is news only if nothing unfinished is
             // ahead of it on the GPU: behind such a one everything
@@ -962,7 +1150,13 @@ impl Run<'_> {
             };
             self.report_unfinished(n, ahead, &one.encoded);
             if !ahead {
-                let programs: Vec<String> = one.encoded.iter().map(|e| e.shader.hash.clone()).collect::<std::collections::HashSet<_>>().into_iter().collect();
+                let programs: Vec<String> = one
+                    .encoded
+                    .iter()
+                    .map(|e| e.shader.hash.clone())
+                    .collect::<std::collections::HashSet<_>>()
+                    .into_iter()
+                    .collect();
                 super::blame::unfinished(&programs, one.alone.as_deref());
             }
             return false;
@@ -981,11 +1175,20 @@ impl Run<'_> {
         let ignored = commands.error().is_some_and(|e| e.code() == 4);
         let faulted = self.report_failed(commands, one.serial, &one.encoded, &one.passes);
         if !ignored {
-            let programs: Vec<String> = one.encoded.iter().filter(|e| faulted.is_empty() || faulted.contains(&e.encoder)).map(|e| e.shader.hash.clone()).collect::<std::collections::HashSet<_>>().into_iter().collect();
+            let programs: Vec<String> = one
+                .encoded
+                .iter()
+                .filter(|e| faulted.is_empty() || faulted.contains(&e.encoder))
+                .map(|e| e.shader.hash.clone())
+                .collect::<std::collections::HashSet<_>>()
+                .into_iter()
+                .collect();
             super::blame::unfinished(&programs, one.alone.as_deref());
             super::blame::trace_next(&programs);
         }
-        let n = C.host_errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let n = C
+            .host_errors
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if n < 16 {
             tracing::warn!(error = ?commands.error().map(|e| e.localizedDescription().to_string()), ignored, "a Metal command buffer failed");
         }
@@ -996,20 +1199,29 @@ impl Run<'_> {
         self.fence_pending != [0; 4]
     }
 
-    pub(super) fn ensure_engine_fence(&mut self, engine: usize) -> Option<Retained<ProtocolObject<dyn objc2_metal::MTLFence>>> {
+    pub(super) fn ensure_engine_fence(
+        &mut self,
+        engine: usize,
+    ) -> Option<Retained<ProtocolObject<dyn objc2_metal::MTLFence>>> {
         if self.fences[engine].is_none() {
             self.fences[engine] = self.host.device.newFence();
         }
         self.fences[engine].clone()
     }
 
-    pub(super) fn signal_engine_fence(&mut self, engine: usize) -> Option<Retained<ProtocolObject<dyn objc2_metal::MTLFence>>> {
+    pub(super) fn signal_engine_fence(
+        &mut self,
+        engine: usize,
+    ) -> Option<Retained<ProtocolObject<dyn objc2_metal::MTLFence>>> {
         let fence = self.ensure_engine_fence(engine)?;
         self.fence_pending[engine] = FENCE_ALL;
         Some(fence)
     }
 
-    pub(super) fn take_pending_fences(&mut self, mask: u8) -> Vec<Retained<ProtocolObject<dyn objc2_metal::MTLFence>>> {
+    pub(super) fn take_pending_fences(
+        &mut self,
+        mask: u8,
+    ) -> Vec<Retained<ProtocolObject<dyn objc2_metal::MTLFence>>> {
         let mut out = Vec::new();
         for i in 0..4 {
             if (self.fence_pending[i] & mask) != 0 {
@@ -1037,7 +1249,11 @@ impl Run<'_> {
     /// by these labels: with them off it names no encoder of a failed
     /// command buffer, and `blame` learns no faulted program from it. For
     /// measuring, and for runs that do not fault.)
-    pub(super) fn label<E: MTLCommandEncoder + objc2::Message + WaitFence>(&mut self, encoder: &E, kind: &str) {
+    pub(super) fn label<E: MTLCommandEncoder + objc2::Message + WaitFence>(
+        &mut self,
+        encoder: &E,
+        kind: &str,
+    ) {
         self.encoder_n += 1;
         for i in 0..4 {
             if (self.fence_pending[i] & E::ENGINE_BIT) != 0 {
@@ -1049,7 +1265,10 @@ impl Run<'_> {
         }
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *ON.get_or_init(|| std::env::var("XH_GPU_LABELS").map_or(true, |v| v.trim() != "0")) {
-            encoder.setLabel(Some(&objc2_foundation::NSString::from_str(&format!("{kind} {}", self.encoder_n))));
+            encoder.setLabel(Some(&objc2_foundation::NSString::from_str(&format!(
+                "{kind} {}",
+                self.encoder_n
+            ))));
         }
     }
 
@@ -1058,17 +1277,29 @@ impl Run<'_> {
     /// encoders it did not complete, to `gpu-failed-<n>.txt` in the state
     /// directory. A command buffer ignored because of an earlier failure
     /// is only counted.
-    fn report_failed(&self, commands: &Commands, serial: u64, encoded: &[Encoded], passes: &[(u32, String)]) -> std::collections::HashSet<u32> {
+    fn report_failed(
+        &self,
+        commands: &Commands,
+        serial: u64,
+        encoded: &[Encoded],
+        passes: &[(u32, String)],
+    ) -> std::collections::HashSet<u32> {
         use objc2_metal::MTLCommandBufferEncoderInfo;
         use std::fmt::Write;
         static FAILED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         static IGNORED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let Some(error) = commands.error() else { return Default::default() };
+        let Some(error) = commands.error() else {
+            return Default::default();
+        };
         // (kIOGPUCommandBufferCallbackErrorSubmissionsIgnored.)
         if error.code() == 4 {
             let n = IGNORED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             if n.is_power_of_two() {
-                tracing::error!(n, frame = self.frame, "the GPU ignored a command buffer because one before it failed: it has not run");
+                tracing::error!(
+                    n,
+                    frame = self.frame,
+                    "the GPU ignored a command buffer because one before it failed: it has not run"
+                );
             }
             return Default::default();
         }
@@ -1083,10 +1314,16 @@ impl Run<'_> {
         );
         let mut unfinished = std::collections::HashSet::new();
         // SAFETY: the key is a static of the framework's.
-        let infos = error.userInfo().objectForKey(unsafe { objc2_metal::MTLCommandBufferEncoderInfoErrorKey });
+        let infos = error
+            .userInfo()
+            .objectForKey(unsafe { objc2_metal::MTLCommandBufferEncoderInfoErrorKey });
         if let Some(infos) = infos {
             // SAFETY: under this key lies an array of encoder infos.
-            let infos: Retained<objc2_foundation::NSArray<ProtocolObject<dyn objc2_metal::MTLCommandBufferEncoderInfo>>> = unsafe { Retained::cast_unchecked(infos) };
+            let infos: Retained<
+                objc2_foundation::NSArray<
+                    ProtocolObject<dyn objc2_metal::MTLCommandBufferEncoderInfo>,
+                >,
+            > = unsafe { Retained::cast_unchecked(infos) };
             for info in infos.iter() {
                 let state = match info.errorState() {
                     objc2_metal::MTLCommandEncoderErrorState::Completed => "completed",
@@ -1099,20 +1336,29 @@ impl Run<'_> {
                 // a failed buffer can have none: that took the process down
                 // right after a GPU fault it would have survived, run f1.)
                 // SAFETY: `label` of an encoder info: an NSString or nil.
-                let label: Option<Retained<objc2_foundation::NSString>> = unsafe { objc2::msg_send![&*info, label] };
+                let label: Option<Retained<objc2_foundation::NSString>> =
+                    unsafe { objc2::msg_send![&*info, label] };
                 let label = label.map(|l| l.to_string()).unwrap_or_default();
                 let _ = writeln!(text, "encoder {label:14} {state}");
                 if state != "completed"
-                    && let Some(number) = label.rsplit(' ').next().and_then(|n| n.parse::<u32>().ok())
+                    && let Some(number) =
+                        label.rsplit(' ').next().and_then(|n| n.parse::<u32>().ok())
                 {
                     unfinished.insert((number, state));
                 }
             }
         }
         for (i, e) in encoded.iter().enumerate() {
-            let state = unfinished.iter().find(|(number, _)| *number == e.encoder).map(|(_, state)| *state);
+            let state = unfinished
+                .iter()
+                .find(|(number, _)| *number == e.encoder)
+                .map(|(_, state)| *state);
             if let Some(state) = state.filter(|s| *s != "pending" || n == 0) {
-                let _ = writeln!(text, "{i:5} encoder {:4} {state:9} {:28} {} {:?} arguments {:#x} records {}", e.encoder, e.what, e.shader.hash, e.numbers, e.arguments, e.records);
+                let _ = writeln!(
+                    text,
+                    "{i:5} encoder {:4} {state:9} {:28} {} {:?} arguments {:#x} records {}",
+                    e.encoder, e.what, e.shader.hash, e.numbers, e.arguments, e.records
+                );
             }
         }
         // What the passes it did not finish draw into, and the device's memory.
@@ -1138,7 +1384,11 @@ impl Run<'_> {
             let _ = std::fs::write(&path, &text);
             tracing::error!(path = %path.display(), first = %text.lines().next().unwrap_or(""), "a Metal command buffer failed: what the GPU says of its encoders, and the calls of those it did not complete");
         }
-        unfinished.iter().filter(|(_, state)| *state == "FAULTED").map(|(number, _)| *number).collect()
+        unfinished
+            .iter()
+            .filter(|(_, state)| *state == "FAULTED")
+            .map(|(number, _)| *number)
+            .collect()
     }
 
     /// Writes what the unfinished command buffer held, call by call, to
@@ -1148,9 +1398,17 @@ impl Run<'_> {
         if n >= 8 || cfg!(test) {
             return;
         }
-        let mut text = format!("command buffer not finished in time (number {n} of the run, frame {}, {} calls; an unfinished one ahead of it: {ahead})\n", self.frame, encoded.len());
+        let mut text = format!(
+            "command buffer not finished in time (number {n} of the run, frame {}, {} calls; an unfinished one ahead of it: {ahead})\n",
+            self.frame,
+            encoded.len()
+        );
         for (i, e) in encoded.iter().enumerate() {
-            let _ = writeln!(text, "{i:5} {:28} {} {:?} arguments {:#x} records {}", e.what, e.shader.hash, e.numbers, e.arguments, e.records);
+            let _ = writeln!(
+                text,
+                "{i:5} {:28} {} {:?} arguments {:#x} records {}",
+                e.what, e.shader.hash, e.numbers, e.arguments, e.records
+            );
         }
         let path = xenora_host::paths::state_dir().join(format!("gpu-unfinished-{n}.txt"));
         let _ = std::fs::write(&path, text);
@@ -1161,9 +1419,14 @@ impl Run<'_> {
     /// ([`fold_clears`]), else a pass of its own.
     fn clear_color(&mut self, target: &Target, color: [f32; 4]) {
         if fold_clears() {
-            let one = PendingClear { target: target.clone(), depth: None, color };
+            let one = PendingClear {
+                target: target.clone(),
+                depth: None,
+                color,
+            };
             let key = one.key();
-            self.pending_clears.retain(|p| p.depth.is_some() || p.key() != key);
+            self.pending_clears
+                .retain(|p| p.depth.is_some() || p.key() != key);
             self.pending_clears.push(one);
             add(&C.clears_color, 1);
             return;
@@ -1175,15 +1438,22 @@ impl Run<'_> {
     fn clear_color_now(&mut self, target: &Target, color: [f32; 4]) {
         // (A one-dimensional texture, which Metal cannot render into: a
         // kernel writes the value, `standin::clear_1d`.)
-        if matches!(target.view.textureType(), objc2_metal::MTLTextureType::Type1D | objc2_metal::MTLTextureType::Type1DArray) {
+        if matches!(
+            target.view.textureType(),
+            objc2_metal::MTLTextureType::Type1D | objc2_metal::MTLTextureType::Type1DArray
+        ) {
             self.end_pass();
             let host = self.host;
-            let done = self.commands_raw().is_some_and(|c| super::standin::clear_1d(host, c, &target.view, color));
+            let done = self
+                .commands_raw()
+                .is_some_and(|c| super::standin::clear_1d(host, c, &target.view, color));
             if done {
                 target.texture.host_wrote();
                 add(&C.clears_color, 1);
             } else {
-                stats::unsupported("a clear of a 1D texture in a format the host's kernel does not write");
+                stats::unsupported(
+                    "a clear of a 1D texture in a format the host's kernel does not write",
+                );
             }
             return;
         }
@@ -1213,16 +1483,28 @@ impl Run<'_> {
         // (A twinned depth target gets its plane drawn before its pass:
         // its clear stays a pass of its own.)
         if fold_clears() && target.texture.twin.is_none() {
-            let one = PendingClear { target: target.clone(), depth: Some((flags, depth, stencil)), color: [0.0; 4] };
+            let one = PendingClear {
+                target: target.clone(),
+                depth: Some((flags, depth, stencil)),
+                color: [0.0; 4],
+            };
             let key = one.key();
             // (A later clear of the same view: of what both clear, the
             // later's values; what only the earlier clears, kept.)
-            if let Some(at) = self.pending_clears.iter().position(|p| p.depth.is_some() && p.key() == key) {
+            if let Some(at) = self
+                .pending_clears
+                .iter()
+                .position(|p| p.depth.is_some() && p.key() == key)
+            {
                 let (old, ..) = self.pending_clears.remove(at).depth.unwrap_or_default();
                 if old & !flags != 0 {
                     // Different parts cleared to different values: the
                     // earlier is encoded now (then the later is held).
-                    let earlier = PendingClear { target: target.clone(), depth: Some((old, depth, stencil)), color: [0.0; 4] };
+                    let earlier = PendingClear {
+                        target: target.clone(),
+                        depth: Some((old, depth, stencil)),
+                        color: [0.0; 4],
+                    };
                     self.pending_clears.insert(at, earlier);
                     self.flush_clears();
                 }
@@ -1249,7 +1531,11 @@ impl Run<'_> {
             add(&C.concurrent_barriers, 1);
             self.compute_dirty_scope = 0;
         }
-        if self.pass.as_ref().is_some_and(|p| p.resident.iter().any(|&k| (k & (3 << 62)) == 0 && (k & 1) != 0)) {
+        if self.pass.as_ref().is_some_and(|p| {
+            p.resident
+                .iter()
+                .any(|&k| (k & (3 << 62)) == 0 && (k & 1) != 0)
+        }) {
             self.end_pass();
         }
     }
@@ -1259,7 +1545,9 @@ impl Run<'_> {
         for one in std::mem::take(&mut self.pending_clears) {
             match one.depth {
                 None => self.clear_color_now(&one.target, one.color),
-                Some((flags, depth, stencil)) => self.clear_depth_now(&one.target, flags, depth, stencil),
+                Some((flags, depth, stencil)) => {
+                    self.clear_depth_now(&one.target, flags, depth, stencil)
+                }
             }
         }
     }
@@ -1267,7 +1555,13 @@ impl Run<'_> {
     fn clear_depth_now(&mut self, target: &Target, flags: u32, depth: f32, stencil: u8) {
         let pass = MTLRenderPassDescriptor::new();
         let has_stencil = target.texture.format.class == Class::DepthStencil;
-        let action = |cleared: bool| if cleared { MTLLoadAction::Clear } else { MTLLoadAction::Load };
+        let action = |cleared: bool| {
+            if cleared {
+                MTLLoadAction::Clear
+            } else {
+                MTLLoadAction::Load
+            }
+        };
         let attachment = pass.depthAttachment();
         attachment.setTexture(Some(&target.view));
         attachment.setLevel(target.level as usize);
@@ -1295,10 +1589,18 @@ impl Run<'_> {
     /// A clear of rectangles of a view: scissored draws of the backend's
     /// own clear shaders (`clear`). `depth`: flags, depth and stencil of a
     /// depth clear; none: a colour clear to `color`.
-    fn clear_rects(&mut self, target: &Target, color: [f32; 4], depth: Option<(u32, f32, u8)>, rects: &[Rect]) {
+    fn clear_rects(
+        &mut self,
+        target: &Target,
+        color: [f32; 4],
+        depth: Option<(u32, f32, u8)>,
+        rects: &[Rect],
+    ) {
         let host = self.host;
         let done = self.commands().is_some_and(|commands| match depth {
-            Some((flags, depth, stencil)) => clear::depth(host, commands, target, flags, depth, stencil, rects),
+            Some((flags, depth, stencil)) => {
+                clear::depth(host, commands, target, flags, depth, stencil, rects)
+            }
             None => clear::color(host, commands, target, color, rects),
         });
         if !done {
@@ -1311,16 +1613,37 @@ impl Run<'_> {
         }
         add(&C.passes, 1);
         add(&C.clears_of_rects, 1);
-        add(if depth.is_some() { &C.clears_depth } else { &C.clears_color }, 1);
+        add(
+            if depth.is_some() {
+                &C.clears_depth
+            } else {
+                &C.clears_color
+            },
+            1,
+        );
     }
 
     fn empty_pass(&mut self, pass: &MTLRenderPassDescriptor, kind: super::gputime::Kind) {
         self.end_pass();
         self.split_if_full();
         let device = &self.host.device;
-        super::gputime::render_pass(&mut self.samples, device, self.encoder_n + 1, kind, String::new(), 0, pass);
-        self.passes.push((self.encoder_n + 1, super::passdesc::describe(pass, self.frame)));
-        if let Some(encoder) = self.commands().and_then(|c| c.renderCommandEncoderWithDescriptor(pass)) {
+        super::gputime::render_pass(
+            &mut self.samples,
+            device,
+            self.encoder_n + 1,
+            kind,
+            String::new(),
+            0,
+            pass,
+        );
+        self.passes.push((
+            self.encoder_n + 1,
+            super::passdesc::describe(pass, self.frame),
+        ));
+        if let Some(encoder) = self
+            .commands()
+            .and_then(|c| c.renderCommandEncoderWithDescriptor(pass))
+        {
             self.label(&*encoder, "clear");
             encoder.endEncoding();
             add(&C.passes, 1);
@@ -1343,7 +1666,10 @@ impl Run<'_> {
             // (Small ones too, and each remembered by destination: an indirect
             // dispatch's arguments are often a 12-byte copy, `copied_to`.)
             super::dump::ordered(format!("copy {src:x} -> {dst:x} len {len:x}"));
-            COPIED_TO.lock().unwrap_or_else(|e| e.into_inner()).insert(dst, (src, len, self.frame));
+            COPIED_TO
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(dst, (src, len, self.frame));
         }
         // `XH_GPU_SMALL_COPIES=log|zero` (an audit of what the title's CPU
         // reads back in small pieces: counters and the like): copies of at
@@ -1351,15 +1677,23 @@ impl Run<'_> {
         // submission has run; `zero`: the copy is not made and the
         // destination is zeroed instead.
         if len <= 16 && small_copies() != 0 {
-            SMALL.lock().unwrap_or_else(|e| e.into_inner()).push((dst, src, len));
+            SMALL
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((dst, src, len));
             if small_copies() == 2 {
                 return;
             }
         }
         if super::flow::on() {
-            super::flow::copy(&super::flow::memory(src as u64), &super::flow::memory(dst as u64));
+            super::flow::copy(
+                &super::flow::memory(src as u64),
+                &super::flow::memory(dst as u64),
+            );
         }
-        if super::indirect::mode() != super::indirect::Mode::Cpu && self.copy_memory_on_gpu(dst, src, len) {
+        if super::indirect::mode() != super::indirect::Mode::Cpu
+            && self.copy_memory_on_gpu(dst, src, len)
+        {
             add(&C.copies_memory_on_gpu, 1);
             self.gpu_writes_pending = true;
             return;
@@ -1367,7 +1701,9 @@ impl Run<'_> {
         self.flush();
         // Through the kernel both ways: neither range is known to be there.
         let mut bytes = vec![0u8; len];
-        if !crate::null::read_into(src as *const u8, &mut bytes) || !crate::null::write_from(dst as *mut u8, &bytes) {
+        if !crate::null::read_into(src as *const u8, &mut bytes)
+            || !crate::null::write_from(dst as *mut u8, &bytes)
+        {
             add(&C.copies_memory_failed, 1);
         }
     }
@@ -1389,12 +1725,22 @@ impl Run<'_> {
             return false;
         }
         let host = self.host;
-        let (Some(from), Some(to)) = (self.views.of(host, src, len, false), self.views.of(host, dst, len, true)) else { return false };
+        let (Some(from), Some(to)) = (
+            self.views.of(host, src, len, false),
+            self.views.of(host, dst, len, true),
+        ) else {
+            return false;
+        };
         if from.copy || to.copy {
             return false;
         }
         let bounce = if overlapping {
-            let Some(buf) = host.device.newBufferWithLength_options(len, MTLResourceOptions::StorageModePrivate) else { return false };
+            let Some(buf) = host
+                .device
+                .newBufferWithLength_options(len, MTLResourceOptions::StorageModePrivate)
+            else {
+                return false;
+            };
             Some(super::Shared(buf))
         } else {
             None
@@ -1403,20 +1749,38 @@ impl Run<'_> {
         if self.copy_in_compute(&from, &to, len, overlapping) {
             return true;
         }
-        let Some(blit) = self.copy_blit() else { return false };
+        let Some(blit) = self.copy_blit() else {
+            return false;
+        };
         if let Some(tmp) = bounce {
             // SAFETY: overlapping ranges copied via a private bounce buffer so
             // `src` and `dst` are never read/written simultaneously on the GPU.
             unsafe {
-                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(&from.buffer, from.offset, &*tmp, 0, len);
-                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(&*tmp, 0, &to.buffer, to.offset, len);
+                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                    &from.buffer,
+                    from.offset,
+                    &*tmp,
+                    0,
+                    len,
+                );
+                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                    &*tmp, 0, &to.buffer, to.offset, len,
+                );
             }
             self.scratch.push(tmp);
         } else {
             // SAFETY: both ranges lie inside their buffers (the views hold
             // `len` bytes from their offsets) and do not overlap; macOS Metal
             // supports 1-byte alignment for `copyFromBuffer`.
-            unsafe { blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(&from.buffer, from.offset, &to.buffer, to.offset, len) };
+            unsafe {
+                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                    &from.buffer,
+                    from.offset,
+                    &to.buffer,
+                    to.offset,
+                    len,
+                )
+            };
         }
         self.copy_blit_done(blit);
         true
@@ -1425,7 +1789,16 @@ impl Run<'_> {
     fn copy_texture(&mut self, copy: &TextureCopy) {
         let host = self.host;
         match (&copy.dst, &copy.src) {
-            (CopyEnd::Texture { texture: to, subresource: to_sub }, CopyEnd::Texture { texture: from, subresource: from_sub }) => {
+            (
+                CopyEnd::Texture {
+                    texture: to,
+                    subresource: to_sub,
+                },
+                CopyEnd::Texture {
+                    texture: from,
+                    subresource: from_sub,
+                },
+            ) => {
                 let (to_level, to_slice) = match subresource(to, *to_sub) {
                     Subresource::Host(l, s) => (l, s),
                     Subresource::Skipped => {
@@ -1435,12 +1808,20 @@ impl Run<'_> {
                         to.host_wrote();
                         return;
                     }
-                    Subresource::Invalid => return stats::unsupported("a texture copy naming a subresource the texture does not have"),
+                    Subresource::Invalid => {
+                        return stats::unsupported(
+                            "a texture copy naming a subresource the texture does not have",
+                        );
+                    }
                 };
                 let (from_level, from_slice) = match subresource(from, *from_sub) {
                     Subresource::Host(l, s) => (l, s),
                     Subresource::Skipped => return,
-                    Subresource::Invalid => return stats::unsupported("a texture copy naming a subresource the texture does not have"),
+                    Subresource::Invalid => {
+                        return stats::unsupported(
+                            "a texture copy naming a subresource the texture does not have",
+                        );
+                    }
                 };
                 if from.samples != to.samples {
                     return not_run("a texture copy between different sample counts");
@@ -1452,14 +1833,28 @@ impl Run<'_> {
                 // family's members are views of each other; other formats
                 // of one element size go through a buffer.
                 let Some(source) = same_format(from, to) else {
-                    return self.copy_elements(copy, from, (from_level, from_slice), to, (to_level, to_slice));
+                    return self.copy_elements(
+                        copy,
+                        from,
+                        (from_level, from_slice),
+                        to,
+                        (to_level, to_slice),
+                    );
                 };
                 let (w, h, d) = from.level_size(from_level);
                 let (origin, size) = region(copy.source_box, (w, h, d));
-                if !fits(to, to_level, copy.at, size, from.format.class == Class::Block) {
+                if !fits(
+                    to,
+                    to_level,
+                    copy.at,
+                    size,
+                    from.format.class == Class::Block,
+                ) {
                     return not_run("a texture copy that does not fit its destination");
                 }
-                let Some(blit) = self.blit_encoder("texture copy") else { return };
+                let Some(blit) = self.blit_encoder("texture copy") else {
+                    return;
+                };
                 self.label(&*blit, "blit");
                 // SAFETY: both regions were checked against their levels.
                 unsafe {
@@ -1483,20 +1878,41 @@ impl Run<'_> {
                     super::flow::copy(&super::flow::texture(from), &super::flow::texture(to));
                 }
             }
-            (CopyEnd::Texture { texture: to, subresource: to_sub }, CopyEnd::Memory { address, format, width, height, depth, row_pitch }) => {
+            (
+                CopyEnd::Texture {
+                    texture: to,
+                    subresource: to_sub,
+                },
+                CopyEnd::Memory {
+                    address,
+                    format,
+                    width,
+                    height,
+                    depth,
+                    row_pitch,
+                },
+            ) => {
                 let (level, slice) = match subresource(to, *to_sub) {
                     Subresource::Host(l, s) => (l, s),
                     Subresource::Skipped => {
                         to.host_wrote();
                         return;
                     }
-                    Subresource::Invalid => return stats::unsupported("a texture copy naming a subresource the texture does not have"),
+                    Subresource::Invalid => {
+                        return stats::unsupported(
+                            "a texture copy naming a subresource the texture does not have",
+                        );
+                    }
                 };
-                let Some((rows, bytes, element)) = linear_rows(*format, *width, *height, *depth, *row_pitch) else {
+                let Some((rows, bytes, element)) =
+                    linear_rows(*format, *width, *height, *depth, *row_pitch)
+                else {
                     return not_run("a copy from memory in a format without a size");
                 };
                 if !matches!(to.format.class, Class::Color | Class::Block) || !to.format.exact {
-                    return not_run("a copy from memory into a texture stored differently on the host");
+                    return not_run(
+                        "a copy from memory into a texture stored differently on the host",
+                    );
                 }
                 let (_, size) = region(None, (*width, *height, *depth));
                 if !fits(to, level, copy.at, size, to.format.class == Class::Block) {
@@ -1508,7 +1924,9 @@ impl Run<'_> {
                 if view.offset % element != 0 {
                     return not_run("a copy from memory at an address Metal cannot start a row at");
                 }
-                let Some(blit) = self.blit_encoder("texture copy") else { return };
+                let Some(blit) = self.blit_encoder("texture copy") else {
+                    return;
+                };
                 self.label(&*blit, "blit");
                 // SAFETY: the view holds `bytes` from its offset, which is
                 // `rows` rows of `row_pitch` per depth slice.
@@ -1529,17 +1947,41 @@ impl Run<'_> {
                 to.host_wrote();
                 add(&C.copies_memory_to_texture, 1);
                 if super::flow::on() {
-                    super::flow::copy(&super::flow::memory(*address as u64), &super::flow::texture(to));
+                    super::flow::copy(
+                        &super::flow::memory(*address as u64),
+                        &super::flow::texture(to),
+                    );
                 }
             }
-            (CopyEnd::Memory { address, format, width, height, depth, row_pitch }, CopyEnd::Texture { texture: from, subresource: from_sub }) => {
+            (
+                CopyEnd::Memory {
+                    address,
+                    format,
+                    width,
+                    height,
+                    depth,
+                    row_pitch,
+                },
+                CopyEnd::Texture {
+                    texture: from,
+                    subresource: from_sub,
+                },
+            ) => {
                 let (level, slice) = match subresource(from, *from_sub) {
                     Subresource::Host(l, s) => (l, s),
                     Subresource::Skipped => return,
-                    Subresource::Invalid => return stats::unsupported("a texture copy naming a subresource the texture does not have"),
+                    Subresource::Invalid => {
+                        return stats::unsupported(
+                            "a texture copy naming a subresource the texture does not have",
+                        );
+                    }
                 };
                 let (origin, size) = region(copy.source_box, from.level_size(level));
-                let block = if from.format.class == Class::Block { 4 } else { 1 };
+                let block = if from.format.class == Class::Block {
+                    4
+                } else {
+                    1
+                };
                 let Some((element, _)) = crate::resource::element(*format) else {
                     return not_run("a read back in a format without a size");
                 };
@@ -1547,14 +1989,21 @@ impl Run<'_> {
                 // as large as the source region.
                 let rows = size.height.div_ceil(block);
                 let row = size.width.div_ceil(block) * element as usize;
-                if *row_pitch as usize % element as usize != 0 || (*row_pitch as usize) < row || size.width > *width as usize || size.height > *height as usize || size.depth > *depth as usize {
+                if *row_pitch as usize % element as usize != 0
+                    || (*row_pitch as usize) < row
+                    || size.width > *width as usize
+                    || size.height > *height as usize
+                    || size.depth > *depth as usize
+                {
                     return not_run("a read back whose rows do not fit the footprint");
                 }
                 let image = *row_pitch as usize * rows;
                 let bytes = image * (size.depth - 1) + *row_pitch as usize * (rows - 1) + row;
                 let options = match from.format.class {
                     Class::Depth | Class::DepthStencil if !from.format.exact => {
-                        return not_run("a read back of a depth buffer stored differently on the host");
+                        return not_run(
+                            "a read back of a depth buffer stored differently on the host",
+                        );
                     }
                     Class::DepthStencil => MTLBlitOption::DepthFromDepthStencil,
                     _ => MTLBlitOption::None,
@@ -1568,22 +2017,33 @@ impl Run<'_> {
                     _ => format::texel_bytes(from.format.metal),
                 };
                 if host_element != Some(element) {
-                    return not_run("a read back of a texture whose elements are of another size on the host");
+                    return not_run(
+                        "a read back of a texture whose elements are of another size on the host",
+                    );
                 }
-                if copy.at[0] as usize + size.width > *width as usize || copy.at[1] as usize + size.height > *height as usize || copy.at[2] != 0 && copy.at[2] as usize + size.depth > *depth as usize {
+                if copy.at[0] as usize + size.width > *width as usize
+                    || copy.at[1] as usize + size.height > *height as usize
+                    || copy.at[2] != 0 && copy.at[2] as usize + size.depth > *depth as usize
+                {
                     return not_run("a read back that does not fit its footprint where it is put");
                 }
                 if from.stale() {
                     let _ = from.upload();
                 }
                 // Where in the footprint the copy lands.
-                let at = *address + copy.at[1] as usize / block * *row_pitch as usize + copy.at[0] as usize / block * element as usize;
+                let at = *address
+                    + copy.at[1] as usize / block * *row_pitch as usize
+                    + copy.at[0] as usize / block * element as usize;
                 {
                     // The distinct read backs of the run, each said once.
-                    static SAID: std::sync::Mutex<Option<std::collections::HashSet<(u32, u32, usize, usize, u32)>>> = std::sync::Mutex::new(None);
+                    static SAID: std::sync::Mutex<
+                        Option<std::collections::HashSet<(u32, u32, usize, usize, u32)>>,
+                    > = std::sync::Mutex::new(None);
                     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
                     let said = said.get_or_insert_with(Default::default);
-                    if said.len() < 64 && said.insert((*format, from.dxgi, size.width, size.height, *row_pitch)) {
+                    if said.len() < 64
+                        && said.insert((*format, from.dxgi, size.width, size.height, *row_pitch))
+                    {
                         tracing::info!(
                             to = format_args!("{at:#x}"),
                             bytes,
@@ -1607,7 +2067,9 @@ impl Run<'_> {
                 if view.offset % element as usize != 0 {
                     return not_run("a read back to an address Metal cannot start a row at");
                 }
-                let Some(blit) = self.blit_encoder("texture copy") else { return };
+                let Some(blit) = self.blit_encoder("texture copy") else {
+                    return;
+                };
                 self.label(&*blit, "blit");
                 // SAFETY: the region was clamped to the level, and the view
                 // holds the rows written.
@@ -1632,7 +2094,9 @@ impl Run<'_> {
                     super::flow::copy(&super::flow::texture(from), &super::flow::cpu());
                 }
             }
-            (CopyEnd::Memory { .. }, CopyEnd::Memory { .. }) => stats::unsupported("a texture copy between two buffers"),
+            (CopyEnd::Memory { .. }, CopyEnd::Memory { .. }) => {
+                stats::unsupported("a texture copy between two buffers")
+            }
         }
     }
 
@@ -1641,32 +2105,77 @@ impl Run<'_> {
     /// `R32G32B32A32_UINT` becomes a block of BC3: how titles fill
     /// block-compressed textures on the GPU). Metal copies textures of one
     /// format only, so the elements go out to a buffer and in again.
-    fn copy_elements(&mut self, copy: &TextureCopy, from: &HostTexture, (from_level, from_slice): (u32, u32), to: &HostTexture, (to_level, to_slice): (u32, u32)) {
-        let plain = |t: &HostTexture| matches!(t.format.class, Class::Color | Class::Block) && t.format.exact;
-        let (Some(bytes), true) = (format::texel_bytes(from.format.metal), format::texel_bytes(from.format.metal) == format::texel_bytes(to.format.metal)) else {
+    fn copy_elements(
+        &mut self,
+        copy: &TextureCopy,
+        from: &HostTexture,
+        (from_level, from_slice): (u32, u32),
+        to: &HostTexture,
+        (to_level, to_slice): (u32, u32),
+    ) {
+        let plain = |t: &HostTexture| {
+            matches!(t.format.class, Class::Color | Class::Block) && t.format.exact
+        };
+        let (Some(bytes), true) = (
+            format::texel_bytes(from.format.metal),
+            format::texel_bytes(from.format.metal) == format::texel_bytes(to.format.metal),
+        ) else {
             return not_run("a texture copy between formats of different element sizes");
         };
         if !plain(from) || !plain(to) {
             return not_run("a texture copy between formats stored differently on the host");
         }
         let bytes = bytes as usize;
-        let block = |t: &HostTexture| if t.format.class == Class::Block { 4usize } else { 1 };
+        let block = |t: &HostTexture| {
+            if t.format.class == Class::Block {
+                4usize
+            } else {
+                1
+            }
+        };
         let (origin, size) = region(copy.source_box, from.level_size(from_level));
-        if size.depth != 1 || origin.x % block(from) != 0 || origin.y % block(from) != 0 || copy.at[0] as usize % block(to) != 0 || copy.at[1] as usize % block(to) != 0 {
-            return not_run("a texture copy between formats that is not of whole elements of one slice");
+        if size.depth != 1
+            || origin.x % block(from) != 0
+            || origin.y % block(from) != 0
+            || copy.at[0] as usize % block(to) != 0
+            || copy.at[1] as usize % block(to) != 0
+        {
+            return not_run(
+                "a texture copy between formats that is not of whole elements of one slice",
+            );
         }
         // Elements copied, and the texels they are in the destination (the
         // last block of a level may overhang its texels).
-        let (across, down) = (size.width.div_ceil(block(from)), size.height.div_ceil(block(from)));
+        let (across, down) = (
+            size.width.div_ceil(block(from)),
+            size.height.div_ceil(block(from)),
+        );
         let (w, h, _) = to.level_size(to_level);
         let (x, y) = (copy.at[0] as usize, copy.at[1] as usize);
-        if across == 0 || down == 0 || x + (across - 1) * block(to) >= w as usize || y + (down - 1) * block(to) >= h as usize || copy.at[2] != 0 {
+        if across == 0
+            || down == 0
+            || x + (across - 1) * block(to) >= w as usize
+            || y + (down - 1) * block(to) >= h as usize
+            || copy.at[2] != 0
+        {
             return not_run("a texture copy that does not fit its destination");
         }
-        let texels = MTLSize { width: (across * block(to)).min(w as usize - x), height: (down * block(to)).min(h as usize - y), depth: 1 };
+        let texels = MTLSize {
+            width: (across * block(to)).min(w as usize - x),
+            height: (down * block(to)).min(h as usize - y),
+            depth: 1,
+        };
         let (row, image) = (across * bytes, across * bytes * down);
-        let Some(staging) = self.host.device.newBufferWithLength_options(image, MTLResourceOptions::StorageModePrivate) else { return };
-        let Some(blit) = self.blit_encoder("texture element copy") else { return };
+        let Some(staging) = self
+            .host
+            .device
+            .newBufferWithLength_options(image, MTLResourceOptions::StorageModePrivate)
+        else {
+            return;
+        };
+        let Some(blit) = self.blit_encoder("texture element copy") else {
+            return;
+        };
         self.label(&*blit, "blit");
         // SAFETY: the source region was clamped to its level, the buffer
         // holds its elements, and the destination region was checked.
@@ -1707,7 +2216,11 @@ impl Run<'_> {
     /// into its output, here in the list's order.
     fn upscale(&mut self, upscale: &super::record::Upscale) {
         let host = self.host;
-        let of = |r: usize| (r != 0).then(|| super::textures::of(host, r as This)).flatten();
+        let of = |r: usize| {
+            (r != 0)
+                .then(|| super::textures::of(host, r as This))
+                .flatten()
+        };
         let (Some(color), Some(output)) = (of(upscale.color), of(upscale.output)) else {
             return stats::unsupported("an upscale whose colour or output has no host texture");
         };
@@ -1717,12 +2230,30 @@ impl Run<'_> {
             self.split();
         }
         let frame = self.frame;
-        let Some(commands) = self.commands_raw() else { return };
+        let Some(commands) = self.commands_raw() else {
+            return;
+        };
         let done = if super::metalfx::native() {
             // `XH_GPU_UPSCALER=native`: the title's picture as it rendered it, copied across.
-            super::metalfx::copy(host, commands, upscale, color.texture(), output.texture(), frame)
+            super::metalfx::copy(
+                host,
+                commands,
+                upscale,
+                color.texture(),
+                output.texture(),
+                frame,
+            )
         } else {
-            super::metalfx::upscale(host, commands, upscale, color.texture(), depth.as_ref().map(|d| d.texture()), motion.as_ref().map(|m| m.texture()), output.texture(), frame)
+            super::metalfx::upscale(
+                host,
+                commands,
+                upscale,
+                color.texture(),
+                depth.as_ref().map(|d| d.texture()),
+                motion.as_ref().map(|m| m.texture()),
+                output.texture(),
+                frame,
+            )
         };
         if done {
             output.host_wrote();
@@ -1730,16 +2261,28 @@ impl Run<'_> {
         if super::framegen::on()
             && let (Some(depth), Some(motion)) = (depth.as_ref(), motion.as_ref())
         {
-            super::framegen::capture_upscale(host, commands, upscale, depth.texture(), motion.texture(), frame);
+            super::framegen::capture_upscale(
+                host,
+                commands,
+                upscale,
+                depth.texture(),
+                motion.texture(),
+                frame,
+            );
         }
     }
 
     /// A multisampled colour target resolved into another texture, through
     /// a pass that draws nothing.
     fn resolve(&mut self, dst: &Target, src: &Target) {
-        if src.texture.samples <= 1 || dst.texture.samples != 1 || src.texture.format.class != Class::Color {
+        if src.texture.samples <= 1
+            || dst.texture.samples != 1
+            || src.texture.format.class != Class::Color
+        {
             add(&C.resolves_not_run, 1);
-            return stats::unsupported("a resolve that is not multisampled colour to single-sampled");
+            return stats::unsupported(
+                "a resolve that is not multisampled colour to single-sampled",
+            );
         }
         let pass = MTLRenderPassDescriptor::new();
         // SAFETY: attachment 0 exists.
@@ -1765,14 +2308,41 @@ impl Run<'_> {
         stats::progress();
         let pipeline = record.state.pipeline as This;
         let Some(state) = crate::pipeline::metal_state(pipeline) else {
-            stats::call(Kind::None, &record.call, Outcome::Skipped("no pipeline bound"));
+            stats::call(
+                Kind::None,
+                &record.call,
+                Outcome::Skipped("no pipeline bound"),
+            );
             return;
         };
         let kind = state.description.kind;
         if super::heaps::front_hold::on() && !super::direct::ever_picked() {
-            let shaders: Vec<&str> = crate::pipeline::stages(pipeline).filter(|s| s.0 != "vertex").map(|s| &s.1[..s.1.len().min(8)]).collect();
-            let target = record.state.targets.color.iter().flatten().next().map_or_else(|| "-".to_owned(), |t| format!("{}x{} {:p}", t.size().0, t.size().1, std::sync::Arc::as_ptr(&t.texture)));
-            super::heaps::front_hold::call_begin(self.frame, format!("{} {} >{}", record.call.name(), shaders.join("+"), target));
+            let shaders: Vec<&str> = crate::pipeline::stages(pipeline)
+                .filter(|s| s.0 != "vertex")
+                .map(|s| &s.1[..s.1.len().min(8)])
+                .collect();
+            let target = record
+                .state
+                .targets
+                .color
+                .iter()
+                .flatten()
+                .next()
+                .map_or_else(
+                    || "-".to_owned(),
+                    |t| {
+                        format!(
+                            "{}x{} {:p}",
+                            t.size().0,
+                            t.size().1,
+                            std::sync::Arc::as_ptr(&t.texture)
+                        )
+                    },
+                );
+            super::heaps::front_hold::call_begin(
+                self.frame,
+                format!("{} {} >{}", record.call.name(), shaders.join("+"), target),
+            );
         }
         // Wireframe-only mode: reject shading/RT/post compute and non-scene
         // draws (shadow maps, cubemaps, screen-space passes) before translating
@@ -1780,7 +2350,11 @@ impl Run<'_> {
         if self.wireframe {
             if record.call.compute() {
                 if state.wire_skip_compute(pipeline) {
-                    stats::call(kind, &record.call, Outcome::Skipped("shading/lighting/RT compute skipped in wireframe mode"));
+                    stats::call(
+                        kind,
+                        &record.call,
+                        Outcome::Skipped("shading/lighting/RT compute skipped in wireframe mode"),
+                    );
                     return;
                 }
             } else if let Some(why) = wireframe_skip_draw(record, &state.description) {
@@ -1795,21 +2369,40 @@ impl Run<'_> {
         if !record.call.compute() {
             note_layout(record.state);
         }
-        let made = state.host(self.host, crate::pipeline::stages(pipeline), kind == Kind::Compute && compute_waits());
-        if made.as_ref().is_err_and(|e| std::ptr::eq(*e, &super::pipeline::PENDING)) {
+        let made = state.host(
+            self.host,
+            crate::pipeline::stages(pipeline),
+            kind == Kind::Compute && compute_waits(),
+        );
+        if made
+            .as_ref()
+            .is_err_and(|e| std::ptr::eq(*e, &super::pipeline::PENDING))
+        {
             stats::pipeline_pending(record.state.pipeline);
-            stats::call(kind, &record.call, Outcome::Skipped("pipeline pending (a worker is still making it)"));
+            stats::call(
+                kind,
+                &record.call,
+                Outcome::Skipped("pipeline pending (a worker is still making it)"),
+            );
             return;
         }
         if first {
             // (A pipeline whose pixel stage alone has no Metal function has
             // a host side for the wireframe view only.)
-            let pixel = made.as_ref().ok().and_then(|p| p.pixel_unavailable()).filter(|_| !self.wireframe);
+            let pixel = made
+                .as_ref()
+                .ok()
+                .and_then(|p| p.pixel_unavailable())
+                .filter(|_| !self.wireframe);
             let why_not = made.as_ref().err().copied().or(pixel);
             if let Some(why) = why_not {
                 // Which shaders: what a fix of the translation starts from.
-                let shaders: Vec<String> = crate::pipeline::stages(pipeline).map(|(stage, hash, _)| format!("{stage} {hash}")).collect();
-                if crate::pipeline::stages(pipeline).any(|(stage, hash, _)| stage == "compute" && super::native_cs::has(hash)) {
+                let shaders: Vec<String> = crate::pipeline::stages(pipeline)
+                    .map(|(stage, hash, _)| format!("{stage} {hash}"))
+                    .collect();
+                if crate::pipeline::stages(pipeline)
+                    .any(|(stage, hash, _)| stage == "compute" && super::native_cs::has(hash))
+                {
                     tracing::info!(why = %why.reason(), ?shaders, "a compute program without a translation runs as its hand-written kernel (native_cs)");
                 } else {
                     tracing::warn!(kind = kind.name(), why = %why.reason(), ?shaders, "a pipeline in use has no host side: its draws are skipped");
@@ -1823,14 +2416,26 @@ impl Run<'_> {
         // out dispatch still counts as one the GPU may write memory with, so
         // the calls after it take the same indirect paths as in a control
         // frame. Or a draw goes through a scissor of one pixel; see `ablate`.)
-        let ablated = if super::ablate::on() { super::ablate::verdict(pipeline) } else { None };
+        let ablated = if super::ablate::on() {
+            super::ablate::verdict(pipeline)
+        } else {
+            None
+        };
         if ablated == Some(super::ablate::Mode::Skip) {
-            let hosted = made.is_ok() || (kind == Kind::Compute && super::native_cs::on() && crate::pipeline::stages(pipeline).any(|s| s.0 == "compute" && super::native_cs::has(s.1)));
+            let hosted = made.is_ok()
+                || (kind == Kind::Compute
+                    && super::native_cs::on()
+                    && crate::pipeline::stages(pipeline)
+                        .any(|s| s.0 == "compute" && super::native_cs::has(s.1)));
             super::ablate::skipped(hosted);
             if record.call.compute() && hosted {
                 self.gpu_writes_pending = true;
             }
-            stats::call(kind, &record.call, Outcome::Skipped("left out in a measuring frame (XH_GPU_ABLATE)"));
+            stats::call(
+                kind,
+                &record.call,
+                Outcome::Skipped("left out in a measuring frame (XH_GPU_ABLATE)"),
+            );
             return;
         }
         let host_pipeline = match made {
@@ -1838,40 +2443,72 @@ impl Run<'_> {
             Err(e) => {
                 // A compute program that needs 64-lane waves and has a hand-written kernel
                 // (`native_cs`).
-                if kind == Kind::Compute && !std::ptr::eq(e, &super::pipeline::PENDING) && super::native_cs::on() {
-                    let stage = crate::pipeline::stages(pipeline).find(|s| s.0 == "compute" && super::native_cs::has(s.1)).map(|s| (s.1.to_owned(), s.2.to_vec()));
+                if kind == Kind::Compute
+                    && !std::ptr::eq(e, &super::pipeline::PENDING)
+                    && super::native_cs::on()
+                {
+                    let stage = crate::pipeline::stages(pipeline)
+                        .find(|s| s.0 == "compute" && super::native_cs::has(s.1))
+                        .map(|s| (s.1.to_owned(), s.2.to_vec()));
                     let encoders_before = self.encoder_n;
                     if let Some((hash, container)) = stage
-                        && let Some(ran) = super::native_cs::dispatch(self, record, &hash, &container)
+                        && let Some(ran) =
+                            super::native_cs::dispatch(self, record, &hash, &container)
                     {
-                        super::gputime::name_native(&mut self.samples, encoders_before, self.encoder_n, &format!("wave64 [{hash}]"));
+                        super::gputime::name_native(
+                            &mut self.samples,
+                            encoders_before,
+                            self.encoder_n,
+                            &format!("wave64 [{hash}]"),
+                        );
                         if ran.is_ok() && super::ablate::on() {
                             super::ablate::ran(true);
                         }
-                        stats::call(kind, &record.call, match ran {
-                            Ok(()) => Outcome::Ran,
-                            Err(why) => Outcome::Skipped(why),
-                        });
+                        stats::call(
+                            kind,
+                            &record.call,
+                            match ran {
+                                Ok(()) => Outcome::Ran,
+                                Err(why) => Outcome::Skipped(why),
+                            },
+                        );
                         return;
                     }
                 }
                 // (A compute program with a stand-in of the backend's.)
-                if kind == Kind::Compute && !std::ptr::eq(e, &super::pipeline::PENDING) && self.stand_in(record) {
-                    stats::call(kind, &record.call, Outcome::Skipped("run as the backend's stand-in"));
+                if kind == Kind::Compute
+                    && !std::ptr::eq(e, &super::pipeline::PENDING)
+                    && self.stand_in(record)
+                {
+                    stats::call(
+                        kind,
+                        &record.call,
+                        Outcome::Skipped("run as the backend's stand-in"),
+                    );
                     return;
                 }
                 stats::call(kind, &record.call, Outcome::Skipped(&e.reason()));
                 return;
             }
         };
-        if trace_budget(record.state.pipeline) || host_pipeline.compute.as_ref().is_some_and(|(shader, _)| super::blame::trace(&shader.hash)) {
+        if trace_budget(record.state.pipeline)
+            || host_pipeline
+                .compute
+                .as_ref()
+                .is_some_and(|(shader, _)| super::blame::trace(&shader.hash))
+        {
             trace_call(record, state, host_pipeline);
         }
-        let scissored = ablated == Some(super::ablate::Mode::Scissor) && host_pipeline.compute.is_none();
+        let scissored =
+            ablated == Some(super::ablate::Mode::Scissor) && host_pipeline.compute.is_none();
         if scissored {
             super::ablate::set_scissor(true);
         }
-        let encoded = if host_pipeline.compute.is_some() { self.dispatch(record, host_pipeline) } else { self.draw(record, &state.description, host_pipeline) };
+        let encoded = if host_pipeline.compute.is_some() {
+            self.dispatch(record, host_pipeline)
+        } else {
+            self.draw(record, &state.description, host_pipeline)
+        };
         if scissored {
             super::ablate::set_scissor(false);
             if encoded.is_ok() {
@@ -1887,8 +2524,14 @@ impl Run<'_> {
             }
             Err(why) => {
                 if stats::call(kind, &record.call, Outcome::Skipped(why)) {
-                    let shaders: Vec<String> = crate::pipeline::stages(pipeline).map(|(stage, hash, _)| format!("{stage} {hash}")).collect();
-                    tracing::warn!(why, ?shaders, "the shaders of the first call skipped for this reason");
+                    let shaders: Vec<String> = crate::pipeline::stages(pipeline)
+                        .map(|(stage, hash, _)| format!("{stage} {hash}"))
+                        .collect();
+                    tracing::warn!(
+                        why,
+                        ?shaders,
+                        "the shaders of the first call skipped for this reason"
+                    );
                 }
             }
         }
@@ -1898,7 +2541,10 @@ impl Run<'_> {
 /// Early wireframe-only draw filter: skips screen-space rectangle lists,
 /// non-plane-shaped targets (shadow maps, cubemaps, blur chains), and once
 /// the 3D world starts, depthless or non-depth-tested full-screen passes.
-fn wireframe_skip_draw(record: &DrawCall<'_>, description: &super::pipeline::Description) -> Option<&'static str> {
+fn wireframe_skip_draw(
+    record: &DrawCall<'_>,
+    description: &super::pipeline::Description,
+) -> Option<&'static str> {
     if record.state.topology == 17 {
         return Some("a rectangle list (screen-space passes are left out of the wireframe view)");
     }
@@ -1919,10 +2565,20 @@ fn wireframe_skip_draw(record: &DrawCall<'_>, description: &super::pipeline::Des
         }
         if let Some(g) = &description.graphics {
             if !g.depth_enable || g.depth_func == 8 || g.depth_func <= 1 {
-                return Some("a screen-space draw without depth testing (left out of the wireframe view)");
+                return Some(
+                    "a screen-space draw without depth testing (left out of the wireframe view)",
+                );
             }
-            if matches!(record.call, Call::Draw { vertices: 0..=4, .. }) {
-                return Some("a full-screen draw of four vertices or fewer (left out of the wireframe view)");
+            if matches!(
+                record.call,
+                Call::Draw {
+                    vertices: 0..=4,
+                    ..
+                }
+            ) {
+                return Some(
+                    "a full-screen draw of four vertices or fewer (left out of the wireframe view)",
+                );
             }
             if super::wire::clay() && description.kind == Kind::Mesh && !g.depth_write {
                 return Some("a mesh draw that does not write depth (left out of the solid view)");
@@ -1951,39 +2607,97 @@ fn compute_waits() -> bool {
 /// a host side are logged whole (a debugging aid).
 fn trace_budget(pipeline: usize) -> bool {
     static EACH: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<usize, u32>>> = std::sync::Mutex::new(None);
-    let each = *EACH.get_or_init(|| std::env::var("XH_GPU_TRACE_CALLS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<usize, u32>>> =
+        std::sync::Mutex::new(None);
+    let each = *EACH.get_or_init(|| {
+        std::env::var("XH_GPU_TRACE_CALLS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
+    });
     if each == 0 {
         return false;
     }
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    let n = seen.get_or_insert_with(Default::default).entry(pipeline).or_insert(0);
+    let n = seen
+        .get_or_insert_with(Default::default)
+        .entry(pipeline)
+        .or_insert(0);
     *n += 1;
     *n <= each
 }
 
 /// Everything a call runs with, as the backend reads it.
-fn trace_call(record: &DrawCall<'_>, state: &super::pipeline::State, pipeline: &super::pipeline::HostPipeline) {
+fn trace_call(
+    record: &DrawCall<'_>,
+    state: &super::pipeline::State,
+    pipeline: &super::pipeline::HostPipeline,
+) {
     use victory_shader::RootType;
     let s = record.state;
     let root = record.root();
-    let mut text = format!("{:?} topology {} heaps {:x?}", record.call, s.topology, s.heaps);
-    let _ = std::fmt::Write::write_fmt(&mut text, format_args!("\n  viewports {:?} scissors {:?} blend_factor {:?} stencil_ref {}", s.viewports, s.scissors, s.blend_factor, s.stencil_ref));
-    let _ = std::fmt::Write::write_fmt(&mut text, format_args!("\n  index {:x?} vertex {:x?}", s.index, s.vertex));
+    let mut text = format!(
+        "{:?} topology {} heaps {:x?}",
+        record.call, s.topology, s.heaps
+    );
+    let _ = std::fmt::Write::write_fmt(
+        &mut text,
+        format_args!(
+            "\n  viewports {:?} scissors {:?} blend_factor {:?} stencil_ref {}",
+            s.viewports, s.scissors, s.blend_factor, s.stencil_ref
+        ),
+    );
+    let _ = std::fmt::Write::write_fmt(
+        &mut text,
+        format_args!("\n  index {:x?} vertex {:x?}", s.index, s.vertex),
+    );
     let _ = std::fmt::Write::write_fmt(&mut text, format_args!("\n  root {:x?}", root.0));
     if let Some(g) = &state.description.graphics {
         let _ = std::fmt::Write::write_fmt(
             &mut text,
             format_args!(
                 "\n  graphics: blend0 {:?} fill {} cull {} ccw {} depth {}/{}/{} stencil {} topology {} targets {:?} depth format {} samples {} inputs {:?}",
-                g.blend[0], g.fill, g.cull, g.front_counter_clockwise, g.depth_enable, g.depth_write, g.depth_func, g.stencil_enable, g.topology,
-                &g.target_formats[..g.target_count as usize], g.depth_format, g.samples, g.inputs
+                g.blend[0],
+                g.fill,
+                g.cull,
+                g.front_counter_clockwise,
+                g.depth_enable,
+                g.depth_write,
+                g.depth_func,
+                g.stencil_enable,
+                g.topology,
+                &g.target_formats[..g.target_count as usize],
+                g.depth_format,
+                g.samples,
+                g.inputs
             ),
         );
     }
-    let target = |t: &Option<super::textures::Target>| t.as_ref().map(|t| format!("{} {:?} level {} slice {} of {:p}", format::name(t.texture.dxgi), t.size(), t.level, t.slice, std::sync::Arc::as_ptr(&t.texture)));
-    let _ = std::fmt::Write::write_fmt(&mut text, format_args!("\n  targets {:?} depth {:?}", s.targets.color.iter().map(target).collect::<Vec<_>>(), target(&s.targets.depth)));
-    let stages = pipeline.geometry.iter().chain(pipeline.pixel.iter().flatten()).chain(pipeline.compute.iter().map(|(shader, _)| shader));
+    let target = |t: &Option<super::textures::Target>| {
+        t.as_ref().map(|t| {
+            format!(
+                "{} {:?} level {} slice {} of {:p}",
+                format::name(t.texture.dxgi),
+                t.size(),
+                t.level,
+                t.slice,
+                std::sync::Arc::as_ptr(&t.texture)
+            )
+        })
+    };
+    let _ = std::fmt::Write::write_fmt(
+        &mut text,
+        format_args!(
+            "\n  targets {:?} depth {:?}",
+            s.targets.color.iter().map(target).collect::<Vec<_>>(),
+            target(&s.targets.depth)
+        ),
+    );
+    let stages = pipeline
+        .geometry
+        .iter()
+        .chain(pipeline.pixel.iter().flatten())
+        .chain(pipeline.compute.iter().map(|(shader, _)| shader));
     for shader in stages {
         let _ = std::fmt::Write::write_fmt(
             &mut text,
@@ -2006,8 +2720,20 @@ fn trace_call(record: &DrawCall<'_>, state: &super::pipeline::State, pipeline: &
                     let at = handle + u64::from(u.table_offset_dwords) * 4;
                     let view = crate::descriptor::view(at);
                     let texture = match &view {
-                        Some(crate::descriptor::View::Shader(r, _) | crate::descriptor::View::Unordered(r, _, _)) => super::textures::existing(*r as This)
-                            .map(|t| format!(" = host texture {} {}x{}x{} mips {} stale {}", format::name(t.dxgi), t.width, t.height, t.depth.max(t.slices), t.mips, t.stale())),
+                        Some(
+                            crate::descriptor::View::Shader(r, _)
+                            | crate::descriptor::View::Unordered(r, _, _),
+                        ) => super::textures::existing(*r as This).map(|t| {
+                            format!(
+                                " = host texture {} {}x{}x{} mips {} stale {}",
+                                format::name(t.dxgi),
+                                t.width,
+                                t.height,
+                                t.depth.max(t.slices),
+                                t.mips,
+                                t.stale()
+                            )
+                        }),
                         _ => None,
                     };
                     format!("at {at:#x}: {view:x?}{}", texture.unwrap_or_default())
@@ -2056,8 +2782,16 @@ fn region(source_box: Option<[u32; 6]>, (w, h, d): (u32, u32, u32)) -> (MTLOrigi
     let (right, bottom, back) = (right.min(w), bottom.min(h), back.min(d));
     let (left, top, front) = (left.min(right), top.min(bottom), front.min(back));
     (
-        MTLOrigin { x: left as usize, y: top as usize, z: front as usize },
-        MTLSize { width: (right - left) as usize, height: (bottom - top) as usize, depth: (back - front) as usize },
+        MTLOrigin {
+            x: left as usize,
+            y: top as usize,
+            z: front as usize,
+        },
+        MTLSize {
+            width: (right - left) as usize,
+            height: (bottom - top) as usize,
+            depth: (back - front) as usize,
+        },
     )
 }
 
@@ -2089,7 +2823,13 @@ fn same_format(from: &HostTexture, to: &HostTexture) -> Option<super::Texture> {
 
 /// Rows per depth slice, the bytes spanned, and the bytes of an element,
 /// of linear texels in memory.
-fn linear_rows(format: u32, width: u32, height: u32, depth: u32, row_pitch: u32) -> Option<(usize, usize, usize)> {
+fn linear_rows(
+    format: u32,
+    width: u32,
+    height: u32,
+    depth: u32,
+    row_pitch: u32,
+) -> Option<(usize, usize, usize)> {
     let (element, block) = crate::resource::element(format)?;
     let rows = u64::from(height).div_ceil(block).max(1);
     let row = u64::from(width).div_ceil(block) * element;
@@ -2098,7 +2838,11 @@ fn linear_rows(format: u32, width: u32, height: u32, depth: u32, row_pitch: u32)
         return None;
     }
     let bytes = u64::from(row_pitch) * (rows * depth - 1) + row;
-    Some((rows as usize, usize::try_from(bytes).ok()?, element as usize))
+    Some((
+        rows as usize,
+        usize::try_from(bytes).ok()?,
+        element as usize,
+    ))
 }
 
 /// The first use of a pipeline by a call: what the shader pass will be
@@ -2106,7 +2850,9 @@ fn linear_rows(format: u32, width: u32, height: u32, depth: u32, row_pitch: u32)
 fn note_pipeline(record: &DrawCall<'_>, state: &super::pipeline::State) {
     let d = &state.description;
     let root = d.root.as_deref();
-    let shaders: Vec<String> = crate::pipeline::stages(record.state.pipeline as This).map(|(stage, hash, code)| format!("{stage} {hash} ({} bytes)", code.len())).collect();
+    let shaders: Vec<String> = crate::pipeline::stages(record.state.pipeline as This)
+        .map(|(stage, hash, code)| format!("{stage} {hash} ({} bytes)", code.len()))
+        .collect();
     tracing::debug!(
         pipeline = format_args!("{:#x}", record.state.pipeline),
         kind = d.kind.name(),
@@ -2134,9 +2880,16 @@ fn note_layout(state: &DrawState) {
     let memo = stats::call_memo() && state.targets.color.len() <= 8;
     if memo {
         let mut key = [(0usize, 0usize, 0u32); 9];
-        for (k, target) in key.iter_mut().zip(state.targets.color.iter().chain([&state.targets.depth])) {
+        for (k, target) in key
+            .iter_mut()
+            .zip(state.targets.color.iter().chain([&state.targets.depth]))
+        {
             if let Some(t) = target {
-                *k = (std::sync::Arc::as_ptr(&t.texture) as usize, t.format.0, t.level);
+                *k = (
+                    std::sync::Arc::as_ptr(&t.texture) as usize,
+                    t.format.0,
+                    t.level,
+                );
             }
         }
         if LAST.replace(Some(key)) == Some(key) {
@@ -2155,12 +2908,24 @@ fn note_layout(state: &DrawState) {
             let one = |t: &Option<Target>| match t {
                 Some(t) => {
                     let (w, h) = t.size();
-                    format!("{} {w}x{h}{}", format::name(t.texture.dxgi), if t.texture.samples > 1 { format!(" x{}", t.texture.samples) } else { String::new() })
+                    format!(
+                        "{} {w}x{h}{}",
+                        format::name(t.texture.dxgi),
+                        if t.texture.samples > 1 {
+                            format!(" x{}", t.texture.samples)
+                        } else {
+                            String::new()
+                        }
+                    )
                 }
                 None => "none".to_owned(),
             };
             let color: Vec<String> = state.targets.color.iter().map(one).collect();
-            format!("colour [{}] depth {}", color.join(", "), one(&state.targets.depth))
+            format!(
+                "colour [{}] depth {}",
+                color.join(", "),
+                one(&state.targets.depth)
+            )
         },
         hasher.finish(),
     );
@@ -2168,7 +2933,10 @@ fn note_layout(state: &DrawState) {
 
 /// A run of the recording's rectangles.
 fn rects_of(recording: &Recording, (first, count): (u32, u32)) -> &[Rect] {
-    recording.rects.get(first as usize..first as usize + count as usize).unwrap_or(&[])
+    recording
+        .rects
+        .get(first as usize..first as usize + count as usize)
+        .unwrap_or(&[])
 }
 
 /// Runs one list's recording.
@@ -2193,214 +2961,314 @@ impl Run<'_> {
     /// resumed at one that was given up). `tail`: subsequent lists in the
     /// same submission so `clamp_ahead_parts` can pre-clamp across list
     /// boundaries without splitting open TBDR render passes.
-    fn list_from(&mut self, recording: &Recording, from: usize, past: bool, tail: &[(&Recording, usize)]) -> Option<usize> {
+    fn list_from(
+        &mut self,
+        recording: &Recording,
+        from: usize,
+        past: bool,
+        tail: &[(&Recording, usize)],
+    ) -> Option<usize> {
         self.lookahead_recording = recording as *const Recording;
         self.lookahead_tail.clear();
-        self.lookahead_tail.extend(tail.iter().map(|&(r, off)| (r as *const Recording, off)));
+        self.lookahead_tail
+            .extend(tail.iter().map(|&(r, off)| (r as *const Recording, off)));
         let res = self.list_from_inner(recording, from, past, tail);
         self.lookahead_recording = std::ptr::null();
         self.lookahead_tail.clear();
         res
     }
 
-    fn list_from_inner(&mut self, recording: &Recording, from: usize, past: bool, tail: &[(&Recording, usize)]) -> Option<usize> {
+    fn list_from_inner(
+        &mut self,
+        recording: &Recording,
+        from: usize,
+        past: bool,
+        tail: &[(&Recording, usize)],
+    ) -> Option<usize> {
         let run = self;
         let _g0 = super::g0::scope(super::g0::LIST_OPS);
         run.at_recording = recording as *const Recording as usize;
-    let mut state = DrawState::new(recording.initial_pipeline);
-    for op in &recording.ops[..from.min(recording.ops.len())] {
-        state.apply(op, recording);
-    }
-    add(&C.ops, recording.ops.len().saturating_sub(from) as u64);
-    let mut skip_until = 0usize;
-    for (at, op) in recording.ops.iter().enumerate().skip(from) {
-        if at < skip_until {
-            continue;
+        let mut state = DrawState::new(recording.initial_pipeline);
+        for op in &recording.ops[..from.min(recording.ops.len())] {
+            state.apply(op, recording);
         }
-        if let Op::Wait(wait) = op {
-            if wait.met() {
-                add(&C.waits_waited_for, 1);
-            } else if holds() && !(past && at == from) {
+        add(&C.ops, recording.ops.len().saturating_sub(from) as u64);
+        let mut skip_until = 0usize;
+        for (at, op) in recording.ops.iter().enumerate().skip(from) {
+            if at < skip_until {
+                continue;
+            }
+            if let Op::Wait(wait) = op {
+                if wait.met() {
+                    add(&C.waits_waited_for, 1);
+                } else if holds() && !(past && at == from) {
+                    run.flush_clears();
+                    return Some(at);
+                } else {
+                    let n = C
+                        .waits_unmet
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if n < 8 {
+                        tracing::warn!(
+                            ?wait,
+                            held = holds(),
+                            "a list runs past a wait for a memory value that is not there"
+                        );
+                    }
+                }
+                continue;
+            }
+            if state.apply(op, recording) {
+                if let Op::Targets(targets) = op {
+                    add(&C.target_sets, 1);
+                    add(&C.targets_without_texture, u64::from(targets.missing));
+                }
+                continue;
+            }
+            if !run.pending_clears.is_empty()
+                && !matches!(
+                    op,
+                    Op::ClearColor { rects: (_, 0), .. }
+                        | Op::ClearDepth { rects: (_, 0), .. }
+                        | Op::Write { .. }
+                        | Op::Barrier
+                )
+                && !(run.wireframe
+                    && matches!(
+                        op,
+                        Op::Upscale(_) | Op::RtBuild(_) | Op::RtCopy { .. } | Op::Resolve { .. }
+                    ))
+                && !matches!(op, Op::Call(call) if !call.compute())
+            {
+                let _g0 = super::g0::scope(super::g0::CLEAR);
                 run.flush_clears();
-                return Some(at);
-            } else {
-                let n = C.waits_unmet.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if n < 8 {
-                    tracing::warn!(?wait, held = holds(), "a list runs past a wait for a memory value that is not there");
+            }
+            if super::heaps::front_hold::on() && !super::direct::ever_picked() {
+                let t = |t: &super::textures::Target| {
+                    format!(
+                        "{}x{} {:p}",
+                        t.size().0,
+                        t.size().1,
+                        std::sync::Arc::as_ptr(&t.texture)
+                    )
+                };
+                match op {
+                    Op::ClearColor {
+                        target,
+                        color,
+                        rects,
+                    } => super::heaps::front_hold::op(
+                        run.frame,
+                        format!("clear >{} {:?} rects {}", t(target), color, rects.1),
+                    ),
+                    Op::CopyTexture(_) => {
+                        super::heaps::front_hold::op(run.frame, "copy texture".to_owned())
+                    }
+                    Op::Resolve { .. } => {
+                        super::heaps::front_hold::op(run.frame, "resolve".to_owned())
+                    }
+                    Op::Upscale(_) => super::heaps::front_hold::op(run.frame, "upscale".to_owned()),
+                    _ => {}
                 }
             }
-            continue;
-        }
-        if state.apply(op, recording) {
-            if let Op::Targets(targets) = op {
-                add(&C.target_sets, 1);
-                add(&C.targets_without_texture, u64::from(targets.missing));
-            }
-            continue;
-        }
-        if !run.pending_clears.is_empty()
-            && !matches!(op, Op::ClearColor { rects: (_, 0), .. } | Op::ClearDepth { rects: (_, 0), .. } | Op::Write { .. } | Op::Barrier)
-            && !(run.wireframe && matches!(op, Op::Upscale(_) | Op::RtBuild(_) | Op::RtCopy { .. } | Op::Resolve { .. }))
-            && !matches!(op, Op::Call(call) if !call.compute())
-        {
-            let _g0 = super::g0::scope(super::g0::CLEAR);
-            run.flush_clears();
-        }
-        if super::heaps::front_hold::on() && !super::direct::ever_picked() {
-            let t = |t: &super::textures::Target| format!("{}x{} {:p}", t.size().0, t.size().1, std::sync::Arc::as_ptr(&t.texture));
+            let _g0 = match op {
+                Op::ClearColor { .. } | Op::ClearDepth { .. } => super::g0::scope(super::g0::CLEAR),
+                Op::Call(_) => super::g0::scope(super::g0::CALL),
+                Op::CopyMemory { .. } => super::g0::scope(super::g0::COPY_MEMORY),
+                Op::CopyTexture(_) => super::g0::scope(super::g0::COPY_TEXTURE),
+                Op::Resolve { .. } => super::g0::scope(super::g0::OP_RESOLVE),
+                Op::Barrier => super::g0::scope(super::g0::BARRIER),
+                Op::Upscale(_) => super::g0::scope(super::g0::UPSCALE),
+                Op::RtBuild(_) | Op::RtCopy { .. } => super::g0::scope(super::g0::RT),
+                _ => super::g0::scope(super::g0::LIST_OPS),
+            };
             match op {
-                Op::ClearColor { target, color, rects } => super::heaps::front_hold::op(run.frame, format!("clear >{} {:?} rects {}", t(target), color, rects.1)),
-                Op::CopyTexture(_) => super::heaps::front_hold::op(run.frame, "copy texture".to_owned()),
-                Op::Resolve { .. } => super::heaps::front_hold::op(run.frame, "resolve".to_owned()),
-                Op::Upscale(_) => super::heaps::front_hold::op(run.frame, "upscale".to_owned()),
+                Op::ClearColor {
+                    target,
+                    color,
+                    rects: (_, 0),
+                } => {
+                    if !(run.wireframe && super::wire::world_started()) {
+                        run.clear_color(target, *color);
+                    }
+                }
+                Op::ClearDepth {
+                    target,
+                    flags,
+                    depth,
+                    stencil,
+                    rects: (_, 0),
+                } => {
+                    if !(run.wireframe
+                        && super::wire::world_started()
+                        && !super::wire::shaped_as_the_plane(target.size()))
+                    {
+                        run.clear_depth(target, *flags, *depth, *stencil);
+                    }
+                }
+                Op::ClearColor {
+                    target,
+                    color,
+                    rects,
+                } => {
+                    if !(run.wireframe && super::wire::world_started()) {
+                        run.clear_rects(target, *color, None, rects_of(recording, *rects));
+                    }
+                }
+                Op::ClearDepth {
+                    target,
+                    flags,
+                    depth,
+                    stencil,
+                    rects,
+                } => {
+                    if !(run.wireframe
+                        && super::wire::world_started()
+                        && !super::wire::shaped_as_the_plane(target.size()))
+                    {
+                        run.clear_rects(
+                            target,
+                            [0.0; 4],
+                            Some((*flags, *depth, *stencil)),
+                            rects_of(recording, *rects),
+                        );
+                    }
+                }
+                Op::Call(call) => {
+                    run.at_op = at;
+                    if call.compute() {
+                        let wire_skipped = run.wireframe
+                            && crate::pipeline::metal_state(state.pipeline as This)
+                                .is_some_and(|s| s.wire_skip_compute(state.pipeline as This));
+                        if !wire_skipped
+                            && matches!(call, Call::Indirect { count: 0, .. })
+                            && run.gpu_writes_pending
+                            && super::indirect::mode() == super::indirect::Mode::Clamp
+                            && !super::dump::on_cpu(run.frame)
+                        {
+                            let _g0 = super::g0::scope(super::g0::CLAMP_AHEAD);
+                            run.clamp_ahead_compute(recording, at);
+                        }
+                        run.call(&DrawCall {
+                            call: *call,
+                            state: &state,
+                        });
+                        if !wire_skipped {
+                            run.scan_due = true;
+                        }
+                    } else {
+                        // The first draw after something that writes memory:
+                        // the indirect draws across this and following draw-only
+                        // lists get their records bounded before their pass begins.
+                        if std::mem::replace(&mut run.scan_due, false)
+                            && run.gpu_writes_pending
+                            && super::indirect::mode() == super::indirect::Mode::Clamp
+                        {
+                            let _g0 = super::g0::scope(super::g0::CLAMP_AHEAD);
+                            run.clamp_ahead_parts(recording, at, tail, state.index);
+                        }
+                        run.call(&DrawCall {
+                            call: *call,
+                            state: &state,
+                        });
+                    }
+                }
+                Op::CopyMemory { dst, src, len } => {
+                    run.copy_memory(*dst, *src, *len);
+                    run.scan_due = true;
+                }
+                Op::CopyTexture(copy) => {
+                    run.copy_texture(copy);
+                    run.scan_due = true;
+                }
+                Op::Resolve { dst, src } => {
+                    if !run.wireframe {
+                        run.resolve(dst, src);
+                    }
+                }
+                Op::Write {
+                    address,
+                    what,
+                    bytes,
+                } => {
+                    // (A dumped frame: remembered as a writer of its address.)
+                    if super::dump::active(run.frame) {
+                        COPIED_TO
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(*address as usize, (0, *bytes, run.frame));
+                    }
+                    run.writes.push((*address, *what, *bytes))
+                }
+                Op::Unsupported(what) => stats::unsupported(what),
+                Op::Barrier => run.barrier(),
+                Op::Upscale(upscale) => {
+                    if !run.wireframe {
+                        run.upscale(upscale);
+                    }
+                }
+                Op::RtBuild(build) => {
+                    if run.wireframe {
+                        // Skip Metal BVH build in wireframe mode; still satisfy
+                        // post-build compacted-size queries so the guest CPU never
+                        // reads uninitialized/zero sizes.
+                        const COMPACTED: [u8; 8] = 256u64.to_le_bytes();
+                        for post in &build.postbuild {
+                            if post.dest_va != 0 {
+                                let _ =
+                                    crate::null::write_from(post.dest_va as *mut u8, &COMPACTED);
+                            }
+                        }
+                    } else if build.kind != 0 {
+                        // Batch consecutive independent BLAS builds/refits into one
+                        // concurrent prep encoder, one acceleration structure encoder,
+                        // and one stub/postbuild blit encoder.
+                        let mut batch = vec![build.as_ref()];
+                        let mut next = at + 1;
+                        while let Some(Op::RtBuild(other)) = recording.ops.get(next) {
+                            if other.kind == 0 {
+                                break;
+                            }
+                            let collides = batch.iter().any(|prev| {
+                                prev.dest_va != 0
+                                    && (prev.dest_va == other.dest_va
+                                        || (other.source_va != 0
+                                            && prev.dest_va == other.source_va))
+                            });
+                            if collides {
+                                break;
+                            }
+                            batch.push(other.as_ref());
+                            next += 1;
+                        }
+                        skip_until = next;
+                        super::rt_accel::encode_blas_batch(run, &batch);
+                        run.scan_due = true;
+                    } else {
+                        super::rt_accel::encode_build(run, build);
+                        run.scan_due = true;
+                    }
+                }
+                Op::RtCopy { dst, src, mode } => {
+                    if !run.wireframe {
+                        super::rt_accel::encode_copy(run, *dst, *src, *mode);
+                        run.scan_due = true;
+                    }
+                }
                 _ => {}
             }
         }
-        let _g0 = match op {
-            Op::ClearColor { .. } | Op::ClearDepth { .. } => super::g0::scope(super::g0::CLEAR),
-            Op::Call(_) => super::g0::scope(super::g0::CALL),
-            Op::CopyMemory { .. } => super::g0::scope(super::g0::COPY_MEMORY),
-            Op::CopyTexture(_) => super::g0::scope(super::g0::COPY_TEXTURE),
-            Op::Resolve { .. } => super::g0::scope(super::g0::OP_RESOLVE),
-            Op::Barrier => super::g0::scope(super::g0::BARRIER),
-            Op::Upscale(_) => super::g0::scope(super::g0::UPSCALE),
-            Op::RtBuild(_) | Op::RtCopy { .. } => super::g0::scope(super::g0::RT),
-            _ => super::g0::scope(super::g0::LIST_OPS),
-        };
-        match op {
-            Op::ClearColor { target, color, rects: (_, 0) } => {
-                if !(run.wireframe && super::wire::world_started()) {
-                    run.clear_color(target, *color);
-                }
-            }
-            Op::ClearDepth { target, flags, depth, stencil, rects: (_, 0) } => {
-                if !(run.wireframe && super::wire::world_started() && !super::wire::shaped_as_the_plane(target.size())) {
-                    run.clear_depth(target, *flags, *depth, *stencil);
-                }
-            }
-            Op::ClearColor { target, color, rects } => {
-                if !(run.wireframe && super::wire::world_started()) {
-                    run.clear_rects(target, *color, None, rects_of(recording, *rects));
-                }
-            }
-            Op::ClearDepth { target, flags, depth, stencil, rects } => {
-                if !(run.wireframe && super::wire::world_started() && !super::wire::shaped_as_the_plane(target.size())) {
-                    run.clear_rects(target, [0.0; 4], Some((*flags, *depth, *stencil)), rects_of(recording, *rects));
-                }
-            }
-            Op::Call(call) => {
-                run.at_op = at;
-                if call.compute() {
-                    let wire_skipped = run.wireframe
-                        && crate::pipeline::metal_state(state.pipeline as This)
-                            .is_some_and(|s| s.wire_skip_compute(state.pipeline as This));
-                    if !wire_skipped
-                        && matches!(call, Call::Indirect { count: 0, .. })
-                        && run.gpu_writes_pending
-                        && super::indirect::mode() == super::indirect::Mode::Clamp
-                        && !super::dump::on_cpu(run.frame)
-                    {
-                        let _g0 = super::g0::scope(super::g0::CLAMP_AHEAD);
-                        run.clamp_ahead_compute(recording, at);
-                    }
-                    run.call(&DrawCall { call: *call, state: &state });
-                    if !wire_skipped {
-                        run.scan_due = true;
-                    }
-                } else {
-                    // The first draw after something that writes memory:
-                    // the indirect draws across this and following draw-only
-                    // lists get their records bounded before their pass begins.
-                    if std::mem::replace(&mut run.scan_due, false) && run.gpu_writes_pending && super::indirect::mode() == super::indirect::Mode::Clamp {
-                        let _g0 = super::g0::scope(super::g0::CLAMP_AHEAD);
-                        run.clamp_ahead_parts(recording, at, tail, state.index);
-                    }
-                    run.call(&DrawCall { call: *call, state: &state });
-                }
-            }
-            Op::CopyMemory { dst, src, len } => {
-                run.copy_memory(*dst, *src, *len);
-                run.scan_due = true;
-            }
-            Op::CopyTexture(copy) => {
-                run.copy_texture(copy);
-                run.scan_due = true;
-            }
-            Op::Resolve { dst, src } => {
-                if !run.wireframe {
-                    run.resolve(dst, src);
-                }
-            }
-            Op::Write { address, what, bytes } => {
-                // (A dumped frame: remembered as a writer of its address.)
-                if super::dump::active(run.frame) {
-                    COPIED_TO.lock().unwrap_or_else(|e| e.into_inner()).insert(*address as usize, (0, *bytes, run.frame));
-                }
-                run.writes.push((*address, *what, *bytes))
-            }
-            Op::Unsupported(what) => stats::unsupported(what),
-            Op::Barrier => run.barrier(),
-            Op::Upscale(upscale) => {
-                if !run.wireframe {
-                    run.upscale(upscale);
-                }
-            }
-            Op::RtBuild(build) => {
-                if run.wireframe {
-                    // Skip Metal BVH build in wireframe mode; still satisfy
-                    // post-build compacted-size queries so the guest CPU never
-                    // reads uninitialized/zero sizes.
-                    const COMPACTED: [u8; 8] = 256u64.to_le_bytes();
-                    for post in &build.postbuild {
-                        if post.dest_va != 0 {
-                            let _ = crate::null::write_from(post.dest_va as *mut u8, &COMPACTED);
-                        }
-                    }
-                } else if build.kind != 0 {
-                    // Batch consecutive independent BLAS builds/refits into one
-                    // concurrent prep encoder, one acceleration structure encoder,
-                    // and one stub/postbuild blit encoder.
-                    let mut batch = vec![build.as_ref()];
-                    let mut next = at + 1;
-                    while let Some(Op::RtBuild(other)) = recording.ops.get(next) {
-                        if other.kind == 0 {
-                            break;
-                        }
-                        let collides = batch.iter().any(|prev| {
-                            prev.dest_va != 0
-                                && (prev.dest_va == other.dest_va
-                                    || (other.source_va != 0 && prev.dest_va == other.source_va))
-                        });
-                        if collides {
-                            break;
-                        }
-                        batch.push(other.as_ref());
-                        next += 1;
-                    }
-                    skip_until = next;
-                    super::rt_accel::encode_blas_batch(run, &batch);
-                    run.scan_due = true;
-                } else {
-                    super::rt_accel::encode_build(run, build);
-                    run.scan_due = true;
-                }
-            }
-            Op::RtCopy { dst, src, mode } => {
-                if !run.wireframe {
-                    super::rt_accel::encode_copy(run, *dst, *src, *mode);
-                    run.scan_due = true;
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+        None
     }
 
     /// The submission's lists have run: their bottom-of-pipe writes.
     fn finish(mut self) {
         if !self.bind_memo.is_empty() {
-            super::draw::return_bind_memo(self.frame, self.bind_memo_kept_gen, std::mem::take(&mut self.bind_memo));
+            super::draw::return_bind_memo(
+                self.frame,
+                self.bind_memo_kept_gen,
+                std::mem::take(&mut self.bind_memo),
+            );
         }
         self.flush();
         self.bottom_writes();
@@ -2414,7 +3282,8 @@ impl Run<'_> {
         for &(address, what, bytes) in &self.writes {
             // (A time is not known before it is taken; nothing waits for one.)
             if let Written::Value(value) = what {
-                self.promises.push((address, promised::promise(address, value, bytes)));
+                self.promises
+                    .push((address, promised::promise(address, value, bytes)));
             }
         }
     }
@@ -2427,7 +3296,10 @@ impl Run<'_> {
             if wait_log() {
                 let mut word = [0u8; 8];
                 let _ = crate::null::read_into(address as *const u8, &mut word[..bytes.min(8)]);
-                let waited = WAITED.lock().unwrap_or_else(|e| e.into_inner()).contains(&address);
+                let waited = WAITED
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(&address);
                 static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3000 {
                     tracing::info!(address = format_args!("{address:#x}"), value = u64::from_le_bytes(word), bytes, waited, thread = ?std::thread::current().id(), "WAITLOG write");
@@ -2484,7 +3356,13 @@ pub(crate) mod promised {
             return None;
         }
         let t = TABLE.lock().unwrap_or_else(|e| e.into_inner());
-        t.0.get(&address).map(|&(value, bytes, _)| if bytes == 4 { value & 0xFFFF_FFFF } else { value })
+        t.0.get(&address).map(|&(value, bytes, _)| {
+            if bytes == 4 {
+                value & 0xFFFF_FFFF
+            } else {
+                value
+            }
+        })
     }
 
     /// How many addresses hold a promise not yet kept.
@@ -2555,13 +3433,20 @@ impl Part {
 
 enum HeldItem {
     /// The lists not run to their ends yet.
-    Run { lists: std::collections::VecDeque<Part> },
-    Signal { fence: usize, value: u64 },
+    Run {
+        lists: std::collections::VecDeque<Part>,
+    },
+    Signal {
+        fence: usize,
+        value: u64,
+    },
     /// Page mappings the title asked of the queue (`CopyPageMappingsBatchX`):
     /// to, from (0: unmapped), length. Made when what the queue holds
     /// before them has run: lists submitted earlier read and write the
     /// pages those addresses showed when they were submitted.
-    Pages { ranges: Vec<(u64, u64, u64)> },
+    Pages {
+        ranges: Vec<(u64, u64, u64)>,
+    },
 }
 
 struct Held {
@@ -2588,10 +3473,16 @@ static HOLDING: std::sync::Mutex<Option<Holding>> = std::sync::Mutex::new(None);
 /// wait, as they come.
 fn wait_log() -> bool {
     static ON: std::sync::OnceLock<Option<(u64, std::time::Instant)>> = std::sync::OnceLock::new();
-    let on = ON.get_or_init(|| std::env::var("XH_GPU_WAIT_LOG").ok().and_then(|v| v.parse().ok()).map(|after| (after, std::time::Instant::now())));
+    let on = ON.get_or_init(|| {
+        std::env::var("XH_GPU_WAIT_LOG")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map(|after| (after, std::time::Instant::now()))
+    });
     on.is_some_and(|(after, since)| since.elapsed().as_secs() >= after)
 }
-static WAITED: std::sync::Mutex<std::collections::BTreeSet<u64>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+static WAITED: std::sync::Mutex<std::collections::BTreeSet<u64>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 /// `XH_GPU_VALUE_WAITS=0`: nothing is held; a list that waits runs when it
 /// is submitted, as before.
@@ -2658,7 +3549,11 @@ impl Run<'static> {
         }
         self.record_texture_backs();
         self.split();
-        super::draw::return_bind_memo(self.frame, self.bind_memo_kept_gen, std::mem::take(&mut self.bind_memo));
+        super::draw::return_bind_memo(
+            self.frame,
+            self.bind_memo_kept_gen,
+            std::mem::take(&mut self.bind_memo),
+        );
         // (Nothing with the GPU and nothing ahead: as before.)
         if self.committed.is_empty() && !behind_pending() {
             return self.finish();
@@ -2696,24 +3591,50 @@ impl Run<'static> {
             // because the GPU is `most` runs behind it, `behind_cap_wait_ms`. With
             // the present's wait off, this is where the frame's wait for the GPU
             // goes when the GPU is the slower side.)
-            let counted = retire::counters_on() && state.items.iter().filter(|item| matches!(item, Behind::Run(_))).count() >= most;
+            let counted = retire::counters_on()
+                && state
+                    .items
+                    .iter()
+                    .filter(|item| matches!(item, Behind::Run(_)))
+                    .count()
+                    >= most;
             let started = counted.then(std::time::Instant::now);
-            while state.items.iter().filter(|item| matches!(item, Behind::Run(_))).count() >= most {
-                state = BEHIND_CHANGED.wait(state).unwrap_or_else(|e| e.into_inner());
+            while state
+                .items
+                .iter()
+                .filter(|item| matches!(item, Behind::Run(_)))
+                .count()
+                >= most
+            {
+                state = BEHIND_CHANGED
+                    .wait(state)
+                    .unwrap_or_else(|e| e.into_inner());
             }
             if let Some(started) = started {
                 add(&C.behind_cap_waits, 1);
-                add(&C.behind_cap_wait_micros, started.elapsed().as_micros() as u64);
+                add(
+                    &C.behind_cap_wait_micros,
+                    started.elapsed().as_micros() as u64,
+                );
             }
         }
         if !std::mem::replace(&mut state.threads, true) {
-            let _ = std::thread::Builder::new().name("xh-gpu-settle".to_owned()).spawn(move || settler(host));
+            let _ = std::thread::Builder::new()
+                .name("xh-gpu-settle".to_owned())
+                .spawn(move || settler(host));
         }
         state.pushed += 1;
         state.pushed_seq += 1;
         if retire::counters_on() {
-            let runs = state.items.iter().filter(|item| matches!(item, Behind::Run(_))).count() as u64 + 1 + u64::from(state.busy);
-            C.behind_runs_deepest.fetch_max(runs, std::sync::atomic::Ordering::Relaxed);
+            let runs = state
+                .items
+                .iter()
+                .filter(|item| matches!(item, Behind::Run(_)))
+                .count() as u64
+                + 1
+                + u64::from(state.busy);
+            C.behind_runs_deepest
+                .fetch_max(runs, std::sync::atomic::Ordering::Relaxed);
         }
         state.items.push_back(Behind::Run(Sent(self)));
         add(&C.submissions_behind, 1);
@@ -2743,7 +3664,10 @@ impl Run<'static> {
 /// the lists that wait for the values are answered from [`promised`].
 fn bottom_writes_early(by_address_writes: bool) -> bool {
     static EARLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    !by_address_writes && *EARLY.get_or_init(|| std::env::var("XH_GPU_BOTTOM_WRITES").is_ok_and(|v| v.trim() == "early"))
+    !by_address_writes
+        && *EARLY.get_or_init(|| {
+            std::env::var("XH_GPU_BOTTOM_WRITES").is_ok_and(|v| v.trim() == "early")
+        })
 }
 
 pub(crate) fn behind() -> bool {
@@ -2753,12 +3677,21 @@ pub(crate) fn behind() -> bool {
 fn behind_most() -> usize {
     static MOST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *MOST.get_or_init(|| {
-        let asked = std::env::var("XH_GPU_ASYNC").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
-        let looked_at = super::gputime::enabled() || super::watch::on() || xenora_host::services::memory::track::on() || small_copies() != 0 || std::env::var_os("XH_GPU_DUMP").is_some();
+        let asked = std::env::var("XH_GPU_ASYNC")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let looked_at = super::gputime::enabled()
+            || super::watch::on()
+            || xenora_host::services::memory::track::on()
+            || small_copies() != 0
+            || std::env::var_os("XH_GPU_DUMP").is_some();
         match asked {
             0 => 0,
             _ if looked_at => {
-                tracing::warn!("XH_GPU_ASYNC is off: a mode that looks at each submission after it ran is on");
+                tracing::warn!(
+                    "XH_GPU_ASYNC is off: a mode that looks at each submission after it ran is on"
+                );
                 0
             }
             1 => 8,
@@ -2828,14 +3761,41 @@ static SENT_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 pub(crate) fn lag_report(frame: u64) -> String {
     use std::sync::atomic::Ordering::Relaxed;
     let (done, sent) = (DONE_FRAME.load(Relaxed), SENT_FRAME.load(Relaxed));
-    let held = HOLDING.try_lock().ok().and_then(|h| h.as_ref().map(|h| (h.items.iter().filter(|i| matches!(i.item, HeldItem::Run { .. })).count(), h.items.iter().filter(|i| matches!(i.item, HeldItem::Run { .. })).map(|i| i.at.elapsed().as_millis()).max().unwrap_or(0))));
-    let behind = BEHIND.try_lock().map_or_else(|_| "?".to_owned(), |s| format!("{} with the settling thread{}", s.items.len(), if s.busy { ", one being waited for" } else { "" }));
+    let held = HOLDING.try_lock().ok().and_then(|h| {
+        h.as_ref().map(|h| {
+            (
+                h.items
+                    .iter()
+                    .filter(|i| matches!(i.item, HeldItem::Run { .. }))
+                    .count(),
+                h.items
+                    .iter()
+                    .filter(|i| matches!(i.item, HeldItem::Run { .. }))
+                    .map(|i| i.at.elapsed().as_millis())
+                    .max()
+                    .unwrap_or(0),
+            )
+        })
+    });
+    let behind = BEHIND.try_lock().map_or_else(
+        |_| "?".to_owned(),
+        |s| {
+            format!(
+                "{} with the settling thread{}",
+                s.items.len(),
+                if s.busy { ", one being waited for" } else { "" }
+            )
+        },
+    );
     format!(
         "frame now {frame}; the latest run handed to the GPU was of frame {sent}, the latest the GPU completed of frame {done} ({} frames behind the title); command buffers given up unfinished so far {} ({} still with the GPU); runs {behind}; submissions held for a memory value {}",
         frame.saturating_sub(done),
         UNFINISHED.load(Relaxed),
         STUCK_NOW.load(Relaxed),
-        held.map_or_else(|| "?".to_owned(), |(n, oldest)| format!("{n} (the oldest for {oldest} ms)")),
+        held.map_or_else(
+            || "?".to_owned(),
+            |(n, oldest)| format!("{n} (the oldest for {oldest} ms)")
+        ),
     )
 }
 
@@ -2845,7 +3805,11 @@ pub(crate) fn lag_report(frame: u64) -> String {
 /// values promised and not yet stored ([`promised`]).
 pub(crate) fn behind_report() -> String {
     let state = BEHIND.lock().unwrap_or_else(|e| e.into_inner());
-    let runs = state.items.iter().filter(|item| matches!(item, Behind::Run(_))).count();
+    let runs = state
+        .items
+        .iter()
+        .filter(|item| matches!(item, Behind::Run(_)))
+        .count();
     format!(
         "queued {} (runs {runs}) busy {} pushed {} settled {} let-go-waiting {} (oldest waits for run {}) promises {}",
         state.items.len(),
@@ -2889,7 +3853,9 @@ pub(crate) fn behind_drain_through(seq: u64) {
     let started = std::time::Instant::now();
     let _g0 = super::g0::scope(super::g0::BEHIND_DRAIN);
     while state.settled_seq < seq {
-        state = BEHIND_CHANGED.wait(state).unwrap_or_else(|e| e.into_inner());
+        state = BEHIND_CHANGED
+            .wait(state)
+            .unwrap_or_else(|e| e.into_inner());
     }
     add(&C.behind_drains, 1);
     add(&C.behind_drain_micros, started.elapsed().as_micros() as u64);
@@ -2908,7 +3874,9 @@ pub(crate) fn behind_drain() {
     let started = std::time::Instant::now();
     let _g0 = super::g0::scope(super::g0::BEHIND_DRAIN);
     while !state.items.is_empty() || state.busy {
-        state = BEHIND_CHANGED.wait(state).unwrap_or_else(|e| e.into_inner());
+        state = BEHIND_CHANGED
+            .wait(state)
+            .unwrap_or_else(|e| e.into_inner());
     }
     add(&C.behind_drains, 1);
     add(&C.behind_drain_micros, started.elapsed().as_micros() as u64);
@@ -3034,7 +4002,13 @@ pub(crate) mod retire {
     /// The overlap counters are kept (a few clock reads a submission).
     pub(crate) fn counters_on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| !cfg!(test) && (seq_on() || check_on() || std::env::var("XH_GPU_PRESENT_DRAIN").is_ok_and(|v| v.trim() == "0") || std::env::var("XH_GPU_OVERLAP_STATS").is_ok_and(|v| v.trim() == "1")))
+        *ON.get_or_init(|| {
+            !cfg!(test)
+                && (seq_on()
+                    || check_on()
+                    || std::env::var("XH_GPU_PRESENT_DRAIN").is_ok_and(|v| v.trim() == "0")
+                    || std::env::var("XH_GPU_OVERLAP_STATS").is_ok_and(|v| v.trim() == "1"))
+        })
     }
 
     /// Things waiting to be given back, each with the stamp it must see
@@ -3049,7 +4023,9 @@ pub(crate) mod retire {
 
     impl<T> Default for Queue<T> {
         fn default() -> Self {
-            Queue { items: VecDeque::new() }
+            Queue {
+                items: VecDeque::new(),
+            }
         }
     }
 
@@ -3066,7 +4042,11 @@ pub(crate) mod retire {
         /// What `settled` lets go, oldest first.
         pub(crate) fn release(&mut self, settled: u64) -> Vec<T> {
             let mut out = Vec::new();
-            while self.items.front().is_some_and(|&(stamp, ..)| reached(stamp, settled)) {
+            while self
+                .items
+                .front()
+                .is_some_and(|&(stamp, ..)| reached(stamp, settled))
+            {
                 if let Some((_, _, thing)) = self.items.pop_front() {
                     out.push(thing);
                 }
@@ -3080,7 +4060,9 @@ pub(crate) mod retire {
 
         /// Frames the oldest waiting thing has waited at `frame` (0: none waits).
         pub(crate) fn oldest_age(&self, frame: u64) -> u64 {
-            self.items.front().map_or(0, |&(_, at, _)| frame.saturating_sub(at))
+            self.items
+                .front()
+                .map_or(0, |&(_, at, _)| frame.saturating_sub(at))
         }
     }
 
@@ -3107,7 +4089,14 @@ pub(crate) mod retire {
     pub(crate) fn violation(what: &'static str, stamp: u64, settled: u64) {
         let n = VIOLATIONS.fetch_add(1, Relaxed) + 1;
         if n <= 8 || n.is_power_of_two() {
-            tracing::warn!(n, what, stamp, settled, frame = super::C.frames.load(Relaxed), "XH_GPU_RETIRE_CHECK: removed or recycled while work that may use it had not settled (so far)");
+            tracing::warn!(
+                n,
+                what,
+                stamp,
+                settled,
+                frame = super::C.frames.load(Relaxed),
+                "XH_GPU_RETIRE_CHECK: removed or recycled while work that may use it had not settled (so far)"
+            );
         }
     }
 
@@ -3289,7 +4278,9 @@ fn settler(host: &'static Host) {
                     state.busy = true;
                     break item;
                 }
-                state = BEHIND_CHANGED.wait(state).unwrap_or_else(|e| e.into_inner());
+                state = BEHIND_CHANGED
+                    .wait(state)
+                    .unwrap_or_else(|e| e.into_inner());
             }
         };
         let mut ran = false;
@@ -3313,16 +4304,84 @@ fn settler(host: &'static Host) {
             state.settled += u64::from(ran);
             state.settled_seq += 1;
             let settled = state.settled;
-            let (free, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut state.dead).into_iter().partition(|(after, _)| *after <= settled);
+            let (free, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut state.dead)
+                .into_iter()
+                .partition(|(after, _)| *after <= settled);
             state.dead = keep;
             free.into_iter().map(|(_, dead)| dead).collect()
         };
-        autoreleasepool(|_| drop(dead));
         if let Some(cpu_started) = cpu_started {
-            add(&C.settle_cpu_micros, thread_cpu_nanos().saturating_sub(cpu_started) / 1000);
+            add(
+                &C.settle_cpu_micros,
+                thread_cpu_nanos().saturating_sub(cpu_started) / 1000,
+            );
         }
+        // Wake present/fence waiters BEFORE releasing retired Metal objects
+        // (`larp-amd` `LARP_OPT_RELEASE_HELD` / `larp-reaper` pattern).
         BEHIND_CHANGED.notify_all();
+        reap_dead(dead);
     }
+}
+
+/// `XH_GPU_REAPER` (default on; `0`/`off` disables): offloads settled
+/// `MTLBuffer`/`MTLTexture`/`MTLHeap` drops from the GPU settling thread onto
+/// a bounded background E-core reaper thread (`xh-reaper`), ported from
+/// `larp-amd`'s `LARP_OPT_RELEASE_HELD`.
+fn reaper_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !cfg!(test)
+            && std::env::var("XH_GPU_REAPER")
+                .map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false"))
+    })
+}
+
+pub(crate) static REAPED_BATCHES: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+pub(crate) static REAPED_ITEMS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<Vec<Dead>>> {
+    static TX: std::sync::OnceLock<Option<std::sync::mpsc::SyncSender<Vec<Dead>>>> =
+        std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        if !reaper_on() {
+            return None;
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<Dead>>(64);
+        std::thread::Builder::new()
+            .name("xh-reaper".to_owned())
+            .spawn(move || {
+                xenora_host::services::thread::qos::helper_thread("xh-reaper");
+                while let Ok(batch) = rx.recv() {
+                    let n = batch.len() as u64;
+                    autoreleasepool(|_| drop(batch));
+                    REAPED_BATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    REAPED_ITEMS.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                }
+            })
+            .ok()?;
+        Some(tx)
+    })
+    .as_ref()
+}
+
+fn reap_dead(dead: Vec<Dead>) {
+    if dead.is_empty() {
+        return;
+    }
+    if let Some(tx) = reaper_tx() {
+        match tx.try_send(dead) {
+            Ok(()) => return,
+            Err(
+                std::sync::mpsc::TrySendError::Full(batch)
+                | std::sync::mpsc::TrySendError::Disconnected(batch),
+            ) => {
+                autoreleasepool(|_| drop(batch));
+                return;
+            }
+        }
+    }
+    autoreleasepool(|_| drop(dead));
 }
 
 fn run_parts(host: &'static Host, lists: &mut std::collections::VecDeque<Part>, mut past: bool) {
@@ -3338,7 +4397,11 @@ fn run_parts(host: &'static Host, lists: &mut std::collections::VecDeque<Part>, 
         let mut stopped = false;
         // (With the counting-only mode the guard marks a run in progress.)
         let _one = one_run();
-        let _mark = if _one.is_none() { ONE_RUN.try_lock().ok() } else { None };
+        let _mark = if _one.is_none() {
+            ONE_RUN.try_lock().ok()
+        } else {
+            None
+        };
         autoreleasepool(|_| {
             let mut run = {
                 let _g0 = super::g0::scope(super::g0::RUN_NEW);
@@ -3347,8 +4410,17 @@ fn run_parts(host: &'static Host, lists: &mut std::collections::VecDeque<Part>, 
             while !lists.is_empty() {
                 let outcome = {
                     let head = &lists[0];
-                    let tail: Vec<(&Recording, usize)> = lists.iter().skip(1).map(|p| (&p.recording, p.next)).collect();
-                    run.list_from(&head.recording, head.next, std::mem::replace(&mut past, false), &tail)
+                    let tail: Vec<(&Recording, usize)> = lists
+                        .iter()
+                        .skip(1)
+                        .map(|p| (&p.recording, p.next))
+                        .collect();
+                    run.list_from(
+                        &head.recording,
+                        head.next,
+                        std::mem::replace(&mut past, false),
+                        &tail,
+                    )
                 };
                 match outcome {
                     None => {
@@ -3370,21 +4442,49 @@ fn run_parts(host: &'static Host, lists: &mut std::collections::VecDeque<Part>, 
             let _g0 = super::g0::scope(super::g0::FINISH_BEHIND);
             run.finish_behind();
         });
-        if stopped && lists.front().and_then(Part::wait).is_some_and(|wait| !wait.met()) {
+        if stopped
+            && lists
+                .front()
+                .and_then(Part::wait)
+                .is_some_and(|wait| !wait.met())
+        {
             break;
         }
     }
     add(&C.exec_micros, started.elapsed().as_micros() as u64);
-    add(&C.exec_cpu_micros, thread_cpu_nanos().saturating_sub(cpu_started) / 1000);
-    if let (Some(before), Some(after)) = (levels_started, levels_started.and_then(|_| thread_levels())) {
+    add(
+        &C.exec_cpu_micros,
+        thread_cpu_nanos().saturating_sub(cpu_started) / 1000,
+    );
+    if let (Some(before), Some(after)) =
+        (levels_started, levels_started.and_then(|_| thread_levels()))
+    {
         // (Mach time units are 125/3 ns on this hardware.)
         let micros = |ticks: u64| ticks * 125 / 3 / 1000;
-        add(&C.exec_fast_micros, micros(after[0].time.saturating_sub(before[0].time)));
-        add(&C.exec_slow_micros, micros(after[1].time.saturating_sub(before[1].time)));
-        add(&C.exec_fast_instructions, after[0].instructions.saturating_sub(before[0].instructions));
-        add(&C.exec_slow_instructions, after[1].instructions.saturating_sub(before[1].instructions));
-        add(&C.exec_fast_cycles, after[0].cycles.saturating_sub(before[0].cycles));
-        add(&C.exec_slow_cycles, after[1].cycles.saturating_sub(before[1].cycles));
+        add(
+            &C.exec_fast_micros,
+            micros(after[0].time.saturating_sub(before[0].time)),
+        );
+        add(
+            &C.exec_slow_micros,
+            micros(after[1].time.saturating_sub(before[1].time)),
+        );
+        add(
+            &C.exec_fast_instructions,
+            after[0].instructions.saturating_sub(before[0].instructions),
+        );
+        add(
+            &C.exec_slow_instructions,
+            after[1].instructions.saturating_sub(before[1].instructions),
+        );
+        add(
+            &C.exec_fast_cycles,
+            after[0].cycles.saturating_sub(before[0].cycles),
+        );
+        add(
+            &C.exec_slow_cycles,
+            after[1].cycles.saturating_sub(before[1].cycles),
+        );
     }
 }
 
@@ -3414,7 +4514,9 @@ fn replay_class() {
         return;
     }
     if let Some((said, priority)) = xenora_host::services::thread::replay_thread_enter() {
-        eprintln!("[xhost] XH_GPU_REPLAY_QOS: a replaying thread asked for the interactive class (answer {said}, scheduled priority now {priority})");
+        eprintln!(
+            "[xhost] XH_GPU_REPLAY_QOS: a replaying thread asked for the interactive class (answer {said}, scheduled priority now {priority})"
+        );
     }
 }
 
@@ -3456,7 +4558,11 @@ fn thread_levels() -> Option<[Level; 2]> {
     if got != 88 || words[0] & 0xffff != 2 {
         return None;
     }
-    let level = |at: usize| Level { instructions: words[at], cycles: words[at + 1], time: words[at + 2] + words[at + 3] };
+    let level = |at: usize| Level {
+        instructions: words[at],
+        cycles: words[at + 1],
+        time: words[at + 2] + words[at + 3],
+    };
     Some([level(1), level(6)])
 }
 
@@ -3506,7 +4612,11 @@ struct Runner {
     done: u64,
     spawned: bool,
 }
-static RUNNER: std::sync::Mutex<Runner> = std::sync::Mutex::new(Runner { asked: 0, done: 0, spawned: false });
+static RUNNER: std::sync::Mutex<Runner> = std::sync::Mutex::new(Runner {
+    asked: 0,
+    done: 0,
+    spawned: false,
+});
 static RUNNER_CHANGED: std::sync::Condvar = std::sync::Condvar::new();
 thread_local! {
     /// This is the runner's thread.
@@ -3519,7 +4629,9 @@ fn runner_kick(host: &'static Host) {
     let mut runner = RUNNER.lock().unwrap_or_else(|e| e.into_inner());
     runner.asked += 1;
     if !std::mem::replace(&mut runner.spawned, true) {
-        let _ = std::thread::Builder::new().name("xh-gpu-runner".to_owned()).spawn(move || runner_loop(host));
+        let _ = std::thread::Builder::new()
+            .name("xh-gpu-runner".to_owned())
+            .spawn(move || runner_loop(host));
     }
     drop(runner);
     RUNNER_CHANGED.notify_all();
@@ -3545,13 +4657,20 @@ fn runner_loop(host: &'static Host) {
             let mut runner = RUNNER.lock().unwrap_or_else(|e| e.into_inner());
             let mut timed_out = false;
             while runner.asked == runner.done && !timed_out {
-                let (guard, timeout) = RUNNER_CHANGED.wait_timeout(runner, std::time::Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner());
+                let (guard, timeout) = RUNNER_CHANGED
+                    .wait_timeout(runner, std::time::Duration::from_millis(50))
+                    .unwrap_or_else(|e| e.into_inner());
                 runner = guard;
                 timed_out = timeout.timed_out();
             }
             (runner.asked, runner.asked == runner.done)
         };
-        if HOLDING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|h| !h.items.is_empty()) {
+        if HOLDING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|h| !h.items.is_empty())
+        {
             release(host, force);
         }
         let mut runner = RUNNER.lock().unwrap_or_else(|e| e.into_inner());
@@ -3578,7 +4697,9 @@ pub(crate) fn runner_drain() {
     RUNNER_CHANGED.notify_all();
     let started = std::time::Instant::now();
     while runner.done < mine {
-        runner = RUNNER_CHANGED.wait(runner).unwrap_or_else(|e| e.into_inner());
+        runner = RUNNER_CHANGED
+            .wait(runner)
+            .unwrap_or_else(|e| e.into_inner());
     }
     add(&C.runner_drains, 1);
     add(&C.runner_drain_micros, started.elapsed().as_micros() as u64);
@@ -3591,7 +4712,9 @@ fn release(host: &'static Host, force: bool) {
     loop {
         let next = {
             let mut holding = HOLDING.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(holding) = holding.as_mut() else { return };
+            let Some(holding) = holding.as_mut() else {
+                return;
+            };
             let mut first = std::collections::HashSet::new();
             let mut pick = None;
             for (i, held) in holding.items.iter().enumerate() {
@@ -3602,7 +4725,10 @@ fn release(host: &'static Host, force: bool) {
                     HeldItem::Signal { .. } => (true, false),
                     HeldItem::Pages { .. } => (true, false),
                     HeldItem::Run { lists } => {
-                        let met = lists.front().and_then(Part::wait).is_none_or(|wait| wait.met());
+                        let met = lists
+                            .front()
+                            .and_then(Part::wait)
+                            .is_none_or(|wait| wait.met());
                         (met, !met && force && held.at.elapsed() > GIVEN_UP)
                     }
                 };
@@ -3611,11 +4737,14 @@ fn release(host: &'static Host, force: bool) {
                     break;
                 }
             }
-            pick.and_then(|(i, given_up)| holding.items.remove(i).map(|held| (i, given_up, held))).inspect(|(_, _, held)| {
-                holding.busy.insert(held.queue);
-            })
+            pick.and_then(|(i, given_up)| holding.items.remove(i).map(|held| (i, given_up, held)))
+                .inspect(|(_, _, held)| {
+                    holding.busy.insert(held.queue);
+                })
         };
-        let Some((index, given_up, held)) = next else { return };
+        let Some((index, given_up, held)) = next else {
+            return;
+        };
         let mut back = None;
         match held.item {
             HeldItem::Run { mut lists } => {
@@ -3625,7 +4754,11 @@ fn release(host: &'static Host, force: bool) {
                 }
                 run_parts(host, &mut lists, given_up);
                 if !lists.is_empty() {
-                    back = Some(Held { queue: held.queue, at: std::time::Instant::now(), item: HeldItem::Run { lists } });
+                    back = Some(Held {
+                        queue: held.queue,
+                        at: std::time::Instant::now(),
+                        item: HeldItem::Run { lists },
+                    });
                 }
             }
             HeldItem::Signal { fence, value } => {
@@ -3651,14 +4784,24 @@ fn release(host: &'static Host, force: bool) {
 /// holds (it is made when that has run).
 pub(crate) fn signal_held(queue: usize, fence: usize, value: u64) -> bool {
     let mut holding = HOLDING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(holding) = holding.as_mut() else { return false };
+    let Some(holding) = holding.as_mut() else {
+        return false;
+    };
     // (`XH_GPU_RUNNER`: behind what any queue holds: the submissions before
     // this signal may not have been run yet.)
-    let behind = if runner_on() { !holding.busy.is_empty() || !holding.items.is_empty() } else { holding.busy.contains(&queue) || holding.items.iter().any(|held| held.queue == queue) };
+    let behind = if runner_on() {
+        !holding.busy.is_empty() || !holding.items.is_empty()
+    } else {
+        holding.busy.contains(&queue) || holding.items.iter().any(|held| held.queue == queue)
+    };
     if !behind {
         return false;
     }
-    holding.items.push_back(Held { queue, at: std::time::Instant::now(), item: HeldItem::Signal { fence, value } });
+    holding.items.push_back(Held {
+        queue,
+        at: std::time::Instant::now(),
+        item: HeldItem::Signal { fence, value },
+    });
     true
 }
 
@@ -3666,9 +4809,14 @@ pub(crate) fn signal_held(queue: usize, fence: usize, value: u64) -> bool {
 pub(crate) fn map_pages(ranges: &[(u64, u64, u64)]) {
     // (After the submissions before them have run, as on the queue.)
     behind_drain();
-    let ok = match (crate::resource::many_page_mapper(), crate::resource::page_mapper()) {
+    let ok = match (
+        crate::resource::many_page_mapper(),
+        crate::resource::page_mapper(),
+    ) {
         (Some(many), _) => many(ranges),
-        (None, Some(map)) => ranges.iter().fold(true, |ok, &(to, from, len)| map(to, from, len) && ok),
+        (None, Some(map)) => ranges
+            .iter()
+            .fold(true, |ok, &(to, from, len)| map(to, from, len) && ok),
         (None, None) => false,
     };
     if !ok {
@@ -3693,14 +4841,24 @@ pub(crate) fn pages_held(queue: usize, ranges: &[(u64, u64, u64)]) -> bool {
         retire::mapping_at_once();
         return false;
     };
-    let behind = if runner_on() { !holding.busy.is_empty() || !holding.items.is_empty() } else { holding.busy.contains(&queue) || holding.items.iter().any(|held| held.queue == queue) };
+    let behind = if runner_on() {
+        !holding.busy.is_empty() || !holding.items.is_empty()
+    } else {
+        holding.busy.contains(&queue) || holding.items.iter().any(|held| held.queue == queue)
+    };
     if !behind {
         drop(guard);
         retire::mapping_at_once();
         return false;
     }
     add(&C.page_mappings_held, 1);
-    holding.items.push_back(Held { queue, at: std::time::Instant::now(), item: HeldItem::Pages { ranges: ranges.to_vec() } });
+    holding.items.push_back(Held {
+        queue,
+        at: std::time::Instant::now(),
+        item: HeldItem::Pages {
+            ranges: ranges.to_vec(),
+        },
+    });
     drop(guard);
     if runner_on() {
         runner_poke();
@@ -3715,7 +4873,12 @@ pub(crate) fn released(host: &'static Host) {
         runner_kick(host);
         return;
     }
-    if HOLDING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|h| !h.items.is_empty()) {
+    if HOLDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|h| !h.items.is_empty())
+    {
         release(host, false);
     }
 }
@@ -3725,27 +4888,54 @@ pub(crate) fn released(host: &'static Host) {
 /// ([`HeldItem`]).
 pub(crate) fn execute(host: &'static Host, queue: usize, lists: &[This]) {
     if super::heaps::front_hold::on() && !super::direct::ever_picked() {
-        super::heaps::front_hold::op(C.frames.load(std::sync::atomic::Ordering::Relaxed) as u32, format!("SUBMIT queue {queue:#x} lists {} on {:?}", lists.len(), std::thread::current().id()));
+        super::heaps::front_hold::op(
+            C.frames.load(std::sync::atomic::Ordering::Relaxed) as u32,
+            format!(
+                "SUBMIT queue {queue:#x} lists {} on {:?}",
+                lists.len(),
+                std::thread::current().id()
+            ),
+        );
     }
     let _inside = on_thread::enter(on_thread::Call::Execute);
     add(&C.submissions, 1);
     add(&C.lists, lists.len() as u64);
-    let mut all: std::collections::VecDeque<Part> = lists.iter().filter_map(|&list| Some(Part { recording: crate::list::take_recording(list)?, next: 0 })).collect();
+    let mut all: std::collections::VecDeque<Part> = lists
+        .iter()
+        .filter_map(|&list| {
+            Some(Part {
+                recording: crate::list::take_recording(list)?,
+                next: 0,
+            })
+        })
+        .collect();
     if wait_log() {
         let waits = |part: &Part| -> Vec<(usize, String, bool)> {
-            part.recording.ops.iter().enumerate().filter_map(|(at, op)| match op {
-                Op::Wait(wait) => Some((at, format!("{:#x}", wait.address()), wait.met())),
-                _ => None,
-            }).collect()
+            part.recording
+                .ops
+                .iter()
+                .enumerate()
+                .filter_map(|(at, op)| match op {
+                    Op::Wait(wait) => Some((at, format!("{:#x}", wait.address()), wait.met())),
+                    _ => None,
+                })
+                .collect()
         };
         if all.iter().any(|part| !waits(part).is_empty()) {
             static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            WAITED.lock().unwrap_or_else(|e| e.into_inner()).extend(all.iter().flat_map(|part| part.recording.ops.iter()).filter_map(|op| match op {
-                Op::Wait(wait) => Some(wait.address()),
-                _ => None,
-            }));
+            WAITED.lock().unwrap_or_else(|e| e.into_inner()).extend(
+                all.iter()
+                    .flat_map(|part| part.recording.ops.iter())
+                    .filter_map(|op| match op {
+                        Op::Wait(wait) => Some(wait.address()),
+                        _ => None,
+                    }),
+            );
             if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 600 {
-                let shape: Vec<String> = all.iter().map(|part| format!("{}w{:?}", part.recording.ops.len(), waits(part))).collect();
+                let shape: Vec<String> = all
+                    .iter()
+                    .map(|part| format!("{}w{:?}", part.recording.ops.len(), waits(part)))
+                    .collect();
                 tracing::info!(queue = format_args!("{queue:#x}"), thread = ?std::thread::current().id(), lists = ?shape, "WAITLOG submission (ops of each list, and its waits: at op, address, met)");
             }
         }
@@ -3753,7 +4943,14 @@ pub(crate) fn execute(host: &'static Host, queue: usize, lists: &[This]) {
     if runner_on() && holds() {
         if !all.is_empty() {
             let mut guard = HOLDING.lock().unwrap_or_else(|e| e.into_inner());
-            guard.get_or_insert_with(Default::default).items.push_back(Held { queue, at: std::time::Instant::now(), item: HeldItem::Run { lists: all } });
+            guard
+                .get_or_insert_with(Default::default)
+                .items
+                .push_back(Held {
+                    queue,
+                    at: std::time::Instant::now(),
+                    item: HeldItem::Run { lists: all },
+                });
             drop(guard);
             add(&C.runner_submissions, 1);
             runner_kick(host);
@@ -3774,17 +4971,28 @@ pub(crate) fn execute(host: &'static Host, queue: usize, lists: &[This]) {
         add(&C.submissions_held, 1);
         let mut guard = HOLDING.lock().unwrap_or_else(|e| e.into_inner());
         let holding = guard.get_or_insert_with(Default::default);
-        holding.items.push_back(Held { queue, at: std::time::Instant::now(), item: HeldItem::Run { lists: all } });
+        holding.items.push_back(Held {
+            queue,
+            at: std::time::Instant::now(),
+            item: HeldItem::Run { lists: all },
+        });
         if !std::mem::replace(&mut holding.timer, true) {
             // What is held too long is run from here.
-            let _ = std::thread::Builder::new().name("xh-gpu-held".to_owned()).spawn(move || {
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                    if HOLDING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|h| !h.items.is_empty()) {
-                        release(host, true);
+            let _ = std::thread::Builder::new()
+                .name("xh-gpu-held".to_owned())
+                .spawn(move || {
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        if HOLDING
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .as_ref()
+                            .is_some_and(|h| !h.items.is_empty())
+                        {
+                            release(host, true);
+                        }
                     }
-                }
-            });
+                });
         }
     }
     if holds() {
@@ -3801,7 +5009,14 @@ mod tests {
     use crate::resource::ResourceDesc;
     use std::sync::Arc;
 
-    fn texture(host: &Host, format: u32, width: u64, height: u32, flags: u32, memory: usize) -> Arc<HostTexture> {
+    fn texture(
+        host: &Host,
+        format: u32,
+        width: u64,
+        height: u32,
+        flags: u32,
+        memory: usize,
+    ) -> Arc<HostTexture> {
         let desc = ResourceDesc {
             dimension: 3,
             alignment: 0,
@@ -3819,7 +5034,14 @@ mod tests {
     }
 
     fn whole(texture: &Arc<HostTexture>) -> Target {
-        Target { texture: texture.clone(), view: texture.texture().clone(), format: texture.format.metal, level: 0, slice: 0, plane: 0 }
+        Target {
+            texture: texture.clone(),
+            view: texture.texture().clone(),
+            format: texture.format.metal,
+            level: 0,
+            slice: 0,
+            plane: 0,
+        }
     }
 
     /// A recorded list runs in order: a clear, a copy of the cleared target
@@ -3835,37 +5057,117 @@ mod tests {
         let mut copied = vec![0u8; 16];
         let mut written = 0u64;
         let mut r = Recording::default();
-        r.push(Op::ClearColor { target: Box::new(whole(&target)), color: [1.0, 0.0, 0.5, 1.0], rects: (0, 0) });
+        r.push(Op::ClearColor {
+            target: Box::new(whole(&target)),
+            color: [1.0, 0.0, 0.5, 1.0],
+            rects: (0, 0),
+        });
         r.push(Op::CopyTexture(Box::new(TextureCopy {
-            dst: CopyEnd::Texture { texture: other.clone(), subresource: 0 },
+            dst: CopyEnd::Texture {
+                texture: other.clone(),
+                subresource: 0,
+            },
             at: [8, 4, 0],
-            src: CopyEnd::Texture { texture: target.clone(), subresource: 0 },
+            src: CopyEnd::Texture {
+                texture: target.clone(),
+                subresource: 0,
+            },
             source_box: Some([0, 0, 0, 16, 8, 1]),
         })));
         // Four rows of eight texels from (8, 4) of the copy, pitched 256.
         r.push(Op::CopyTexture(Box::new(TextureCopy {
-            dst: CopyEnd::Memory { address: read_back.as_mut_ptr() as usize, format: 28, width: 8, height: 4, depth: 1, row_pitch: 256 },
+            dst: CopyEnd::Memory {
+                address: read_back.as_mut_ptr() as usize,
+                format: 28,
+                width: 8,
+                height: 4,
+                depth: 1,
+                row_pitch: 256,
+            },
             at: [0, 0, 0],
-            src: CopyEnd::Texture { texture: other.clone(), subresource: 0 },
+            src: CopyEnd::Texture {
+                texture: other.clone(),
+                subresource: 0,
+            },
             source_box: Some([8, 4, 0, 16, 8, 1]),
         })));
-        r.push(Op::CopyMemory { dst: copied.as_mut_ptr() as usize, src: read_back.as_ptr() as usize + 256, len: 16 });
-        r.push(Op::Write { address: (&raw mut written) as u64, what: Written::Value(0x1122_3344_5566_7788), bytes: 8 });
+        r.push(Op::CopyMemory {
+            dst: copied.as_mut_ptr() as usize,
+            src: read_back.as_ptr() as usize + 256,
+            len: 16,
+        });
+        r.push(Op::Write {
+            address: (&raw mut written) as u64,
+            what: Written::Value(0x1122_3344_5566_7788),
+            bytes: 8,
+        });
         // A clear of two rectangles of the copy: those texels and no others.
-        let rects = r.rects(&[Rect { left: 0, top: 0, right: 4, bottom: 4 }, Rect { left: 20, top: 8, right: 200, bottom: 12 }]);
-        r.push(Op::ClearColor { target: Box::new(whole(&other)), color: [0.0, 0.0, 1.0, 0.0], rects });
+        let rects = r.rects(&[
+            Rect {
+                left: 0,
+                top: 0,
+                right: 4,
+                bottom: 4,
+            },
+            Rect {
+                left: 20,
+                top: 8,
+                right: 200,
+                bottom: 12,
+            },
+        ]);
+        r.push(Op::ClearColor {
+            target: Box::new(whole(&other)),
+            color: [0.0, 0.0, 1.0, 0.0],
+            rects,
+        });
         run(host, &r);
         let read = |x, y| read_texels(host, &other.texture(), 0, 0, (x, y), (1, 1), 4).unwrap();
-        assert_eq!((read(3, 3), read(4, 3), read(3, 4)), (vec![0, 0, 255, 0], vec![0; 4], vec![0; 4]));
-        assert_eq!((read(20, 8), read(23, 11), read(19, 8), read(63, 11), read(63, 12)), (vec![0, 0, 255, 0], vec![0, 0, 255, 0], vec![255, 0, 128, 255], vec![0, 0, 255, 0], vec![0; 4]));
+        assert_eq!(
+            (read(3, 3), read(4, 3), read(3, 4)),
+            (vec![0, 0, 255, 0], vec![0; 4], vec![0; 4])
+        );
+        assert_eq!(
+            (
+                read(20, 8),
+                read(23, 11),
+                read(19, 8),
+                read(63, 11),
+                read(63, 12)
+            ),
+            (
+                vec![0, 0, 255, 0],
+                vec![0, 0, 255, 0],
+                vec![255, 0, 128, 255],
+                vec![0, 0, 255, 0],
+                vec![0; 4]
+            )
+        );
         let texel = [255, 0, 128, 255];
-        assert_eq!(read_texels(host, &target.texture(), 0, 0, (63, 31), (1, 1), 4).unwrap(), texel);
-        assert_eq!(read_texels(host, &other.texture(), 0, 0, (8, 4), (1, 1), 4).unwrap(), texel);
-        assert_eq!(read_texels(host, &other.texture(), 0, 0, (23, 7), (1, 1), 4).unwrap(), texel);
+        assert_eq!(
+            read_texels(host, &target.texture(), 0, 0, (63, 31), (1, 1), 4).unwrap(),
+            texel
+        );
+        assert_eq!(
+            read_texels(host, &other.texture(), 0, 0, (8, 4), (1, 1), 4).unwrap(),
+            texel
+        );
+        assert_eq!(
+            read_texels(host, &other.texture(), 0, 0, (23, 7), (1, 1), 4).unwrap(),
+            texel
+        );
         for row in 0..4 {
-            assert_eq!(read_back[row * 256..row * 256 + 32], texel.repeat(8), "row {row}");
+            assert_eq!(
+                read_back[row * 256..row * 256 + 32],
+                texel.repeat(8),
+                "row {row}"
+            );
         }
-        assert_eq!(read_back[32..36], [0; 4], "the pitch's padding is not written");
+        assert_eq!(
+            read_back[32..36],
+            [0; 4],
+            "the pitch's padding is not written"
+        );
         assert_eq!(copied, texel.repeat(4));
         assert_eq!(written, 0x1122_3344_5566_7788);
     }
@@ -3887,29 +5189,87 @@ mod tests {
         let depth = texture(host, 44, 32, 16, 2, 0);
         let mut r = Recording::default();
         r.push(Op::CopyTexture(Box::new(TextureCopy {
-            dst: CopyEnd::Texture { texture: to.clone(), subresource: 0 },
+            dst: CopyEnd::Texture {
+                texture: to.clone(),
+                subresource: 0,
+            },
             at: [4, 4, 0],
-            src: CopyEnd::Memory { address: memory.as_ptr() as usize, format: 28, width: 16, height: 8, depth: 1, row_pitch: 80 },
+            src: CopyEnd::Memory {
+                address: memory.as_ptr() as usize,
+                format: 28,
+                width: 16,
+                height: 8,
+                depth: 1,
+                row_pitch: 80,
+            },
             source_box: None,
         })));
         // 32x8 texels of BC3: 8 blocks by 2, rows pitched 128, at (0, 8).
         r.push(Op::CopyTexture(Box::new(TextureCopy {
-            dst: CopyEnd::Texture { texture: bc.clone(), subresource: 0 },
+            dst: CopyEnd::Texture {
+                texture: bc.clone(),
+                subresource: 0,
+            },
             at: [0, 8, 0],
-            src: CopyEnd::Memory { address: blocks.as_ptr() as usize, format: 77, width: 32, height: 8, depth: 1, row_pitch: 128 },
+            src: CopyEnd::Memory {
+                address: blocks.as_ptr() as usize,
+                format: 77,
+                width: 32,
+                height: 8,
+                depth: 1,
+                row_pitch: 128,
+            },
             source_box: None,
         })));
-        r.push(Op::ClearDepth { target: Box::new(whole(&depth)), flags: 3, depth: 0.25, stencil: 7, rects: (0, 0) });
+        r.push(Op::ClearDepth {
+            target: Box::new(whole(&depth)),
+            flags: 3,
+            depth: 0.25,
+            stencil: 7,
+            rects: (0, 0),
+        });
         // Then the left half's depth alone, and a corner's stencil alone.
-        let rects = r.rects(&[Rect { left: 0, top: 0, right: 16, bottom: 16 }]);
-        r.push(Op::ClearDepth { target: Box::new(whole(&depth)), flags: 1, depth: 0.75, stencil: 0, rects });
-        let rects = r.rects(&[Rect { left: 0, top: 0, right: 4, bottom: 4 }]);
-        r.push(Op::ClearDepth { target: Box::new(whole(&depth)), flags: 2, depth: 0.0, stencil: 9, rects });
+        let rects = r.rects(&[Rect {
+            left: 0,
+            top: 0,
+            right: 16,
+            bottom: 16,
+        }]);
+        r.push(Op::ClearDepth {
+            target: Box::new(whole(&depth)),
+            flags: 1,
+            depth: 0.75,
+            stencil: 0,
+            rects,
+        });
+        let rects = r.rects(&[Rect {
+            left: 0,
+            top: 0,
+            right: 4,
+            bottom: 4,
+        }]);
+        r.push(Op::ClearDepth {
+            target: Box::new(whole(&depth)),
+            flags: 2,
+            depth: 0.0,
+            stencil: 9,
+            rects,
+        });
         // Out of the destination: not run.
         r.push(Op::CopyTexture(Box::new(TextureCopy {
-            dst: CopyEnd::Texture { texture: to.clone(), subresource: 0 },
+            dst: CopyEnd::Texture {
+                texture: to.clone(),
+                subresource: 0,
+            },
             at: [20, 4, 0],
-            src: CopyEnd::Memory { address: memory.as_ptr() as usize, format: 28, width: 16, height: 8, depth: 1, row_pitch: 80 },
+            src: CopyEnd::Memory {
+                address: memory.as_ptr() as usize,
+                format: 28,
+                width: 16,
+                height: 8,
+                depth: 1,
+                row_pitch: 80,
+            },
             source_box: None,
         })));
         run(host, &r);
@@ -3920,7 +5280,13 @@ mod tests {
             use objc2_metal::{MTLBuffer, MTLDevice};
             objc2::rc::autoreleasepool(|_| {
                 let bytes = if stencil { 1 } else { 4 };
-                let buffer = host.device.newBufferWithLength_options(bytes, objc2_metal::MTLResourceOptions::StorageModeShared).unwrap();
+                let buffer = host
+                    .device
+                    .newBufferWithLength_options(
+                        bytes,
+                        objc2_metal::MTLResourceOptions::StorageModeShared,
+                    )
+                    .unwrap();
                 let commands = host.queue.commandBuffer().unwrap();
                 let blit = commands.blitCommandEncoder().unwrap();
                 // SAFETY: one texel of one plane into a buffer that holds it.
@@ -3942,17 +5308,33 @@ mod tests {
                 commands.commit();
                 commands.waitUntilCompleted();
                 // SAFETY: a shared buffer of `bytes` bytes.
-                unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), bytes) }.to_vec()
+                unsafe {
+                    std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<u8>(), bytes)
+                }
+                .to_vec()
             })
         };
         let depth_at = |x, y| f32::from_le_bytes(plane(x, y, false).try_into().unwrap());
-        assert_eq!((depth_at(2, 2), depth_at(10, 10), depth_at(20, 10)), (0.75, 0.75, 0.25));
-        assert_eq!((plane(2, 2, true), plane(10, 10, true), plane(20, 10, true)), (vec![9], vec![7], vec![7]));
+        assert_eq!(
+            (depth_at(2, 2), depth_at(10, 10), depth_at(20, 10)),
+            (0.75, 0.75, 0.25)
+        );
+        assert_eq!(
+            (plane(2, 2, true), plane(10, 10, true), plane(20, 10, true)),
+            (vec![9], vec![7], vec![7])
+        );
         let got = read_texels(host, &to.texture(), 0, 0, (4, 4), (16, 8), 4).unwrap();
         for row in 0..8 {
-            assert_eq!(got[row * 64..row * 64 + 64], memory[row * 80..row * 80 + 64], "row {row}");
+            assert_eq!(
+                got[row * 64..row * 64 + 64],
+                memory[row * 80..row * 80 + 64],
+                "row {row}"
+            );
         }
-        assert_eq!(read_texels(host, &to.texture(), 0, 0, (20, 4), (1, 1), 4).unwrap(), [0; 4]);
+        assert_eq!(
+            read_texels(host, &to.texture(), 0, 0, (20, 4), (1, 1), 4).unwrap(),
+            [0; 4]
+        );
         // The compressed blocks, read back as blocks.
         let mut back = vec![0u8; 16 * 8 * 2];
         // SAFETY: two rows of eight 16-byte blocks.
@@ -3960,7 +5342,14 @@ mod tests {
             bc.texture().getBytes_bytesPerRow_fromRegion_mipmapLevel(
                 std::ptr::NonNull::new(back.as_mut_ptr().cast()).unwrap(),
                 128,
-                objc2_metal::MTLRegion { origin: MTLOrigin { x: 0, y: 8, z: 0 }, size: MTLSize { width: 32, height: 8, depth: 1 } },
+                objc2_metal::MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 8, z: 0 },
+                    size: MTLSize {
+                        width: 32,
+                        height: 8,
+                        depth: 1,
+                    },
+                },
                 0,
             );
         }
@@ -3977,44 +5366,78 @@ mod tests {
         let from = texture(host, 3, 8, 4, 0, 0);
         // SAFETY: four rows of eight 16-byte texels.
         unsafe {
-            from.texture().replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                objc2_metal::MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: 8, height: 4, depth: 1 } },
-                0,
-                std::ptr::NonNull::new(blocks.as_ptr().cast_mut().cast()).unwrap(),
-                128,
-            );
+            from.texture()
+                .replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                    objc2_metal::MTLRegion {
+                        origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                        size: MTLSize {
+                            width: 8,
+                            height: 4,
+                            depth: 1,
+                        },
+                    },
+                    0,
+                    std::ptr::NonNull::new(blocks.as_ptr().cast_mut().cast()).unwrap(),
+                    128,
+                );
         }
         from.host_wrote();
         let to = texture(host, 77, 64, 32, 0, 0);
         let filler = vec![0xaau8; 16 * 8 * 16];
         // SAFETY: eight rows of sixteen 16-byte blocks.
         unsafe {
-            to.texture().replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                objc2_metal::MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: 64, height: 32, depth: 1 } },
-                0,
-                std::ptr::NonNull::new(filler.as_ptr().cast_mut().cast()).unwrap(),
-                256,
-            );
+            to.texture()
+                .replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                    objc2_metal::MTLRegion {
+                        origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                        size: MTLSize {
+                            width: 64,
+                            height: 32,
+                            depth: 1,
+                        },
+                    },
+                    0,
+                    std::ptr::NonNull::new(filler.as_ptr().cast_mut().cast()).unwrap(),
+                    256,
+                );
         }
         let mut r = Recording::default();
         // All of it at block (4, 2); and a box of 2x1 texels at the origin.
         r.push(Op::CopyTexture(Box::new(TextureCopy {
-            dst: CopyEnd::Texture { texture: to.clone(), subresource: 0 },
+            dst: CopyEnd::Texture {
+                texture: to.clone(),
+                subresource: 0,
+            },
             at: [16, 8, 0],
-            src: CopyEnd::Texture { texture: from.clone(), subresource: 0 },
+            src: CopyEnd::Texture {
+                texture: from.clone(),
+                subresource: 0,
+            },
             source_box: None,
         })));
         r.push(Op::CopyTexture(Box::new(TextureCopy {
-            dst: CopyEnd::Texture { texture: to.clone(), subresource: 0 },
+            dst: CopyEnd::Texture {
+                texture: to.clone(),
+                subresource: 0,
+            },
             at: [0, 0, 0],
-            src: CopyEnd::Texture { texture: from.clone(), subresource: 0 },
+            src: CopyEnd::Texture {
+                texture: from.clone(),
+                subresource: 0,
+            },
             source_box: Some([6, 3, 0, 8, 4, 1]),
         })));
         // Not at a block of the destination: not run.
         r.push(Op::CopyTexture(Box::new(TextureCopy {
-            dst: CopyEnd::Texture { texture: to.clone(), subresource: 0 },
+            dst: CopyEnd::Texture {
+                texture: to.clone(),
+                subresource: 0,
+            },
             at: [2, 0, 0],
-            src: CopyEnd::Texture { texture: from.clone(), subresource: 0 },
+            src: CopyEnd::Texture {
+                texture: from.clone(),
+                subresource: 0,
+            },
             source_box: None,
         })));
         run(host, &r);
@@ -4025,7 +5448,14 @@ mod tests {
                 to.texture().getBytes_bytesPerRow_fromRegion_mipmapLevel(
                     std::ptr::NonNull::new(back.as_mut_ptr().cast()).unwrap(),
                     across * 16,
-                    objc2_metal::MTLRegion { origin: MTLOrigin { x, y, z: 0 }, size: MTLSize { width: across * 4, height: down * 4, depth: 1 } },
+                    objc2_metal::MTLRegion {
+                        origin: MTLOrigin { x, y, z: 0 },
+                        size: MTLSize {
+                            width: across * 4,
+                            height: down * 4,
+                            depth: 1,
+                        },
+                    },
                     0,
                 );
             }
@@ -4040,10 +5470,17 @@ mod tests {
     fn regions_and_rows() {
         assert_eq!(linear_rows(28, 16, 8, 1, 80), Some((8, 80 * 7 + 64, 4)));
         assert_eq!(linear_rows(77, 32, 8, 1, 128), Some((2, 128 + 128, 16)));
-        assert_eq!(linear_rows(28, 16, 8, 1, 60), None, "rows shorter than their texels");
+        assert_eq!(
+            linear_rows(28, 16, 8, 1, 60),
+            None,
+            "rows shorter than their texels"
+        );
         assert_eq!(linear_rows(28, 16, 8, 1, 66), None);
         let (origin, size) = region(Some([8, 4, 0, 100, 8, 1]), (64, 32, 1));
-        assert_eq!((origin.x, origin.y, size.width, size.height, size.depth), (8, 4, 56, 4, 1));
+        assert_eq!(
+            (origin.x, origin.y, size.width, size.height, size.depth),
+            (8, 4, 56, 4, 1)
+        );
         let (origin, size) = region(None, (64, 32, 1));
         assert_eq!((origin.x, size.width, size.height), (0, 64, 32));
     }
@@ -4052,7 +5489,8 @@ mod tests {
 /// `XH_GPU_SMALL_COPIES`: 0 off, 1 `log`, 2 `zero`.
 /// A dumped frame's buffer copies by destination: (source, length, frame);
 /// source 0: a bottom-of-pipe write (`Op::Write`, made by the CPU).
-static COPIED_TO: std::sync::Mutex<std::collections::BTreeMap<usize, (usize, usize, u32)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+static COPIED_TO: std::sync::Mutex<std::collections::BTreeMap<usize, (usize, usize, u32)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// The copy (source, length, frame) of the dumped frames that wrote a range
 /// holding `address`, if any.
@@ -4082,14 +5520,18 @@ fn settle_small(frame: u32) {
         return;
     }
     let pending = std::mem::take(&mut *SMALL.lock().unwrap_or_else(|e| e.into_inner()));
-    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<usize, u32>>> = std::sync::Mutex::new(None);
+    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<usize, u32>>> =
+        std::sync::Mutex::new(None);
     static LINES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     let seen = seen.get_or_insert_with(Default::default);
     for (dst, src, len) in pending {
         let mut bytes = vec![0u8; len];
         let read = crate::null::read_into(src as *const u8, &mut bytes);
-        let words: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let words: Vec<u32> = bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
         let large = words.iter().any(|&w| w != 0);
         let n = seen.entry(src & !0xFFF).or_insert(0);
         *n += 1;
@@ -4130,7 +5572,10 @@ mod bottom_of_pipe_order {
             let steps = order(super::bottom_writes_early(by_address));
             let completed = steps.iter().position(|s| *s == "completed").unwrap();
             for told in ["bottom writes", "fence signals"] {
-                assert!(steps.iter().position(|s| *s == told).unwrap() > completed, "{told} before completion");
+                assert!(
+                    steps.iter().position(|s| *s == told).unwrap() > completed,
+                    "{told} before completion"
+                );
             }
             assert!(steps.iter().position(|s| *s == "promises").unwrap() < completed);
         }
@@ -4144,7 +5589,11 @@ mod bottom_of_pipe_order {
         let address = &raw mut slot as u64;
         let wait = crate::list::ValueWait::for_test(address, 3, 42, false); // equal to 42, 32 bits
         assert!(!wait.met());
-        let mut run_writes = vec![(address, crate::queue::Written::Value(0xdead_0000_0000_002a), 4usize)];
+        let mut run_writes = vec![(
+            address,
+            crate::queue::Written::Value(0xdead_0000_0000_002a),
+            4usize,
+        )];
         let number = promised::promise(address, 0xdead_0000_0000_002a, 4);
         assert_eq!(promised::value(address), Some(42));
         assert!(wait.met(), "the list that waits goes on");
@@ -4168,10 +5617,16 @@ mod bottom_of_pipe_order {
         let before = promised::pending();
         let mut runs: Vec<Vec<(u64, u64)>> = Vec::new();
         for run in 0..10_000u64 {
-            let made: Vec<(u64, u64)> = (0..300u64).filter(|i| (i + run) % 3 == 0).map(|i| (base + i * 8, promised::promise(base + i * 8, run, 8))).collect();
+            let made: Vec<(u64, u64)> = (0..300u64)
+                .filter(|i| (i + run) % 3 == 0)
+                .map(|i| (base + i * 8, promised::promise(base + i * 8, run, 8)))
+                .collect();
             runs.push(made);
             // (Other tests of this module hold a promise or two of their own meanwhile.)
-            assert!(promised::pending().saturating_sub(before) <= 300 + 8, "more promises than addresses");
+            assert!(
+                promised::pending().saturating_sub(before) <= 300 + 8,
+                "more promises than addresses"
+            );
             // (At most eight runs are ahead of the GPU: the oldest completes.)
             if runs.len() > 8 {
                 for (address, number) in runs.remove(0) {
@@ -4185,7 +5640,10 @@ mod bottom_of_pipe_order {
                 promised::kept(address, number);
             }
         }
-        assert!((0..300u64).all(|i| promised::value(base + i * 8).is_none()), "a promise outlived every run");
+        assert!(
+            (0..300u64).all(|i| promised::value(base + i * 8).is_none()),
+            "a promise outlived every run"
+        );
     }
 
     /// Two runs in flight write the same slot (a frame number): waits see the
@@ -4210,7 +5668,9 @@ mod bottom_of_pipe_order {
     /// directly on the GPU without forcing a synchronous CPU `flush()`.
     #[test]
     fn gpu_copy_memory_handles_unaligned_and_overlapping_ranges() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         // Allocate page-aligned memory so `newBufferWithBytesNoCopy` wraps it in place.
         let size = 65536usize;
         let ptr = unsafe {
@@ -4244,12 +5704,26 @@ mod bottom_of_pipe_order {
 
         let mut run = super::Run::new(host);
         run.gpu_writes_pending = true;
-        assert!(run.copy_memory_on_gpu(dst1, src1, len1), "unaligned copy must run on GPU");
-        assert!(run.copy_memory_on_gpu(dst2, src2, len2), "overlapping copy must run on GPU via bounce");
+        assert!(
+            run.copy_memory_on_gpu(dst1, src1, len1),
+            "unaligned copy must run on GPU"
+        );
+        assert!(
+            run.copy_memory_on_gpu(dst2, src2, len2),
+            "overlapping copy must run on GPU via bounce"
+        );
         run.flush();
 
-        assert_eq!(&mem[8195..8195 + len1], &expected1[..], "unaligned GPU blit bytes");
-        assert_eq!(&mem[20480 + 131..20480 + 131 + len2], &expected2[..], "overlapping GPU bounce blit bytes");
+        assert_eq!(
+            &mem[8195..8195 + len1],
+            &expected1[..],
+            "unaligned GPU blit bytes"
+        );
+        assert_eq!(
+            &mem[20480 + 131..20480 + 131 + len2],
+            &expected2[..],
+            "overlapping GPU bounce blit bytes"
+        );
 
         unsafe { libc::munmap(ptr, size) };
     }

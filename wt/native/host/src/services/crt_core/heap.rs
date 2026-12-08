@@ -3,14 +3,17 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 
-use super::{ENOMEM, EINVAL, set_errno};
+use super::{EINVAL, ENOMEM, set_errno};
 use crate::registry::Registry;
 
 static NEW_MODE: AtomicI32 = AtomicI32::new(0);
 static NEW_HANDLER: AtomicUsize = AtomicUsize::new(0);
 
 /// Run `try_alloc`; on failure, when `_set_new_mode(1)` is active, give the new-handler a chance and retry.
-unsafe fn alloc_with_handler(size: usize, mut try_alloc: impl FnMut() -> *mut c_void) -> *mut c_void {
+unsafe fn alloc_with_handler(
+    size: usize,
+    mut try_alloc: impl FnMut() -> *mut c_void,
+) -> *mut c_void {
     loop {
         let p = try_alloc();
         if !p.is_null() {
@@ -98,7 +101,16 @@ guest_fn! {
 }
 
 pub fn register(r: &mut Registry) {
-    reg!(r, malloc, calloc, realloc, free, _callnewh, _set_new_mode, _set_new_handler);
+    reg!(
+        r,
+        malloc,
+        calloc,
+        realloc,
+        free,
+        _callnewh,
+        _set_new_mode,
+        _set_new_handler
+    );
 }
 
 #[cfg(test)]

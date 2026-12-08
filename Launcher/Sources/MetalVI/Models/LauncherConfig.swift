@@ -145,7 +145,17 @@ struct LauncherConfig: Codable {
     /// MetalVI's settings file, in its data folder (`MetalVIData`: Application Support unless
     /// the user chose another folder).
     static var configURL: URL {
-        MetalVIData.configURL
+        let fm = FileManager.default
+        let target = MetalVIData.configURL
+        // Seamlessly migrate config from previous "GTAVILauncher" name if present
+        if !fm.fileExists(atPath: target.path), MetalVIData.isDefault {
+            let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            let legacy = appSupport.appendingPathComponent("GTAVILauncher/config.json")
+            if fm.fileExists(atPath: legacy.path) {
+                try? fm.copyItem(at: legacy, to: target)
+            }
+        }
+        return target
     }
 
     /// Where MetalVI keeps the saves it runs the game with: `Saves` in its data folder

@@ -507,13 +507,24 @@ pub fn raise_lanes(
             // converter refuses).
             // (An instruction that reads the first half's own value as an
             // operand, beside the pair, still makes it data.)
-            let own: Vec<Value> = p.blocks[site.0].insts[site.1].writes.iter().map(|w| w.1).collect();
-            let users = || own.iter().flat_map(|w| readers.insts.get(w).into_iter().flatten());
+            let own: Vec<Value> = p.blocks[site.0].insts[site.1]
+                .writes
+                .iter()
+                .map(|w| w.1)
+                .collect();
+            let users = || {
+                own.iter()
+                    .flat_map(|w| readers.insts.get(w).into_iter().flatten())
+            };
             let paired = users().any(|r| folded.contains(r))
                 && !users().any(|&(b, i)| {
                     let inst = &p.blocks[b].insts[i];
                     let operands = operand_reads(p, inst);
-                    !folded.contains(&(b, i)) && inst.reads.iter().any(|r| own.contains(&r.1) && operands.contains(&r.0))
+                    !folded.contains(&(b, i))
+                        && inst
+                            .reads
+                            .iter()
+                            .any(|r| own.contains(&r.1) && operands.contains(&r.0))
                 });
             if !io.interps.iter().any(|(s, _)| *s == site)
                 && !paired
@@ -722,7 +733,11 @@ impl<'a> Lanes<'a> {
             // register picked by M0.
             Fields::Valu(_) => !matches!(
                 inst.name(),
-                "v_writelane_b32" | "v_movreld_b32" | "v_movrelsd_b32" | "v_movrelsd_2_b32" | "v_swaprel_b32"
+                "v_writelane_b32"
+                    | "v_movreld_b32"
+                    | "v_movrelsd_b32"
+                    | "v_movrelsd_2_b32"
+                    | "v_swaprel_b32"
             ),
             Fields::Vintrp { .. } | Fields::Image { .. } | Fields::Buffer { .. } => true,
             _ => false,
@@ -739,10 +754,12 @@ impl<'a> Lanes<'a> {
                     && x.sdwa.is_none()
                     && x.dpp.is_none()
                     && (x.neg, x.abs, x.omod, x.clamp) == (0, 0, 0, false) =>
-            match x.src[..] {
-                [Operand::Vector { reg, dwords: 1 }] => inst.read(Reg::V(reg)),
-                _ => None,
-            },
+            {
+                match x.src[..] {
+                    [Operand::Vector { reg, dwords: 1 }] => inst.read(Reg::V(reg)),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -798,10 +815,18 @@ impl<'a> Lanes<'a> {
             }
             // One input over every edge these lanes can have come by.
             let mut found = None;
-            for (&arg, &pred) in self.p.blocks[b].phis[k].args.iter().zip(&self.p.blocks[b].preds) {
+            for (&arg, &pred) in self.p.blocks[b].phis[k]
+                .args
+                .iter()
+                .zip(&self.p.blocks[b].preds)
+            {
                 let n = conds.len();
                 let came = self.edge(pred, b, conds).is_some() && self.meet(conds);
-                let from = if came { Some(self.input(arg, conds)) } else { None };
+                let from = if came {
+                    Some(self.input(arg, conds))
+                } else {
+                    None
+                };
                 conds.truncate(n);
                 match (from, found) {
                     (None, _) => {}
@@ -889,14 +914,18 @@ impl<'a> Lanes<'a> {
             }
             joins.push(v);
             let phi = &self.p.blocks[b].phis[k];
-            let kept = phi.args.iter().zip(&self.p.blocks[b].preds).any(|(&arg, &pred)| {
-                let n = conds.len();
-                let kept = self.edge(pred, b, conds).is_some()
-                    && self.meet(conds)
-                    && self.keeps(arg, origin, folded, conds, joins);
-                conds.truncate(n);
-                kept
-            });
+            let kept = phi
+                .args
+                .iter()
+                .zip(&self.p.blocks[b].preds)
+                .any(|(&arg, &pred)| {
+                    let n = conds.len();
+                    let kept = self.edge(pred, b, conds).is_some()
+                        && self.meet(conds)
+                        && self.keeps(arg, origin, folded, conds, joins);
+                    conds.truncate(n);
+                    kept
+                });
             joins.pop();
             return kept;
         }
@@ -916,7 +945,8 @@ impl<'a> Lanes<'a> {
         let whole = folded.contains(&(b, i))
             || match &inst.fields {
                 Fields::Valu(x) => {
-                    !half_result(inst.name()) && x.sdwa.is_none_or(|s| s.dst_sel >= 6 || s.dst_unused != 2)
+                    !half_result(inst.name())
+                        && x.sdwa.is_none_or(|s| s.dst_sel >= 6 || s.dst_unused != 2)
                 }
                 Fields::Vintrp { .. } => true,
                 Fields::Image { d16, .. } => !d16,
@@ -1135,10 +1165,27 @@ mod tests {
 
     #[test]
     fn half_results_are_told_by_the_result_type() {
-        for name in ["v_add_f16", "v_cvt_f16_f32", "v_fma_mixlo_f16", "v_interp_p2_f16", "v_frexp_exp_i16_f16", "v_lshlrev_b16"] {
+        for name in [
+            "v_add_f16",
+            "v_cvt_f16_f32",
+            "v_fma_mixlo_f16",
+            "v_interp_p2_f16",
+            "v_frexp_exp_i16_f16",
+            "v_lshlrev_b16",
+        ] {
             assert!(half_result(name), "{name}");
         }
-        for name in ["v_add_f32", "v_cvt_f32_f16", "v_fma_mix_f32", "v_interp_p1ll_f16", "v_pk_add_f16", "v_mad_i32_i16", "v_permlane16_b32", "v_cvt_pkrtz_f16_f32", "v_mov_b32"] {
+        for name in [
+            "v_add_f32",
+            "v_cvt_f32_f16",
+            "v_fma_mix_f32",
+            "v_interp_p1ll_f16",
+            "v_pk_add_f16",
+            "v_mad_i32_i16",
+            "v_permlane16_b32",
+            "v_cvt_pkrtz_f16_f32",
+            "v_mov_b32",
+        ] {
             assert!(!half_result(name), "{name}");
         }
     }
@@ -1278,7 +1325,10 @@ mod tests {
     }
 
     fn weighted(io: &Io) -> usize {
-        io.interps.iter().filter(|(_, i)| matches!(i, Interp::Weighted { .. })).count()
+        io.interps
+            .iter()
+            .filter(|(_, i)| matches!(i, Interp::Weighted { .. }))
+            .count()
     }
 
     const S_SAVE: u32 = 0xBE84_037E; // s_mov_b32 s4, exec_lo
@@ -1370,9 +1420,19 @@ mod tests {
             0x0203_0203, // exp mrt0, v3, v2, v3, v2 done vm
             S_ENDPGM,
         ]);
-        let native = pixel(vec![PsInput { fp16: true, ..TEXCOORD }], 2);
+        let native = pixel(
+            vec![PsInput {
+                fp16: true,
+                ..TEXCOORD
+            }],
+            2,
+        );
         let io = lanes(&p, &native);
-        assert!(matches!(&io.interps[..], [(_, Interp::Interpolated { .. })]), "{:?}", io.interps);
+        assert!(
+            matches!(&io.interps[..], [(_, Interp::Interpolated { .. })]),
+            "{:?}",
+            io.interps
+        );
     }
 
     #[test]
@@ -1386,7 +1446,13 @@ mod tests {
             0x0203_0203, // exp mrt0, v3, v2, v3, v2 done vm
             S_ENDPGM,
         ]);
-        let native = pixel(vec![PsInput { fp16: true, ..TEXCOORD }], 2);
+        let native = pixel(
+            vec![PsInput {
+                fp16: true,
+                ..TEXCOORD
+            }],
+            2,
+        );
         assert!(weighted(&lanes(&p, &native)) > 0);
     }
 

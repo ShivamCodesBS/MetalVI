@@ -37,8 +37,14 @@ pub fn on() -> bool {
 
 /// One pass over the title memory under the live host-only textures.
 pub fn pass() -> vm::ZeroPass {
-    let Some(ranges) = census::GPU_RANGES.get() else { return vm::ZeroPass::default() };
-    let list: Vec<(usize, usize)> = ranges().into_iter().filter(|&(role, _, _)| role != 0).map(|(_, s, e)| (s, e)).collect();
+    let Some(ranges) = census::GPU_RANGES.get() else {
+        return vm::ZeroPass::default();
+    };
+    let list: Vec<(usize, usize)> = ranges()
+        .into_iter()
+        .filter(|&(role, _, _)| role != 0)
+        .map(|(_, s, e)| (s, e))
+        .collect();
     let began = std::time::Instant::now();
     let r = vm::drop_zero_pages(&list);
     LAST_MS.store(began.elapsed().as_millis() as u64, Relaxed);
@@ -57,16 +63,22 @@ pub fn start() {
     }
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
-        let secs = std::env::var("XH_MEM_DROP_ZERO_SECS").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&s| s > 0).unwrap_or(20);
-        let _ = std::thread::Builder::new().name("xhost-zeros".into()).spawn(move || {
-            // Reclaim early startup/world-entry zero target heaps promptly before
-            // settling into the steady-state cadence (`mincore` skips untouched pages).
-            std::thread::sleep(std::time::Duration::from_secs(secs.min(10)));
-            loop {
-                pass();
-                std::thread::sleep(std::time::Duration::from_secs(secs));
-            }
-        });
+        let secs = std::env::var("XH_MEM_DROP_ZERO_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&s| s > 0)
+            .unwrap_or(20);
+        let _ = std::thread::Builder::new()
+            .name("xhost-zeros".into())
+            .spawn(move || {
+                // Reclaim early startup/world-entry zero target heaps promptly before
+                // settling into the steady-state cadence (`mincore` skips untouched pages).
+                std::thread::sleep(std::time::Duration::from_secs(secs.min(10)));
+                loop {
+                    pass();
+                    std::thread::sleep(std::time::Duration::from_secs(secs));
+                }
+            });
     });
 }
 
@@ -76,7 +88,11 @@ pub fn summary() -> String {
         return "zero target pages: off".into();
     }
     let watch = watch_summary();
-    let watch = if watch.is_empty() { watch } else { format!("; {watch}") };
+    let watch = if watch.is_empty() {
+        watch
+    } else {
+        format!("; {watch}")
+    };
     format!(
         "zero target pages: {} MB given back in all ({} MB of them given back before: written again), last pass {} pages looked at, {} with data, {} ms ({} passes)",
         (DROPPED.load(Relaxed) * 64) >> 10,
@@ -144,7 +160,8 @@ const VIEWS: usize = 1 << 17;
 static VIEW: [AtomicUsize; VIEWS] = [const { AtomicUsize::new(0) }; VIEWS];
 static MASK: [AtomicU8; VIEWS] = [const { AtomicU8::new(0) }; VIEWS];
 static GRACE: [AtomicU8; VIEWS] = [const { AtomicU8::new(0) }; VIEWS];
-static PCS: [(AtomicUsize, AtomicU64); 64] = [const { (AtomicUsize::new(0), AtomicU64::new(0)) }; 64];
+static PCS: [(AtomicUsize, AtomicU64); 64] =
+    [const { (AtomicUsize::new(0), AtomicU64::new(0)) }; 64];
 static CPU_WRITES: AtomicU64 = AtomicU64::new(0);
 static WATCH_FULL: AtomicU64 = AtomicU64::new(0);
 /// Pages given back again, by the mask noted on their views since.
@@ -160,7 +177,9 @@ pub fn watching() -> bool {
 /// Whether accesses are noted (`XH_MEM_TOUCH=1`, or the watch).
 pub fn noting() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| on() && (watching() || std::env::var("XH_MEM_TOUCH").is_ok_and(|v| v.trim() == "1")))
+    *ON.get_or_init(|| {
+        on() && (watching() || std::env::var("XH_MEM_TOUCH").is_ok_and(|v| v.trim() == "1"))
+    })
 }
 
 /// The slot of `view` (a 64 KiB title page), taking a free one if asked.
@@ -190,7 +209,13 @@ fn find(view: usize, insert: bool) -> Option<usize> {
 fn writable_again(view: usize, i: usize) {
     GRACE[i].store(8, Relaxed);
     // SAFETY: a view this module made read-only.
-    unsafe { libc::mprotect(view as *mut libc::c_void, super::phys::PAGE64K, libc::PROT_READ | libc::PROT_WRITE) };
+    unsafe {
+        libc::mprotect(
+            view as *mut libc::c_void,
+            super::phys::PAGE64K,
+            libc::PROT_READ | libc::PROT_WRITE,
+        )
+    };
 }
 
 /// From `vm::drop_zero_pages`, for each title view of a page just given back
@@ -207,7 +232,13 @@ pub fn given(view: usize) -> u8 {
     let was = MASK[i].swap(if watching() { WATCHED } else { 0 }, Relaxed);
     if watching() {
         // SAFETY: the view just mapped; made writable again at its first write or host access.
-        unsafe { libc::mprotect(view as *mut libc::c_void, super::phys::PAGE64K, libc::PROT_READ) };
+        unsafe {
+            libc::mprotect(
+                view as *mut libc::c_void,
+                super::phys::PAGE64K,
+                libc::PROT_READ,
+            )
+        };
     }
     was & !WATCHED
 }
@@ -285,7 +316,12 @@ pub fn touched_as(kind: u8, at: usize, len: usize, name: &'static str) {
     let key = name.as_ptr() as usize;
     for (i, (ptr, views, longest)) in NAMED.iter().enumerate() {
         let was = ptr.load(Relaxed);
-        if was == key || (was == 0 && ptr.compare_exchange(0, key, Relaxed, Relaxed).map_or_else(|now| now == key, |_| true)) {
+        if was == key
+            || (was == 0
+                && ptr
+                    .compare_exchange(0, key, Relaxed, Relaxed)
+                    .map_or_else(|now| now == key, |_| true))
+        {
             // (The name's length beside it: the summary reads the string back.)
             NAMED_LEN[i].store(name.len(), Relaxed);
             views.fetch_add(hit, Relaxed);
@@ -294,7 +330,8 @@ pub fn touched_as(kind: u8, at: usize, len: usize, name: &'static str) {
         }
     }
 }
-static NAMED: [(AtomicUsize, AtomicU64, AtomicU64); 16] = [const { (AtomicUsize::new(0), AtomicU64::new(0), AtomicU64::new(0)) }; 16];
+static NAMED: [(AtomicUsize, AtomicU64, AtomicU64); 16] =
+    [const { (AtomicUsize::new(0), AtomicU64::new(0), AtomicU64::new(0)) }; 16];
 static NAMED_LEN: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16];
 
 /// From the fault handler: whether `addr` was in a watched view (now writable again).
@@ -303,11 +340,15 @@ pub fn write_fault(addr: usize, pc: usize) -> bool {
         return false;
     }
     let view = addr & !(super::phys::PAGE64K - 1);
-    let Some(i) = find(view, false) else { return false };
+    let Some(i) = find(view, false) else {
+        return false;
+    };
     if MASK[i].fetch_and(!WATCHED, Relaxed) & WATCHED == 0 {
         // (Made writable a moment ago by another thread's fault or by a host
         // access: let the instruction try again, a few times at most.)
-        return GRACE[i].fetch_update(Relaxed, Relaxed, |g| g.checked_sub(1)).is_ok();
+        return GRACE[i]
+            .fetch_update(Relaxed, Relaxed, |g| g.checked_sub(1))
+            .is_ok();
     }
     writable_again(view, i);
     MASK[i].fetch_or(T_CPU_WRITE, Relaxed);
@@ -333,15 +374,27 @@ pub fn watch_summary() -> String {
     }
     let by: Vec<u64> = AGAIN_BY.iter().map(|n| n.load(Relaxed)).collect();
     let all: u64 = by.iter().sum();
-    let mut out = format!("pages given back again, by what the host noted on them since ({all} pages of 64 KiB; a page under each kind noted):");
+    let mut out = format!(
+        "pages given back again, by what the host noted on them since ({all} pages of 64 KiB; a page under each kind noted):"
+    );
     for (bit, name) in KINDS.iter().enumerate() {
-        let n: u64 = by.iter().enumerate().filter(|(mask, _)| mask >> bit & 1 != 0).map(|(_, n)| n).sum();
+        let n: u64 = by
+            .iter()
+            .enumerate()
+            .filter(|(mask, _)| mask >> bit & 1 != 0)
+            .map(|(_, n)| n)
+            .sum();
         if n != 0 {
             out.push_str(&format!(" {name} {n},"));
         }
     }
     out.push_str(&format!(" nothing noted {}", by[0]));
-    let mut combos: Vec<(u64, usize)> = by.iter().enumerate().filter(|&(mask, &n)| n != 0 && mask != 0).map(|(mask, &n)| (n, mask)).collect();
+    let mut combos: Vec<(u64, usize)> = by
+        .iter()
+        .enumerate()
+        .filter(|&(mask, &n)| n != 0 && mask != 0)
+        .map(|(mask, &n)| (n, mask))
+        .collect();
     combos.sort_by(|a, b| b.cmp(a));
     if !combos.is_empty() {
         out.push_str("; by combination (mask: pages):");
@@ -350,7 +403,10 @@ pub fn watch_summary() -> String {
         }
     }
     if WATCH_FULL.load(Relaxed) != 0 {
-        out.push_str(&format!("; {} views not remembered (table full)", WATCH_FULL.load(Relaxed)));
+        out.push_str(&format!(
+            "; {} views not remembered (table full)",
+            WATCH_FULL.load(Relaxed)
+        ));
     }
     let named: Vec<String> = NAMED
         .iter()
@@ -358,8 +414,17 @@ pub fn watch_summary() -> String {
         .filter(|(n, len)| n.0.load(Relaxed) != 0 && len.load(Relaxed) != 0)
         .map(|(n, len)| {
             // SAFETY: the pointer and length of a `&'static str` given to `touched_as`.
-            let name = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(n.0.load(Relaxed) as *const u8, len.load(Relaxed))) };
-            format!("{name} {} (longest range {} KiB)", n.1.load(Relaxed), n.2.load(Relaxed) >> 10)
+            let name = unsafe {
+                std::str::from_utf8_unchecked(std::slice::from_raw_parts(
+                    n.0.load(Relaxed) as *const u8,
+                    len.load(Relaxed),
+                ))
+            };
+            format!(
+                "{name} {} (longest range {} KiB)",
+                n.1.load(Relaxed),
+                n.2.load(Relaxed) >> 10
+            )
         })
         .collect();
     if !named.is_empty() {
@@ -368,12 +433,35 @@ pub fn watch_summary() -> String {
     if !watching() {
         return out;
     }
-    let unwatched: Vec<String> = KINDS.iter().enumerate().map(|(i, name)| (UNWATCHED_BY[i].load(Relaxed), name)).filter(|r| r.0 != 0).map(|(n, name)| format!("{name} {n}")).collect();
-    out.push_str(&format!("; zero watch: views made writable again for a host access: {}", if unwatched.is_empty() { "none".to_string() } else { unwatched.join(", ") }));
-    out.push_str(&format!(", for a released texture {}", UNWATCHED_RELEASED.load(Relaxed)));
-    let mut rows: Vec<(u64, usize)> = PCS.iter().map(|(a, n)| (n.load(Relaxed), a.load(Relaxed))).filter(|r| r.1 != 0).collect();
+    let unwatched: Vec<String> = KINDS
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (UNWATCHED_BY[i].load(Relaxed), name))
+        .filter(|r| r.0 != 0)
+        .map(|(n, name)| format!("{name} {n}"))
+        .collect();
+    out.push_str(&format!(
+        "; zero watch: views made writable again for a host access: {}",
+        if unwatched.is_empty() {
+            "none".to_string()
+        } else {
+            unwatched.join(", ")
+        }
+    ));
+    out.push_str(&format!(
+        ", for a released texture {}",
+        UNWATCHED_RELEASED.load(Relaxed)
+    ));
+    let mut rows: Vec<(u64, usize)> = PCS
+        .iter()
+        .map(|(a, n)| (n.load(Relaxed), a.load(Relaxed)))
+        .filter(|r| r.1 != 0)
+        .collect();
     rows.sort_by(|a, b| b.0.cmp(&a.0));
-    out.push_str(&format!("; {} first CPU writes to pages given back:", CPU_WRITES.load(Relaxed)));
+    out.push_str(&format!(
+        "; {} first CPU writes to pages given back:",
+        CPU_WRITES.load(Relaxed)
+    ));
     let (mut title, mut host) = (0u64, 0u64);
     for &(n, pc) in &rows {
         // (Only host addresses are given to dyld: `dbg::dladdr_host`.)
@@ -384,7 +472,11 @@ pub fn watch_summary() -> String {
             host += n;
             // SAFETY: dladdr gave a C string.
             let path = unsafe { std::ffi::CStr::from_ptr(info.dli_fname) }.to_string_lossy();
-            out.push_str(&format!(" [{n}x {}+{:#x}]", path.rsplit('/').next().unwrap_or("?"), pc - info.dli_fbase as usize));
+            out.push_str(&format!(
+                " [{n}x {}+{:#x}]",
+                path.rsplit('/').next().unwrap_or("?"),
+                pc - info.dli_fbase as usize
+            ));
         }
     }
     out.push_str(&format!(" title's translated code {title}, host {host}"));

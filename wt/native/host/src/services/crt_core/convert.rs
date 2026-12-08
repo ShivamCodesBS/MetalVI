@@ -1,6 +1,6 @@
 //! api-ms-win-crt-convert: number <-> text and multibyte <-> wide conversions ("C" locale, UTF-8 multibyte).
 
-use super::{EINVAL, ERANGE, EILSEQ, set_errno};
+use super::{EILSEQ, EINVAL, ERANGE, set_errno};
 use crate::registry::Registry;
 
 // ---------------------------------------------------------------- integers
@@ -28,7 +28,13 @@ fn digit_val(c: u32) -> u32 {
 
 /// Scan an integer the way strtol/strtoul/wcsto* do. `get(i)` returns code unit `i` (0 terminates).
 fn parse_int(get: &dyn Fn(usize) -> u32, mut base: i32) -> IntParse {
-    let mut r = IntParse { neg: false, mag: 0, overflow: false, end: 0, ok: false };
+    let mut r = IntParse {
+        neg: false,
+        mag: 0,
+        overflow: false,
+        end: 0,
+        ok: false,
+    };
     let mut i = 0;
     while is_space(get(i)) {
         i += 1;
@@ -41,9 +47,16 @@ fn parse_int(get: &dyn Fn(usize) -> u32, mut base: i32) -> IntParse {
         0x2B => i += 1,
         _ => {}
     }
-    let has_hex_prefix = get(i) == 0x30 && matches!(get(i + 1), 0x78 | 0x58) && digit_val(get(i + 2)) < 16;
+    let has_hex_prefix =
+        get(i) == 0x30 && matches!(get(i + 1), 0x78 | 0x58) && digit_val(get(i + 2)) < 16;
     if base == 0 {
-        base = if has_hex_prefix { 16 } else if get(i) == 0x30 { 8 } else { 10 };
+        base = if has_hex_prefix {
+            16
+        } else if get(i) == 0x30 {
+            8
+        } else {
+            10
+        };
     }
     if base == 16 && has_hex_prefix {
         i += 2;
@@ -85,7 +98,11 @@ fn finish(p: &IntParse, bits: u32, signed: bool) -> (u64, bool) {
             (p.mag, false)
         }
     } else {
-        let max = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
+        let max = if bits == 64 {
+            u64::MAX
+        } else {
+            (1u64 << bits) - 1
+        };
         if p.overflow || p.mag > max {
             (max, true)
         } else if p.neg {
@@ -126,7 +143,13 @@ unsafe fn int_common<T: Copy>(
     v
 }
 
-unsafe fn narrow_int(nptr: *const u8, endptr: *mut *const u8, base: i32, bits: u32, signed: bool) -> u64 {
+unsafe fn narrow_int(
+    nptr: *const u8,
+    endptr: *mut *const u8,
+    base: i32,
+    bits: u32,
+    signed: bool,
+) -> u64 {
     unsafe { int_common(nptr, endptr, base, bits, signed, |c| c as u32) }
 }
 
@@ -198,11 +221,17 @@ enum Tok {
 }
 
 fn lc(c: u32) -> u32 {
-    if (0x41..=0x5A).contains(&c) { c + 32 } else { c }
+    if (0x41..=0x5A).contains(&c) {
+        c + 32
+    } else {
+        c
+    }
 }
 
 fn matches_word(get: &dyn Fn(usize) -> u32, i: usize, w: &str) -> bool {
-    w.bytes().enumerate().all(|(k, b)| lc(get(i + k)) == b as u32)
+    w.bytes()
+        .enumerate()
+        .all(|(k, b)| lc(get(i + k)) == b as u32)
 }
 
 fn scan_float(get: &dyn Fn(usize) -> u32) -> Option<(Tok, usize)> {
@@ -220,7 +249,11 @@ fn scan_float(get: &dyn Fn(usize) -> u32) -> Option<(Tok, usize)> {
         _ => {}
     }
     if matches_word(get, i, "inf") {
-        let n = if matches_word(get, i, "infinity") { 8 } else { 3 };
+        let n = if matches_word(get, i, "infinity") {
+            8
+        } else {
+            3
+        };
         return Some((Tok::Inf(neg), i + n));
     }
     if matches_word(get, i, "nan") {
@@ -338,7 +371,12 @@ unsafe extern "C" {
 }
 
 /// Parse to f64 or f32 (`single`); returns the value as f64 (an exact f32 widening when `single`).
-unsafe fn float_common<T: Copy>(nptr: *const T, endptr: *mut *const T, single: bool, unit: impl Fn(T) -> u32) -> f64 {
+unsafe fn float_common<T: Copy>(
+    nptr: *const T,
+    endptr: *mut *const T,
+    single: bool,
+    unit: impl Fn(T) -> u32,
+) -> f64 {
     if !endptr.is_null() {
         unsafe { endptr.write_unaligned(nptr) };
     }
@@ -347,7 +385,9 @@ unsafe fn float_common<T: Copy>(nptr: *const T, endptr: *mut *const T, single: b
         return 0.0;
     }
     let get = |i: usize| unit(unsafe { nptr.add(i).read_unaligned() });
-    let Some((tok, end)) = scan_float(&get) else { return 0.0 };
+    let Some((tok, end)) = scan_float(&get) else {
+        return 0.0;
+    };
     if !endptr.is_null() {
         unsafe { endptr.write_unaligned(nptr.add(end)) };
     }
@@ -361,7 +401,11 @@ unsafe fn float_common<T: Copy>(nptr: *const T, endptr: *mut *const T, single: b
         Tok::Dec(s) => {
             let mant_end = s.find('e').unwrap_or(s.len());
             let nz = s[..mant_end].bytes().any(|b| (b'1'..=b'9').contains(&b));
-            let v = if single { s.parse::<f32>().map(|f| f as f64).unwrap_or(0.0) } else { s.parse::<f64>().unwrap_or(0.0) };
+            let v = if single {
+                s.parse::<f32>().map(|f| f as f64).unwrap_or(0.0)
+            } else {
+                s.parse::<f64>().unwrap_or(0.0)
+            };
             (v, nz, true)
         }
     };
@@ -432,8 +476,8 @@ guest_fn! {
 
 pub fn register(r: &mut Registry) {
     reg!(
-        r, strtol, strtoul, strtoll, strtoull, _strtoi64, _strtoui64, wcstoull, atoi, atol, atoll, _wtoi, _itoa,
-        strtod, strtof, atof, btowc, wcstombs
+        r, strtol, strtoul, strtoll, strtoull, _strtoi64, _strtoui64, wcstoull, atoi, atol, atoll,
+        _wtoi, _itoa, strtod, strtof, atof, btowc, wcstombs
     );
 }
 
@@ -460,7 +504,10 @@ mod tests {
         assert_eq!(call_l(b"2147483647\0", 10), (0x7FFF_FFFF, 10, 0));
         assert_eq!(call_l(b"2147483648\0", 10), (0x7FFF_FFFF, 10, ERANGE));
         assert_eq!(call_l(b"-2147483649\0", 10), (i32::MIN, 11, ERANGE));
-        assert_eq!(call_l(b"99999999999999999999999\0", 10), (0x7FFF_FFFF, 23, ERANGE));
+        assert_eq!(
+            call_l(b"99999999999999999999999\0", 10),
+            (0x7FFF_FFFF, 23, ERANGE)
+        );
         assert_eq!(call_l(b"1\0", 1).2, EINVAL);
         assert_eq!(call_l(b"1\0", 37).2, EINVAL);
     }
@@ -469,19 +516,37 @@ mod tests {
     fn unsigned_and_64() {
         unsafe {
             set_errno(0);
-            assert_eq!(strtoul(b"4294967295\0".as_ptr(), std::ptr::null_mut(), 10), u32::MAX);
+            assert_eq!(
+                strtoul(b"4294967295\0".as_ptr(), std::ptr::null_mut(), 10),
+                u32::MAX
+            );
             assert_eq!(get_errno(), 0);
-            assert_eq!(strtoul(b"4294967296\0".as_ptr(), std::ptr::null_mut(), 10), u32::MAX);
+            assert_eq!(
+                strtoul(b"4294967296\0".as_ptr(), std::ptr::null_mut(), 10),
+                u32::MAX
+            );
             assert_eq!(get_errno(), ERANGE);
             set_errno(0);
-            assert_eq!(strtoul(b"-1\0".as_ptr(), std::ptr::null_mut(), 10), u32::MAX);
+            assert_eq!(
+                strtoul(b"-1\0".as_ptr(), std::ptr::null_mut(), 10),
+                u32::MAX
+            );
             assert_eq!(get_errno(), 0);
-            assert_eq!(strtoll(b"-9223372036854775808\0".as_ptr(), std::ptr::null_mut(), 10), i64::MIN);
+            assert_eq!(
+                strtoll(b"-9223372036854775808\0".as_ptr(), std::ptr::null_mut(), 10),
+                i64::MIN
+            );
             assert_eq!(get_errno(), 0);
-            assert_eq!(strtoll(b"9223372036854775808\0".as_ptr(), std::ptr::null_mut(), 10), i64::MAX);
+            assert_eq!(
+                strtoll(b"9223372036854775808\0".as_ptr(), std::ptr::null_mut(), 10),
+                i64::MAX
+            );
             assert_eq!(get_errno(), ERANGE);
             set_errno(0);
-            assert_eq!(strtoull(b"18446744073709551615\0".as_ptr(), std::ptr::null_mut(), 10), u64::MAX);
+            assert_eq!(
+                strtoull(b"18446744073709551615\0".as_ptr(), std::ptr::null_mut(), 10),
+                u64::MAX
+            );
             assert_eq!(get_errno(), 0);
             assert_eq!(_strtoui64(b"ff\0".as_ptr(), std::ptr::null_mut(), 16), 255);
             assert_eq!(atoi(b"  42xyz\0".as_ptr()), 42);
@@ -527,7 +592,10 @@ mod tests {
             assert!(strtod(b"-inf\0".as_ptr(), std::ptr::null_mut()) == f64::NEG_INFINITY);
             assert!(strtod(b"NaN\0".as_ptr(), std::ptr::null_mut()).is_nan());
             set_errno(0);
-            assert_eq!(strtod(b"1e999\0".as_ptr(), std::ptr::null_mut()), f64::INFINITY);
+            assert_eq!(
+                strtod(b"1e999\0".as_ptr(), std::ptr::null_mut()),
+                f64::INFINITY
+            );
             assert_eq!(get_errno(), ERANGE);
             set_errno(0);
             assert_eq!(strtod(b"1e-999\0".as_ptr(), std::ptr::null_mut()), 0.0);

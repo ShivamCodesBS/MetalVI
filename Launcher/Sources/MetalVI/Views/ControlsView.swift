@@ -77,6 +77,7 @@ struct ControlsView: View {
 
     private var mouseCard: some View {
         let lookOn = (appState.config.envValues[KeyBindings.mouseLookKey] ?? "1") != "0"
+        let mouseAsStick = (appState.config.envValues["XH_MOUSE_AS_STICK"] ?? "1") != "0"
         let sens = Double(appState.config.envValues[KeyBindings.sensitivityKey] ?? "1") ?? 1.0
         let inverted = appState.config.envValues[KeyBindings.invertKey] == "1"
         return VStack(alignment: .leading, spacing: 12) {
@@ -92,9 +93,15 @@ struct ControlsView: View {
                 .toggleStyle(.switch)
                 .labelsHidden()
             }
-            Text("The mouse moves the camera while the game window is in front. The release keys or Cmd-Tab give the pointer back; only a click inside the game takes it again (not a click on the title bar or a resize).")
+            Text("The pointer is captured for mouse look. Release it with the configured modifier chord or Cmd-Tab; click in the game to capture it again.")
                 .font(.system(size: 12))
                 .foregroundStyle(.white.opacity(0.68))
+            Toggle("Mouse aim compatibility (virtual right stick)", isOn: Binding(
+                get: { mouseAsStick },
+                set: { appState.setEnvValue($0 ? "1" : "0", for: "XH_MOUSE_AS_STICK") }
+            ))
+            .toggleStyle(.switch)
+            .help("On by default because the game currently reads the virtual gamepad aim path.")
             releaseRow
             HStack(spacing: 12) {
                 Text("Sensitivity")

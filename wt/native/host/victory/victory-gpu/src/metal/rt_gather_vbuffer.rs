@@ -29,7 +29,10 @@ use super::{Buffer, Host, Texture};
 pub(super) const HASH_IRRADIANCE: &str = "b58eb3ca6ee46427";
 pub(super) const HASH_PRIMARY: &str = "3592426e3e9142d8";
 
-const SOURCE: &str = concat!(include_str!("rt_common.metal"), include_str!("rt_gather_vbuffer.metal"));
+const SOURCE: &str = concat!(
+    include_str!("rt_common.metal"),
+    include_str!("rt_gather_vbuffer.metal")
+);
 
 const GROUP_IRRADIANCE: [u32; 3] = [32, 1, 1];
 const GROUP_PRIMARY: [u32; 3] = [8, 4, 1];
@@ -61,18 +64,20 @@ fn compile(host: &Host, primary: bool) -> Option<Pipeline> {
         source.push_str("#define PRIMARY 1\n");
     }
     source.push_str(&super::direct::kernel_source(&text));
-    let lib: Retained<ProtocolObject<dyn MTLLibrary>> =
-        match host.device.newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&opts)) {
-            Ok(lib) => lib,
-            Err(e) => {
-                eprintln!(
-                    "[xhost] rt-metal: gather_vbuffer ({}) does not compile: {}",
-                    if primary { "primary" } else { "irradiance" },
-                    e.localizedDescription()
-                );
-                return None;
-            }
-        };
+    let lib: Retained<ProtocolObject<dyn MTLLibrary>> = match host
+        .device
+        .newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&opts))
+    {
+        Ok(lib) => lib,
+        Err(e) => {
+            eprintln!(
+                "[xhost] rt-metal: gather_vbuffer ({}) does not compile: {}",
+                if primary { "primary" } else { "irradiance" },
+                e.localizedDescription()
+            );
+            return None;
+        }
+    };
     let func = lib.newFunctionWithName(&NSString::from_str("cs_gather_vbuffer"))?;
     match host.device.newComputePipelineStateWithFunction_error(&func) {
         Ok(p) => Some(p),
@@ -96,24 +101,38 @@ fn kernels(host: &Host) -> Option<&'static Kernels> {
                 MTLTextureDescriptor, MTLTextureUsage,
             };
             let stats_irradiance =
-                super::Shared(host.device.newBufferWithLength_options(STATS * 4, MTLResourceOptions::StorageModeShared)?);
+                super::Shared(host.device.newBufferWithLength_options(
+                    STATS * 4,
+                    MTLResourceOptions::StorageModeShared,
+                )?);
             let stats_primary =
-                super::Shared(host.device.newBufferWithLength_options(STATS * 4, MTLResourceOptions::StorageModeShared)?);
-            let dummy = super::Shared(host.device.newBufferWithLength_options(256, MTLResourceOptions::StorageModeShared)?);
+                super::Shared(host.device.newBufferWithLength_options(
+                    STATS * 4,
+                    MTLResourceOptions::StorageModeShared,
+                )?);
+            let dummy = super::Shared(
+                host.device
+                    .newBufferWithLength_options(256, MTLResourceOptions::StorageModeShared)?,
+            );
             // SAFETY: 1x1 zero RGBA8Unorm texture used when prev-frame distance texture is null.
             let blank = unsafe {
-                let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                    MTLPixelFormat::RGBA8Unorm,
-                    1,
-                    1,
-                    false,
-                );
+                let d =
+                    MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                        MTLPixelFormat::RGBA8Unorm,
+                        1,
+                        1,
+                        false,
+                    );
                 d.setUsage(MTLTextureUsage::ShaderRead);
                 d.setStorageMode(MTLStorageMode::Shared);
                 let t = host.device.newTextureWithDescriptor(&d)?;
                 let one = MTLRegion {
                     origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                    size: MTLSize { width: 1, height: 1, depth: 1 },
+                    size: MTLSize {
+                        width: 1,
+                        height: 1,
+                        depth: 1,
+                    },
                 };
                 let zero = [0u8; 4];
                 t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
@@ -216,20 +235,35 @@ fn count(handle: u64, size: u64) -> u32 {
     heaps::buffer_range(handle).map_or(0, |(_, len)| (len / size).min(u64::from(u32::MAX)) as u32)
 }
 
-fn optional_buf(run: &mut Run<'_>, handle: u64, least: usize, dummy: &Buffer) -> ((Buffer, usize), bool) {
+fn optional_buf(
+    run: &mut Run<'_>,
+    handle: u64,
+    least: usize,
+    dummy: &Buffer,
+) -> ((Buffer, usize), bool) {
     match buffer(run, handle, least, false) {
         Some(b) => (b, true),
         None => ((dummy.clone(), 0), false),
     }
 }
 
-pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>, primary: bool) -> Result<(), &'static str> {
+pub(super) fn dispatch(
+    run: &mut Run<'_>,
+    record: &DrawCall<'_>,
+    primary: bool,
+) -> Result<(), &'static str> {
     let host = run.host;
     let kernels = kernels(host).ok_or("gather_vbuffer: kernels unavailable")?;
     let pipeline = if primary {
-        kernels.primary.as_ref().ok_or("gather_vbuffer: primary pipeline unavailable")?
+        kernels
+            .primary
+            .as_ref()
+            .ok_or("gather_vbuffer: primary pipeline unavailable")?
     } else {
-        kernels.irradiance.as_ref().ok_or("gather_vbuffer: irradiance pipeline unavailable")?
+        kernels
+            .irradiance
+            .as_ref()
+            .ok_or("gather_vbuffer: irradiance pipeline unavailable")?
     };
 
     let root = record.root();
@@ -243,15 +277,36 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>, primary: bool) 
         return Err("gather_vbuffer: no descriptor heap");
     }
 
-    let tlas = |handle: u64, none: &'static str, unbuilt: &'static str| -> Result<std::sync::Arc<rt_accel::RtTlasEntry>, &'static str> {
+    let tlas = |handle: u64,
+                none: &'static str,
+                unbuilt: &'static str|
+     -> Result<std::sync::Arc<rt_accel::RtTlasEntry>, &'static str> {
         let va = rt_accel::tlas_va_from_handle(handle).ok_or(none)?;
         rt_accel::get_tlas(va).ok_or(unbuilt)
     };
-    let t355 = tlas(h5(32), "gather_vbuffer: no t355 (near)", "gather_vbuffer: t355 not built")?;
-    let t356 = tlas(h5(16), "gather_vbuffer: no t356 (far)", "gather_vbuffer: t356 not built")?;
-    let t357 = tlas(h5(48), "gather_vbuffer: no t357 (vis)", "gather_vbuffer: t357 not built")?;
-    let meta_near = t355.instance_meta.clone().ok_or("gather_vbuffer: t355 missing instance_meta")?;
-    let meta_far = t356.instance_meta.clone().ok_or("gather_vbuffer: t356 missing instance_meta")?;
+    let t355 = tlas(
+        h5(32),
+        "gather_vbuffer: no t355 (near)",
+        "gather_vbuffer: t355 not built",
+    )?;
+    let t356 = tlas(
+        h5(16),
+        "gather_vbuffer: no t356 (far)",
+        "gather_vbuffer: t356 not built",
+    )?;
+    let t357 = tlas(
+        h5(48),
+        "gather_vbuffer: no t357 (vis)",
+        "gather_vbuffer: t357 not built",
+    )?;
+    let meta_near = t355
+        .instance_meta
+        .clone()
+        .ok_or("gather_vbuffer: t355 missing instance_meta")?;
+    let meta_far = t356
+        .instance_meta
+        .clone()
+        .ok_or("gather_vbuffer: t356 missing instance_meta")?;
 
     for (dw, why) in [
         (72, "gather_vbuffer: u46 is not 32-bit word"),
@@ -269,7 +324,11 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>, primary: bool) 
     let f43 = typed_x(h5(80)).ok_or("gather_vbuffer: unsupported u43 format")?;
     let f47 = typed_x(h5(104)).ok_or("gather_vbuffer: unsupported u47 format")?;
     let f49 = typed_x(h5(112)).ok_or("gather_vbuffer: unsupported u49 format")?;
-    let f9 = if primary { typed_x(h4(728)).unwrap_or(0) } else { 0 };
+    let f9 = if primary {
+        typed_x(h4(728)).unwrap_or(0)
+    } else {
+        0
+    };
     let prev_idx_h = if primary { h4(40) } else { h4(16) };
     let prev_tex_h = if primary { h4(712) } else { h4(496) };
     let f_prev_idx = typed_x(prev_idx_h).unwrap_or(0);
@@ -279,13 +338,20 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>, primary: bool) 
         return Err("gather_vbuffer: u36 is not a float texture");
     }
     let (prev_tex, has_prev_tex) = match texture(run, heap, prev_tex_h) {
-        Some(t) if !is_uint(t.pixelFormat()) && !is_sint(t.pixelFormat()) && !is_depth(t.pixelFormat()) => (t, 1u32),
+        Some(t)
+            if !is_uint(t.pixelFormat())
+                && !is_sint(t.pixelFormat())
+                && !is_depth(t.pixelFormat()) =>
+        {
+            (t, 1u32)
+        }
         _ => (kernels.blank.clone(), 0u32),
     };
 
     macro_rules! buf {
         ($handle:expr, $least:expr, $writes:expr, $what:literal) => {
-            buffer(run, $handle, $least, $writes).ok_or(concat!("gather_vbuffer: missing ", $what))?
+            buffer(run, $handle, $least, $writes)
+                .ok_or(concat!("gather_vbuffer: missing ", $what))?
         };
     }
     let b_t339 = buf!(h5(0), 8, false, "t339");
@@ -331,7 +397,11 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>, primary: bool) 
         n65: if has_65 { count(h4(232), 8) } else { 0 },
         n358: if has_358 { count(h4(272), 100) } else { 0 },
         n7: if has_7 { count(h4(288), 48) } else { 0 },
-        b_prev_idx: if has_prev_idx { count(prev_idx_h, 1) } else { 0 },
+        b_prev_idx: if has_prev_idx {
+            count(prev_idx_h, 1)
+        } else {
+            0
+        },
         f_prev_idx,
         b0: count(h5(128), 1),
         bb3: count(h5(136), 1),
@@ -370,14 +440,37 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>, primary: bool) 
     };
     args.nheap = mirror.count();
 
-    let stats_buf = if primary { &kernels.stats_primary } else { &kernels.stats_irradiance };
+    let stats_buf = if primary {
+        &kernels.stats_primary
+    } else {
+        &kernels.stats_irradiance
+    };
     let bound = Bound {
         tlases: [&t355, &t356, &t357],
         metas: [&meta_near, &meta_far],
         buffers: [
-            &b_t339, &b_t12, &b_t340, &b_t348, &b_t347, &b_t341, &b_t64, &b_t65, &b_t358, &b_t7,
-            &b_prev_idx, &b_b0, &b_b3, &b_u44, &b_u10, &b_u46, &b_u43, &b_u48, &b_u45, &b_u47,
-            &b_u49, &b_u9,
+            &b_t339,
+            &b_t12,
+            &b_t340,
+            &b_t348,
+            &b_t347,
+            &b_t341,
+            &b_t64,
+            &b_t65,
+            &b_t358,
+            &b_t7,
+            &b_prev_idx,
+            &b_b0,
+            &b_b3,
+            &b_u44,
+            &b_u10,
+            &b_u46,
+            &b_u43,
+            &b_u48,
+            &b_u45,
+            &b_u47,
+            &b_u49,
+            &b_u9,
         ],
         heap: &mirror.buffer,
         stats: stats_buf,
@@ -385,7 +478,14 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>, primary: bool) 
         args,
     };
     encode(&encoder, pipeline, &bound);
-    call.dispatch(&encoder, if primary { GROUP_PRIMARY } else { GROUP_IRRADIANCE });
+    call.dispatch(
+        &encoder,
+        if primary {
+            GROUP_PRIMARY
+        } else {
+            GROUP_IRRADIANCE
+        },
+    );
     run.end_native_pass(super::exec::SCOPE_ALL);
     if primary {
         DISPATCHES_PRIMARY.fetch_add(1, Ordering::Relaxed);
@@ -401,24 +501,49 @@ static LAST_CALL_PRI: Mutex<String> = Mutex::new(String::new());
 fn note_call(primary: bool, call: &super::draw::NativeCall) {
     use super::draw::NativeCall;
     let text = match call {
-        NativeCall::Groups(list, threads) => format!("{:?}{}", list, if *threads { " (threads)" } else { "" }),
-        NativeCall::Indirect { commands, .. } => format!("indirect, bounded on the GPU: {commands} record(s)"),
+        NativeCall::Groups(list, threads) => {
+            format!("{:?}{}", list, if *threads { " (threads)" } else { "" })
+        }
+        NativeCall::Indirect { commands, .. } => {
+            format!("indirect, bounded on the GPU: {commands} record(s)")
+        }
     };
-    let slot = if primary { &LAST_CALL_PRI } else { &LAST_CALL_IRR };
+    let slot = if primary {
+        &LAST_CALL_PRI
+    } else {
+        &LAST_CALL_IRR
+    };
     *slot.lock().unwrap_or_else(|e| e.into_inner()) = text;
 }
 
 pub(super) fn stats_line(primary: bool) -> String {
     use objc2_metal::MTLBuffer as _;
-    let Some(host) = super::host() else { return String::new() };
-    let Some(k) = kernels(host) else { return "no kernel".to_owned() };
-    let buf = if primary { &k.stats_primary } else { &k.stats_irradiance };
+    let Some(host) = super::host() else {
+        return String::new();
+    };
+    let Some(k) = kernels(host) else {
+        return "no kernel".to_owned();
+    };
+    let buf = if primary {
+        &k.stats_primary
+    } else {
+        &k.stats_irradiance
+    };
     // SAFETY: `buf` holds `STATS` u32 counters in shared memory.
-    let w: [u32; STATS] = unsafe { buf.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
-    let last = if primary { &LAST_CALL_PRI } else { &LAST_CALL_IRR }
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
+    let w: [u32; STATS] = unsafe {
+        buf.contents()
+            .as_ptr()
+            .cast::<[u32; STATS]>()
+            .read_volatile()
+    };
+    let last = if primary {
+        &LAST_CALL_PRI
+    } else {
+        &LAST_CALL_IRR
+    }
+    .lock()
+    .unwrap_or_else(|e| e.into_inner())
+    .clone();
     let dispatches = if primary {
         DISPATCHES_PRIMARY.load(Ordering::Relaxed)
     } else {
@@ -426,7 +551,22 @@ pub(super) fn stats_line(primary: bool) -> String {
     };
     format!(
         "last call {last}; dispatches={dispatches} lanes={} near={} near_hits={} far={} far_hits={} retries={} phase2={} phase2_hits={} backface={} misses={} t357_flags={} mat_flags={} u45_adds={} u10_marks={} u9_marks={} not_finite={}",
-        w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15]
+        w[0],
+        w[1],
+        w[2],
+        w[3],
+        w[4],
+        w[5],
+        w[6],
+        w[7],
+        w[8],
+        w[9],
+        w[10],
+        w[11],
+        w[12],
+        w[13],
+        w[14],
+        w[15]
     )
 }
 
@@ -450,7 +590,10 @@ fn encode(
     unsafe {
         for (i, tlas) in b.tlases.iter().enumerate() {
             encoder.setAccelerationStructure_atBufferIndex(Some(&tlas.accel), i);
-            encoder.useResource_usage(ProtocolObject::from_ref(&*tlas.accel), MTLResourceUsage::Read);
+            encoder.useResource_usage(
+                ProtocolObject::from_ref(&*tlas.accel),
+                MTLResourceUsage::Read,
+            );
             tlas.use_blases(encoder);
         }
         for (i, meta) in b.metas.iter().enumerate() {
@@ -479,7 +622,10 @@ fn encode(
             MTLResourceUsage::Read | MTLResourceUsage::Write,
         );
         encoder.setTexture_atIndex(Some(&b.textures[0].0), 0);
-        encoder.useResource_usage(ProtocolObject::from_ref(&*b.textures[0].0), MTLResourceUsage::Read);
+        encoder.useResource_usage(
+            ProtocolObject::from_ref(&*b.textures[0].0),
+            MTLResourceUsage::Read,
+        );
         encoder.setTexture_atIndex(Some(&b.textures[1].0), 1);
         encoder.useResource_usage(
             ProtocolObject::from_ref(&*b.textures[1].0),
@@ -501,27 +647,47 @@ mod tests {
 
     fn make_buf(host: &Host, bytes: &[u8]) -> (Buffer, usize) {
         let len = bytes.len().max(64);
-        let b = host.device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared).unwrap();
+        let b = host
+            .device
+            .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
+            .unwrap();
         unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), b.contents().as_ptr().cast::<u8>(), bytes.len());
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                b.contents().as_ptr().cast::<u8>(),
+                bytes.len(),
+            );
         }
         (super::super::Shared(b), 0)
     }
 
     fn zero_buf(host: &Host, len: usize) -> (Buffer, usize) {
-        let b = host.device.newBufferWithLength_options(len.max(64), MTLResourceOptions::StorageModeShared).unwrap();
+        let b = host
+            .device
+            .newBufferWithLength_options(len.max(64), MTLResourceOptions::StorageModeShared)
+            .unwrap();
         (super::super::Shared(b), 0)
     }
 
     fn read_u32s(buf: &Buffer, n: usize) -> Vec<u32> {
         let mut out = vec![0u32; n];
         unsafe {
-            std::ptr::copy_nonoverlapping(buf.contents().as_ptr().cast::<u32>(), out.as_mut_ptr(), n);
+            std::ptr::copy_nonoverlapping(
+                buf.contents().as_ptr().cast::<u32>(),
+                out.as_mut_ptr(),
+                n,
+            );
         }
         out
     }
 
-    fn build_box_tlas(host: &Host, views: &mut Views, blas_va: u64, tlas_va: u64, z_plane: f32) -> std::sync::Arc<rt_accel::RtTlasEntry> {
+    fn build_box_tlas(
+        host: &Host,
+        views: &mut Views,
+        blas_va: u64,
+        tlas_va: u64,
+        z_plane: f32,
+    ) -> std::sync::Arc<rt_accel::RtTlasEntry> {
         let verts: [[f32; 3]; 4] = [
             [-20.0, -20.0, z_plane],
             [20.0, 20.0, z_plane],
@@ -556,7 +722,12 @@ mod tests {
             postbuild: Vec::new(),
         };
         let mut inst = [0u8; 64];
-        for (i, v) in [1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0].iter().enumerate() {
+        for (i, v) in [
+            1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+        ]
+        .iter()
+        .enumerate()
+        {
             inst[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
         }
         // dw12: InstanceID=5 | InstanceMask=0x58<<24
@@ -579,8 +750,12 @@ mod tests {
         };
         let cmd = host.queue.commandBuffer().unwrap();
         let mut scratch = Vec::new();
-        assert!(rt_accel::encode_build_on(host, &cmd, views, &mut scratch, &blas_build, 1).is_some());
-        assert!(rt_accel::encode_build_on(host, &cmd, views, &mut scratch, &tlas_build, 1).is_some());
+        assert!(
+            rt_accel::encode_build_on(host, &cmd, views, &mut scratch, &blas_build, 1).is_some()
+        );
+        assert!(
+            rt_accel::encode_build_on(host, &cmd, views, &mut scratch, &tlas_build, 1).is_some()
+        );
         cmd.commit();
         cmd.waitUntilCompleted();
         rt_accel::get_tlas(tlas_va).expect("tlas built")
@@ -588,7 +763,9 @@ mod tests {
 
     #[test]
     fn rt_gather_vbuffer_compiles_and_traces_both_variants() {
-        let Some(host) = super::super::test_host() else { return };
+        let Some(host) = super::super::test_host() else {
+            return;
+        };
         let k = kernels(host).expect("gather_vbuffer kernels");
         let pipe_irr = k.irradiance.as_ref().expect("irradiance pipeline compiled");
         let pipe_pri = k.primary.as_ref().expect("primary pipeline compiled");
@@ -602,8 +779,12 @@ mod tests {
             let t339 = make_buf(host, &[0u8; 8]);
             // t12 (2044 bytes): dim_xy=1, dim_z=1, center=(0,0,0), ext=(1,1), N=8 at 0x588, near_radius=100 at 0x7c8
             let mut t12_bytes = vec![0u8; 2044];
-            let put_u32 = |buf: &mut [u8], off: usize, v: u32| buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
-            let put_f32 = |buf: &mut [u8], off: usize, v: f32| buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+            let put_u32 = |buf: &mut [u8], off: usize, v: u32| {
+                buf[off..off + 4].copy_from_slice(&v.to_le_bytes())
+            };
+            let put_f32 = |buf: &mut [u8], off: usize, v: f32| {
+                buf[off..off + 4].copy_from_slice(&v.to_le_bytes())
+            };
             put_u32(&mut t12_bytes, 0x408, 1);
             put_u32(&mut t12_bytes, 0x40c, 1);
             put_f32(&mut t12_bytes, 0x410 + 12, 1.0);
@@ -643,12 +824,13 @@ mod tests {
 
             // u36: 10x10 R32Float texture (1 probe of 8x8 + 1px border).
             let u36 = unsafe {
-                let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                    MTLPixelFormat::R32Float,
-                    10,
-                    10,
-                    false,
-                );
+                let d =
+                    MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                        MTLPixelFormat::R32Float,
+                        10,
+                        10,
+                        false,
+                    );
                 d.setUsage(MTLTextureUsage::ShaderWrite | MTLTextureUsage::ShaderRead);
                 d.setStorageMode(MTLStorageMode::Shared);
                 super::super::Shared(host.device.newTextureWithDescriptor(&d).unwrap())
@@ -699,10 +881,22 @@ mod tests {
             let cmd = host.queue.commandBuffer().unwrap();
             let enc = cmd.computeCommandEncoder().unwrap();
             encode(&enc, if primary { pipe_pri } else { pipe_irr }, &bound);
-            let group = if primary { GROUP_PRIMARY } else { GROUP_IRRADIANCE };
+            let group = if primary {
+                GROUP_PRIMARY
+            } else {
+                GROUP_IRRADIANCE
+            };
             enc.dispatchThreadgroups_threadsPerThreadgroup(
-                MTLSize { width: 2, height: 1, depth: 1 },
-                MTLSize { width: group[0] as usize, height: group[1] as usize, depth: 1 },
+                MTLSize {
+                    width: 2,
+                    height: 1,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: group[0] as usize,
+                    height: group[1] as usize,
+                    depth: 1,
+                },
             );
             enc.endEncoding();
             cmd.commit();
@@ -710,15 +904,32 @@ mod tests {
 
             let s = read_u32s(&stats.0, STATS);
             assert_eq!(s[0], 64, "all 64 probe rays ran (primary={primary})");
-            assert_eq!(s[8], 0, "opaque geometry never triggers backface invalidation (primary={primary})");
-            assert!(s[2] >= 20 && s[2] <= 44, "upper hemisphere hits z=+5 plane: got {} hits (primary={primary})", s[2]);
-            assert!(s[9] >= 20 && s[9] <= 44, "lower hemisphere misses: got {} misses (primary={primary})", s[9]);
+            assert_eq!(
+                s[8], 0,
+                "opaque geometry never triggers backface invalidation (primary={primary})"
+            );
+            assert!(
+                s[2] >= 20 && s[2] <= 44,
+                "upper hemisphere hits z=+5 plane: got {} hits (primary={primary})",
+                s[2]
+            );
+            assert!(
+                s[9] >= 20 && s[9] <= 44,
+                "lower hemisphere misses: got {} misses (primary={primary})",
+                s[9]
+            );
             assert_eq!(s[2] + s[9], 64, "hits + misses == 64 (primary={primary})");
 
             let u45_val = read_u32s(&u45.0, 1)[0];
             let u46_val = read_u32s(&u46.0, 1)[0];
-            assert_eq!(u45_val, s[2], "u45 bin histogram matches hit count (primary={primary})");
-            assert_eq!(u46_val, s[2], "u46 wave-reduced probe hit count matches hit count (primary={primary})");
+            assert_eq!(
+                u45_val, s[2],
+                "u45 bin histogram matches hit count (primary={primary})"
+            );
+            assert_eq!(
+                u46_val, s[2],
+                "u46 wave-reduced probe hit count matches hit count (primary={primary})"
+            );
 
             // Verify u36 distance atlas wrote both finite hit distances (~5..25) and 10000.0 misses + borders.
             let mut dists = [0.0f32; 100];
@@ -728,14 +939,27 @@ mod tests {
                     10 * 4,
                     MTLRegion {
                         origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                        size: MTLSize { width: 10, height: 10, depth: 1 },
+                        size: MTLSize {
+                            width: 10,
+                            height: 10,
+                            depth: 1,
+                        },
                     },
                     0,
                 );
             }
-            assert!(dists.iter().all(|&d| d > 0.0), "all 100 atlas texels (64 interior + 36 border) populated (primary={primary})");
-            assert!(dists.iter().any(|&d| d >= 4.9 && d <= 20.0), "contains real hit distances >= 5.0 (primary={primary})");
-            assert!(dists.iter().any(|&d| (d - 10000.0).abs() < 1.0), "contains 10000.0 miss distances (primary={primary})");
+            assert!(
+                dists.iter().all(|&d| d > 0.0),
+                "all 100 atlas texels (64 interior + 36 border) populated (primary={primary})"
+            );
+            assert!(
+                dists.iter().any(|&d| d >= 4.9 && d <= 20.0),
+                "contains real hit distances >= 5.0 (primary={primary})"
+            );
+            assert!(
+                dists.iter().any(|&d| (d - 10000.0).abs() < 1.0),
+                "contains 10000.0 miss distances (primary={primary})"
+            );
         }
     }
 
@@ -782,7 +1006,12 @@ mod tests {
             postbuild: Vec::new(),
         };
         let mut inst = [0u8; 64];
-        for (i, v) in [1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0].iter().enumerate() {
+        for (i, v) in [
+            1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+        ]
+        .iter()
+        .enumerate()
+        {
             inst[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
         }
         inst[48..52].copy_from_slice(&(5u32 | (0x58u32 << 24)).to_le_bytes());
@@ -802,8 +1031,12 @@ mod tests {
         };
         let cmd = host.queue.commandBuffer().unwrap();
         let mut scratch = Vec::new();
-        assert!(rt_accel::encode_build_on(host, &cmd, views, &mut scratch, &blas_build, 1).is_some());
-        assert!(rt_accel::encode_build_on(host, &cmd, views, &mut scratch, &tlas_build, 1).is_some());
+        assert!(
+            rt_accel::encode_build_on(host, &cmd, views, &mut scratch, &blas_build, 1).is_some()
+        );
+        assert!(
+            rt_accel::encode_build_on(host, &cmd, views, &mut scratch, &tlas_build, 1).is_some()
+        );
         cmd.commit();
         cmd.waitUntilCompleted();
         rt_accel::get_tlas(tlas_va).expect("tlas built")
@@ -817,7 +1050,9 @@ mod tests {
     /// 3. Primary `u9` Grid A water-plane marking (`M0 & 0x200` within 20m & inside frustum).
     #[test]
     fn rt_gather_vbuffer_zero_prev_dist_backface_retry_and_u9_water() {
-        let Some(host) = super::super::test_host() else { return };
+        let Some(host) = super::super::test_host() else {
+            return;
+        };
         let k = kernels(host).expect("gather_vbuffer kernels");
         let pipe_irr = k.irradiance.as_ref().expect("irradiance pipeline compiled");
         let pipe_pri = k.primary.as_ref().expect("primary pipeline compiled");
@@ -825,13 +1060,18 @@ mod tests {
         let mut views = Views::default();
         let tlas_front = build_plane_tlas(host, &mut views, 0x9011_0000, 0x9012_0000, 5.0, false);
         let tlas_back = build_plane_tlas(host, &mut views, 0x9013_0000, 0x9014_0000, 5.0, true);
-        let tlas_far_miss = build_plane_tlas(host, &mut views, 0x9015_0000, 0x9016_0000, 500.0, false);
+        let tlas_far_miss =
+            build_plane_tlas(host, &mut views, 0x9015_0000, 0x9016_0000, 500.0, false);
         let meta_front = tlas_front.instance_meta.clone().unwrap();
         let meta_back = tlas_back.instance_meta.clone().unwrap();
         let meta_far = tlas_far_miss.instance_meta.clone().unwrap();
 
-        let put_u32 = |buf: &mut [u8], off: usize, v: u32| buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
-        let put_f32 = |buf: &mut [u8], off: usize, v: f32| buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+        let put_u32 = |buf: &mut [u8], off: usize, v: u32| {
+            buf[off..off + 4].copy_from_slice(&v.to_le_bytes())
+        };
+        let put_f32 = |buf: &mut [u8], off: usize, v: f32| {
+            buf[off..off + 4].copy_from_slice(&v.to_le_bytes())
+        };
 
         let make_tex_r32f = |val: f32| unsafe {
             let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
@@ -847,7 +1087,11 @@ mod tests {
             t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
                 MTLRegion {
                     origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                    size: MTLSize { width: 10, height: 10, depth: 1 },
+                    size: MTLSize {
+                        width: 10,
+                        height: 10,
+                        depth: 1,
+                    },
                 },
                 0,
                 NonNull::new(pixels.as_ptr().cast_mut().cast()).unwrap(),
@@ -885,17 +1129,46 @@ mod tests {
             let b3 = make_buf(host, &b3_bytes);
             let dummy = zero_buf(host, 256);
             let (u44, u10, u46, u43, u48, u45, u47, u49, u9) = (
-                zero_buf(host, 64 * 3 * 4), zero_buf(host, 64), zero_buf(host, 64),
-                zero_buf(host, 64 * 6 * 4), zero_buf(host, 64), zero_buf(host, 64),
-                zero_buf(host, 64), zero_buf(host, 64 * 4), zero_buf(host, 64),
+                zero_buf(host, 64 * 3 * 4),
+                zero_buf(host, 64),
+                zero_buf(host, 64),
+                zero_buf(host, 64 * 6 * 4),
+                zero_buf(host, 64),
+                zero_buf(host, 64),
+                zero_buf(host, 64),
+                zero_buf(host, 64 * 4),
+                zero_buf(host, 64),
             );
             let heap = zero_buf(host, 24);
             let stats = zero_buf(host, STATS * 4);
             let args = GatherArgs {
-                b339: 8, f339: 17, b12: 2044, n340: 1, b_prev_idx: 16, f_prev_idx: 42,
-                b0: 512, bb3: 512, n44: 64 * 3, f44: 42, n10: 16, f10: 42, n46: 16,
-                n43: 64 * 6, f43: 42, n48: 16, n45: 16, n47: 16, f47: 57, n49: 64, f49: 42,
-                n9: 16, f9: 42, nheap: 1, nmeta_near: 1, nmeta_far: 1, has_prev_tex: 1,
+                b339: 8,
+                f339: 17,
+                b12: 2044,
+                n340: 1,
+                b_prev_idx: 16,
+                f_prev_idx: 42,
+                b0: 512,
+                bb3: 512,
+                n44: 64 * 3,
+                f44: 42,
+                n10: 16,
+                f10: 42,
+                n46: 16,
+                n43: 64 * 6,
+                f43: 42,
+                n48: 16,
+                n45: 16,
+                n47: 16,
+                f47: 57,
+                n49: 64,
+                f49: 42,
+                n9: 16,
+                f9: 42,
+                nheap: 1,
+                nmeta_near: 1,
+                nmeta_far: 1,
+                has_prev_tex: 1,
                 ..Default::default()
             };
             let bound = Bound {
@@ -913,18 +1186,40 @@ mod tests {
             let cmd = host.queue.commandBuffer().unwrap();
             let enc = cmd.computeCommandEncoder().unwrap();
             encode(&enc, if primary { pipe_pri } else { pipe_irr }, &bound);
-            let group = if primary { GROUP_PRIMARY } else { GROUP_IRRADIANCE };
+            let group = if primary {
+                GROUP_PRIMARY
+            } else {
+                GROUP_IRRADIANCE
+            };
             enc.dispatchThreadgroups_threadsPerThreadgroup(
-                MTLSize { width: 2, height: 1, depth: 1 },
-                MTLSize { width: group[0] as usize, height: group[1] as usize, depth: 1 },
+                MTLSize {
+                    width: 2,
+                    height: 1,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: group[0] as usize,
+                    height: group[1] as usize,
+                    depth: 1,
+                },
             );
             enc.endEncoding();
             cmd.commit();
             cmd.waitUntilCompleted();
             let s = read_u32s(&stats.0, STATS);
-            assert_eq!(s[15], 0, "prev_dist==0.0 (tmax1==0.0) must not increment not_finite (primary={primary}): {s:?}");
-            assert_eq!(s[6], 64, "all 64 zero-tmax1 rays cleanly fall through to Phase 2 (primary={primary}): {s:?}");
-            assert!(s[7] >= 20 && s[7] <= 44, "Phase 2 hits z=+5 plane: got {} (primary={primary})", s[7]);
+            assert_eq!(
+                s[15], 0,
+                "prev_dist==0.0 (tmax1==0.0) must not increment not_finite (primary={primary}): {s:?}"
+            );
+            assert_eq!(
+                s[6], 64,
+                "all 64 zero-tmax1 rays cleanly fall through to Phase 2 (primary={primary}): {s:?}"
+            );
+            assert!(
+                s[7] >= 20 && s[7] <= 44,
+                "Phase 2 hits z=+5 plane: got {} (primary={primary})",
+                s[7]
+            );
         }
 
         // ---- Case 2: NEAR backface-only with with_far_p1=true and ext > 0 retries FAR carrying side.t_back.
@@ -948,17 +1243,44 @@ mod tests {
             let dummy = zero_buf(host, 256);
             let u36 = make_tex_r32f(-1.0f32);
             let (u44, u10, u46, u43, u48, u45, u47, u49, u9) = (
-                zero_buf(host, 64 * 3 * 4), zero_buf(host, 64), zero_buf(host, 64),
-                zero_buf(host, 64 * 6 * 4), zero_buf(host, 64), zero_buf(host, 64),
-                zero_buf(host, 64), zero_buf(host, 64 * 4), zero_buf(host, 64),
+                zero_buf(host, 64 * 3 * 4),
+                zero_buf(host, 64),
+                zero_buf(host, 64),
+                zero_buf(host, 64 * 6 * 4),
+                zero_buf(host, 64),
+                zero_buf(host, 64),
+                zero_buf(host, 64),
+                zero_buf(host, 64 * 4),
+                zero_buf(host, 64),
             );
             let heap = zero_buf(host, 24);
             let stats = zero_buf(host, STATS * 4);
             let args = GatherArgs {
-                b339: 8, f339: 17, b12: 2044, n340: 1, b0: 512, bb3: 512,
-                n44: 64 * 3, f44: 42, n10: 16, f10: 42, n46: 16, n43: 64 * 6, f43: 42,
-                n48: 16, n45: 16, n47: 16, f47: 57, n49: 64, f49: 42, n9: 16, f9: 42,
-                nheap: 1, nmeta_near: 1, nmeta_far: 1, has_prev_tex: 0,
+                b339: 8,
+                f339: 17,
+                b12: 2044,
+                n340: 1,
+                b0: 512,
+                bb3: 512,
+                n44: 64 * 3,
+                f44: 42,
+                n10: 16,
+                f10: 42,
+                n46: 16,
+                n43: 64 * 6,
+                f43: 42,
+                n48: 16,
+                n45: 16,
+                n47: 16,
+                f47: 57,
+                n49: 64,
+                f49: 42,
+                n9: 16,
+                f9: 42,
+                nheap: 1,
+                nmeta_near: 1,
+                nmeta_far: 1,
+                has_prev_tex: 0,
                 ..Default::default()
             };
             let bound = Bound {
@@ -977,16 +1299,31 @@ mod tests {
             let enc = cmd.computeCommandEncoder().unwrap();
             encode(&enc, pipe_irr, &bound);
             enc.dispatchThreadgroups_threadsPerThreadgroup(
-                MTLSize { width: 2, height: 1, depth: 1 },
-                MTLSize { width: GROUP_IRRADIANCE[0] as usize, height: 1, depth: 1 },
+                MTLSize {
+                    width: 2,
+                    height: 1,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: GROUP_IRRADIANCE[0] as usize,
+                    height: 1,
+                    depth: 1,
+                },
             );
             enc.endEncoding();
             cmd.commit();
             cmd.waitUntilCompleted();
             let s = read_u32s(&stats.0, STATS);
             assert_eq!(s[15], 0, "no not_finite in backface retry test: {s:?}");
-            assert!(s[5] >= 64, "all 64 Phase 1 rays (including NEAR backfaces) must retry FAR when ext > 0: {s:?}");
-            assert!(s[8] >= 20 && s[8] <= 44, "carried NEAR backfaces must invalidate after FAR miss: got {} ({s:?})", s[8]);
+            assert!(
+                s[5] >= 64,
+                "all 64 Phase 1 rays (including NEAR backfaces) must retry FAR when ext > 0: {s:?}"
+            );
+            assert!(
+                s[8] >= 20 && s[8] <= 44,
+                "carried NEAR backfaces must invalidate after FAR miss: got {} ({s:?})",
+                s[8]
+            );
         }
 
         // ---- Case 3: Primary u9 Grid A water-plane marking (M0 = 0x200, within 20m, inside frustum).
@@ -1027,17 +1364,45 @@ mod tests {
             let dummy = zero_buf(host, 256);
             let u36 = make_tex_r32f(-1.0f32);
             let (u44, u10, u46, u43, u48, u45, u47, u49, u9) = (
-                zero_buf(host, 64 * 3 * 4), zero_buf(host, 64), zero_buf(host, 64),
-                zero_buf(host, 64 * 6 * 4), zero_buf(host, 64), zero_buf(host, 64),
-                zero_buf(host, 64), zero_buf(host, 64 * 4), zero_buf(host, 64),
+                zero_buf(host, 64 * 3 * 4),
+                zero_buf(host, 64),
+                zero_buf(host, 64),
+                zero_buf(host, 64 * 6 * 4),
+                zero_buf(host, 64),
+                zero_buf(host, 64),
+                zero_buf(host, 64),
+                zero_buf(host, 64 * 4),
+                zero_buf(host, 64),
             );
             let heap = zero_buf(host, 24);
             let stats = zero_buf(host, STATS * 4);
             let args = GatherArgs {
-                b339: 8, f339: 17, b12: 2044, n340: 1, n348: 8, b0: 512, bb3: 512,
-                n44: 64 * 3, f44: 42, n10: 16, f10: 42, n46: 16, n43: 64 * 6, f43: 42,
-                n48: 16, n45: 16, n47: 16, f47: 57, n49: 64, f49: 42, n9: 16, f9: 42,
-                nheap: 1, nmeta_near: 1, nmeta_far: 1, has_prev_tex: 0,
+                b339: 8,
+                f339: 17,
+                b12: 2044,
+                n340: 1,
+                n348: 8,
+                b0: 512,
+                bb3: 512,
+                n44: 64 * 3,
+                f44: 42,
+                n10: 16,
+                f10: 42,
+                n46: 16,
+                n43: 64 * 6,
+                f43: 42,
+                n48: 16,
+                n45: 16,
+                n47: 16,
+                f47: 57,
+                n49: 64,
+                f49: 42,
+                n9: 16,
+                f9: 42,
+                nheap: 1,
+                nmeta_near: 1,
+                nmeta_far: 1,
+                has_prev_tex: 0,
                 ..Default::default()
             };
             let bound = Bound {
@@ -1056,19 +1421,37 @@ mod tests {
             let enc = cmd.computeCommandEncoder().unwrap();
             encode(&enc, pipe_pri, &bound);
             enc.dispatchThreadgroups_threadsPerThreadgroup(
-                MTLSize { width: 2, height: 1, depth: 1 },
-                MTLSize { width: GROUP_PRIMARY[0] as usize, height: GROUP_PRIMARY[1] as usize, depth: 1 },
+                MTLSize {
+                    width: 2,
+                    height: 1,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: GROUP_PRIMARY[0] as usize,
+                    height: GROUP_PRIMARY[1] as usize,
+                    depth: 1,
+                },
             );
             enc.endEncoding();
             cmd.commit();
             cmd.waitUntilCompleted();
             let s = read_u32s(&stats.0, STATS);
             assert_eq!(s[15], 0, "no not_finite in u9 water test: {s:?}");
-            assert!(s[14] > 0, "Primary water plane within 20m inside frustum must mark u9: {s:?}");
+            assert!(
+                s[14] > 0,
+                "Primary water plane within 20m inside frustum must mark u9: {s:?}"
+            );
             assert_eq!(read_u32s(&u9.0, 1)[0], 2, "u9[0] must be marked with 2");
         }
 
-        for va in [0x9011_0000, 0x9012_0000, 0x9013_0000, 0x9014_0000, 0x9015_0000, 0x9016_0000] {
+        for va in [
+            0x9011_0000,
+            0x9012_0000,
+            0x9013_0000,
+            0x9014_0000,
+            0x9015_0000,
+            0x9016_0000,
+        ] {
             rt_accel::mapping_replaced(va, 64);
         }
     }

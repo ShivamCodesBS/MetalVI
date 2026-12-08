@@ -213,6 +213,7 @@ enum GameLauncherService {
                 env[key] = value
             }
         }
+        env["XH_MOUSE_AS_STICK"] = config.envValues["XH_MOUSE_AS_STICK"] ?? "1"
 
         // Render mode overrides (mirrors play.sh case "$1")
         switch config.renderMode {

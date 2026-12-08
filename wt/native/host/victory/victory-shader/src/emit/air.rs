@@ -21,8 +21,13 @@ use std::fmt::Write as _;
 
 use super::bitcode::{Bin, Cast, Const, Module, Op, Rmw, Term, Ty, TypeDef, V, pred};
 use super::container::SigElement;
-use super::msl::{Handle, MSL_ENTRY, MSL_ENTRY_DIRECT, MslConfig, MslOutput, Source, Stage, comp_type, direct, user_name};
-use super::shader::{ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES, Shader, USER_DATA_SPACE};
+use super::msl::{
+    Handle, MSL_ENTRY, MSL_ENTRY_DIRECT, MslConfig, MslOutput, Source, Stage, comp_type, direct,
+    user_name,
+};
+use super::shader::{
+    ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES, Shader, USER_DATA_SPACE,
+};
 
 type R<T> = Result<T, &'static str>;
 
@@ -88,11 +93,13 @@ pub(super) fn clamp_level() -> u8 {
         return level;
     }
     static LEVEL: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *LEVEL.get_or_init(|| match std::env::var("VICTORY_AIR_CLAMP_LOADS").as_deref() {
-        Ok("1") => 1,
-        Ok("2") => 2,
-        _ => 0,
-    })
+    *LEVEL.get_or_init(
+        || match std::env::var("VICTORY_AIR_CLAMP_LOADS").as_deref() {
+            Ok("1") => 1,
+            Ok("2") => 2,
+            _ => 0,
+        },
+    )
 }
 
 /// Ablation switches for timing ceilings only (`HANDOFF-TRANSLATOR.md` gate 1), WRONG on purpose.
@@ -110,7 +117,12 @@ fn ablate_air(which: &str) -> bool {
     }
 }
 
-fn slot_types(is_float: bool, is_signed: bool, half: bool, cols: usize) -> (&'static str, String, String) {
+fn slot_types(
+    is_float: bool,
+    is_signed: bool,
+    half: bool,
+    cols: usize,
+) -> (&'static str, String, String) {
     let (scalar, base) = match (is_float, half) {
         (true, false) => ("float", "float"),
         (true, true) => ("half", "half"),
@@ -118,12 +130,23 @@ fn slot_types(is_float: bool, is_signed: bool, half: bool, cols: usize) -> (&'st
         (false, true) => ("i16", if is_signed { "short" } else { "ushort" }),
     };
     let n = cols.clamp(1, 4);
-    let ty = if n == 1 { scalar.to_owned() } else { format!("<{n} x {scalar}>") };
-    let type_name = if n == 1 { base.to_owned() } else { format!("{base}{n}") };
+    let ty = if n == 1 {
+        scalar.to_owned()
+    } else {
+        format!("<{n} x {scalar}>")
+    };
+    let type_name = if n == 1 {
+        base.to_owned()
+    } else {
+        format!("{base}{n}")
+    };
     (scalar, ty, type_name)
 }
 
-fn pack_stage_slots(elements: &[SigElement], filter_used: bool) -> (Vec<StageSlot>, HashMap<usize, (usize, usize)>) {
+fn pack_stage_slots(
+    elements: &[SigElement],
+    filter_used: bool,
+) -> (Vec<StageSlot>, HashMap<usize, (usize, usize)>) {
     let mut slots: Vec<StageSlot> = Vec::new();
     let mut map: HashMap<usize, (usize, usize)> = HashMap::new();
     let mut by_row: BTreeMap<u32, Vec<(usize, &SigElement)>> = BTreeMap::new();
@@ -137,7 +160,10 @@ fn pack_stage_slots(elements: &[SigElement], filter_used: bool) -> (Vec<StageSlo
             None => ungrouped.push((id, e)),
         }
     }
-    let push_single = |slots: &mut Vec<StageSlot>, map: &mut HashMap<usize, (usize, usize)>, id: usize, e: &SigElement| {
+    let push_single = |slots: &mut Vec<StageSlot>,
+                       map: &mut HashMap<usize, (usize, usize)>,
+                       id: usize,
+                       e: &SigElement| {
         let is_float = e.comp == 9;
         let is_signed = e.comp == 4;
         let cols = usize::from(e.cols.clamp(1, 4));
@@ -160,7 +186,9 @@ fn pack_stage_slots(elements: &[SigElement], filter_used: bool) -> (Vec<StageSlo
     for (r, es) in by_row {
         let first_float = es[0].1.comp == 9;
         let first_half = es[0].1.half;
-        let uniform = es.iter().all(|(_, e)| (e.comp == 9) == first_float && e.half == first_half);
+        let uniform = es
+            .iter()
+            .all(|(_, e)| (e.comp == 9) == first_float && e.half == first_half);
         if uniform {
             let is_signed = !first_float && es.iter().any(|(_, e)| e.comp == 4);
             let cols = es
@@ -172,7 +200,10 @@ fn pack_stage_slots(elements: &[SigElement], filter_used: bool) -> (Vec<StageSlo
             let interp = if !first_float {
                 1
             } else {
-                es.iter().map(|(_, e)| e.interp).find(|&m| m != 0).unwrap_or(2)
+                es.iter()
+                    .map(|(_, e)| e.interp)
+                    .find(|&m| m != 0)
+                    .unwrap_or(2)
             };
             let (scalar, ty, type_name) = slot_types(first_float, is_signed, first_half, cols);
             let slot_idx = slots.len();
@@ -406,7 +437,15 @@ fn sig_types(e: &SigElement) -> (&'static str, String, String) {
         _ => ("i32", "uint"),
     };
     let cols = e.cols.clamp(1, 4);
-    if cols == 1 { (scalar, scalar.to_owned(), name.to_owned()) } else { (scalar, format!("<{cols} x {scalar}>"), format!("{name}{cols}")) }
+    if cols == 1 {
+        (scalar, scalar.to_owned(), name.to_owned())
+    } else {
+        (
+            scalar,
+            format!("<{cols} x {scalar}>"),
+            format!("{name}{cols}"),
+        )
+    }
 }
 
 impl<'a> Em<'a> {
@@ -441,11 +480,17 @@ impl<'a> Em<'a> {
 
     fn val(&self, v: V) -> String {
         match v {
-            V::Inst(i) => self.alias.get(&i).cloned().unwrap_or_else(|| format!("%v{i}")),
+            V::Inst(i) => self
+                .alias
+                .get(&i)
+                .cloned()
+                .unwrap_or_else(|| format!("%v{i}")),
             V::Const(c) => {
                 let (ty, c) = &self.m.consts[c as usize];
                 match (c, self.tdef(*ty)) {
-                    (Const::Int(x), TypeDef::Int(1)) => if *x != 0 { "true" } else { "false" }.to_owned(),
+                    (Const::Int(x), TypeDef::Int(1)) => {
+                        if *x != 0 { "true" } else { "false" }.to_owned()
+                    }
                     (Const::Int(x), TypeDef::Int(8)) => format!("{}", *x as i8),
                     (Const::Int(x), TypeDef::Int(16)) => format!("{}", *x as i16),
                     (Const::Int(x), TypeDef::Int(64)) => format!("{x}"),
@@ -485,7 +530,11 @@ impl<'a> Em<'a> {
             return float(0);
         }
         let x = self.val(v);
-        if self.is_float(v) { x } else { self.ins(&format!("bitcast i32 {x} to float")) }
+        if self.is_float(v) {
+            x
+        } else {
+            self.ins(&format!("bitcast i32 {x} to float"))
+        }
     }
 
     fn fresh(&mut self) -> String {
@@ -506,37 +555,64 @@ impl<'a> Em<'a> {
 
     /// Declares `name` (its return type, parameters, attribute group) and gives `@name`.
     fn declare(&mut self, name: &str, ret: &str, params: &str, attrs: u8) -> String {
-        self.declares.entry(name.to_owned()).or_insert_with(|| (format!("declare {ret} @{name}({params})"), attrs));
+        self.declares
+            .entry(name.to_owned())
+            .or_insert_with(|| (format!("declare {ret} @{name}({params})"), attrs));
         format!("@{name}")
     }
 
     fn aggregate(&self, v: V) -> Option<Vec<i64>> {
         let V::Const(c) = v else { return None };
-        let Const::Aggregate(elems) = &self.m.consts[c as usize].1 else { return None };
-        elems.iter().map(|&id| self.m.int_value(V::Const(id))).collect()
+        let Const::Aggregate(elems) = &self.m.consts[c as usize].1 else {
+            return None;
+        };
+        elems
+            .iter()
+            .map(|&id| self.m.int_value(V::Const(id)))
+            .collect()
     }
 
     fn handle(&mut self, v: V) -> R<Handle> {
-        let V::Inst(i) = v else { return Err("a resource handle that is not made by the program") };
+        let V::Inst(i) = v else {
+            return Err("a resource handle that is not made by the program");
+        };
         if let Some(h) = self.handles.get(&i) {
             return Ok(*h);
         }
         let Op::Call(f, args) = &self.m.insts[i as usize].op else {
-            return Err("a resource handle chosen at run time, which the AIR emitter does not print");
+            return Err(
+                "a resource handle chosen at run time, which the AIR emitter does not print",
+            );
         };
         let h = match self.m.funcs[*f as usize].name.as_str() {
             "dx.op.annotateHandle" => {
                 let base = self.handle(args[1])?;
-                let props = self.aggregate(args[2]).ok_or("resource properties that are not constant")?;
-                Handle { source: base.source, props0: props.first().copied().unwrap_or(0) as u32, props1: props.get(1).copied().unwrap_or(0) as u32 }
+                let props = self
+                    .aggregate(args[2])
+                    .ok_or("resource properties that are not constant")?;
+                Handle {
+                    source: base.source,
+                    props0: props.first().copied().unwrap_or(0) as u32,
+                    props1: props.get(1).copied().unwrap_or(0) as u32,
+                }
             }
-            "dx.op.createHandleFromHeap" => Handle { source: Source::Heap { index: args[1], sampler: self.m.int_value(args[2]).unwrap_or(0) != 0 }, props0: 0, props1: 0 },
+            "dx.op.createHandleFromHeap" => Handle {
+                source: Source::Heap {
+                    index: args[1],
+                    sampler: self.m.int_value(args[2]).unwrap_or(0) != 0,
+                },
+                props0: 0,
+                props1: 0,
+            },
             "dx.op.createHandleFromBinding" => {
-                let bind = self.aggregate(args[1]).ok_or("a resource binding that is not constant")?;
+                let bind = self
+                    .aggregate(args[1])
+                    .ok_or("a resource binding that is not constant")?;
                 if bind.len() < 4 {
                     return Err("a resource binding of an unknown shape");
                 }
-                let (register, space, class) = (bind[0] as u32, bind[2] as u32, bind[3] as u32 & 0xff);
+                let (register, space, class) =
+                    (bind[0] as u32, bind[2] as u32, bind[3] as u32 & 0xff);
                 let source = match (class, space) {
                     (2, USER_DATA_SPACE) if register == 0 => Source::UserData,
                     (2, ROOT_CBV_SPACE) => Source::RootCbv(register as u8),
@@ -545,16 +621,28 @@ impl<'a> Em<'a> {
                     (3, SAMPLER_SPACE) => Source::StaticSampler(register),
                     _ => return Err("a resource binding the AIR emitter does not know"),
                 };
-                Handle { source, props0: 0, props1: 0 }
+                Handle {
+                    source,
+                    props0: 0,
+                    props1: 0,
+                }
             }
-            _ => return Err("a resource handle chosen at run time, which the AIR emitter does not print"),
+            _ => {
+                return Err(
+                    "a resource handle chosen at run time, which the AIR emitter does not print",
+                );
+            }
         };
         self.handles.insert(i, h);
         Ok(h)
     }
 
     fn as_table(&self, uav: bool, slot: u8) -> bool {
-        let ours = if uav { slot == SLOT_FAULTS } else { slot == SLOT_STRIDES || slot == SLOT_MEMORY };
+        let ours = if uav {
+            slot == SLOT_FAULTS
+        } else {
+            slot == SLOT_STRIDES || slot == SLOT_MEMORY
+        };
         self.cfg.root_views_tables && !ours
     }
 
@@ -564,7 +652,14 @@ impl<'a> Em<'a> {
         let mut offset = 0u32;
         let dwords = s.user_data.next_multiple_of(4);
         if dwords > 0 {
-            self.top.push((1, USER_DATA_SPACE, 0, offset, u64::from(dwords) * 4, "Constant"));
+            self.top.push((
+                1,
+                USER_DATA_SPACE,
+                0,
+                offset,
+                u64::from(dwords) * 4,
+                "Constant",
+            ));
             offset += dwords * 4;
         }
         for (kind, slots) in [(2u32, &s.root_cbvs), (3, &s.root_srvs), (4, &s.root_uavs)] {
@@ -577,7 +672,14 @@ impl<'a> Em<'a> {
                     _ => "UAV",
                 };
                 self.root.insert((kind, slot), offset);
-                self.top.push((if table { 0 } else { kind }, ROOT_CBV_SPACE, u32::from(slot), offset, 8, name));
+                self.top.push((
+                    if table { 0 } else { kind },
+                    ROOT_CBV_SPACE,
+                    u32::from(slot),
+                    offset,
+                    8,
+                    name,
+                ));
                 offset += 8;
             }
         }
@@ -629,7 +731,9 @@ impl<'a> Em<'a> {
     fn entry_of(&mut self, heap: &str, index: &str) -> String {
         let at = self.ins(&format!("mul nuw i32 {index}, 24"));
         let at = self.ins(&format!("zext i32 {at} to i64"));
-        self.ins(&format!("getelementptr inbounds i8, i8 addrspace(2)* {heap}, i64 {at}"))
+        self.ins(&format!(
+            "getelementptr inbounds i8, i8 addrspace(2)* {heap}, i64 {at}"
+        ))
     }
 
     /// The tag of a load of constant memory (the argument buffer, the heaps' entries, the
@@ -640,12 +744,20 @@ impl<'a> Em<'a> {
     /// form per program); ALWAYS for direct bind, which reads five or six words a view
     /// where the old binding read two, in every stage and every program.
     fn invariant(&self) -> &'static str {
-        if self.cfg.direct_bind || clamp_level() == 2 { ", !invariant.load !97" } else { "" }
+        if self.cfg.direct_bind || clamp_level() == 2 {
+            ", !invariant.load !97"
+        } else {
+            ""
+        }
     }
 
     /// The name of the function this program is.
     fn entry_name(&self) -> &'static str {
-        if self.cfg.direct_bind { MSL_ENTRY_DIRECT } else { MSL_ENTRY }
+        if self.cfg.direct_bind {
+            MSL_ENTRY_DIRECT
+        } else {
+            MSL_ENTRY
+        }
     }
 
     /// Direct bind: the address of the title's 32-byte record at view-heap slot `index`
@@ -653,7 +765,9 @@ impl<'a> Em<'a> {
     fn record_of(&mut self, index: &str) -> String {
         let at = self.ins(&format!("zext i32 {index} to i64"));
         let at = self.ins(&format!("shl nuw nsw i64 {at}, 5"));
-        self.ins(&format!("getelementptr inbounds i8, i8 addrspace(2)* %rh, i64 {at}"))
+        self.ins(&format!(
+            "getelementptr inbounds i8, i8 addrspace(2)* %rh, i64 {at}"
+        ))
     }
 
     /// Direct bind: whether the record at `r` is a view record of `kind` (i1), and its
@@ -681,12 +795,19 @@ impl<'a> Em<'a> {
         // (Which page-table entry: the host worked it out when it wrote the record. What
         // is no record of the host's reads the entry never filled.)
         let at = self.constant_load(&r, 28, "i32", false);
-        let at = self.ins(&format!("select i1 {is}, i32 {at}, i32 {}", direct::NO_PAGE));
+        let at = self.ins(&format!(
+            "select i1 {is}, i32 {at}, i32 {}",
+            direct::NO_PAGE
+        ));
         let at = self.ins(&format!("zext i32 {at} to i64"));
-        let entry = self.ins(&format!("getelementptr inbounds i64, i64 addrspace(2)* %pt, i64 {at}"));
+        let entry = self.ins(&format!(
+            "getelementptr inbounds i64, i64 addrspace(2)* %pt, i64 {at}"
+        ));
         // (The page table is constant memory to a dispatch, as the records are.)
         let inv = self.invariant();
-        let entry = self.ins(&format!("load i64, i64 addrspace(2)* {entry}, align 8{inv}"));
+        let entry = self.ins(&format!(
+            "load i64, i64 addrspace(2)* {entry}, align 8{inv}"
+        ));
         // (A view of no length keeps its address, as its 24-byte entry did: the stages
         // emitted without checks, and kernels that test no length, read through it.)
         let ok = self.ins(&format!("icmp ne i64 {entry}, 0"));
@@ -694,7 +815,9 @@ impl<'a> Em<'a> {
         let inside = self.ins(&format!("zext i32 {inside} to i64"));
         let address = self.ins(&format!("add i64 {entry}, {inside}"));
         let p = self.ins(&format!("inttoptr i64 {address} to i8 addrspace(1)*"));
-        let p = self.ins(&format!("select i1 {ok}, i8 addrspace(1)* {p}, i8 addrspace(1)* %nullb"));
+        let p = self.ins(&format!(
+            "select i1 {ok}, i8 addrspace(1)* {p}, i8 addrspace(1)* %nullb"
+        ));
         let len = self.ins(&format!("select i1 {ok}, i32 {len}, i32 0"));
         (p, Some(len))
     }
@@ -713,16 +836,24 @@ impl<'a> Em<'a> {
             let is = self.ins(&format!("and i1 {is}, {typed}"));
             let id = self.constant_load(&r, 20, "i32", false);
             let id = self.ins(&format!("lshr i32 {id}, 16"));
-            self.ins(&format!("select i1 {is}, i32 {id}, i32 {}", direct::null_id(kind)))
+            self.ins(&format!(
+                "select i1 {is}, i32 {id}, i32 {}",
+                direct::null_id(kind)
+            ))
         } else {
             let (is, _) = self.record_is(&r, direct::KIND_TEXTURE);
             let id = self.constant_load(&r, 16, "i32", false);
             let id = self.ins(&format!("and i32 {id}, {}", direct::TEXTURE_IDS - 1));
-            self.ins(&format!("select i1 {is}, i32 {id}, i32 {}", direct::null_id(kind)))
+            self.ins(&format!(
+                "select i1 {is}, i32 {id}, i32 {}",
+                direct::null_id(kind)
+            ))
         };
         let at = self.ins(&format!("zext i32 {id} to i64"));
         let at = self.ins(&format!("shl nuw nsw i64 {at}, 4"));
-        self.ins(&format!("getelementptr inbounds i8, i8 addrspace(2)* %tt, i64 {at}"))
+        self.ins(&format!(
+            "getelementptr inbounds i8, i8 addrspace(2)* %tt, i64 {at}"
+        ))
     }
 
     /// Direct bind: a load from the host's side buffer of the view heap's slots
@@ -736,10 +867,15 @@ impl<'a> Em<'a> {
         use super::shader::{VIEW_ADDRESSES, VIEW_INTEGER, VIEW_SIGNED};
         let address = match offset {
             V::Inst(o) => match &self.m.insts[o as usize].op {
-                Op::Bin(super::bitcode::Bin::Add, a, b) => [*a, *b].iter().any(|v| self.m.int_value(*v) == Some(i64::from(VIEW_ADDRESSES))),
+                Op::Bin(super::bitcode::Bin::Add, a, b) => [*a, *b]
+                    .iter()
+                    .any(|v| self.m.int_value(*v) == Some(i64::from(VIEW_ADDRESSES))),
                 _ => false,
             },
-            _ => self.m.int_value(offset).is_some_and(|c| c as u64 >= u64::from(VIEW_ADDRESSES)),
+            _ => self
+                .m
+                .int_value(offset)
+                .is_some_and(|c| c as u64 >= u64::from(VIEW_ADDRESSES)),
         };
         let at = self.val(offset);
         let slot = if address {
@@ -756,7 +892,13 @@ impl<'a> Em<'a> {
             let hi = self.ins(&format!("and i32 {hi}, 65535"));
             let lo = self.ins(&format!("select i1 {is}, i32 {lo}, i32 0"));
             let hi = self.ins(&format!("select i1 {is}, i32 {hi}, i32 0"));
-            return self.members_from(i, |_, k| Ok(match k { 0 => lo.clone(), 1 => hi.clone(), _ => "0".to_owned() }));
+            return self.members_from(i, |_, k| {
+                Ok(match k {
+                    0 => lo.clone(),
+                    1 => hi.clone(),
+                    _ => "0".to_owned(),
+                })
+            });
         }
         let stride = self.ins(&format!("lshr i32 {d3}, {}", direct::STRIDE_SHIFT));
         let int = self.ins(&format!("and i32 {d3}, {}", direct::FLAG_INTEGER));
@@ -768,7 +910,9 @@ impl<'a> Em<'a> {
         let word = self.ins(&format!("or i32 {stride}, {int}"));
         let word = self.ins(&format!("or i32 {word}, {signed}"));
         let word = self.ins(&format!("select i1 {is}, i32 {word}, i32 0"));
-        self.members_from(i, |_, k| Ok(if k == 0 { word.clone() } else { "0".to_owned() }))
+        self.members_from(i, |_, k| {
+            Ok(if k == 0 { word.clone() } else { "0".to_owned() })
+        })
     }
 
     /// Direct bind: if `index` is the slot of a root table's entry at a fixed place (the
@@ -778,7 +922,9 @@ impl<'a> Em<'a> {
         use super::bitcode::Bin;
         let m = self.m;
         let V::Inst(i) = index else { return None };
-        let Op::Bin(Bin::LShr, sum, by) = m.insts[i as usize].op else { return None };
+        let Op::Bin(Bin::LShr, sum, by) = m.insts[i as usize].op else {
+            return None;
+        };
         if m.int_value(by) != Some(5) {
             return None;
         }
@@ -791,13 +937,22 @@ impl<'a> Em<'a> {
             _ => return None,
         };
         let V::Inst(e) = word else { return None };
-        let Op::Extract(V::Inst(agg), k) = m.insts[e as usize].op else { return None };
-        let Op::Call(f, args) = &m.insts[agg as usize].op else { return None };
-        if !m.funcs[*f as usize].name.starts_with("dx.op.cbufferLoadLegacy") {
+        let Op::Extract(V::Inst(agg), k) = m.insts[e as usize].op else {
+            return None;
+        };
+        let Op::Call(f, args) = &m.insts[agg as usize].op else {
+            return None;
+        };
+        if !m.funcs[*f as usize]
+            .name
+            .starts_with("dx.op.cbufferLoadLegacy")
+        {
             return None;
         }
         let (handle, row) = (args[1], m.int_value(args[2])? as u32);
-        if self.handle(handle).ok()?.source != Source::UserData || row * 4 + k >= self.s.user_data.next_multiple_of(4) {
+        if self.handle(handle).ok()?.source != Source::UserData
+            || row * 4 + k >= self.s.user_data.next_multiple_of(4)
+        {
             return None;
         }
         Some(((row * 4 + k) * 4, plus))
@@ -827,7 +982,11 @@ impl<'a> Em<'a> {
             if !self.reached[h] {
                 continue;
             }
-            let latches: Vec<usize> = self.preds[h].iter().copied().filter(|&p| self.reached[p] && self.dominates(h, p)).collect();
+            let latches: Vec<usize> = self.preds[h]
+                .iter()
+                .copied()
+                .filter(|&p| self.reached[p] && self.dominates(h, p))
+                .collect();
             if latches.is_empty() {
                 continue;
             }
@@ -863,10 +1022,19 @@ impl<'a> Em<'a> {
     /// Direct bind: `resolve`, given the slot's number, written at the END of block
     /// `before` (it reads constant memory only: the slot is a dword of the user data
     /// plus a constant), for the blocks `before` dominates.
-    fn before_loop<T>(&mut self, before: usize, (word, plus): (u32, u32), resolve: impl FnOnce(&mut Self, &str) -> T) -> T {
+    fn before_loop<T>(
+        &mut self,
+        before: usize,
+        (word, plus): (u32, u32),
+        resolve: impl FnOnce(&mut Self, &str) -> T,
+    ) -> T {
         let body = std::mem::take(&mut self.out);
         let base = self.constant_load("%ab", word, "i32", false);
-        let sum = if plus == 0 { base } else { self.ins(&format!("add i32 {base}, {plus}")) };
+        let sum = if plus == 0 {
+            base
+        } else {
+            self.ins(&format!("add i32 {base}, {plus}"))
+        };
         let slot = self.ins(&format!("lshr i32 {sum}, 5"));
         let made = resolve(self, &slot);
         let text = std::mem::replace(&mut self.out, body);
@@ -876,18 +1044,37 @@ impl<'a> Em<'a> {
 
     /// The least level a texture's entry states (a float).
     fn least_level(&mut self, tex_entry: &str) -> String {
-        self.constant_load(tex_entry, if self.cfg.direct_bind { 8 } else { 16 }, "float", false)
+        self.constant_load(
+            tex_entry,
+            if self.cfg.direct_bind { 8 } else { 16 },
+            "float",
+            false,
+        )
     }
 
     /// Loads a `ty` at byte `offset` of constant memory `base`.
     fn constant_load(&mut self, base: &str, offset: u32, ty: &str, entry: bool) -> String {
         let mut text = String::new();
         let (a, b, c) = (self.fresh(), self.fresh(), self.fresh());
-        let _ = writeln!(text, "  {a} = getelementptr inbounds i8, i8 addrspace(2)* {base}, i64 {offset}");
-        let _ = writeln!(text, "  {b} = bitcast i8 addrspace(2)* {a} to {ty} addrspace(2)*");
+        let _ = writeln!(
+            text,
+            "  {a} = getelementptr inbounds i8, i8 addrspace(2)* {base}, i64 {offset}"
+        );
+        let _ = writeln!(
+            text,
+            "  {b} = bitcast i8 addrspace(2)* {a} to {ty} addrspace(2)*"
+        );
         let inv = self.invariant();
-        let _ = writeln!(text, "  {c} = load {ty}, {ty} addrspace(2)* {b}, align {}{inv}", if ty == "i32" { 4 } else { 8 });
-        if entry { self.entry.push_str(&text) } else { self.out.push_str(&text) }
+        let _ = writeln!(
+            text,
+            "  {c} = load {ty}, {ty} addrspace(2)* {b}, align {}{inv}",
+            if ty == "i32" { 4 } else { 8 }
+        );
+        if entry {
+            self.entry.push_str(&text)
+        } else {
+            self.out.push_str(&text)
+        }
         c
     }
 
@@ -895,11 +1082,17 @@ impl<'a> Em<'a> {
     /// has one, its length in bytes (i32).
     fn buffer(&mut self, h: &Handle) -> R<(String, Option<String>)> {
         let direct = |e: &mut Self, kind: u32, slot: u8| -> R<(String, Option<String>)> {
-            let at = *e.root.get(&(kind, slot)).ok_or("a root view the program does not declare")?;
+            let at = *e
+                .root
+                .get(&(kind, slot))
+                .ok_or("a root view the program does not declare")?;
             Ok((e.constant_load("%ab", at, "i8 addrspace(1)*", false), None))
         };
         let table = |e: &mut Self, kind: u32, slot: u8| -> R<(String, Option<String>)> {
-            let at = *e.root.get(&(kind, slot)).ok_or("a root view the program does not declare")?;
+            let at = *e
+                .root
+                .get(&(kind, slot))
+                .ok_or("a root view the program does not declare")?;
             let t = e.constant_load("%ab", at, "i8 addrspace(2)*", false);
             let p = e.constant_load(&t, 0, "i8 addrspace(1)*", false);
             let len = e.constant_load(&t, 16, "i64", false);
@@ -912,7 +1105,10 @@ impl<'a> Em<'a> {
             Source::RootSrv(slot) => direct(self, 3, slot),
             Source::RootUav(slot) if self.as_table(true, slot) => table(self, 4, slot),
             Source::RootUav(slot) => direct(self, 4, slot),
-            Source::Heap { index, sampler: false } if self.cfg.direct_bind => {
+            Source::Heap {
+                index,
+                sampler: false,
+            } if self.cfg.direct_bind => {
                 if let Some(before) = self.loop_entry().filter(|_| hoist_tables())
                     && let Some(slot) = self.table_slot(index)
                 {
@@ -927,7 +1123,10 @@ impl<'a> Em<'a> {
                 let index = self.val(index);
                 Ok(self.direct_buffer(&index))
             }
-            Source::Heap { index, sampler: false } => {
+            Source::Heap {
+                index,
+                sampler: false,
+            } => {
                 let index = self.val(index);
                 let e = self.entry_of("%rh", &index);
                 let p = self.constant_load(&e, 0, "i8 addrspace(1)*", false);
@@ -953,24 +1152,43 @@ impl<'a> Em<'a> {
     /// where a check a dword kept the ones before the end. (Apple's compiler writes a packed
     /// vector's load as these scalar loads off one address; a vector load at an alignment
     /// of 4 is a form it never emits.) `VICTORY_AIR_LOADS=0`: a check a dword, as before.
-    fn dwords(&mut self, buffer: &(String, Option<String>), offset: &str, last: u32, store: bool) -> String {
+    fn dwords(
+        &mut self,
+        buffer: &(String, Option<String>),
+        offset: &str,
+        last: u32,
+        store: bool,
+    ) -> String {
         let index = self.ins(&format!("lshr i32 {offset}, 2"));
         let wide = self.ins(&format!("zext i32 {index} to i64"));
-        let base = self.ins(&format!("bitcast i8 addrspace(1)* {} to i32 addrspace(1)*", buffer.0));
+        let base = self.ins(&format!(
+            "bitcast i8 addrspace(1)* {} to i32 addrspace(1)*",
+            buffer.0
+        ));
         match (&buffer.1, self.cfg.bounds_check) {
             (Some(len), true) => {
                 let count = self.ins(&format!("lshr i32 {len}, 2"));
                 // (an index is below 2^30: adding at most 3 does not wrap)
-                let end = if last == 0 { index.clone() } else { self.ins(&format!("add i32 {index}, {last}")) };
+                let end = if last == 0 {
+                    index.clone()
+                } else {
+                    self.ins(&format!("add i32 {index}, {last}"))
+                };
                 let ok = self.ins(&format!("icmp ult i32 {end}, {count}"));
-                let p = self.ins(&format!("getelementptr i32, i32 addrspace(1)* {base}, i64 {wide}"));
+                let p = self.ins(&format!(
+                    "getelementptr i32, i32 addrspace(1)* {base}, i64 {wide}"
+                ));
                 if store {
                     self.ins(&format!("select i1 {ok}, i32 addrspace(1)* {p}, i32 addrspace(1)* inttoptr (i64 1024 to i32 addrspace(1)*)"))
                 } else {
-                    self.ins(&format!("select i1 {ok}, i32 addrspace(1)* {p}, i32 addrspace(1)* null"))
+                    self.ins(&format!(
+                        "select i1 {ok}, i32 addrspace(1)* {p}, i32 addrspace(1)* null"
+                    ))
                 }
             }
-            _ => self.ins(&format!("getelementptr i32, i32 addrspace(1)* {base}, i64 {wide}")),
+            _ => self.ins(&format!(
+                "getelementptr i32, i32 addrspace(1)* {base}, i64 {wide}"
+            )),
         }
     }
 
@@ -983,21 +1201,44 @@ impl<'a> Em<'a> {
     /// past the end (null + at most 3 dwords): no load reaches memory today's form does not.
     /// In the view the same element is read; past the end the result is 0, as today's
     /// read through null gives. Stores keep [`Self::dwords`].
-    fn dwords_load(&mut self, buffer: &(String, Option<String>), offset: &str, last: u32) -> (String, Option<String>) {
-        let Some(len) = buffer.1.as_ref().filter(|_| clamp_loads() && self.cfg.bounds_check) else {
+    fn dwords_load(
+        &mut self,
+        buffer: &(String, Option<String>),
+        offset: &str,
+        last: u32,
+    ) -> (String, Option<String>) {
+        let Some(len) = buffer
+            .1
+            .as_ref()
+            .filter(|_| clamp_loads() && self.cfg.bounds_check)
+        else {
             return (self.dwords(buffer, offset, last, false), None);
         };
         let index = self.ins(&format!("lshr i32 {offset}, 2"));
         let count = self.ins(&format!("lshr i32 {len}, 2"));
-        let end = if last == 0 { index.clone() } else { self.ins(&format!("add i32 {index}, {last}")) };
+        let end = if last == 0 {
+            index.clone()
+        } else {
+            self.ins(&format!("add i32 {index}, {last}"))
+        };
         let ok = self.ins(&format!("icmp ult i32 {end}, {count}"));
         // (a view of `last` dwords or fewer: no lane's access fits, every lane reads null as today)
         let short = self.ins(&format!("icmp ule i32 {count}, {last}"));
-        let base = self.ins(&format!("bitcast i8 addrspace(1)* {} to i32 addrspace(1)*", buffer.0));
-        let base = self.ins(&format!("select i1 {short}, i32 addrspace(1)* null, i32 addrspace(1)* {base}"));
+        let base = self.ins(&format!(
+            "bitcast i8 addrspace(1)* {} to i32 addrspace(1)*",
+            buffer.0
+        ));
+        let base = self.ins(&format!(
+            "select i1 {short}, i32 addrspace(1)* null, i32 addrspace(1)* {base}"
+        ));
         let at = self.ins(&format!("select i1 {ok}, i32 {index}, i32 0"));
         let wide = self.ins(&format!("zext i32 {at} to i64"));
-        (self.ins(&format!("getelementptr i32, i32 addrspace(1)* {base}, i64 {wide}")), Some(ok))
+        (
+            self.ins(&format!(
+                "getelementptr i32, i32 addrspace(1)* {base}, i64 {wide}"
+            )),
+            Some(ok),
+        )
     }
 
     /// A value [`Self::dwords_load`] loaded: 0 where its access was past the view's end.
@@ -1011,7 +1252,13 @@ impl<'a> Em<'a> {
     /// Dword `k` after the address [`Self::dwords`] gave. (Not `inbounds`: the address may
     /// be the null or the 1024 of a refused access.)
     fn dword_of(&mut self, first: &str, k: u32) -> String {
-        if k == 0 { first.to_owned() } else { self.ins(&format!("getelementptr i32, i32 addrspace(1)* {first}, i64 {k}")) }
+        if k == 0 {
+            first.to_owned()
+        } else {
+            self.ins(&format!(
+                "getelementptr i32, i32 addrspace(1)* {first}, i64 {k}"
+            ))
+        }
     }
 
     /// The highest of the members `mask` names that aggregate `i` is read for.
@@ -1037,7 +1284,11 @@ impl<'a> Em<'a> {
     }
 
     /// Names the members of aggregate `i` that are read: `%v<i>.<k>`, each an i32.
-    fn members_from(&mut self, i: usize, mut member: impl FnMut(&mut Self, u32) -> R<String>) -> R<()> {
+    fn members_from(
+        &mut self,
+        i: usize,
+        mut member: impl FnMut(&mut Self, u32) -> R<String>,
+    ) -> R<()> {
         let used = self.members.get(&(i as u32)).copied().unwrap_or(0);
         for k in 0..4 {
             if used >> k & 1 != 0 {
@@ -1051,11 +1302,17 @@ impl<'a> Em<'a> {
 
     /// The same from a `<4 x float>` or `<4 x i32>` value.
     fn members_of_vector(&mut self, i: usize, vector: &str, floats: bool) -> R<()> {
-        let v = if floats { self.ins(&format!("bitcast <4 x float> {vector} to <4 x i32>")) } else { vector.to_owned() };
+        let v = if floats {
+            self.ins(&format!("bitcast <4 x float> {vector} to <4 x i32>"))
+        } else {
+            vector.to_owned()
+        };
         let used = self.members.get(&(i as u32)).copied().unwrap_or(0);
         for k in 0..4 {
             if used >> k & 1 != 0 {
-                self.line(&format!("%v{i}.{k} = extractelement <4 x i32> {v}, i64 {k}"));
+                self.line(&format!(
+                    "%v{i}.{k} = extractelement <4 x i32> {v}, i64 {k}"
+                ));
             }
         }
         Ok(())
@@ -1092,13 +1349,19 @@ impl<'a> Em<'a> {
     /// its 24-byte view-heap entry pointer (offset +16 holds `min_lod` for
     /// textures or `len | (first << 32) | (1 << 63)` for typed buffers).
     fn texture(&mut self, h: &Handle, depth: bool) -> R<(&'static str, String, String, String)> {
-        let Source::Heap { index, sampler: false } = h.source else {
+        let Source::Heap {
+            index,
+            sampler: false,
+        } = h.source
+        else {
             return Err("a texture that is not in the view heap");
         };
         let (name, ty) = self.shape(h.kind(), depth)?;
         let index = self.val(index);
         if self.cfg.direct_bind {
-            let Source::Heap { index: at, .. } = h.source else { unreachable!() };
+            let Source::Heap { index: at, .. } = h.source else {
+                unreachable!()
+            };
             if let Some(before) = self.loop_entry().filter(|_| hoist_tables())
                 && let Some(slot) = self.table_slot(at)
             {
@@ -1135,7 +1398,10 @@ impl<'a> Em<'a> {
                 let bias = self.constant_load(&table, n * 24 + 16, "float", false);
                 (s, bias)
             }
-            Source::Heap { index, sampler: true } => {
+            Source::Heap {
+                index,
+                sampler: true,
+            } => {
                 let index = self.val(index);
                 let e = self.entry_of("%sh", &index);
                 let s = self.constant_load(&e, 0, ty, false);
@@ -1148,7 +1414,12 @@ impl<'a> Em<'a> {
 
     /// Typed `texture_buffer_1d` element offset `first = (entry[2] >> 32) & 0xff`.
     fn typed_buffer_first(&mut self, entry: &str) -> String {
-        let hi = self.constant_load(entry, if self.cfg.direct_bind { 12 } else { 20 }, "i32", false);
+        let hi = self.constant_load(
+            entry,
+            if self.cfg.direct_bind { 12 } else { 20 },
+            "i32",
+            false,
+        );
         self.ins(&format!("and i32 {hi}, 255"))
     }
 
@@ -1165,13 +1436,19 @@ impl<'a> Em<'a> {
         let n = parts.len();
         let mut v = "undef".to_owned();
         for (k, p) in parts.iter().enumerate() {
-            v = self.ins(&format!("insertelement <{n} x {ty}> {v}, {ty} {p}, i64 {k}"));
+            v = self.ins(&format!(
+                "insertelement <{n} x {ty}> {v}, {ty} {p}, i64 {k}"
+            ));
         }
         v
     }
 
     fn vector_type(ty: &str, n: usize) -> String {
-        if n == 1 { ty.to_owned() } else { format!("<{n} x {ty}>") }
+        if n == 1 {
+            ty.to_owned()
+        } else {
+            format!("<{n} x {ty}>")
+        }
     }
 
     /// Integer coordinates of a texel access: the vector's type and value.
@@ -1182,7 +1459,16 @@ impl<'a> Em<'a> {
             4 => 3,
             _ => return Err("texel coordinates of a texture shape the AIR emitter does not know"),
         };
-        let parts: Vec<String> = c[..n].iter().map(|&v| if self.is_undef(v) { "0".to_owned() } else { self.val(v) }).collect();
+        let parts: Vec<String> = c[..n]
+            .iter()
+            .map(|&v| {
+                if self.is_undef(v) {
+                    "0".to_owned()
+                } else {
+                    self.val(v)
+                }
+            })
+            .collect();
         Ok((Self::vector_type("i32", n), self.vector("i32", &parts)))
     }
 
@@ -1231,14 +1517,29 @@ impl<'a> Em<'a> {
         let array_type = if array.is_empty() { "" } else { ", i32" };
         if base == "calculateLOD" {
             let clamped = self.m.int_value(args[6]).unwrap_or(1) != 0;
-            let f = self.declare(&format!("air.calculate_{}_lod_{name}", if clamped { "clamped" } else { "unclamped" }), "float", &format!("{ty}, {st}, {ct}, i32"), SAMPLES);
-            let lod = self.ins(&format!("call float {f}({ty} {t}, {st} {s}, {ct} {coord}, i32 0)"));
+            let f = self.declare(
+                &format!(
+                    "air.calculate_{}_lod_{name}",
+                    if clamped { "clamped" } else { "unclamped" }
+                ),
+                "float",
+                &format!("{ty}, {st}, {ct}, i32"),
+                SAMPLES,
+            );
+            let lod = self.ins(&format!(
+                "call float {f}({ty} {t}, {st} {s}, {ct} {coord}, i32 0)"
+            ));
             let biased = self.ins(&format!("fadd float {lod}, {smp_bias}"));
             if clamped {
                 let fmax = self.declare("air.fast_fmax.f32", "float", "float, float", PURE);
-                self.line(&format!("%v{i} = call fast float {fmax}(float {biased}, float {min_lod})"));
+                self.line(&format!(
+                    "%v{i} = call fast float {fmax}(float {biased}, float {min_lod})"
+                ));
             } else {
-                self.line(&format!("%v{i} = fadd float {biased}, {}", float(0x8000_0000)));
+                self.line(&format!(
+                    "%v{i} = fadd float {biased}, {}",
+                    float(0x8000_0000)
+                ));
             }
             return Ok(());
         }
@@ -1250,7 +1551,16 @@ impl<'a> Em<'a> {
             _ => 0,
         };
         let (ot, offset) = if offsets > 0 {
-            let parts: Vec<String> = args[7..7 + offsets].iter().map(|&v| if self.is_undef(v) { "0".to_owned() } else { self.val(v) }).collect();
+            let parts: Vec<String> = args[7..7 + offsets]
+                .iter()
+                .map(|&v| {
+                    if self.is_undef(v) {
+                        "0".to_owned()
+                    } else {
+                        self.val(v)
+                    }
+                })
+                .collect();
             let ot = Self::vector_type("i32", offsets);
             let v = self.vector("i32", &parts);
             (format!(", i1, {ot}"), format!(", i1 true, {ot} {v}"))
@@ -1280,15 +1590,38 @@ impl<'a> Em<'a> {
                     }
                     _ => ("true", clamp_lod(self, 10), float(0)),
                 };
-                let f = self.declare(&format!("air.sample_{name}.v4f32"), "{ <4 x float>, i8 }", &format!("{ty}, {st}, {ct}{array_type}{ot}, i1, float, float, i32"), SAMPLES);
-                ("{ <4 x float>, i8 }", format!("{f}({ty} {t}, {st} {s}, {ct} {coord}{array}{offset}, i1 {level}, float {value}, float {clamp}, i32 0)"))
+                let f = self.declare(
+                    &format!("air.sample_{name}.v4f32"),
+                    "{ <4 x float>, i8 }",
+                    &format!("{ty}, {st}, {ct}{array_type}{ot}, i1, float, float, i32"),
+                    SAMPLES,
+                );
+                (
+                    "{ <4 x float>, i8 }",
+                    format!(
+                        "{f}({ty} {t}, {st} {s}, {ct} {coord}{array}{offset}, i1 {level}, float {value}, float {clamp}, i32 0)"
+                    ),
+                )
             }
             "sampleGrad" => {
                 let g: Vec<String> = args[10..16].iter().map(|&v| self.as_float(v)).collect();
-                let (dx, dy) = (self.vector("float", &g[..n]), self.vector("float", &g[3..3 + n]));
+                let (dx, dy) = (
+                    self.vector("float", &g[..n]),
+                    self.vector("float", &g[3..3 + n]),
+                );
                 let clamp = clamp_lod(self, 16);
-                let f = self.declare(&format!("air.sample_{name}_grad.v4f32"), "{ <4 x float>, i8 }", &format!("{ty}, {st}, {ct}{array_type}, {ct}, {ct}, float{ot}, i32"), SAMPLES);
-                ("{ <4 x float>, i8 }", format!("{f}({ty} {t}, {st} {s}, {ct} {coord}{array}, {ct} {dx}, {ct} {dy}, float {clamp}{offset}, i32 0)"))
+                let f = self.declare(
+                    &format!("air.sample_{name}_grad.v4f32"),
+                    "{ <4 x float>, i8 }",
+                    &format!("{ty}, {st}, {ct}{array_type}, {ct}, {ct}, float{ot}, i32"),
+                    SAMPLES,
+                );
+                (
+                    "{ <4 x float>, i8 }",
+                    format!(
+                        "{f}({ty} {t}, {st} {s}, {ct} {coord}{array}, {ct} {dx}, {ct} {dy}, float {clamp}{offset}, i32 0)"
+                    ),
+                )
             }
             "sampleCmp" | "sampleCmpLevelZero" => {
                 let reference = self.as_float(args[10]);
@@ -1297,16 +1630,36 @@ impl<'a> Em<'a> {
                 } else {
                     ("false", smp_bias.clone(), clamp_lod(self, 11))
                 };
-                let f = self.declare(&format!("air.sample_compare_{name}.f32"), "{ float, i8 }", &format!("{ty}, {st}, i32, {ct}{array_type}, float{ot}, i1, float, float, i32"), SAMPLES);
-                ("{ float, i8 }", format!("{f}({ty} {t}, {st} {s}, i32 0, {ct} {coord}{array}, float {reference}{offset}, i1 {level}, float {value}, float {clamp}, i32 0)"))
+                let f = self.declare(
+                    &format!("air.sample_compare_{name}.f32"),
+                    "{ float, i8 }",
+                    &format!("{ty}, {st}, i32, {ct}{array_type}, float{ot}, i1, float, float, i32"),
+                    SAMPLES,
+                );
+                (
+                    "{ float, i8 }",
+                    format!(
+                        "{f}({ty} {t}, {st} {s}, i32 0, {ct} {coord}{array}, float {reference}{offset}, i1 {level}, float {value}, float {clamp}, i32 0)"
+                    ),
+                )
             }
             "textureGather" => {
                 let component = self.m.int_value(args[9]).unwrap_or(0).clamp(0, 3);
                 if !matches!(kind, 2 | 5 | 7) {
                     return Err("a gather of a texture shape the AIR emitter does not know");
                 }
-                let f = self.declare(&format!("air.gather_{name}.v4f32"), "{ <4 x float>, i8 }", &format!("{ty}, {st}, {ct}{array_type}{ot}, i32, i32"), READS);
-                ("{ <4 x float>, i8 }", format!("{f}({ty} {t}, {st} {s}, {ct} {coord}{array}{offset}, i32 {component}, i32 0)"))
+                let f = self.declare(
+                    &format!("air.gather_{name}.v4f32"),
+                    "{ <4 x float>, i8 }",
+                    &format!("{ty}, {st}, {ct}{array_type}{ot}, i32, i32"),
+                    READS,
+                );
+                (
+                    "{ <4 x float>, i8 }",
+                    format!(
+                        "{f}({ty} {t}, {st} {s}, {ct} {coord}{array}{offset}, i32 {component}, i32 0)"
+                    ),
+                )
             }
             _ => return Err("a sample of a kind the AIR emitter does not know"),
         };
@@ -1339,17 +1692,25 @@ impl<'a> Em<'a> {
         let preds = self.preds[b].clone();
         let value = if preds.is_empty() {
             // (nothing stored on the way: zero, as a cleared output)
-            if ty == "float" { float(0) } else { "0".to_owned() }
+            if ty == "float" {
+                float(0)
+            } else {
+                "0".to_owned()
+            }
         } else if preds.len() == 1 {
             self.output_at_end(key, preds[0], ty)
         } else {
             let name = format!("%o{}.{}.{}.{b}", u8::from(key.0), key.1, key.2);
             self.out_memo.insert((key.0, key.1, key.2, b), name.clone());
-            let incoming: Vec<String> = preds.iter().map(|&p| format!("[ {}, %b{p} ]", self.output_at_end(key, p, ty))).collect();
+            let incoming: Vec<String> = preds
+                .iter()
+                .map(|&p| format!("[ {}, %b{p} ]", self.output_at_end(key, p, ty)))
+                .collect();
             self.out_phis[b].push(format!("  {name} = phi {ty} {}", incoming.join(", ")));
             name
         };
-        self.out_memo.insert((key.0, key.1, key.2, b), value.clone());
+        self.out_memo
+            .insert((key.0, key.1, key.2, b), value.clone());
         value
     }
 
@@ -1373,7 +1734,14 @@ impl<'a> Em<'a> {
     }
 
     /// Look up any component of a packed mesh slot stored in a dominating block with the same `index`.
-    fn mesh_dom_comp(&self, b: usize, primitive: bool, slot_idx: usize, index: &str, col: usize) -> Option<String> {
+    fn mesh_dom_comp(
+        &self,
+        b: usize,
+        primitive: bool,
+        slot_idx: usize,
+        index: &str,
+        col: usize,
+    ) -> Option<String> {
         let mut cur = b;
         let key = (primitive, slot_idx, index.to_owned());
         loop {
@@ -1397,13 +1765,18 @@ impl<'a> Em<'a> {
         for (which, index, mut comps) in pending {
             match which {
                 MeshPending::Slot(primitive, slot_idx) => {
-                    let slot = if primitive { self.prim_out_slots[slot_idx].clone() } else { self.vtx_out_slots[slot_idx].clone() };
+                    let slot = if primitive {
+                        self.prim_out_slots[slot_idx].clone()
+                    } else {
+                        self.vtx_out_slots[slot_idx].clone()
+                    };
                     for k in 0..slot.cols {
                         if comps[k].is_none() {
                             comps[k] = self.mesh_dom_comp(b, primitive, slot_idx, &index, k);
                         }
                     }
-                    self.mesh_written[b].insert((primitive, slot_idx, index.clone()), comps.clone());
+                    self.mesh_written[b]
+                        .insert((primitive, slot_idx, index.clone()), comps.clone());
                     let zero = Self::zero_for_slot(&slot);
                     let mut parts = Vec::with_capacity(slot.cols);
                     for k in 0..slot.cols {
@@ -1425,34 +1798,77 @@ impl<'a> Em<'a> {
                         (_, n) => format!("v{n}i32"),
                     };
                     let what = if primitive { "primitive" } else { "vertex" };
-                    let f = self.declare(&format!("air.set_{what}_data_mesh.{suffix}"), "void", &format!("{mt}, i32, i32, {}", slot.ty), NONE);
-                    self.line(&format!("call void {f}({mt} %mesh, i32 {slot_idx}, i32 {index}, {} {v})", slot.ty));
+                    let f = self.declare(
+                        &format!("air.set_{what}_data_mesh.{suffix}"),
+                        "void",
+                        &format!("{mt}, i32, i32, {}", slot.ty),
+                        NONE,
+                    );
+                    self.line(&format!(
+                        "call void {f}({mt} %mesh, i32 {slot_idx}, i32 {index}, {} {v})",
+                        slot.ty
+                    ));
                 }
                 MeshPending::Sys(primitive, id) => {
-                    let e = if primitive { &self.s.prims[id] } else { &self.s.outputs[id] };
+                    let e = if primitive {
+                        &self.s.prims[id]
+                    } else {
+                        &self.s.outputs[id]
+                    };
                     let (kind, cols) = (e.kind, usize::from(e.cols.clamp(1, 4)));
                     let (scalar, _, _) = sig_types(e);
-                    let zero = if scalar == "float" { float(0) } else { "0".to_owned() };
+                    let zero = if scalar == "float" {
+                        float(0)
+                    } else {
+                        "0".to_owned()
+                    };
                     let part = |k: usize| comps[k].clone().unwrap_or_else(|| zero.clone());
                     match kind {
                         3 => {
                             let parts: Vec<String> = (0..4).map(part).collect();
                             let v = self.vector("float", &parts);
-                            let f = self.declare("air.set_position_mesh", "void", &format!("{mt}, i32, <4 x float>"), NONE);
-                            self.line(&format!("call void {f}({mt} %mesh, i32 {index}, <4 x float> {v})"));
+                            let f = self.declare(
+                                "air.set_position_mesh",
+                                "void",
+                                &format!("{mt}, i32, <4 x float>"),
+                                NONE,
+                            );
+                            self.line(&format!(
+                                "call void {f}({mt} %mesh, i32 {index}, <4 x float> {v})"
+                            ));
                         }
                         6 => {
-                            let before: usize = self.s.outputs[..id].iter().filter(|o| o.kind == 6).map(|o| usize::from(o.cols)).sum();
-                            let f = self.declare("air.set_clip_distance_mesh", "void", &format!("{mt}, i32, i32, float"), NONE);
+                            let before: usize = self.s.outputs[..id]
+                                .iter()
+                                .filter(|o| o.kind == 6)
+                                .map(|o| usize::from(o.cols))
+                                .sum();
+                            let f = self.declare(
+                                "air.set_clip_distance_mesh",
+                                "void",
+                                &format!("{mt}, i32, i32, float"),
+                                NONE,
+                            );
                             for k in 0..cols {
                                 if let Some(v) = &comps[k] {
-                                    self.line(&format!("call void {f}({mt} %mesh, i32 {}, i32 {index}, float {v})", before + k));
+                                    self.line(&format!(
+                                        "call void {f}({mt} %mesh, i32 {}, i32 {index}, float {v})",
+                                        before + k
+                                    ));
                                 }
                             }
                         }
                         4 => {
-                            let f = self.declare("air.set_render_target_array_index_mesh.i32", "void", &format!("{mt}, i32, i32"), NONE);
-                            self.line(&format!("call void {f}({mt} %mesh, i32 {index}, i32 {})", part(0)));
+                            let f = self.declare(
+                                "air.set_render_target_array_index_mesh.i32",
+                                "void",
+                                &format!("{mt}, i32, i32"),
+                                NONE,
+                            );
+                            self.line(&format!(
+                                "call void {f}({mt} %mesh, i32 {index}, i32 {})",
+                                part(0)
+                            ));
                         }
                         _ => return Err("a mesh output the AIR emitter does not know"),
                     }
@@ -1491,7 +1907,11 @@ impl<'a> Em<'a> {
                     (Bin::Or, _) => "or",
                     (Bin::Xor, _) => "xor",
                 };
-                self.line(&format!("%v{i} = {name} {ty} {}, {}", self.val(*x), self.val(*y)));
+                self.line(&format!(
+                    "%v{i} = {name} {ty} {}, {}",
+                    self.val(*x),
+                    self.val(*y)
+                ));
                 Ok(())
             }
             Op::Cast(op, x) => {
@@ -1505,7 +1925,11 @@ impl<'a> Em<'a> {
                     Cast::SiToFp => "sitofp",
                     Cast::Bitcast => "bitcast",
                 };
-                self.line(&format!("%v{i} = {name} {} to {}", self.tv(*x)?, self.tname(inst.ty)?));
+                self.line(&format!(
+                    "%v{i} = {name} {} to {}",
+                    self.tv(*x)?,
+                    self.tname(inst.ty)?
+                ));
                 Ok(())
             }
             Op::Cmp(p, x, y) => {
@@ -1538,37 +1962,63 @@ impl<'a> Em<'a> {
                     pred::SLE => ("icmp", "sle"),
                     _ => return Err("a comparison the AIR emitter does not know"),
                 };
-                self.line(&format!("%v{i} = {kind} {name} {}, {}", self.tv(*x)?, self.val(*y)));
+                self.line(&format!(
+                    "%v{i} = {kind} {name} {}, {}",
+                    self.tv(*x)?,
+                    self.val(*y)
+                ));
                 Ok(())
             }
             Op::Select(c, t, f) => {
-                self.line(&format!("%v{i} = select i1 {}, {}, {}", self.val(*c), self.tv(*t)?, self.tv(*f)?));
+                self.line(&format!(
+                    "%v{i} = select i1 {}, {}, {}",
+                    self.val(*c),
+                    self.tv(*t)?,
+                    self.tv(*f)?
+                ));
                 Ok(())
             }
             Op::Extract(agg, k) => {
                 // (the others are the member itself: `prepare`)
                 if !self.alias.contains_key(&(i as u32)) {
-                    let V::Inst(a) = agg else { return Err("a member of a constant") };
+                    let V::Inst(a) = agg else {
+                        return Err("a member of a constant");
+                    };
                     self.line(&format!("%v{i} = bitcast i32 %v{a}.{k} to float"));
                 }
                 Ok(())
             }
             Op::Gep(arr, p, idx) => {
-                let V::Global(g) = p else { return Err("an address that is not an element of a table") };
-                let TypeDef::Array(n, elem) = self.tdef(*arr) else { return Err("an address into something that is not a table") };
-                let space = if m.globals[*g as usize].init.is_some() { 2 } else { 3 };
+                let V::Global(g) = p else {
+                    return Err("an address that is not an element of a table");
+                };
+                let TypeDef::Array(n, elem) = self.tdef(*arr) else {
+                    return Err("an address into something that is not a table");
+                };
+                let space = if m.globals[*g as usize].init.is_some() {
+                    2
+                } else {
+                    3
+                };
                 let index = self.val(*idx.last().ok_or("an address without an index")?);
                 self.line(&format!("%v{i} = getelementptr inbounds [{n} x {0}], [{n} x {0}] addrspace({space})* @g{g}, i32 0, i32 {index}", self.tname(*elem)?));
                 Ok(())
             }
             Op::Load(p) => {
                 let (ty, space) = self.pointee(*p)?;
-                self.line(&format!("%v{i} = load {ty}, {ty} addrspace({space})* {}, align 4", self.val(*p)));
+                self.line(&format!(
+                    "%v{i} = load {ty}, {ty} addrspace({space})* {}, align 4",
+                    self.val(*p)
+                ));
                 Ok(())
             }
             Op::Store(p, v) => {
                 let (ty, space) = self.pointee(*p)?;
-                self.line(&format!("store {}, {ty} addrspace({space})* {}, align 4", self.tv(*v)?, self.val(*p)));
+                self.line(&format!(
+                    "store {}, {ty} addrspace({space})* {}, align 4",
+                    self.tv(*v)?,
+                    self.val(*p)
+                ));
                 Ok(())
             }
             Op::AtomicRmw(op, p, v) => {
@@ -1587,25 +2037,45 @@ impl<'a> Em<'a> {
                 };
                 if space == 3 && ablate_air("sync") {
                     let (ptr, x) = (self.val(*p), self.val(*v));
-                    self.line(&format!("%v{i} = load {ty}, {ty} addrspace(3)* {ptr}, align 4"));
+                    self.line(&format!(
+                        "%v{i} = load {ty}, {ty} addrspace(3)* {ptr}, align 4"
+                    ));
                     let new = match op {
                         Rmw::Xchg => x,
-                        Rmw::Add | Rmw::Sub | Rmw::And | Rmw::Or | Rmw::Xor => self.ins(&format!("{name} {ty} %v{i}, {x}")),
+                        Rmw::Add | Rmw::Sub | Rmw::And | Rmw::Or | Rmw::Xor => {
+                            self.ins(&format!("{name} {ty} %v{i}, {x}"))
+                        }
                         Rmw::Max | Rmw::Min | Rmw::UMax | Rmw::UMin => {
-                            let cmp = match op { Rmw::Max => "sgt", Rmw::Min => "slt", Rmw::UMax => "ugt", _ => "ult" };
+                            let cmp = match op {
+                                Rmw::Max => "sgt",
+                                Rmw::Min => "slt",
+                                Rmw::UMax => "ugt",
+                                _ => "ult",
+                            };
                             let t = self.ins(&format!("icmp {cmp} {ty} %v{i}, {x}"));
                             self.ins(&format!("select i1 {t}, {ty} %v{i}, {ty} {x}"))
                         }
                     };
-                    self.line(&format!("store {ty} {new}, {ty} addrspace(3)* {ptr}, align 4"));
+                    self.line(&format!(
+                        "store {ty} {new}, {ty} addrspace(3)* {ptr}, align 4"
+                    ));
                     return Ok(());
                 }
-                self.line(&format!("%v{i} = atomicrmw {name} {ty} addrspace({space})* {}, {} seq_cst", self.val(*p), self.tv(*v)?));
+                self.line(&format!(
+                    "%v{i} = atomicrmw {name} {ty} addrspace({space})* {}, {} seq_cst",
+                    self.val(*p),
+                    self.tv(*v)?
+                ));
                 Ok(())
             }
             Op::CmpXchg(p, expected, new) => {
                 let (ty, space) = self.pointee(*p)?;
-                let pair = self.ins(&format!("cmpxchg {ty} addrspace({space})* {}, {}, {} seq_cst seq_cst", self.val(*p), self.tv(*expected)?, self.tv(*new)?));
+                let pair = self.ins(&format!(
+                    "cmpxchg {ty} addrspace({space})* {}, {}, {} seq_cst seq_cst",
+                    self.val(*p),
+                    self.tv(*expected)?,
+                    self.tv(*new)?
+                ));
                 let used = self.members.get(&(i as u32)).copied().unwrap_or(0);
                 if used & 1 != 0 {
                     self.line(&format!("%v{i}.0 = extractvalue {{ {ty}, i1 }} {pair}, 0"));
@@ -1621,12 +2091,23 @@ impl<'a> Em<'a> {
 
     /// What an address of the program points at: the element's type and address space.
     fn pointee(&self, p: V) -> R<(&'static str, u32)> {
-        let V::Inst(i) = p else { return Err("an address that is not an element of a table") };
+        let V::Inst(i) = p else {
+            return Err("an address that is not an element of a table");
+        };
         let Op::Gep(arr, V::Global(g), _) = &self.m.insts[i as usize].op else {
             return Err("an address that is not an element of a table");
         };
-        let TypeDef::Array(_, elem) = self.tdef(*arr) else { return Err("an address into something that is not a table") };
-        Ok((self.tname(*elem)?, if self.m.globals[*g as usize].init.is_some() { 2 } else { 3 }))
+        let TypeDef::Array(_, elem) = self.tdef(*arr) else {
+            return Err("an address into something that is not a table");
+        };
+        Ok((
+            self.tname(*elem)?,
+            if self.m.globals[*g as usize].init.is_some() {
+                2
+            } else {
+                3
+            },
+        ))
     }
 
     /// A call of a one-result AIR function over scalars.
@@ -1634,7 +2115,11 @@ impl<'a> Em<'a> {
         let params = vec![ty; args.len()].join(", ");
         let f = self.declare(name, ty, &params, attrs);
         let list: Vec<String> = args.iter().map(|a| format!("{ty} {a}")).collect();
-        self.line(&format!("%v{i} = call {}{ty} {f}({})", if fast { "fast " } else { "" }, list.join(", ")));
+        self.line(&format!(
+            "%v{i} = call {}{ty} {f}({})",
+            if fast { "fast " } else { "" },
+            list.join(", ")
+        ));
     }
 
     fn call(&mut self, b: usize, i: usize, f: u32, args: &[V]) -> R<()> {
@@ -1649,12 +2134,23 @@ impl<'a> Em<'a> {
         match base {
             "createHandleFromBinding" | "createHandleFromHeap" | "annotateHandle" => Ok(()),
             "threadIdInGroup" | "groupId" | "threadId" => {
-                let c = m.int_value(args[1]).ok_or("a thread id's component chosen at run time")?.clamp(0, 2);
+                let c = m
+                    .int_value(args[1])
+                    .ok_or("a thread id's component chosen at run time")?
+                    .clamp(0, 2);
                 match base {
-                    "threadIdInGroup" => self.line(&format!("%v{i} = extractelement <3 x i32> %lid, i64 {c}")),
-                    "groupId" => self.line(&format!("%v{i} = extractelement <3 x i32> %gid, i64 {c}")),
+                    "threadIdInGroup" => {
+                        self.line(&format!("%v{i} = extractelement <3 x i32> %lid, i64 {c}"))
+                    }
+                    "groupId" => {
+                        self.line(&format!("%v{i} = extractelement <3 x i32> %gid, i64 {c}"))
+                    }
                     _ => {
-                        let size = self.s.threads.ok_or("a thread id outside a compute program")?[c as usize];
+                        let size = self
+                            .s
+                            .threads
+                            .ok_or("a thread id outside a compute program")?
+                            [c as usize];
                         let g = self.ins(&format!("extractelement <3 x i32> %gid, i64 {c}"));
                         let l = self.ins(&format!("extractelement <3 x i32> %lid, i64 {c}"));
                         let g = self.ins(&format!("mul i32 {g}, {size}"));
@@ -1682,7 +2178,18 @@ impl<'a> Em<'a> {
             }
             "waveAnyTrue" | "waveAllTrue" => {
                 let x = self.val(args[1]);
-                self.simple(i, if base == "waveAnyTrue" { "air.simd_any" } else { "air.simd_all" }, "i1", &[x], WAVE, false);
+                self.simple(
+                    i,
+                    if base == "waveAnyTrue" {
+                        "air.simd_any"
+                    } else {
+                        "air.simd_all"
+                    },
+                    "i1",
+                    &[x],
+                    WAVE,
+                    false,
+                );
                 Ok(())
             }
             "waveActiveBallot" => {
@@ -1690,18 +2197,32 @@ impl<'a> Em<'a> {
                 let f = self.declare("air.simd_ballot.i32", "i32", "i1", WAVE);
                 let r = self.ins(&format!("call i32 {f}(i1 {x})"));
                 // (the host's waves are 32 lanes: the upper words are empty)
-                self.members_from(i, |_, k| Ok(if k == 0 { r.clone() } else { "0".to_owned() }))
+                self.members_from(i, |_, k| {
+                    Ok(if k == 0 { r.clone() } else { "0".to_owned() })
+                })
             }
             "waveReadLaneFirst" | "waveReadLaneAt" | "quadReadLaneAt" | "quadOp" => {
                 let ty = self.vt(args[1])?;
                 let suffix = if ty == "float" { "f32" } else { "u.i32" };
                 let x = self.val(args[1]);
                 if base == "waveReadLaneFirst" {
-                    self.simple(i, &format!("air.simd_broadcast_first.{suffix}"), ty, &[x], WAVE, false);
+                    self.simple(
+                        i,
+                        &format!("air.simd_broadcast_first.{suffix}"),
+                        ty,
+                        &[x],
+                        WAVE,
+                        false,
+                    );
                     return Ok(());
                 }
                 let lane = match base {
-                    "quadOp" => format!("{}", m.int_value(args[2]).ok_or("a quad operation chosen at run time")? + 1),
+                    "quadOp" => format!(
+                        "{}",
+                        m.int_value(args[2])
+                            .ok_or("a quad operation chosen at run time")?
+                            + 1
+                    ),
                     _ => {
                         let l = self.val(args[2]);
                         self.ins(&format!("trunc i32 {l} to i16"))
@@ -1712,7 +2233,12 @@ impl<'a> Em<'a> {
                     "quadReadLaneAt" => "quad_shuffle",
                     _ => "quad_shuffle_xor",
                 };
-                let f = self.declare(&format!("air.{name}.{suffix}"), ty, &format!("{ty}, i16"), WAVE);
+                let f = self.declare(
+                    &format!("air.{name}.{suffix}"),
+                    ty,
+                    &format!("{ty}, i16"),
+                    WAVE,
+                );
                 self.line(&format!("%v{i} = call {ty} {f}({ty} {x}, i16 {lane})"));
                 Ok(())
             }
@@ -1755,7 +2281,8 @@ impl<'a> Em<'a> {
                 // no form here and needs none.
                 let mode = m.int_value(args[1]).unwrap_or(1);
                 if mode & 1 != 0 && !ablate_air("sync") {
-                    let flags = (if mode & 8 != 0 { 2 } else { 0 }) | (if mode & 6 != 0 { 1 } else { 0 });
+                    let flags =
+                        (if mode & 8 != 0 { 2 } else { 0 }) | (if mode & 6 != 0 { 1 } else { 0 });
                     let f = self.declare("air.wg.barrier", "void", "i32, i32", WAVE);
                     self.line(&format!("call void {f}(i32 {flags}, i32 1)"));
                 }
@@ -1804,7 +2331,16 @@ impl<'a> Em<'a> {
                         } else {
                             x
                         };
-                        let f = self.declare(if code == 32 { "air.ctz.i32" } else { "air.clz.i32" }, "i32", "i32, i1", PLAIN);
+                        let f = self.declare(
+                            if code == 32 {
+                                "air.ctz.i32"
+                            } else {
+                                "air.clz.i32"
+                            },
+                            "i32",
+                            "i32, i1",
+                            PLAIN,
+                        );
                         let n = self.ins(&format!("call i32 {f}(i32 {y}, i1 false)"));
                         let none = self.ins(&format!("icmp eq i32 {y}, 0"));
                         self.line(&format!("%v{i} = select i1 {none}, i32 -1, i32 {n}"));
@@ -1812,7 +2348,14 @@ impl<'a> Em<'a> {
                     }
                     _ => return Err("a unary dx.op the AIR emitter does not know"),
                 };
-                self.simple(i, &format!("air.fast_{name}.f32"), "float", &[x], PURE, true);
+                self.simple(
+                    i,
+                    &format!("air.fast_{name}.f32"),
+                    "float",
+                    &[x],
+                    PURE,
+                    true,
+                );
                 Ok(())
             }
             "binary" => {
@@ -1883,16 +2426,24 @@ impl<'a> Em<'a> {
                     let dynamic = self.val(args[2]);
                     return self.members_from(i, |e, k| {
                         Ok(match row {
-                            Some(row) if (row as u32) * 4 + k < dwords => e.constant_load("%ab", (row as u32 * 4 + k) * 4, "i32", false),
+                            Some(row) if (row as u32) * 4 + k < dwords => {
+                                e.constant_load("%ab", (row as u32 * 4 + k) * 4, "i32", false)
+                            }
                             Some(_) => "0".to_owned(),
                             None => {
                                 let at = e.ins(&format!("shl i32 {dynamic}, 2"));
                                 let at = e.ins(&format!("or i32 {at}, {k}"));
                                 let f = e.declare("air.min.u.i32", "i32", "i32, i32", PURE);
-                                let at = e.ins(&format!("call i32 {f}(i32 {at}, i32 {})", dwords.saturating_sub(1)));
+                                let at = e.ins(&format!(
+                                    "call i32 {f}(i32 {at}, i32 {})",
+                                    dwords.saturating_sub(1)
+                                ));
                                 let at = e.ins(&format!("zext i32 {at} to i64"));
-                                let base = e.ins("bitcast i8 addrspace(2)* %ab to i32 addrspace(2)*");
-                                let p = e.ins(&format!("getelementptr inbounds i32, i32 addrspace(2)* {base}, i64 {at}"));
+                                let base =
+                                    e.ins("bitcast i8 addrspace(2)* %ab to i32 addrspace(2)*");
+                                let p = e.ins(&format!(
+                                    "getelementptr inbounds i32, i32 addrspace(2)* {base}, i64 {at}"
+                                ));
                                 let inv = e.invariant();
                                 e.ins(&format!("load i32, i32 addrspace(2)* {p}, align 4{inv}"))
                             }
@@ -1902,7 +2453,11 @@ impl<'a> Em<'a> {
                 let buffer = self.buffer(&h)?;
                 let row = self.val(args[2]);
                 let at = self.ins(&format!("shl i32 {row}, 4"));
-                let inv = if ablate_air("cb") { ", !invariant.load !98" } else { "" };
+                let inv = if ablate_air("cb") {
+                    ", !invariant.load !98"
+                } else {
+                    ""
+                };
                 if !merged_loads() {
                     return self.members_from(i, |e, k| {
                         let at = e.ins(&format!("add i32 {at}, {}", 4 * k));
@@ -1911,9 +2466,13 @@ impl<'a> Em<'a> {
                         Ok(e.kept(&ok, v))
                     });
                 }
-                let first = self.last_member(i, 15).map(|last| self.dwords_load(&buffer, &at, last));
+                let first = self
+                    .last_member(i, 15)
+                    .map(|last| self.dwords_load(&buffer, &at, last));
                 self.members_from(i, |e, k| {
-                    let Some((first, ok)) = &first else { return Ok("0".to_owned()) };
+                    let Some((first, ok)) = &first else {
+                        return Ok("0".to_owned());
+                    };
                     let p = e.dword_of(first, k);
                     let v = e.ins(&format!("load i32, i32 addrspace(1)* {p}, align 4{inv}"));
                     Ok(e.kept(ok, v))
@@ -1923,7 +2482,10 @@ impl<'a> Em<'a> {
                 let h = self.handle(args[1])?;
                 // Direct bind: what the host's side buffer of strides and view addresses
                 // holds for a slot is in the slot's own record.
-                if self.cfg.direct_bind && self.cfg.direct_strides && h.source == Source::RootSrv(SLOT_STRIDES) {
+                if self.cfg.direct_bind
+                    && self.cfg.direct_strides
+                    && h.source == Source::RootSrv(SLOT_STRIDES)
+                {
                     return self.direct_slot_words(i, args[2]);
                 }
                 let at = self.offset(&h, args[2], args[3]);
@@ -1934,15 +2496,23 @@ impl<'a> Em<'a> {
                         if mask >> k & 1 == 0 {
                             return Ok("0".to_owned());
                         }
-                        let at = if k == 0 { at.clone() } else { e.ins(&format!("add i32 {at}, {}", 4 * k)) };
+                        let at = if k == 0 {
+                            at.clone()
+                        } else {
+                            e.ins(&format!("add i32 {at}, {}", 4 * k))
+                        };
                         let (p, ok) = e.dwords_load(&buffer, &at, 0);
                         let v = e.ins(&format!("load i32, i32 addrspace(1)* {p}, align 4"));
                         Ok(e.kept(&ok, v))
                     });
                 }
-                let first = self.last_member(i, mask).map(|last| self.dwords_load(&buffer, &at, last));
+                let first = self
+                    .last_member(i, mask)
+                    .map(|last| self.dwords_load(&buffer, &at, last));
                 self.members_from(i, |e, k| {
-                    let Some((first, ok)) = first.as_ref().filter(|_| mask >> k & 1 != 0) else { return Ok("0".to_owned()) };
+                    let Some((first, ok)) = first.as_ref().filter(|_| mask >> k & 1 != 0) else {
+                        return Ok("0".to_owned());
+                    };
                     let p = e.dword_of(first, k);
                     let v = e.ins(&format!("load i32, i32 addrspace(1)* {p}, align 4"));
                     Ok(e.kept(ok, v))
@@ -1954,7 +2524,8 @@ impl<'a> Em<'a> {
                 let mask = m.int_value(args[8]).unwrap_or(15) as u32;
                 let buffer = self.buffer(&h)?;
                 let stored = mask & 15;
-                let first = (merged_loads() && stored != 0).then(|| self.dwords(&buffer, &at, 31 - stored.leading_zeros(), true));
+                let first = (merged_loads() && stored != 0)
+                    .then(|| self.dwords(&buffer, &at, 31 - stored.leading_zeros(), true));
                 for k in 0..4u32 {
                     if mask >> k & 1 == 0 {
                         continue;
@@ -1963,7 +2534,11 @@ impl<'a> Em<'a> {
                     let p = match &first {
                         Some(first) => self.dword_of(first, k),
                         None => {
-                            let to = if k == 0 { at.clone() } else { self.ins(&format!("add i32 {at}, {}", 4 * k)) };
+                            let to = if k == 0 {
+                                at.clone()
+                            } else {
+                                self.ins(&format!("add i32 {at}, {}", 4 * k))
+                            };
                             self.dword(&buffer, &to, true)
                         }
                     };
@@ -1983,20 +2558,56 @@ impl<'a> Em<'a> {
                     let f = self.declare(&format!("air.fence_{name}"), "void", &ty, PLAIN);
                     self.line(&format!("call void {f}({ty} {t})"));
                 }
-                let level = if base == "bufferLoad" || self.is_undef(args[2]) { "0".to_owned() } else { self.val(args[2]) };
-                let coords = if base == "bufferLoad" { &args[2..3] } else { &args[3..6] };
+                let level = if base == "bufferLoad" || self.is_undef(args[2]) {
+                    "0".to_owned()
+                } else {
+                    self.val(args[2])
+                };
+                let coords = if base == "bufferLoad" {
+                    &args[2..3]
+                } else {
+                    &args[3..6]
+                };
                 let (ct, mut at) = self.texel_at(kind, coords)?;
                 if kind == 10 {
                     let first = self.typed_buffer_first(&tex_entry);
                     at = self.ins(&format!("add i32 {at}, {first}"));
                 }
-                let slice = |e: &Self, v: V| if e.is_undef(v) { "0".to_owned() } else { e.val(v) };
+                let slice = |e: &Self, v: V| {
+                    if e.is_undef(v) {
+                        "0".to_owned()
+                    } else {
+                        e.val(v)
+                    }
+                };
                 let (params, list) = match kind {
-                    10 => (format!("{ty}, i32, i32"), format!("{ty} {t}, i32 {at}, i32 {access}")),
-                    1 | 2 | 3 | 4 => (format!("{ty}, {ct}, i32, i32"), format!("{ty} {t}, {ct} {at}, i32 {level}, i32 {access}")),
-                    6 => (format!("{ty}, i32, i32, i32, i32"), format!("{ty} {t}, i32 {at}, i32 {}, i32 {level}, i32 {access}", slice(self, args[4]))),
-                    7 | 8 => (format!("{ty}, {ct}, i32, i32, i32"), format!("{ty} {t}, {ct} {at}, i32 {}, i32 {level}, i32 {access}", slice(self, args[5]))),
-                    _ => return Err("a texel read of a texture shape the AIR emitter does not know"),
+                    10 => (
+                        format!("{ty}, i32, i32"),
+                        format!("{ty} {t}, i32 {at}, i32 {access}"),
+                    ),
+                    1 | 2 | 3 | 4 => (
+                        format!("{ty}, {ct}, i32, i32"),
+                        format!("{ty} {t}, {ct} {at}, i32 {level}, i32 {access}"),
+                    ),
+                    6 => (
+                        format!("{ty}, i32, i32, i32, i32"),
+                        format!(
+                            "{ty} {t}, i32 {at}, i32 {}, i32 {level}, i32 {access}",
+                            slice(self, args[4])
+                        ),
+                    ),
+                    7 | 8 => (
+                        format!("{ty}, {ct}, i32, i32, i32"),
+                        format!(
+                            "{ty} {t}, {ct} {at}, i32 {}, i32 {level}, i32 {access}",
+                            slice(self, args[5])
+                        ),
+                    ),
+                    _ => {
+                        return Err(
+                            "a texel read of a texture shape the AIR emitter does not know",
+                        );
+                    }
                 };
                 let ret = format!("{{ {vt}, i8 }}");
                 let f = self.declare(&format!("air.read_{name}.{suffix}"), &ret, &params, READS);
@@ -2009,23 +2620,64 @@ impl<'a> Em<'a> {
                 let kind = h.kind();
                 let (name, ty, t, tex_entry) = self.texture(&h, false)?;
                 let (suffix, vt) = Self::texel_type(h.elem());
-                let (coords, values) = if base == "bufferStore" { (&args[2..3], &args[4..8]) } else { (&args[2..5], &args[5..9]) };
-                let parts: Vec<String> = if vt == "<4 x float>" { values.iter().map(|&v| self.as_float(v)).collect() } else { values.iter().map(|&v| self.bits(v)).collect::<R<_>>()? };
+                let (coords, values) = if base == "bufferStore" {
+                    (&args[2..3], &args[4..8])
+                } else {
+                    (&args[2..5], &args[5..9])
+                };
+                let parts: Vec<String> = if vt == "<4 x float>" {
+                    values.iter().map(|&v| self.as_float(v)).collect()
+                } else {
+                    values.iter().map(|&v| self.bits(v)).collect::<R<_>>()?
+                };
                 let texel = self.vector(if vt == "<4 x float>" { "float" } else { "i32" }, &parts);
                 let (ct, mut at) = self.texel_at(kind, coords)?;
                 if kind == 10 {
                     let first = self.typed_buffer_first(&tex_entry);
                     at = self.ins(&format!("add i32 {at}, {first}"));
                 }
-                let slice = |e: &Self, v: V| if e.is_undef(v) { "0".to_owned() } else { e.val(v) };
-                let (params, list) = match kind {
-                    10 => (format!("{ty}, i32, {vt}, i32"), format!("{ty} {t}, i32 {at}, {vt} {texel}, i32 3")),
-                    1 | 2 | 4 => (format!("{ty}, {ct}, {vt}, i32, i32"), format!("{ty} {t}, {ct} {at}, {vt} {texel}, i32 0, i32 3")),
-                    6 => (format!("{ty}, i32, i32, {vt}, i32, i32"), format!("{ty} {t}, i32 {at}, i32 {}, {vt} {texel}, i32 0, i32 3", slice(self, args[3]))),
-                    7 => (format!("{ty}, {ct}, i32, {vt}, i32, i32"), format!("{ty} {t}, {ct} {at}, i32 {}, {vt} {texel}, i32 0, i32 3", slice(self, args[4]))),
-                    _ => return Err("a texel store to a texture shape the AIR emitter does not know"),
+                let slice = |e: &Self, v: V| {
+                    if e.is_undef(v) {
+                        "0".to_owned()
+                    } else {
+                        e.val(v)
+                    }
                 };
-                let f = self.declare(&format!("air.write_{name}.{suffix}"), "void", &params, WRITES);
+                let (params, list) = match kind {
+                    10 => (
+                        format!("{ty}, i32, {vt}, i32"),
+                        format!("{ty} {t}, i32 {at}, {vt} {texel}, i32 3"),
+                    ),
+                    1 | 2 | 4 => (
+                        format!("{ty}, {ct}, {vt}, i32, i32"),
+                        format!("{ty} {t}, {ct} {at}, {vt} {texel}, i32 0, i32 3"),
+                    ),
+                    6 => (
+                        format!("{ty}, i32, i32, {vt}, i32, i32"),
+                        format!(
+                            "{ty} {t}, i32 {at}, i32 {}, {vt} {texel}, i32 0, i32 3",
+                            slice(self, args[3])
+                        ),
+                    ),
+                    7 => (
+                        format!("{ty}, {ct}, i32, {vt}, i32, i32"),
+                        format!(
+                            "{ty} {t}, {ct} {at}, i32 {}, {vt} {texel}, i32 0, i32 3",
+                            slice(self, args[4])
+                        ),
+                    ),
+                    _ => {
+                        return Err(
+                            "a texel store to a texture shape the AIR emitter does not know",
+                        );
+                    }
+                };
+                let f = self.declare(
+                    &format!("air.write_{name}.{suffix}"),
+                    "void",
+                    &params,
+                    WRITES,
+                );
                 self.line(&format!("call void {f}({list})"));
                 Ok(())
             }
@@ -2035,11 +2687,21 @@ impl<'a> Em<'a> {
                 if matches!(kind, 11 | 12 | 13) {
                     let buffer = self.buffer(&h)?;
                     let len = buffer.1.ok_or("the size of a root view, which has none")?;
-                    let size = if kind == 12 && h.props1 != 0 { self.ins(&format!("udiv i32 {len}, {}", h.props1)) } else { len };
-                    return self.members_from(i, |_, k| Ok(if k == 0 { size.clone() } else { "0".to_owned() }));
+                    let size = if kind == 12 && h.props1 != 0 {
+                        self.ins(&format!("udiv i32 {len}, {}", h.props1))
+                    } else {
+                        len
+                    };
+                    return self.members_from(i, |_, k| {
+                        Ok(if k == 0 { size.clone() } else { "0".to_owned() })
+                    });
                 }
                 let (name, ty, t, tex_entry) = self.texture(&h, false)?;
-                let level = if self.is_undef(args[2]) { "0".to_owned() } else { self.val(args[2]) };
+                let level = if self.is_undef(args[2]) {
+                    "0".to_owned()
+                } else {
+                    self.val(args[2])
+                };
                 let f = self.declare(&format!("air.is_null_{name}"), "i1", &ty, READS);
                 let none = self.ins(&format!("call i1 {f}({ty} {t})"));
                 let first = (kind == 10).then(|| self.typed_buffer_first(&tex_entry));
@@ -2058,8 +2720,21 @@ impl<'a> Em<'a> {
                         return Ok("0".to_owned());
                     }
                     let with_level = levelled && matches!(w, "width" | "height" | "depth");
-                    let f = e.declare(&format!("air.get_{w}_{name}"), "i32", &if with_level { format!("{ty}, i32") } else { ty.clone() }, READS);
-                    let mut n = e.ins(&if with_level { format!("call i32 {f}({ty} {t}, i32 {level})") } else { format!("call i32 {f}({ty} {t})") });
+                    let f = e.declare(
+                        &format!("air.get_{w}_{name}"),
+                        "i32",
+                        &if with_level {
+                            format!("{ty}, i32")
+                        } else {
+                            ty.clone()
+                        },
+                        READS,
+                    );
+                    let mut n = e.ins(&if with_level {
+                        format!("call i32 {f}({ty} {t}, i32 {level})")
+                    } else {
+                        format!("call i32 {f}({ty} {t})")
+                    });
                     if let Some(first) = &first {
                         n = e.ins(&format!("sub i32 {n}, {first}"));
                     }
@@ -2067,20 +2742,49 @@ impl<'a> Em<'a> {
                     Ok(e.ins(&format!("select i1 {none}, i32 0, i32 {n}")))
                 })
             }
-            "sample" | "sampleBias" | "sampleLevel" | "sampleGrad" | "sampleCmp" | "sampleCmpLevelZero" | "textureGather" | "calculateLOD" => self.sample(i, base, args),
+            "sample" | "sampleBias" | "sampleLevel" | "sampleGrad" | "sampleCmp"
+            | "sampleCmpLevelZero" | "textureGather" | "calculateLOD" => self.sample(i, base, args),
             "loadInput" => {
                 let id = m.int_value(args[1]).ok_or("an input chosen at run time")? as usize;
-                let col = m.int_value(args[3]).ok_or("an input's column chosen at run time")? as usize;
-                let e = self.s.inputs.get(id).ok_or("an input the signature does not have")?;
+                let col = m
+                    .int_value(args[3])
+                    .ok_or("an input's column chosen at run time")?
+                    as usize;
+                let e = self
+                    .s
+                    .inputs
+                    .get(id)
+                    .ok_or("an input the signature does not have")?;
                 let (scalar, ty, _) = sig_types(e);
-                let part = |em: &mut Self, vector: &str, ty: &str, n: usize, idx: usize| if n <= 1 { vector.to_owned() } else { em.ins(&format!("extractelement {ty} {vector}, i64 {}", idx.min(n - 1))) };
+                let part = |em: &mut Self, vector: &str, ty: &str, n: usize, idx: usize| {
+                    if n <= 1 {
+                        vector.to_owned()
+                    } else {
+                        em.ins(&format!(
+                            "extractelement {ty} {vector}, i64 {}",
+                            idx.min(n - 1)
+                        ))
+                    }
+                };
                 // The value and its type.
                 let (x, have) = match (self.stage, e.kind) {
-                    (Stage::Vertex, 0) => (part(self, &format!("%in{id}"), &ty, usize::from(e.cols), col), scalar),
+                    (Stage::Vertex, 0) => (
+                        part(self, &format!("%in{id}"), &ty, usize::from(e.cols), col),
+                        scalar,
+                    ),
                     (Stage::Fragment, 0) => {
-                        let &(slot_idx, col_off) = self.frag_in_map.get(&id).ok_or("a fragment input not in any packed slot")?;
+                        let &(slot_idx, col_off) = self
+                            .frag_in_map
+                            .get(&id)
+                            .ok_or("a fragment input not in any packed slot")?;
                         let slot = self.frag_in_slots[slot_idx].clone();
-                        let raw = part(self, &format!("%ins{slot_idx}"), &slot.ty, slot.cols, col_off + col);
+                        let raw = part(
+                            self,
+                            &format!("%ins{slot_idx}"),
+                            &slot.ty,
+                            slot.cols,
+                            col_off + col,
+                        );
                         match slot.scalar {
                             "half" => (self.ins(&format!("fpext half {raw} to float")), "float"),
                             "i16" => {
@@ -2114,12 +2818,22 @@ impl<'a> Em<'a> {
                 self.line(&format!("%v{i} = {text}"));
                 Ok(())
             }
-            "attributeAtVertex" => Err("an input read at a named vertex, which Metal does not have"),
+            "attributeAtVertex" => {
+                Err("an input read at a named vertex, which Metal does not have")
+            }
             "storeOutput" | "storeVertexOutput" | "storePrimitiveOutput" => {
                 let id = m.int_value(args[1]).ok_or("an output chosen at run time")? as usize;
-                let col = m.int_value(args[3]).ok_or("an output's column chosen at run time")? as usize;
+                let col = m
+                    .int_value(args[3])
+                    .ok_or("an output's column chosen at run time")?
+                    as usize;
                 let primitive = base == "storePrimitiveOutput";
-                let e = if primitive { self.s.prims.get(id) } else { self.s.outputs.get(id) }.ok_or("an output the signature does not have")?;
+                let e = if primitive {
+                    self.s.prims.get(id)
+                } else {
+                    self.s.outputs.get(id)
+                }
+                .ok_or("an output the signature does not have")?;
                 // (Metal has no cull distances: such a store is left out)
                 if e.kind == 7 {
                     return Ok(());
@@ -2129,13 +2843,25 @@ impl<'a> Em<'a> {
                     4 | 5 | 14 | 20 => "i32",
                     _ => sig_types(e).0,
                 };
-                let x = if scalar == "float" { self.as_float(args[4]) } else { self.bits(args[4])? };
+                let x = if scalar == "float" {
+                    self.as_float(args[4])
+                } else {
+                    self.bits(args[4])?
+                };
                 if self.stage == Stage::Mesh {
                     let index = self.val(args[5]);
                     let (key, dst_col) = if e.kind == 0 {
-                        let map = if primitive { &self.prim_out_map } else { &self.vtx_out_map };
-                        let &(slot_idx, col_off) = map.get(&id).ok_or("a mesh output not in any packed slot")?;
-                        (MeshPending::Slot(primitive, slot_idx), (col_off + col).min(3))
+                        let map = if primitive {
+                            &self.prim_out_map
+                        } else {
+                            &self.vtx_out_map
+                        };
+                        let &(slot_idx, col_off) =
+                            map.get(&id).ok_or("a mesh output not in any packed slot")?;
+                        (
+                            MeshPending::Slot(primitive, slot_idx),
+                            (col_off + col).min(3),
+                        )
                     } else {
                         (MeshPending::Sys(primitive, id), col.min(3))
                     };
@@ -2148,25 +2874,46 @@ impl<'a> Em<'a> {
                     };
                     self.pending[at].2[dst_col] = Some(x);
                 } else {
-                    self.stores.entry((false, id, col.min(3))).or_default().insert(b, x);
+                    self.stores
+                        .entry((false, id, col.min(3)))
+                        .or_default()
+                        .insert(b, x);
                 }
                 Ok(())
             }
             "setMeshOutputCounts" => {
                 let n = self.val(args[2]);
                 let mt = "%struct._mesh_t addrspace(7)*";
-                let f = self.declare("air.set_primitive_count_mesh", "void", &format!("{mt}, i32"), NONE);
+                let f = self.declare(
+                    "air.set_primitive_count_mesh",
+                    "void",
+                    &format!("{mt}, i32"),
+                    NONE,
+                );
                 self.line(&format!("call void {f}({mt} %mesh, i32 {n})"));
                 Ok(())
             }
             "emitIndices" => {
                 let p = self.val(args[1]);
-                let per = if self.s.mesh.is_some_and(|ms| ms.topology == 1) { 2 } else { 3 };
+                let per = if self.s.mesh.is_some_and(|ms| ms.topology == 1) {
+                    2
+                } else {
+                    3
+                };
                 let mt = "%struct._mesh_t addrspace(7)*";
-                let f = self.declare("air.set_index_mesh", "void", &format!("{mt}, i32, i8"), NONE);
+                let f = self.declare(
+                    "air.set_index_mesh",
+                    "void",
+                    &format!("{mt}, i32, i8"),
+                    NONE,
+                );
                 let first = self.ins(&format!("mul i32 {p}, {per}"));
                 for k in 0..per {
-                    let at = if k == 0 { first.clone() } else { self.ins(&format!("add i32 {first}, {k}")) };
+                    let at = if k == 0 {
+                        first.clone()
+                    } else {
+                        self.ins(&format!("add i32 {first}, {k}"))
+                    };
                     let v = self.val(args[2 + k]);
                     let v = self.ins(&format!("trunc i32 {v} to i8"));
                     self.line(&format!("call void {f}({mt} %mesh, i32 {at}, i8 {v})"));
@@ -2182,7 +2929,14 @@ impl<'a> Em<'a> {
         let h = self.handle(args[1])?;
         let exchange = base == "atomicCompareExchange";
         let coords = if exchange { 2 } else { 3 };
-        let op = if exchange { None } else { Some(m.int_value(args[2]).ok_or("an atomic operation chosen at run time")?) };
+        let op = if exchange {
+            None
+        } else {
+            Some(
+                m.int_value(args[2])
+                    .ok_or("an atomic operation chosen at run time")?,
+            )
+        };
         // (name, signed)
         let named = |op: i64| -> R<(&'static str, bool)> {
             Ok(match op {
@@ -2212,16 +2966,30 @@ impl<'a> Em<'a> {
                     let _ = writeln!(self.entry, "  {slot} = alloca i32, align 4");
                     let (expected, new) = (self.val(args[5]), self.val(args[6]));
                     self.line(&format!("store i32 {expected}, i32* {slot}, align 4"));
-                    let f = self.declare("air.atomic.global.cmpxchg.weak.i32", "i32", &format!("{pt}, i32*, i32, i32, i32, i32, i1"), MEMORY);
+                    let f = self.declare(
+                        "air.atomic.global.cmpxchg.weak.i32",
+                        "i32",
+                        &format!("{pt}, i32*, i32, i32, i32, i32, i1"),
+                        MEMORY,
+                    );
                     self.ins(&format!("call i32 {f}({pt} {p}, i32* {slot}, i32 {new}, i32 0, i32 0, i32 2, i1 true)"));
                     self.ins(&format!("load i32, i32* {slot}, align 4"))
                 }
                 Some(op) => {
                     let (name, signed) = named(op)?;
                     let v = self.val(args[6]);
-                    let full = if name == "xchg" { "air.atomic.global.xchg.i32".to_owned() } else { format!("air.atomic.global.{name}.{}.i32", if signed { "s" } else { "u" }) };
+                    let full = if name == "xchg" {
+                        "air.atomic.global.xchg.i32".to_owned()
+                    } else {
+                        format!(
+                            "air.atomic.global.{name}.{}.i32",
+                            if signed { "s" } else { "u" }
+                        )
+                    };
                     let f = self.declare(&full, "i32", &format!("{pt}, i32, i32, i32, i1"), MEMORY);
-                    self.ins(&format!("call i32 {f}({pt} {p}, i32 {v}, i32 0, i32 2, i1 true)"))
+                    self.ins(&format!(
+                        "call i32 {f}({pt} {p}, i32 {v}, i32 0, i32 2, i1 true)"
+                    ))
                 }
             };
             if !void {
@@ -2242,12 +3010,23 @@ impl<'a> Em<'a> {
             let f = match op {
                 Some(7) => "max",
                 Some(6) => "min",
-                _ => return Err("a 64-bit atomic other than the unsigned maximum and minimum, which Metal does not have"),
+                _ => {
+                    return Err(
+                        "a 64-bit atomic other than the unsigned maximum and minimum, which Metal does not have",
+                    );
+                }
             };
             let v = self.val(args[6]);
             let texel = self.vector("i64", &[v.clone(), v.clone(), v.clone(), v]);
-            let f = self.declare(&format!("air.atomic_{f}_explicit_{name}.u.v4i64"), "void", &format!("{ty}, {ct}{slice_type}, <4 x i64>, i32, i32"), MEMORY);
-            self.line(&format!("call void {f}({ty} {t}, {ct} {at}{slice}, <4 x i64> {texel}, i32 0, i32 3)"));
+            let f = self.declare(
+                &format!("air.atomic_{f}_explicit_{name}.u.v4i64"),
+                "void",
+                &format!("{ty}, {ct}{slice_type}, <4 x i64>, i32, i32"),
+                MEMORY,
+            );
+            self.line(&format!(
+                "call void {f}({ty} {t}, {ct} {at}{slice}, <4 x i64> {texel}, i32 0, i32 3)"
+            ));
             // (what the program gets back: nothing reads it where the title uses these)
             if !void {
                 self.line(&format!("%v{i} = or i64 0, 0"));
@@ -2259,10 +3038,25 @@ impl<'a> Em<'a> {
                 let slot = self.fresh();
                 let _ = writeln!(self.entry, "  {slot} = alloca <4 x i32>, align 16");
                 let (expected, new) = (self.val(args[5]), self.val(args[6]));
-                let e4 = self.vector("i32", &[expected.clone(), expected.clone(), expected.clone(), expected]);
+                let e4 = self.vector(
+                    "i32",
+                    &[
+                        expected.clone(),
+                        expected.clone(),
+                        expected.clone(),
+                        expected,
+                    ],
+                );
                 let n4 = self.vector("i32", &[new.clone(), new.clone(), new.clone(), new]);
-                self.line(&format!("store <4 x i32> {e4}, <4 x i32>* {slot}, align 16"));
-                let f = self.declare(&format!("air.atomic_compare_exchange_weak_explicit_{name}.u.v4i32"), "i1", &format!("{ty}, {ct}{slice_type}, <4 x i32>*, <4 x i32>, i32, i32, i32"), MEMORY);
+                self.line(&format!(
+                    "store <4 x i32> {e4}, <4 x i32>* {slot}, align 16"
+                ));
+                let f = self.declare(
+                    &format!("air.atomic_compare_exchange_weak_explicit_{name}.u.v4i32"),
+                    "i1",
+                    &format!("{ty}, {ct}{slice_type}, <4 x i32>*, <4 x i32>, i32, i32, i32"),
+                    MEMORY,
+                );
                 self.ins(&format!("call i1 {f}({ty} {t}, {ct} {at}{slice}, <4 x i32>* {slot}, <4 x i32> {n4}, i32 0, i32 0, i32 3)"));
                 self.ins(&format!("load <4 x i32>, <4 x i32>* {slot}, align 16"))
             }
@@ -2270,8 +3064,20 @@ impl<'a> Em<'a> {
                 let (op, signed) = named(op)?;
                 let v = self.val(args[6]);
                 let texel = self.vector("i32", &[v.clone(), v.clone(), v.clone(), v]);
-                let full = if op == "xchg" { format!("air.atomic_exchange_explicit_{name}.u.v4i32") } else { format!("air.atomic_fetch_{op}_explicit_{name}.{}.v4i32", if signed { "s" } else { "u" }) };
-                let f = self.declare(&full, "<4 x i32>", &format!("{ty}, {ct}{slice_type}, <4 x i32>, i32, i32"), MEMORY);
+                let full = if op == "xchg" {
+                    format!("air.atomic_exchange_explicit_{name}.u.v4i32")
+                } else {
+                    format!(
+                        "air.atomic_fetch_{op}_explicit_{name}.{}.v4i32",
+                        if signed { "s" } else { "u" }
+                    )
+                };
+                let f = self.declare(
+                    &full,
+                    "<4 x i32>",
+                    &format!("{ty}, {ct}{slice_type}, <4 x i32>, i32, i32"),
+                    MEMORY,
+                );
                 self.ins(&format!("call <4 x i32> {f}({ty} {t}, {ct} {at}{slice}, <4 x i32> {texel}, i32 0, i32 3)"))
             }
         };
@@ -2315,15 +3121,29 @@ impl<'a> Em<'a> {
         let mut outputs: Vec<String> = Vec::new();
         let mut ret_types: Vec<String> = Vec::new();
         let mut ret_fields: Vec<RetField> = Vec::new();
-        let named = |ty: &str, name: &str| format!(r#"!"air.arg_type_name", !"{ty}", !"air.arg_name", !"{name}""#);
-        let push = |params: &mut Vec<(String, String)>, md: &mut Vec<String>, ty: &str, name: &str, what: &str, type_name: &str| {
+        let named = |ty: &str, name: &str| {
+            format!(r#"!"air.arg_type_name", !"{ty}", !"air.arg_name", !"{name}""#)
+        };
+        let push = |params: &mut Vec<(String, String)>,
+                    md: &mut Vec<String>,
+                    ty: &str,
+                    name: &str,
+                    what: &str,
+                    type_name: &str| {
             let n = params.len();
             params.push((ty.to_owned(), name.to_owned()));
-            md.push(format!("!{{i32 {n}, {what}, {}}}", named(type_name, &name[1..])));
+            md.push(format!(
+                "!{{i32 {n}, {what}, {}}}",
+                named(type_name, &name[1..])
+            ));
         };
         let threads = s.threads.unwrap_or([1, 1, 1]);
         let buffers = |params: &mut Vec<(String, String)>, md: &mut Vec<String>| {
-            for (ty, name, at) in [("top_level_global_ab", "%a_ab", 2), ("res_desc_heap_ab", "%a_rh", 0), ("smp_desc_heap_ab", "%a_sh", 1)] {
+            for (ty, name, at) in [
+                ("top_level_global_ab", "%a_ab", 2),
+                ("res_desc_heap_ab", "%a_rh", 0),
+                ("smp_desc_heap_ab", "%a_sh", 1),
+            ] {
                 let n = params.len();
                 params.push((format!("%struct.{ty} addrspace(2)*"), name.to_owned()));
                 md.push(format!(r#"!{{i32 {n}, !"air.indirect_buffer", !"air.location_index", i32 {at}, i32 1, !"air.read", !"air.address_space", i32 2, !"air.struct_type_info", !{{}}, !"air.arg_type_name", !"struct.{ty}", !"air.arg_name", !"struct.{ty}"}}"#));
@@ -2332,53 +3152,145 @@ impl<'a> Em<'a> {
         let kind_md = match self.stage {
             Stage::Compute | Stage::Mesh => {
                 if self.stage == Stage::Mesh {
-                    params.push(("%struct._mesh_t addrspace(7)*".to_owned(), "%mesh".to_owned()));
+                    params.push((
+                        "%struct._mesh_t addrspace(7)*".to_owned(),
+                        "%mesh".to_owned(),
+                    ));
                     self.types.insert("%struct._mesh_t".to_owned());
                     md.push(String::new());
                 }
-                push(&mut params, &mut md, "<3 x i32>", "%lid", r#"!"air.thread_position_in_threadgroup""#, "uint3");
-                push(&mut params, &mut md, "<3 x i32>", "%gid", r#"!"air.threadgroup_position_in_grid""#, "uint3");
-                push(&mut params, &mut md, "i32", "%flat", r#"!"air.thread_index_in_threadgroup""#, "uint");
+                push(
+                    &mut params,
+                    &mut md,
+                    "<3 x i32>",
+                    "%lid",
+                    r#"!"air.thread_position_in_threadgroup""#,
+                    "uint3",
+                );
+                push(
+                    &mut params,
+                    &mut md,
+                    "<3 x i32>",
+                    "%gid",
+                    r#"!"air.threadgroup_position_in_grid""#,
+                    "uint3",
+                );
+                push(
+                    &mut params,
+                    &mut md,
+                    "i32",
+                    "%flat",
+                    r#"!"air.thread_index_in_threadgroup""#,
+                    "uint",
+                );
                 if self.uses_lane {
-                    push(&mut params, &mut md, "i32", "%lane", r#"!"air.thread_index_in_simdgroup""#, "uint");
+                    push(
+                        &mut params,
+                        &mut md,
+                        "i32",
+                        "%lane",
+                        r#"!"air.thread_index_in_simdgroup""#,
+                        "uint",
+                    );
                 }
                 buffers(&mut params, &mut md);
-                if self.stage == Stage::Mesh { "air.mesh" } else { "air.kernel" }
+                if self.stage == Stage::Mesh {
+                    "air.mesh"
+                } else {
+                    "air.kernel"
+                }
             }
             Stage::Vertex => {
                 let mut location = 11;
                 for (id, e) in s.inputs.iter().enumerate() {
                     if e.kind == 0 {
                         let (_, ty, type_name) = sig_types(e);
-                        push(&mut params, &mut md, &ty, &format!("%in{id}"), &format!(r#"!"air.vertex_input", !"air.location_index", i32 {location}, i32 1"#), &type_name);
+                        push(
+                            &mut params,
+                            &mut md,
+                            &ty,
+                            &format!("%in{id}"),
+                            &format!(
+                                r#"!"air.vertex_input", !"air.location_index", i32 {location}, i32 1"#
+                            ),
+                            &type_name,
+                        );
                         location += 1;
                     }
                 }
-                push(&mut params, &mut md, "i32", "%vid", r#"!"air.vertex_id""#, "uint");
-                push(&mut params, &mut md, "i32", "%iid", r#"!"air.instance_id""#, "uint");
-                push(&mut params, &mut md, "i32", "%bv", r#"!"air.base_vertex""#, "uint");
-                push(&mut params, &mut md, "i32", "%bi", r#"!"air.base_instance""#, "uint");
-                let _ = writeln!(self.entry, "  %svid = sub i32 %vid, %bv\n  %siid = sub i32 %iid, %bi");
+                push(
+                    &mut params,
+                    &mut md,
+                    "i32",
+                    "%vid",
+                    r#"!"air.vertex_id""#,
+                    "uint",
+                );
+                push(
+                    &mut params,
+                    &mut md,
+                    "i32",
+                    "%iid",
+                    r#"!"air.instance_id""#,
+                    "uint",
+                );
+                push(
+                    &mut params,
+                    &mut md,
+                    "i32",
+                    "%bv",
+                    r#"!"air.base_vertex""#,
+                    "uint",
+                );
+                push(
+                    &mut params,
+                    &mut md,
+                    "i32",
+                    "%bi",
+                    r#"!"air.base_instance""#,
+                    "uint",
+                );
+                let _ = writeln!(
+                    self.entry,
+                    "  %svid = sub i32 %vid, %bv\n  %siid = sub i32 %iid, %bi"
+                );
                 buffers(&mut params, &mut md);
                 // (a vertex stage's position is invariant in every conversion of the converter's that was read)
-                outputs.push(format!(r#"!{{!"air.position", !"air.invariant", {}}}"#, named("float4", "sv_position0")));
+                outputs.push(format!(
+                    r#"!{{!"air.position", !"air.invariant", {}}}"#,
+                    named("float4", "sv_position0")
+                ));
                 ret_types.push("<4 x float>".to_owned());
-                let position = s.outputs.iter().position(|e| e.kind == 3).unwrap_or(usize::MAX);
+                let position = s
+                    .outputs
+                    .iter()
+                    .position(|e| e.kind == 3)
+                    .unwrap_or(usize::MAX);
                 ret_fields.push(RetField::Element(position, 4, "float"));
                 for (slot_idx, slot) in self.vtx_out_slots.iter().enumerate() {
-                    outputs.push(format!(r#"!{{!"air.vertex_output", !"user({})", {}}}"#, slot.name, named(&slot.type_name, &slot.name)));
+                    outputs.push(format!(
+                        r#"!{{!"air.vertex_output", !"user({})", {}}}"#,
+                        slot.name,
+                        named(&slot.type_name, &slot.name)
+                    ));
                     ret_types.push(slot.ty.clone());
                     ret_fields.push(RetField::Slot(slot_idx));
                 }
                 for (id, e) in s.outputs.iter().enumerate() {
                     match e.kind {
                         4 => {
-                            outputs.push(format!(r#"!{{!"air.render_target_array_index", {}}}"#, named("uint", "rt")));
+                            outputs.push(format!(
+                                r#"!{{!"air.render_target_array_index", {}}}"#,
+                                named("uint", "rt")
+                            ));
                             ret_types.push("i32".to_owned());
                             ret_fields.push(RetField::Element(id, 1, "i32"));
                         }
                         5 => {
-                            outputs.push(format!(r#"!{{!"air.viewport_array_index", {}}}"#, named("uint", "vp")));
+                            outputs.push(format!(
+                                r#"!{{!"air.viewport_array_index", {}}}"#,
+                                named("uint", "vp")
+                            ));
                             ret_types.push("i32".to_owned());
                             ret_fields.push(RetField::Element(id, 1, "i32"));
                         }
@@ -2386,7 +3298,12 @@ impl<'a> Em<'a> {
                     }
                 }
                 // Clip distances: one array over the signature's elements, last.
-                let clip: usize = s.outputs.iter().filter(|e| e.kind == 6).map(|e| usize::from(e.cols)).sum();
+                let clip: usize = s
+                    .outputs
+                    .iter()
+                    .filter(|e| e.kind == 6)
+                    .map(|e| usize::from(e.cols))
+                    .sum();
                 if clip > 0 {
                     outputs.push(format!(r#"!{{!"air.clip_distance", !"air.clip_distance_array_size", i32 {clip}, {}}}"#, named("float", "clip")));
                     ret_types.push(format!("[{clip} x float]"));
@@ -2409,53 +3326,136 @@ impl<'a> Em<'a> {
                             _ => r#"!"air.center", !"air.perspective""#,
                         }
                     };
-                    push(&mut params, &mut md, &slot.ty, &format!("%ins{slot_idx}"), &format!(r#"!"air.fragment_input", !"user({})", {interpolation}"#, slot.name), &slot.type_name);
+                    push(
+                        &mut params,
+                        &mut md,
+                        &slot.ty,
+                        &format!("%ins{slot_idx}"),
+                        &format!(
+                            r#"!"air.fragment_input", !"user({})", {interpolation}"#,
+                            slot.name
+                        ),
+                        &slot.type_name,
+                    );
                 }
                 for e in &s.inputs {
                     if e.usage == 0 || e.kind == 0 {
                         continue;
                     }
                     match e.kind {
-                        3 => push(&mut params, &mut md, "<4 x float>", "%pos", r#"!"air.position", !"air.center", !"air.no_perspective""#, "float4"),
-                        4 => push(&mut params, &mut md, "i32", "%rt", r#"!"air.render_target_array_index""#, "uint"),
-                        10 => push(&mut params, &mut md, "i32", "%prim", r#"!"air.primitive_id""#, "uint"),
-                        13 => push(&mut params, &mut md, "i1", "%front", r#"!"air.front_facing""#, "bool"),
-                        14 => push(&mut params, &mut md, "i32", "%cov", r#"!"air.sample_mask_in""#, "uint"),
-                        15 => push(&mut params, &mut md, "i32", "%sid", r#"!"air.sample_id""#, "uint"),
-                        28 => push(&mut params, &mut md, "<3 x float>", "%bary", r#"!"air.barycentric_coord", !"air.center", !"air.perspective""#, "float3"),
+                        3 => push(
+                            &mut params,
+                            &mut md,
+                            "<4 x float>",
+                            "%pos",
+                            r#"!"air.position", !"air.center", !"air.no_perspective""#,
+                            "float4",
+                        ),
+                        4 => push(
+                            &mut params,
+                            &mut md,
+                            "i32",
+                            "%rt",
+                            r#"!"air.render_target_array_index""#,
+                            "uint",
+                        ),
+                        10 => push(
+                            &mut params,
+                            &mut md,
+                            "i32",
+                            "%prim",
+                            r#"!"air.primitive_id""#,
+                            "uint",
+                        ),
+                        13 => push(
+                            &mut params,
+                            &mut md,
+                            "i1",
+                            "%front",
+                            r#"!"air.front_facing""#,
+                            "bool",
+                        ),
+                        14 => push(
+                            &mut params,
+                            &mut md,
+                            "i32",
+                            "%cov",
+                            r#"!"air.sample_mask_in""#,
+                            "uint",
+                        ),
+                        15 => push(
+                            &mut params,
+                            &mut md,
+                            "i32",
+                            "%sid",
+                            r#"!"air.sample_id""#,
+                            "uint",
+                        ),
+                        28 => push(
+                            &mut params,
+                            &mut md,
+                            "<3 x float>",
+                            "%bary",
+                            r#"!"air.barycentric_coord", !"air.center", !"air.perspective""#,
+                            "float3",
+                        ),
                         _ => return Err("a pixel input the AIR emitter does not know"),
                     }
                 }
                 if self.uses_lane {
-                    push(&mut params, &mut md, "i32", "%lane", r#"!"air.thread_index_in_simdgroup""#, "uint");
+                    push(
+                        &mut params,
+                        &mut md,
+                        "i32",
+                        "%lane",
+                        r#"!"air.thread_index_in_simdgroup""#,
+                        "uint",
+                    );
                 }
                 buffers(&mut params, &mut md);
-                let two = self.cfg.dual_source && s.outputs.iter().filter(|e| e.kind == 16).count() > 1;
+                let two =
+                    self.cfg.dual_source && s.outputs.iter().filter(|e| e.kind == 16).count() > 1;
                 let mut depth = false;
                 for (id, e) in s.outputs.iter().enumerate() {
                     let scalar = sig_types(e).0;
                     match e.kind {
                         16 => {
-                            let (target, source) = if two && e.index < 2 { (0, e.index) } else { (e.index, 0) };
+                            let (target, source) = if two && e.index < 2 {
+                                (0, e.index)
+                            } else {
+                                (e.index, 0)
+                            };
                             let type_name = format!("{}4", comp_type(e));
-                            outputs.push(format!(r#"!{{!"air.render_target", i32 {target}, i32 {source}, {}}}"#, named(&type_name, &format!("sv_target{}", e.index))));
+                            outputs.push(format!(
+                                r#"!{{!"air.render_target", i32 {target}, i32 {source}, {}}}"#,
+                                named(&type_name, &format!("sv_target{}", e.index))
+                            ));
                             ret_types.push(format!("<4 x {scalar}>"));
                             ret_fields.push(RetField::Element(id, 4, scalar));
                         }
                         17..=19 if !depth => {
                             depth = true;
                             let how = ["any", "greater", "less"][usize::from(e.kind) - 17];
-                            outputs.push(format!(r#"!{{!"air.depth", !"air.depth_qualifier", !"air.{how}", {}}}"#, named("float", "depth")));
+                            outputs.push(format!(
+                                r#"!{{!"air.depth", !"air.depth_qualifier", !"air.{how}", {}}}"#,
+                                named("float", "depth")
+                            ));
                             ret_types.push("float".to_owned());
                             ret_fields.push(RetField::Element(id, 1, "float"));
                         }
                         20 => {
-                            outputs.push(format!(r#"!{{!"air.stencil", {}}}"#, named("uint", "stencil")));
+                            outputs.push(format!(
+                                r#"!{{!"air.stencil", {}}}"#,
+                                named("uint", "stencil")
+                            ));
                             ret_types.push("i32".to_owned());
                             ret_fields.push(RetField::Element(id, 1, "i32"));
                         }
                         14 => {
-                            outputs.push(format!(r#"!{{!"air.sample_mask", {}}}"#, named("uint", "mask")));
+                            outputs.push(format!(
+                                r#"!{{!"air.sample_mask", {}}}"#,
+                                named("uint", "mask")
+                            ));
                             ret_types.push("i32".to_owned());
                             ret_fields.push(RetField::Element(id, 1, "i32"));
                         }
@@ -2465,11 +3465,19 @@ impl<'a> Em<'a> {
                 "air.fragment"
             }
         };
-        let ret_ty = if ret_types.is_empty() { "void".to_owned() } else { "%ret_ty".to_owned() };
+        let ret_ty = if ret_types.is_empty() {
+            "void".to_owned()
+        } else {
+            "%ret_ty".to_owned()
+        };
 
         let mut text = String::with_capacity(bodies.iter().map(String::len).sum::<usize>() + 8192);
         text.push_str("source_filename = \"xhost\"\ntarget datalayout = \"e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-f64:64:64-v16:16:16-v24:32:32-v32:32:32-v48:64:64-v64:64:64-v96:128:128-v128:128:128-v192:256:256-v256:256:256-v512:512:512-v1024:1024:1024-n8:16:32\"\ntarget triple = \"air64-apple-macosx15.0.0\"\n\n");
-        for ty in ["%struct.top_level_global_ab", "%struct.res_desc_heap_ab", "%struct.smp_desc_heap_ab"] {
+        for ty in [
+            "%struct.top_level_global_ab",
+            "%struct.res_desc_heap_ab",
+            "%struct.smp_desc_heap_ab",
+        ] {
             let _ = writeln!(text, "{ty} = type opaque");
         }
         for ty in &self.types {
@@ -2488,26 +3496,53 @@ impl<'a> Em<'a> {
                     let Const::Aggregate(values) = &m.consts[init as usize].1 else {
                         return Err("a constant table without its values");
                     };
-                    let list: Vec<String> = values.iter().map(|&c| format!("{elem} {}", self.val(V::Const(c)))).collect();
-                    let _ = writeln!(text, "@g{g} = internal unnamed_addr addrspace(2) constant [{n} x {elem}] [{}], align 4", list.join(", "));
+                    let list: Vec<String> = values
+                        .iter()
+                        .map(|&c| format!("{elem} {}", self.val(V::Const(c))))
+                        .collect();
+                    let _ = writeln!(
+                        text,
+                        "@g{g} = internal unnamed_addr addrspace(2) constant [{n} x {elem}] [{}], align 4",
+                        list.join(", ")
+                    );
                 }
                 None => {
                     if matches!(self.stage, Stage::Vertex | Stage::Fragment) {
                         return Err("shared memory outside a compute or mesh program");
                     }
-                    let _ = writeln!(text, "@g{g} = internal addrspace(3) global [{} x {elem}] undef, align 4", (*n).max(1));
+                    let _ = writeln!(
+                        text,
+                        "@g{g} = internal addrspace(3) global [{} x {elem}] undef, align 4",
+                        (*n).max(1)
+                    );
                 }
             }
         }
-        let list: Vec<String> = params.iter().map(|(ty, name)| format!("{ty} {name}")).collect();
+        let list: Vec<String> = params
+            .iter()
+            .map(|(ty, name)| format!("{ty} {name}"))
+            .collect();
         let entry_name = self.entry_name();
-        let _ = writeln!(text, "\ndefine {ret_ty} @{entry_name}({}) local_unnamed_addr {{\nentry:", list.join(", "));
+        let _ = writeln!(
+            text,
+            "\ndefine {ret_ty} @{entry_name}({}) local_unnamed_addr {{\nentry:",
+            list.join(", ")
+        );
         if self.cfg.direct_bind {
             // Buffer 0 is the root block (`direct`): the heap of records, the page
             // table, the texture table, the first page, the buffer of zeros.
             text.push_str("  %ab = bitcast %struct.top_level_global_ab addrspace(2)* %a_ab to i8 addrspace(2)*\n  %rb = bitcast %struct.res_desc_heap_ab addrspace(2)* %a_rh to i8 addrspace(2)*\n  %sh = bitcast %struct.smp_desc_heap_ab addrspace(2)* %a_sh to i8 addrspace(2)*\n");
-            for (name, ty, at) in [("%rh", "i8 addrspace(2)*", direct::ROOT_HEAP), ("%pt", "i64 addrspace(2)*", direct::ROOT_PAGES), ("%tt", "i8 addrspace(2)*", direct::ROOT_TEXTURES), ("%page0", "i64", direct::ROOT_PAGE0), ("%nullb", "i8 addrspace(1)*", direct::ROOT_NULL)] {
-                let _ = writeln!(text, "  {name}.at = getelementptr inbounds i8, i8 addrspace(2)* %rb, i64 {at}\n  {name}.to = bitcast i8 addrspace(2)* {name}.at to {ty} addrspace(2)*\n  {name} = load {ty}, {ty} addrspace(2)* {name}.to, align 8, !invariant.load !97");
+            for (name, ty, at) in [
+                ("%rh", "i8 addrspace(2)*", direct::ROOT_HEAP),
+                ("%pt", "i64 addrspace(2)*", direct::ROOT_PAGES),
+                ("%tt", "i8 addrspace(2)*", direct::ROOT_TEXTURES),
+                ("%page0", "i64", direct::ROOT_PAGE0),
+                ("%nullb", "i8 addrspace(1)*", direct::ROOT_NULL),
+            ] {
+                let _ = writeln!(
+                    text,
+                    "  {name}.at = getelementptr inbounds i8, i8 addrspace(2)* %rb, i64 {at}\n  {name}.to = bitcast i8 addrspace(2)* {name}.at to {ty} addrspace(2)*\n  {name} = load {ty}, {ty} addrspace(2)* {name}.to, align 8, !invariant.load !97"
+                );
             }
         } else {
             text.push_str("  %ab = bitcast %struct.top_level_global_ab addrspace(2)* %a_ab to i8 addrspace(2)*\n  %rh = bitcast %struct.res_desc_heap_ab addrspace(2)* %a_rh to i8 addrspace(2)*\n  %sh = bitcast %struct.smp_desc_heap_ab addrspace(2)* %a_sh to i8 addrspace(2)*\n");
@@ -2517,7 +3552,10 @@ impl<'a> Em<'a> {
         // The value returned at each `ret`: the outputs as stored on the way there.
         let mut rets: HashMap<usize, String> = HashMap::new();
         for b in 0..m.blocks.len() {
-            if !self.reached[b] || !matches!(m.blocks[b].term, Some(Term::Ret)) || ret_types.is_empty() {
+            if !self.reached[b]
+                || !matches!(m.blocks[b].term, Some(Term::Ret))
+                || ret_types.is_empty()
+            {
                 continue;
             }
             self.out.clear();
@@ -2528,14 +3566,22 @@ impl<'a> Em<'a> {
                         // (the array of clip distances, a member at a time)
                         let mut array = "undef".to_owned();
                         let mut k = 0;
-                        for (element, e) in s.outputs.iter().enumerate().filter(|(_, e)| e.kind == 6) {
+                        for (element, e) in
+                            s.outputs.iter().enumerate().filter(|(_, e)| e.kind == 6)
+                        {
                             for col in 0..usize::from(e.cols) {
                                 let x = self.output_at_end((false, element, col), b, "float");
-                                array = self.ins(&format!("insertvalue {} {array}, float {x}, {k}", ret_types[n]));
+                                array = self.ins(&format!(
+                                    "insertvalue {} {array}, float {x}, {k}",
+                                    ret_types[n]
+                                ));
                                 k += 1;
                             }
                         }
-                        value = self.ins(&format!("insertvalue %ret_ty {value}, {} {array}, {n}", ret_types[n]));
+                        value = self.ins(&format!(
+                            "insertvalue %ret_ty {value}, {} {array}, {n}",
+                            ret_types[n]
+                        ));
                     }
                     RetField::Slot(slot_idx) => {
                         let slot = self.vtx_out_slots[slot_idx].clone();
@@ -2549,7 +3595,11 @@ impl<'a> Em<'a> {
                             });
                             let part = match found {
                                 Some((elem_id, local_col)) => {
-                                    let raw = self.output_at_end((false, elem_id, local_col), b, raw_scalar);
+                                    let raw = self.output_at_end(
+                                        (false, elem_id, local_col),
+                                        b,
+                                        raw_scalar,
+                                    );
                                     self.narrow_for_slot(&slot, raw)
                                 }
                                 None => zero.clone(),
@@ -2557,12 +3607,26 @@ impl<'a> Em<'a> {
                             parts.push(part);
                         }
                         let v = self.vector(slot.scalar, &parts);
-                        value = self.ins(&format!("insertvalue %ret_ty {value}, {} {v}, {n}", ret_types[n]));
+                        value = self.ins(&format!(
+                            "insertvalue %ret_ty {value}, {} {v}, {n}",
+                            ret_types[n]
+                        ));
                     }
                     RetField::Element(id, cols, scalar) => {
-                        let parts: Vec<String> = (0..cols).map(|col| if id == usize::MAX { float(0) } else { self.output_at_end((false, id, col), b, scalar) }).collect();
+                        let parts: Vec<String> = (0..cols)
+                            .map(|col| {
+                                if id == usize::MAX {
+                                    float(0)
+                                } else {
+                                    self.output_at_end((false, id, col), b, scalar)
+                                }
+                            })
+                            .collect();
                         let v = self.vector(scalar, &parts);
-                        value = self.ins(&format!("insertvalue %ret_ty {value}, {} {v}, {n}", ret_types[n]));
+                        value = self.ins(&format!(
+                            "insertvalue %ret_ty {value}, {} {v}, {n}",
+                            ret_types[n]
+                        ));
                     }
                 }
             }
@@ -2578,12 +3642,17 @@ impl<'a> Em<'a> {
                 if !self.live[p as usize] {
                     continue;
                 }
-                let Op::Phi(incoming) = &m.insts[p as usize].op else { continue };
+                let Op::Phi(incoming) = &m.insts[p as usize].op else {
+                    continue;
+                };
                 let ty = self.tname(m.insts[p as usize].ty)?;
                 // One value per entering edge, in the edges' order.
                 let mut list = Vec::new();
                 for &from in &self.preds[b] {
-                    let v = incoming.iter().find(|x| x.1 == from).map_or_else(|| "undef".to_owned(), |x| self.val(x.0));
+                    let v = incoming
+                        .iter()
+                        .find(|x| x.1 == from)
+                        .map_or_else(|| "undef".to_owned(), |x| self.val(x.0));
                     list.push(format!("[ {v}, %b{from} ]"));
                 }
                 if b == 0 {
@@ -2592,7 +3661,11 @@ impl<'a> Em<'a> {
                 let _ = writeln!(text, "  %v{p} = phi {ty} {}", list.join(", "));
             }
             for phi in &self.out_phis[b] {
-                let _ = writeln!(text, "{phi}{}", if b == 0 { ", [ undef, %entry ]" } else { "" });
+                let _ = writeln!(
+                    text,
+                    "{phi}{}",
+                    if b == 0 { ", [ undef, %entry ]" } else { "" }
+                );
             }
             text.push_str(&bodies[b]);
             text.push_str(&self.tails[b]);
@@ -2634,29 +3707,75 @@ impl<'a> Em<'a> {
         let mut mesh_node = String::new();
         if self.stage == Stage::Mesh {
             let mesh = s.mesh.ok_or("a mesh stage without its sizes")?;
-            let mut vertex = vec![node(format!(r#"!{{!"air.position", {}}}"#, named("float4", "sv_position0")))];
+            let mut vertex = vec![node(format!(
+                r#"!{{!"air.position", {}}}"#,
+                named("float4", "sv_position0")
+            ))];
             for (slot_idx, slot) in self.vtx_out_slots.iter().enumerate() {
-                vertex.push(node(format!(r#"!{{!"air.mesh_vertex_data", i32 {slot_idx}, !"user({})", {}}}"#, slot.name, named(&slot.type_name, &slot.name))));
+                vertex.push(node(format!(
+                    r#"!{{!"air.mesh_vertex_data", i32 {slot_idx}, !"user({})", {}}}"#,
+                    slot.name,
+                    named(&slot.type_name, &slot.name)
+                )));
             }
-            let clip: usize = s.outputs.iter().filter(|e| e.kind == 6).map(|e| usize::from(e.cols)).sum();
+            let clip: usize = s
+                .outputs
+                .iter()
+                .filter(|e| e.kind == 6)
+                .map(|e| usize::from(e.cols))
+                .sum();
             if clip > 0 {
-                vertex.push(node(format!(r#"!{{!"air.clip_distance", !"air.clip_distance_array_size", i32 {clip}, {}}}"#, named("float", "clip"))));
+                vertex.push(node(format!(
+                    r#"!{{!"air.clip_distance", !"air.clip_distance_array_size", i32 {clip}, {}}}"#,
+                    named("float", "clip")
+                )));
             }
             let mut primitive = Vec::new();
             for (slot_idx, slot) in self.prim_out_slots.iter().enumerate() {
-                primitive.push(node(format!(r#"!{{!"air.mesh_primitive_data", i32 {slot_idx}, !"user({})", {}}}"#, slot.name, named(&slot.type_name, &slot.name))));
+                primitive.push(node(format!(
+                    r#"!{{!"air.mesh_primitive_data", i32 {slot_idx}, !"user({})", {}}}"#,
+                    slot.name,
+                    named(&slot.type_name, &slot.name)
+                )));
             }
             for e in &s.prims {
                 if e.kind == 4 {
-                    primitive.push(node(format!(r#"!{{!"air.render_target_array_index", {}}}"#, named("uint", "rt"))));
+                    primitive.push(node(format!(
+                        r#"!{{!"air.render_target_array_index", {}}}"#,
+                        named("uint", "rt")
+                    )));
                 }
             }
-            let (v, p) = (node(format!("!{{{}}}", vertex.join(", "))), node(format!("!{{{}}}", primitive.join(", "))));
-            let topology = if mesh.topology == 1 { "line" } else { "triangle" };
-            let info = node(format!(r#"!{{!"air.mesh_type_info", {v}, {p}, i32 {}, i32 {}, !"air.{topology}"}}"#, mesh.max_vertices.max(1), mesh.max_primitives.max(1)));
-            mesh_node = format!(r#"!{{i32 0, !"air.mesh", {info}, {}}}"#, named(&format!("mesh<vertex_out_t,primitive_out_t,{},{},{topology}>", mesh.max_vertices.max(1), mesh.max_primitives.max(1)), "output"));
+            let (v, p) = (
+                node(format!("!{{{}}}", vertex.join(", "))),
+                node(format!("!{{{}}}", primitive.join(", "))),
+            );
+            let topology = if mesh.topology == 1 {
+                "line"
+            } else {
+                "triangle"
+            };
+            let info = node(format!(
+                r#"!{{!"air.mesh_type_info", {v}, {p}, i32 {}, i32 {}, !"air.{topology}"}}"#,
+                mesh.max_vertices.max(1),
+                mesh.max_primitives.max(1)
+            ));
+            mesh_node = format!(
+                r#"!{{i32 0, !"air.mesh", {info}, {}}}"#,
+                named(
+                    &format!(
+                        "mesh<vertex_out_t,primitive_out_t,{},{},{topology}>",
+                        mesh.max_vertices.max(1),
+                        mesh.max_primitives.max(1)
+                    ),
+                    "output"
+                )
+            );
         }
-        let args: Vec<String> = md.into_iter().map(|a| node(if a.is_empty() { mesh_node.clone() } else { a })).collect();
+        let args: Vec<String> = md
+            .into_iter()
+            .map(|a| node(if a.is_empty() { mesh_node.clone() } else { a }))
+            .collect();
         let args = node(format!("!{{{}}}", args.join(", ")));
         let outs: Vec<String> = outputs.into_iter().map(&mut node).collect();
         let outs = node(format!("!{{{}}}", outs.join(", ")));
@@ -2664,12 +3783,18 @@ impl<'a> Em<'a> {
         let function = format!("{ret_ty} ({})* @{entry_name}", types.join(", "));
         let entry = match self.stage {
             Stage::Compute | Stage::Mesh => {
-                let size = node(format!(r#"!{{!"air.max_work_group_size", i32 {}}}"#, threads.iter().product::<u32>().max(1)));
+                let size = node(format!(
+                    r#"!{{!"air.max_work_group_size", i32 {}}}"#,
+                    threads.iter().product::<u32>().max(1)
+                ));
                 node(format!("!{{{function}, {outs}, {args}, {size}}}"))
             }
             _ => node(format!("!{{{function}, {outs}, {args}}}")),
         };
-        let _ = writeln!(text, "!llvm.module.flags = !{{!0, !1, !2, !3, !4, !5, !6, !7}}\n!air.version = !{{!8}}\n!air.language_version = !{{!9}}\n!{kind_md} = !{{{entry}}}\n");
+        let _ = writeln!(
+            text,
+            "!llvm.module.flags = !{{!0, !1, !2, !3, !4, !5, !6, !7}}\n!air.version = !{{!8}}\n!air.language_version = !{{!9}}\n!{kind_md} = !{{{entry}}}\n"
+        );
         text.push_str("!0 = !{i32 1, !\"wchar_size\", i32 4}\n!1 = !{i32 7, !\"air.max_device_buffers\", i32 31}\n!2 = !{i32 7, !\"air.max_constant_buffers\", i32 31}\n!3 = !{i32 7, !\"air.max_threadgroup_buffers\", i32 31}\n!4 = !{i32 7, !\"air.max_textures\", i32 128}\n!5 = !{i32 7, !\"air.max_read_write_textures\", i32 8}\n!6 = !{i32 7, !\"air.max_samplers\", i32 16}\n!7 = !{i32 7, !\"agx.allow_mismatched_component_counts\", i32 1}\n!8 = !{i32 2, i32 7, i32 0}\n!9 = !{!\"Metal\", i32 3, i32 2, i32 0}\n");
         for (n, text_of) in nodes.iter().enumerate() {
             let _ = writeln!(text, "!{} = {text_of}", n + 100);
@@ -2682,9 +3807,24 @@ impl<'a> Em<'a> {
         }
 
         // What the renderer reads of the converter's reflection (as `msl.rs` gives it).
-        let entries: Vec<String> = self.top.iter().map(|f| format!(r#"{{"EltOffset":{},"Name":"","Size":{},"Slot":{},"Space":{},"Type":"{}"}}"#, f.3, f.4, f.2, f.1, f.5)).collect();
+        let entries: Vec<String> = self
+            .top
+            .iter()
+            .map(|f| {
+                format!(
+                    r#"{{"EltOffset":{},"Name":"","Size":{},"Slot":{},"Space":{},"Type":"{}"}}"#,
+                    f.3, f.4, f.2, f.1, f.5
+                )
+            })
+            .collect();
         let (shader_type, state) = match self.stage {
-            Stage::Compute => ("Compute", format!(r#"{{"tg_size":[{},{},{}]}}"#, threads[0], threads[1], threads[2])),
+            Stage::Compute => (
+                "Compute",
+                format!(
+                    r#"{{"tg_size":[{},{},{}]}}"#,
+                    threads[0], threads[1], threads[2]
+                ),
+            ),
             Stage::Vertex => {
                 let inputs: Vec<String> = s
                     .inputs
@@ -2697,25 +3837,68 @@ impl<'a> Em<'a> {
                             1 | 5 => "Uint",
                             _ => "Float",
                         };
-                        format!(r#"{{"columnCount":{},"elementType":"{t}","index":{n},"name":"{}"}}"#, e.cols, user_name(e))
+                        format!(
+                            r#"{{"columnCount":{},"elementType":"{t}","index":{n},"name":"{}"}}"#,
+                            e.cols,
+                            user_name(e)
+                        )
                     })
                     .collect();
-                ("Vertex", format!(r#"{{"instance_id_index":-1,"needs_draw_params":false,"vertex_id_index":-1,"vertex_inputs":[{}],"vertex_output_size_in_bytes":0,"vertex_outputs":[]}}"#, inputs.join(",")))
+                (
+                    "Vertex",
+                    format!(
+                        r#"{{"instance_id_index":-1,"needs_draw_params":false,"vertex_id_index":-1,"vertex_inputs":[{}],"vertex_output_size_in_bytes":0,"vertex_outputs":[]}}"#,
+                        inputs.join(",")
+                    ),
+                )
             }
             Stage::Fragment => {
-                let targets = s.outputs.iter().filter(|e| e.kind == 16).map(|e| e.index + 1).max().unwrap_or(0);
-                let integers = s.outputs.iter().filter(|e| e.kind == 16 && e.comp != 9 && e.index < 8).fold(0u32, |mask, e| mask | 1 << e.index);
-                ("Fragment", format!(r#"{{"discards":{},"num_render_targets":{targets},"rt_index_int":{integers}}}"#, self.discards))
+                let targets = s
+                    .outputs
+                    .iter()
+                    .filter(|e| e.kind == 16)
+                    .map(|e| e.index + 1)
+                    .max()
+                    .unwrap_or(0);
+                let integers = s
+                    .outputs
+                    .iter()
+                    .filter(|e| e.kind == 16 && e.comp != 9 && e.index < 8)
+                    .fold(0u32, |mask, e| mask | 1 << e.index);
+                (
+                    "Fragment",
+                    format!(
+                        r#"{{"discards":{},"num_render_targets":{targets},"rt_index_int":{integers}}}"#,
+                        self.discards
+                    ),
+                )
             }
             Stage::Mesh => {
                 let mesh = s.mesh.ok_or("a mesh stage without its sizes")?;
-                let topology = if mesh.topology == 1 { "Line" } else { "Triangle" };
-                ("Mesh", format!(r#"{{"max_payload_size_in_bytes":0,"max_primitive_output_count":{},"max_vertex_output_count":{},"num_threads":[{},{},{}],"primitive_topology":"{topology}"}}"#, mesh.max_primitives, mesh.max_vertices, threads[0], threads[1], threads[2]))
+                let topology = if mesh.topology == 1 {
+                    "Line"
+                } else {
+                    "Triangle"
+                };
+                (
+                    "Mesh",
+                    format!(
+                        r#"{{"max_payload_size_in_bytes":0,"max_primitive_output_count":{},"max_vertex_output_count":{},"num_threads":[{},{},{}],"primitive_topology":"{topology}"}}"#,
+                        mesh.max_primitives, mesh.max_vertices, threads[0], threads[1], threads[2]
+                    ),
+                )
             }
         };
-        let reflection_json = format!(r#"{{"EntryPoint":"{entry_name}","FunctionConstants":[],"NeedsFunctionConstants":false,"ShaderType":"{shader_type}","TopLevelArgumentBuffer":[{}],"state":{state}}}"#, entries.join(","));
+        let reflection_json = format!(
+            r#"{{"EntryPoint":"{entry_name}","FunctionConstants":[],"NeedsFunctionConstants":false,"ShaderType":"{shader_type}","TopLevelArgumentBuffer":[{}],"state":{state}}}"#,
+            entries.join(",")
+        );
         let root_locations = self.top.iter().map(|f| (f.0, f.1, f.2, f.3, f.4)).collect();
-        Ok(MslOutput { source: text, reflection_json, root_locations })
+        Ok(MslOutput {
+            source: text,
+            reflection_json,
+            root_locations,
+        })
     }
 }
 

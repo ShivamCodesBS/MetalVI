@@ -55,7 +55,8 @@ impl PortInner {
 
     /// Up to `max` packets; Err(win32 error) on timeout or a closed port.
     fn dequeue(&self, max: usize, timeout_ms: u32) -> Result<Vec<Packet>, u32> {
-        let deadline = (timeout_ms != INFINITE).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
+        let deadline = (timeout_ms != INFINITE)
+            .then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
         let mut s = self.state.lock().unwrap();
         loop {
             if s.closed {
@@ -214,5 +215,11 @@ guest_fn! {
 const _: () = assert!(std::mem::size_of::<OverlappedEntry>() == 32);
 
 pub fn register(r: &mut Registry) {
-    reg!(r, CreateIoCompletionPort, PostQueuedCompletionStatus, GetQueuedCompletionStatus, GetQueuedCompletionStatusEx);
+    reg!(
+        r,
+        CreateIoCompletionPort,
+        PostQueuedCompletionStatus,
+        GetQueuedCompletionStatus,
+        GetQueuedCompletionStatusEx
+    );
 }

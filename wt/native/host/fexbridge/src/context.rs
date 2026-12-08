@@ -27,8 +27,20 @@ unsafe extern "C" {
     fn fexb_resume(thread: *mut c_void, state: *const State) -> i32;
     fn fexb_resume_frame(thread: *mut c_void, rsp: u64) -> u64;
     fn fexb_call_return_rsp(thread: *mut c_void, count: i32) -> u64;
-    fn fexb_fault_state(thread: *mut c_void, pc: u64, x: *const u64, cpsr: u64, v: *const c_void) -> i32;
-    fn fexb_fault_redirect(thread: *mut c_void, rip: u64, pc: *mut u64, sp: *mut u64, x: *mut u64) -> i32;
+    fn fexb_fault_state(
+        thread: *mut c_void,
+        pc: u64,
+        x: *const u64,
+        cpsr: u64,
+        v: *const c_void,
+    ) -> i32;
+    fn fexb_fault_redirect(
+        thread: *mut c_void,
+        rip: u64,
+        pc: *mut u64,
+        sp: *mut u64,
+        x: *mut u64,
+    ) -> i32;
 }
 
 impl Thread {
@@ -90,7 +102,13 @@ impl Thread {
     ///
     /// # Safety
     /// As [`Thread::fault_state`]; `pc`, `sp` and `x` are then written back to the context.
-    pub unsafe fn fault_redirect(self, rip: u64, pc: &mut u64, sp: &mut u64, x: &mut [u64; 31]) -> bool {
+    pub unsafe fn fault_redirect(
+        self,
+        rip: u64,
+        pc: &mut u64,
+        sp: &mut u64,
+        x: &mut [u64; 31],
+    ) -> bool {
         // SAFETY: the caller's.
         unsafe { fexb_fault_redirect(self.0, rip, pc, sp, x.as_mut_ptr()) != 0 }
     }

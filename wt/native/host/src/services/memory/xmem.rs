@@ -49,9 +49,19 @@ fn mem_watch() -> bool {
     *ON.get_or_init(|| std::env::var("XH_MEM_WATCH").is_ok_and(|v| v == "1"))
 }
 
-fn xmem_virtual_alloc(base: usize, size: usize, kind: u32, flags: u64, protect: u32) -> vm::Result<usize> {
+fn xmem_virtual_alloc(
+    base: usize,
+    size: usize,
+    kind: u32,
+    flags: u64,
+    protect: u32,
+) -> vm::Result<usize> {
     let pages64k = kind & PAGES_64K == PAGES_64K;
-    let align = if kind & PAGES_64K == PAGES_2M { 2 * MIB } else { vm::GRANULARITY };
+    let align = if kind & PAGES_64K == PAGES_2M {
+        2 * MIB
+    } else {
+        vm::GRANULARITY
+    };
     let mut kind = kind & !(PAGES_2M | PAGES_64K_BIT);
     let replace = kind & vm::MEM_REPLACE_PLACEHOLDER != 0;
     // An explicit MEM_RESERVE_PLACEHOLDER makes a placeholder whatever the page size;
@@ -84,7 +94,11 @@ fn xmem_virtual_alloc(base: usize, size: usize, kind: u32, flags: u64, protect: 
         }
         return Ok(at);
     }
-    let parsed = if commit { Some(vm::parse_protect_lenient(protect)?) } else { None };
+    let parsed = if commit {
+        Some(vm::parse_protect_lenient(protect)?)
+    } else {
+        None
+    };
     let at = if base == 0 || kind & vm::MEM_RESERVE != 0 {
         let (lo, hi) = address_window(flags);
         let opts = vm::ReserveOpts {
@@ -193,11 +207,19 @@ pub static HEAP_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 pub fn alloc_default(size: usize, attributes: u64) -> usize {
     if attributes & ALLOC_32BIT != 0 {
-        return xmem_virtual_alloc(0, size.max(1), vm::MEM_RESERVE | vm::MEM_COMMIT, GRAPHICS | ADDRESS_32BIT, vm::PAGE_READWRITE)
-            .unwrap_or(0);
+        return xmem_virtual_alloc(
+            0,
+            size.max(1),
+            vm::MEM_RESERVE | vm::MEM_COMMIT,
+            GRAPHICS | ADDRESS_32BIT,
+            vm::PAGE_READWRITE,
+        )
+        .unwrap_or(0);
     }
     let align = alignment(attributes);
-    let Some(total) = size.checked_add(align).and_then(|t| t.checked_add(HEADER)) else { return 0 };
+    let Some(total) = size.checked_add(align).and_then(|t| t.checked_add(HEADER)) else {
+        return 0;
+    };
     let raw = unsafe { libc::malloc(total) } as usize;
     if raw == 0 {
         return 0;
@@ -217,7 +239,9 @@ pub fn free_default(addr: usize, attributes: u64) {
         return;
     }
     let [raw, size] = unsafe { ((addr - HEADER) as *const [usize; 2]).read() };
-    let _ = HEAP_BYTES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| Some(v.saturating_sub(size)));
+    let _ = HEAP_BYTES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+        Some(v.saturating_sub(size))
+    });
     unsafe { libc::free(raw as *mut libc::c_void) };
 }
 
@@ -228,7 +252,12 @@ fn hooks() -> [usize; 2] {
     let at = match AT.get() {
         Some(&a) => a,
         None => match module::main_module() {
-            Some(m) => *AT.get_or_init(|| m.exports.get("__XMemAllocationHooks__").copied().unwrap_or(0)),
+            Some(m) => *AT.get_or_init(|| {
+                m.exports
+                    .get("__XMemAllocationHooks__")
+                    .copied()
+                    .unwrap_or(0)
+            }),
             None => 0,
         },
     };
@@ -329,14 +358,22 @@ guest_fn! {
 
 /// Map `numbers` (64 KiB each) at `base`, one remap per run of consecutive pool slices.
 fn map_pages(base: usize, numbers: &[usize]) -> vm::Result<()> {
-    let slices: Vec<usize> = numbers.iter().map(|&n| phys::resolve(n)).collect::<Option<_>>().ok_or(vm::ERROR_INVALID_PARAMETER)?;
+    let slices: Vec<usize> = numbers
+        .iter()
+        .map(|&n| phys::resolve(n))
+        .collect::<Option<_>>()
+        .ok_or(vm::ERROR_INVALID_PARAMETER)?;
     let mut i = 0;
     while i < slices.len() {
         let mut run = 1;
         while i + run < slices.len() && slices[i + run] == slices[i] + run * phys::PAGE64K {
             run += 1;
         }
-        vm::map_physical(base + i * phys::PAGE64K, run * phys::PAGE64K, Some(slices[i]))?;
+        vm::map_physical(
+            base + i * phys::PAGE64K,
+            run * phys::PAGE64K,
+            Some(slices[i]),
+        )?;
         i += run;
     }
     Ok(())
@@ -407,7 +444,11 @@ guest_fn! {
 fn budget() -> (usize, usize) {
     static BUDGET: OnceLock<(usize, usize)> = OnceLock::new();
     *BUDGET.get_or_init(|| {
-        if std::env::var("XH_XMEM_BUDGET").is_ok_and(|v| v.trim() == "s") { (7904 * MIB, 94 * MIB) } else { (10 * GIB, 7 * GIB / 2) }
+        if std::env::var("XH_XMEM_BUDGET").is_ok_and(|v| v.trim() == "s") {
+            (7904 * MIB, 94 * MIB)
+        } else {
+            (10 * GIB, 7 * GIB / 2)
+        }
     })
 }
 /// Standard memory the title has handed to the system.

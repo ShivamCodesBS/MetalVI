@@ -37,7 +37,9 @@ pub const DEFAULT_DYLIB: &str = "/usr/local/lib/libmetalirconverter.dylib";
 /// when this process's own converter has not converted a shader yet: the cache is keyed by
 /// the converter's file, and the x86-64 host has filled it through the other library.
 #[cfg(not(target_arch = "x86_64"))]
-pub const OTHER_DYLIB: Option<&str> = Some("/Applications/CrossOver.app/Contents/SharedSupport/CrossOver/lib64/apple_gptk/external/D3DMetal.framework/Versions/A/Resources/libmetalirconverter.dylib");
+pub const OTHER_DYLIB: Option<&str> = Some(
+    "/Applications/CrossOver.app/Contents/SharedSupport/CrossOver/lib64/apple_gptk/external/D3DMetal.framework/Versions/A/Resources/libmetalirconverter.dylib",
+);
 #[cfg(target_arch = "x86_64")]
 pub const OTHER_DYLIB: Option<&str> = Some("/usr/local/lib/libmetalirconverter.dylib");
 
@@ -80,7 +82,13 @@ impl ConvertError {
 
 impl std::fmt::Display for ConvertError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: IRErrorCode {} ({})", self.step, self.code, self.code_name())?;
+        write!(
+            f,
+            "{}: IRErrorCode {} ({})",
+            self.step,
+            self.code,
+            self.code_name()
+        )?;
         if !self.payload.is_empty() {
             write!(f, ": {}", self.payload)?;
         }
@@ -178,25 +186,37 @@ pub struct Converter {
 
 /// The path the converter is loaded from.
 pub fn dylib_path() -> PathBuf {
-    std::env::var_os("XH_METALIRCONVERTER").filter(|p| !p.is_empty()).map_or_else(|| PathBuf::from(DEFAULT_DYLIB), PathBuf::from)
+    std::env::var_os("XH_METALIRCONVERTER")
+        .filter(|p| !p.is_empty())
+        .map_or_else(|| PathBuf::from(DEFAULT_DYLIB), PathBuf::from)
 }
 
 impl Converter {
     /// The process's converter, loaded on first use.
     pub fn get() -> Result<&'static Converter, LoadError> {
         static CONVERTER: OnceLock<Result<Converter, LoadError>> = OnceLock::new();
-        CONVERTER.get_or_init(|| Converter::load(&dylib_path())).as_ref().map_err(Clone::clone)
+        CONVERTER
+            .get_or_init(|| Converter::load(&dylib_path()))
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     pub fn load(path: &Path) -> Result<Converter, LoadError> {
         if !path.is_file() {
-            return Err(LoadError::Missing { path: path.to_owned() });
+            return Err(LoadError::Missing {
+                path: path.to_owned(),
+            });
         }
         // SAFETY: loading Apple's library runs its initialisers; the functions
         // are then looked up by the names of its public header.
-        let f = unsafe { ffi::metal_irconverter::new(path) }
-            .map_err(|e| LoadError::Load { path: path.to_owned(), reason: e.to_string() })?;
-        Ok(Converter { f, path: path.to_owned() })
+        let f = unsafe { ffi::metal_irconverter::new(path) }.map_err(|e| LoadError::Load {
+            path: path.to_owned(),
+            reason: e.to_string(),
+        })?;
+        Ok(Converter {
+            f,
+            path: path.to_owned(),
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -223,7 +243,9 @@ impl Converter {
                     ParamKind::Table(ranges) => ranges
                         .iter()
                         .map(|r| ffi::IRDescriptorRange1 {
-                            RangeType: std::mem::transmute::<u32, ffi::IRDescriptorRangeType>(r.kind as u32),
+                            RangeType: std::mem::transmute::<u32, ffi::IRDescriptorRangeType>(
+                                r.kind as u32,
+                            ),
                             NumDescriptors: r.count,
                             BaseShaderRegister: r.base_register,
                             RegisterSpace: r.space,
@@ -249,7 +271,11 @@ impl Converter {
                                 },
                             },
                         ),
-                        ParamKind::Constants { register, space, dwords } => (
+                        ParamKind::Constants {
+                            register,
+                            space,
+                            dwords,
+                        } => (
                             ffi::IRRootParameterType::_32BitConstants,
                             ffi::IRRootParameter1_u {
                                 Constants: ffi::IRRootConstants {
@@ -259,7 +285,12 @@ impl Converter {
                                 },
                             },
                         ),
-                        ParamKind::View { kind, register, space, flags } => (
+                        ParamKind::View {
+                            kind,
+                            register,
+                            space,
+                            flags,
+                        } => (
                             match kind {
                                 ViewKind::Cbv => ffi::IRRootParameterType::CBV,
                                 ViewKind::Srv => ffi::IRRootParameterType::SRV,
@@ -277,7 +308,9 @@ impl Converter {
                     ffi::IRRootParameter1 {
                         ParameterType: kind,
                         u_1: u,
-                        ShaderVisibility: std::mem::transmute::<u32, ffi::IRShaderVisibility>(p.visibility as u32),
+                        ShaderVisibility: std::mem::transmute::<u32, ffi::IRShaderVisibility>(
+                            p.visibility as u32,
+                        ),
                     }
                 })
                 .collect();
@@ -326,13 +359,21 @@ impl Converter {
 
             let compiler = Guard((f.IRCompilerCreate)(), f.IRCompilerDestroy);
             if compiler.0.is_null() {
-                return Err(ConvertError { step: "compile", code: 0, payload: "IRCompilerCreate returned null".into() });
+                return Err(ConvertError {
+                    step: "compile",
+                    code: 0,
+                    payload: "IRCompilerCreate returned null".into(),
+                });
             }
             (f.IRCompilerSetGlobalRootSignature)(compiler.0, signature.0);
             if !options.min_macos.is_empty()
                 && let Ok(version) = CString::new(options.min_macos.as_str())
             {
-                (f.IRCompilerSetMinimumDeploymentTarget)(compiler.0, ffi::IROperatingSystem::macOS, version.as_ptr());
+                (f.IRCompilerSetMinimumDeploymentTarget)(
+                    compiler.0,
+                    ffi::IROperatingSystem::macOS,
+                    version.as_ptr(),
+                );
             }
             if let Some(family) = options.gpu_family {
                 let set: unsafe extern "C" fn(*mut ffi::IRCompiler, u32) =
@@ -340,21 +381,40 @@ impl Converter {
                 set(compiler.0, family);
             }
             // (Without this crate's own bit, which Apple's converter does not know.)
-            if options.compatibility_flags & !(crate::COMPAT_DIRECT_BIND | crate::COMPAT_DIRECT_STRIDES) != 0 {
-                (f.IRCompilerSetCompatibilityFlags)(compiler.0, ffi::IRCompatibilityFlags(options.compatibility_flags & !(crate::COMPAT_DIRECT_BIND | crate::COMPAT_DIRECT_STRIDES)));
+            if options.compatibility_flags
+                & !(crate::COMPAT_DIRECT_BIND | crate::COMPAT_DIRECT_STRIDES)
+                != 0
+            {
+                (f.IRCompilerSetCompatibilityFlags)(
+                    compiler.0,
+                    ffi::IRCompatibilityFlags(
+                        options.compatibility_flags
+                            & !(crate::COMPAT_DIRECT_BIND | crate::COMPAT_DIRECT_STRIDES),
+                    ),
+                );
             }
             if options.validation_flags != 0 {
-                (f.IRCompilerSetValidationFlags)(compiler.0, ffi::IRCompilerValidationFlags(options.validation_flags));
+                (f.IRCompilerSetValidationFlags)(
+                    compiler.0,
+                    ffi::IRCompilerValidationFlags(options.validation_flags),
+                );
             }
             if let Some(mask) = options.int_rt_mask {
                 (f.IRCompilerSetIntRTMask)(compiler.0, mask);
             }
             if options.dual_source {
-                (f.IRCompilerSetDualSourceBlendingConfiguration)(compiler.0, ffi::IRDualSourceBlendingConfiguration::ForceEnabled);
+                (f.IRCompilerSetDualSourceBlendingConfiguration)(
+                    compiler.0,
+                    ffi::IRDualSourceBlendingConfiguration::ForceEnabled,
+                );
             }
 
             let input = Guard(
-                (f.IRObjectCreateFromDXIL)(dxil.as_ptr(), dxil.len(), ffi::IRBytecodeOwnership::Copy),
+                (f.IRObjectCreateFromDXIL)(
+                    dxil.as_ptr(),
+                    dxil.len(),
+                    ffi::IRBytecodeOwnership::Copy,
+                ),
                 f.IRObjectDestroy,
             );
             if input.0.is_null() {
@@ -365,7 +425,12 @@ impl Converter {
                 });
             }
             let mut error = std::ptr::null_mut();
-            let output = (f.IRCompilerAllocCompileAndLink)(compiler.0, c"main".as_ptr(), input.0, &mut error);
+            let output = (f.IRCompilerAllocCompileAndLink)(
+                compiler.0,
+                c"main".as_ptr(),
+                input.0,
+                &mut error,
+            );
             let output = Guard(output, f.IRObjectDestroy);
             if !error.is_null() || output.0.is_null() {
                 return Err(self.error("compile", error));
@@ -376,8 +441,11 @@ impl Converter {
             let stage_of: unsafe extern "C" fn(*const ffi::IRObject) -> u32 =
                 std::mem::transmute(f.IRObjectGetMetalIRShaderStage);
             let stage = stage_of(output.0);
-            let binary_of: unsafe extern "C" fn(*const ffi::IRObject, u32, *mut ffi::IRMetalLibBinary) -> bool =
-                std::mem::transmute(f.IRObjectGetMetalLibBinary);
+            let binary_of: unsafe extern "C" fn(
+                *const ffi::IRObject,
+                u32,
+                *mut ffi::IRMetalLibBinary,
+            ) -> bool = std::mem::transmute(f.IRObjectGetMetalLibBinary);
             let lib = Guard((f.IRMetalLibBinaryCreate)(), f.IRMetalLibBinaryDestroy);
             if lib.0.is_null() || !binary_of(output.0, stage, lib.0) {
                 return Err(ConvertError {
@@ -397,8 +465,11 @@ impl Converter {
                 });
             }
 
-            let reflection_of: unsafe extern "C" fn(*const ffi::IRObject, u32, *mut ffi::IRShaderReflection) -> bool =
-                std::mem::transmute(f.IRObjectGetReflection);
+            let reflection_of: unsafe extern "C" fn(
+                *const ffi::IRObject,
+                u32,
+                *mut ffi::IRShaderReflection,
+            ) -> bool = std::mem::transmute(f.IRObjectGetReflection);
             let reflection = Guard((f.IRShaderReflectionCreate)(), f.IRShaderReflectionDestroy);
             if reflection.0.is_null() || !reflection_of(output.0, stage, reflection.0) {
                 return Err(ConvertError {
@@ -407,21 +478,24 @@ impl Converter {
                     payload: format!("IRObjectGetReflection failed for stage {stage}"),
                 });
             }
-            let entry_point = text((f.IRShaderReflectionGetEntryPointFunctionName)(reflection.0));
+            let entry_point = text((f.IRShaderReflectionGetEntryPointFunctionName)(
+                reflection.0,
+            ));
             let json = (f.IRShaderReflectionCopyJSONString)(reflection.0);
             let reflection_json = text(json);
             if !json.is_null() {
                 (f.IRShaderReflectionReleaseString)(json);
             }
-            let needs_function_constants = (f.IRShaderReflectionNeedsFunctionConstants)(reflection.0);
+            let needs_function_constants =
+                (f.IRShaderReflectionNeedsFunctionConstants)(reflection.0);
             let resources = locations(
                 (f.IRShaderReflectionGetResourceCount)(reflection.0),
                 |out| (f.IRShaderReflectionGetResourceLocations)(reflection.0, out),
             );
-            let root_resources = locations(
-                (f.IRRootSignatureGetResourceCount)(signature.0),
-                |out| (f.IRRootSignatureGetResourceLocations)(signature.0, out),
-            );
+            let root_resources =
+                locations((f.IRRootSignatureGetResourceCount)(signature.0), |out| {
+                    (f.IRRootSignatureGetResourceLocations)(signature.0, out)
+                });
             Ok(Compiled {
                 metallib,
                 stage,
@@ -437,14 +511,22 @@ impl Converter {
     /// Takes over (and destroys) an error object.
     unsafe fn error(&self, step: &'static str, error: *mut ffi::IRError) -> ConvertError {
         if error.is_null() {
-            return ConvertError { step, code: 0, payload: "the call returned null without an error object".into() };
+            return ConvertError {
+                step,
+                code: 0,
+                payload: "the call returned null without an error object".into(),
+            };
         }
         // SAFETY: a live error object of the library's.
         unsafe {
             let code = (self.f.IRErrorGetCode)(error);
             let payload = text((self.f.IRErrorGetPayload)(error).cast());
             (self.f.IRErrorDestroy)(error);
-            ConvertError { step, code, payload }
+            ConvertError {
+                step,
+                code,
+                payload,
+            }
         }
     }
 }
@@ -470,7 +552,10 @@ unsafe fn text(s: *const c_char) -> String {
     unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned()
 }
 
-unsafe fn locations(count: usize, fill: impl FnOnce(*mut ffi::IRResourceLocation)) -> Vec<ResourceLocation> {
+unsafe fn locations(
+    count: usize,
+    fill: impl FnOnce(*mut ffi::IRResourceLocation),
+) -> Vec<ResourceLocation> {
     // Raw 32-byte records: the type is read as an integer, not as the
     // bindings' enumeration.
     const _: () = assert!(size_of::<ffi::IRResourceLocation>() == 32);

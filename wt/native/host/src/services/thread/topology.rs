@@ -34,7 +34,13 @@ const LTP_PC_SMT: u8 = 1;
 #[derive(Clone, Copy)]
 enum Info {
     Core(u64),
-    Cache { mask: u64, level: u8, assoc: u8, size: u32, kind: u32 },
+    Cache {
+        mask: u64,
+        level: u8,
+        assoc: u8,
+        size: u32,
+        kind: u32,
+    },
     Package(u64),
     Numa(u64, u32),
 }
@@ -47,7 +53,13 @@ impl Info {
                 b[16] = if THREADS_PER_CORE > 1 { LTP_PC_SMT } else { 0 };
                 (m, RELATION_PROCESSOR_CORE)
             }
-            Info::Cache { mask, level, assoc, size, kind } => {
+            Info::Cache {
+                mask,
+                level,
+                assoc,
+                size,
+                kind,
+            } => {
                 b[16] = level;
                 b[17] = assoc;
                 b[18..20].copy_from_slice(&64u16.to_le_bytes());
@@ -74,13 +86,37 @@ fn topology_for(physical: u32) -> Vec<Info> {
     for c in 0..physical {
         let m = core_mask(c);
         v.push(Info::Core(m));
-        v.push(Info::Cache { mask: m, level: 1, assoc: 8, size: 32 << 10, kind: CACHE_DATA });
-        v.push(Info::Cache { mask: m, level: 1, assoc: 8, size: 32 << 10, kind: CACHE_INSTRUCTION });
-        v.push(Info::Cache { mask: m, level: 2, assoc: 8, size: 512 << 10, kind: CACHE_UNIFIED });
+        v.push(Info::Cache {
+            mask: m,
+            level: 1,
+            assoc: 8,
+            size: 32 << 10,
+            kind: CACHE_DATA,
+        });
+        v.push(Info::Cache {
+            mask: m,
+            level: 1,
+            assoc: 8,
+            size: 32 << 10,
+            kind: CACHE_INSTRUCTION,
+        });
+        v.push(Info::Cache {
+            mask: m,
+            level: 2,
+            assoc: 8,
+            size: 512 << 10,
+            kind: CACHE_UNIFIED,
+        });
         if (c + 1) % CORES_PER_CCX == 0 || c + 1 == physical {
             let ccx_start = c - (c % CORES_PER_CCX);
             let ccx: u64 = (ccx_start..=c).map(core_mask).fold(0, |a, b| a | b);
-            v.push(Info::Cache { mask: ccx, level: 3, assoc: 16, size: 4 << 20, kind: CACHE_UNIFIED });
+            v.push(Info::Cache {
+                mask: ccx,
+                level: 3,
+                assoc: 16,
+                size: 4 << 20,
+                kind: CACHE_UNIFIED,
+            });
         }
     }
     v.push(Info::Package(active));
@@ -274,14 +310,23 @@ mod tests {
     fn logical_processor_information() {
         unsafe { teb::setup_thread() };
         let mut len = 0u32;
-        assert_eq!(unsafe { GetLogicalProcessorInformation(std::ptr::null_mut(), &mut len) }, 0);
+        assert_eq!(
+            unsafe { GetLogicalProcessorInformation(std::ptr::null_mut(), &mut len) },
+            0
+        );
         assert_eq!(teb::last_error(), ERROR_INSUFFICIENT_BUFFER);
         assert_eq!(len % 32, 0);
         let mut short = len - 32;
         let mut buf = vec![0u8; len as usize];
-        assert_eq!(unsafe { GetLogicalProcessorInformation(buf.as_mut_ptr(), &mut short) }, 0);
+        assert_eq!(
+            unsafe { GetLogicalProcessorInformation(buf.as_mut_ptr(), &mut short) },
+            0
+        );
         assert_eq!(short, len);
-        assert_eq!(unsafe { GetLogicalProcessorInformation(buf.as_mut_ptr(), &mut len) }, 1);
+        assert_eq!(
+            unsafe { GetLogicalProcessorInformation(buf.as_mut_ptr(), &mut len) },
+            1
+        );
         let entries: Vec<&[u8]> = buf.chunks(32).collect();
         let of = |rel: u32| entries.iter().filter(move |e| u32_at(e, 8) == rel);
         let cores: Vec<u64> = of(RELATION_PROCESSOR_CORE).map(|e| u64_at(e, 0)).collect();
@@ -292,9 +337,14 @@ mod tests {
         assert_eq!(cores.iter().fold(0, |a, b| a | b), ALL_PROCESSORS);
         assert_eq!(of(RELATION_NUMA_NODE).count(), 1);
         assert_eq!(of(RELATION_PROCESSOR_PACKAGE).count(), 1);
-        let l3: Vec<u64> = of(RELATION_CACHE).filter(|e| e[16] == 3).map(|e| u64_at(e, 0)).collect();
+        let l3: Vec<u64> = of(RELATION_CACHE)
+            .filter(|e| e[16] == 3)
+            .map(|e| u64_at(e, 0))
+            .collect();
         assert_eq!(l3, vec![0xFF, 0xFF00]);
-        let l1d = of(RELATION_CACHE).find(|e| e[16] == 1 && u32_at(e, 24) == CACHE_DATA).unwrap();
+        let l1d = of(RELATION_CACHE)
+            .find(|e| e[16] == 1 && u32_at(e, 24) == CACHE_DATA)
+            .unwrap();
         assert_eq!(u32_at(l1d, 20), 32 << 10);
         assert_eq!(u16::from_le_bytes([l1d[18], l1d[19]]), 64);
     }
@@ -303,27 +353,50 @@ mod tests {
     fn affinity_and_features() {
         unsafe { teb::setup_thread() };
         let mut ga = [0u8; 16];
-        assert_eq!(unsafe { GetThreadGroupAffinity(CURRENT_THREAD, ga.as_mut_ptr()) }, 1);
+        assert_eq!(
+            unsafe { GetThreadGroupAffinity(CURRENT_THREAD, ga.as_mut_ptr()) },
+            1
+        );
         assert_eq!(u64_at(&ga, 0), 0xFFFF);
-        assert_eq!(unsafe { SetThreadAffinityMask(CURRENT_THREAD, 0x0C) }, 0xFFFF);
-        assert_eq!(unsafe { SetThreadAffinityMask(CURRENT_THREAD, 0x1_0000) }, 0);
+        assert_eq!(
+            unsafe { SetThreadAffinityMask(CURRENT_THREAD, 0x0C) },
+            0xFFFF
+        );
+        assert_eq!(
+            unsafe { SetThreadAffinityMask(CURRENT_THREAD, 0x1_0000) },
+            0
+        );
         assert_eq!(teb::last_error(), ERROR_INVALID_PARAMETER);
         let mut new = [0u8; 16];
         new[0] = 0x30;
         let mut prev = [0xFFu8; 16];
-        assert_eq!(unsafe { SetThreadGroupAffinity(CURRENT_THREAD, new.as_ptr(), prev.as_mut_ptr()) }, 1);
+        assert_eq!(
+            unsafe { SetThreadGroupAffinity(CURRENT_THREAD, new.as_ptr(), prev.as_mut_ptr()) },
+            1
+        );
         assert_eq!(u64_at(&prev, 0), 0x0C);
         assert!(prev[8..].iter().all(|&b| b == 0));
         unsafe { GetThreadGroupAffinity(CURRENT_THREAD, ga.as_mut_ptr()) };
         assert_eq!(u64_at(&ga, 0), 0x30);
         new[8] = 1; // group 1 does not exist
-        assert_eq!(unsafe { SetThreadGroupAffinity(CURRENT_THREAD, new.as_ptr(), std::ptr::null_mut()) }, 0);
+        assert_eq!(
+            unsafe { SetThreadGroupAffinity(CURRENT_THREAD, new.as_ptr(), std::ptr::null_mut()) },
+            0
+        );
         let ideal = [0u8, 0, 5, 0];
         let mut old = [0xFFu8; 4];
-        assert_eq!(unsafe { SetThreadIdealProcessorEx(CURRENT_THREAD, ideal.as_ptr(), old.as_mut_ptr()) }, 1);
+        assert_eq!(
+            unsafe { SetThreadIdealProcessorEx(CURRENT_THREAD, ideal.as_ptr(), old.as_mut_ptr()) },
+            1
+        );
         assert!(old[2] < 16 && old[0] == 0 && old[1] == 0);
         let bad = [0u8, 0, 16, 0];
-        assert_eq!(unsafe { SetThreadIdealProcessorEx(CURRENT_THREAD, bad.as_ptr(), std::ptr::null_mut()) }, 0);
+        assert_eq!(
+            unsafe {
+                SetThreadIdealProcessorEx(CURRENT_THREAD, bad.as_ptr(), std::ptr::null_mut())
+            },
+            0
+        );
 
         for f in [3, 6, 10, 13, 14, 17, 23, 36, 37, 38, 39, 40] {
             assert_eq!(unsafe { IsProcessorFeaturePresent(f) }, 1, "feature {f}");

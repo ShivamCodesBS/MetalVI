@@ -107,11 +107,11 @@ static VTABLE: Methods<22> = Methods([
     crate::missing_slot!(0),
     xh_guest::slot!(add_ref),
     xh_guest::slot!(add_ref),
-    crate::missing_slot!(3),      // 0x18 closed captions
-    crate::missing_slot!(4),      // 0x20
-    crate::missing_slot!(5),      // 0x28 high contrast
-    crate::missing_slot!(6),      // 0x30 speech to text
-    crate::missing_slot!(7),      // 0x38
+    crate::missing_slot!(3),            // 0x18 closed captions
+    crate::missing_slot!(4),            // 0x20
+    crate::missing_slot!(5),            // 0x28 high contrast
+    crate::missing_slot!(6),            // 0x30 speech to text
+    crate::missing_slot!(7),            // 0x38
     xh_guest::slot!(enumerate_voices),  // 0x40
     xh_guest::slot!(create),            // 0x48
     xh_guest::slot!(close),             // 0x50
@@ -121,10 +121,10 @@ static VTABLE: Methods<22> = Methods([
     xh_guest::slot!(close),             // 0x70 a stream
     xh_guest::slot!(stream_size),       // 0x78
     xh_guest::slot!(stream_data),       // 0x80
-    crate::missing_slot!(17),     // 0x88 speech to text
-    crate::missing_slot!(18),     // 0x90
-    crate::missing_slot!(19),     // 0x98
-    crate::missing_slot!(20),     // 0xa0
+    crate::missing_slot!(17),           // 0x88 speech to text
+    crate::missing_slot!(18),           // 0x90
+    crate::missing_slot!(19),           // 0x98
+    crate::missing_slot!(20),           // 0xa0
     xh_guest::slot!(create_stream),     // 0xa8 from SSML
 ]);
 

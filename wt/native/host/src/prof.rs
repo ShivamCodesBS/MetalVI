@@ -72,7 +72,11 @@ pub enum Class {
 /// Crude on purpose: the identifiers in the order they appear, generic arguments and all.
 pub fn short_symbol(name: &str) -> String {
     let name = name.split('+').next().unwrap_or(name);
-    if !(name.starts_with("_R") || name.starts_with("__R") || name.starts_with("_ZN") || name.starts_with("__ZN")) {
+    if !(name.starts_with("_R")
+        || name.starts_with("__R")
+        || name.starts_with("_ZN")
+        || name.starts_with("__ZN"))
+    {
         return name.to_string();
     }
     let b = name.as_bytes();
@@ -94,9 +98,16 @@ pub fn short_symbol(name: &str) -> String {
             }
             let len: usize = name[start..i].parse().unwrap_or(0);
             let from = if b.get(i) == Some(&b'_') { i + 1 } else { i };
-            if len > 0 && from + len <= b.len() && (b[from].is_ascii_alphabetic() || b[from] == b'_') && name.is_char_boundary(from + len) {
+            if len > 0
+                && from + len <= b.len()
+                && (b[from].is_ascii_alphabetic() || b[from] == b'_')
+                && name.is_char_boundary(from + len)
+            {
                 let ident = &name[from..from + len];
-                if ident.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c == b'.') {
+                if ident
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c == b'.')
+                {
                     // Legacy hashes (`17h0123456789abcdef`) are not part of the path.
                     if !(len == 17 && ident.starts_with('h')) {
                         parts.push(ident);
@@ -109,7 +120,11 @@ pub fn short_symbol(name: &str) -> String {
         }
         i += 1;
     }
-    if parts.is_empty() { name.to_string() } else { parts.join("::") }
+    if parts.is_empty() {
+        name.to_string()
+    } else {
+        parts.join("::")
+    }
 }
 
 /// A guest address as `module+0x<function start>`.
@@ -128,7 +143,10 @@ pub fn host_part(what: &str) -> String {
     let after = |prefix: &str| {
         what.find(prefix).map(|i| {
             let rest = &what[i + prefix.len()..];
-            rest[..rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len())].to_string()
+            rest[..rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len())]
+                .to_string()
         })
     };
     if let Some(m) = after("victory_hle::modules::") {
@@ -156,7 +174,12 @@ thread_local! {
 }
 
 fn symbol(pc: usize) -> String {
-    SYMBOLS.with(|c| c.borrow_mut().entry(pc).or_insert_with(|| dbg::host_symbol_of(pc)).clone())
+    SYMBOLS.with(|c| {
+        c.borrow_mut()
+            .entry(pc)
+            .or_insert_with(|| dbg::host_symbol_of(pc))
+            .clone()
+    })
 }
 
 /// Where a sample was: its class and the name it is counted under.
@@ -165,26 +188,57 @@ fn classify(s: &Slot) -> (Class, String) {
         return (Class::Guest, f);
     }
     let leaf = symbol(s.rip);
-    let leaf_name = leaf.split('+').next().unwrap_or("").trim_start_matches('_').to_string();
+    let leaf_name = leaf
+        .split('+')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('_')
+        .to_string();
     // The guest function that called into host code: the first return address on the stack.
     let caller = (s.tid != 0)
-        .then(|| s.stack[..s.stack_n].iter().find(|&&v| v > 0x1_0000_0000 && crash::is_guest_return_address(v)).and_then(|&v| guest_function(v)))
+        .then(|| {
+            s.stack[..s.stack_n]
+                .iter()
+                .find(|&&v| v > 0x1_0000_0000 && crash::is_guest_return_address(v))
+                .and_then(|&v| guest_function(v))
+        })
         .flatten()
         .unwrap_or_else(|| "(no guest caller)".to_string());
-    let frames: Vec<String> = s.host[..s.host_n.min(10)].iter().map(|&pc| symbol(pc)).collect();
-    if leaf_name == "sigtramp" || frames.iter().any(|f| f.contains("on_fault") || f.contains("_sigtramp")) {
+    let frames: Vec<String> = s.host[..s.host_n.min(10)]
+        .iter()
+        .map(|&pc| symbol(pc))
+        .collect();
+    if leaf_name == "sigtramp"
+        || frames
+            .iter()
+            .any(|f| f.contains("on_fault") || f.contains("_sigtramp"))
+    {
         return (Class::Signal, format!("signal <- {caller}"));
     }
-    if BLOCKING.iter().any(|b| b.trim_start_matches('_') == leaf_name) {
+    if BLOCKING
+        .iter()
+        .any(|b| b.trim_start_matches('_') == leaf_name)
+    {
         // Name the host function that waits (the first of ours on the stack).
-        let ours = frames.iter().map(|f| short_symbol(f)).find(|f| f.contains("xenora_host") || f.contains("victory_"));
-        return (Class::Blocked, format!("{} <- {caller}", ours.unwrap_or(leaf_name)));
+        let ours = frames
+            .iter()
+            .map(|f| short_symbol(f))
+            .find(|f| f.contains("xenora_host") || f.contains("victory_"));
+        return (
+            Class::Blocked,
+            format!("{} <- {caller}", ours.unwrap_or(leaf_name)),
+        );
     }
     // Running host code: the leaf, and the first frame of ours if the leaf is a library's.
     let short = short_symbol(&leaf);
-    let ours = frames.iter().map(|f| short_symbol(f)).find(|f| f.contains("xenora_host") || f.contains("victory_"));
+    let ours = frames
+        .iter()
+        .map(|f| short_symbol(f))
+        .find(|f| f.contains("xenora_host") || f.contains("victory_"));
     let what = match ours {
-        Some(o) if !short.contains("xenora_host") && !short.contains("victory_") => format!("{short} in {o}"),
+        Some(o) if !short.contains("xenora_host") && !short.contains("victory_") => {
+            format!("{short} in {o}")
+        }
         _ => short,
     };
     (Class::Host, format!("{what} <- {caller}"))
@@ -221,15 +275,26 @@ impl Profile {
         let thread = if s.tid != 0 {
             format!("{:x}", s.tid)
         } else {
-            let name = std::ffi::CStr::from_bytes_until_nul(&s.name).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = std::ffi::CStr::from_bytes_until_nul(&s.name)
+                .map(|c| c.to_string_lossy().into_owned())
+                .unwrap_or_default();
             format!("host:{name}")
         };
         let (class, what) = classify(s);
         self.threads.entry(thread.clone()).or_default()[class as usize] += 1;
         let key = format!("{:<7} {what}", format!("{class:?}").to_lowercase());
-        *self.thread_top.entry(thread).or_default().entry(key.clone()).or_default() += 1;
+        *self
+            .thread_top
+            .entry(thread)
+            .or_default()
+            .entry(key.clone())
+            .or_default() += 1;
         if s.tid == MAIN_THREAD {
-            self.round_main = Some(if class == Class::Blocked { format!("blocked in {what}") } else { "running".to_string() });
+            self.round_main = Some(if class == Class::Blocked {
+                format!("blocked in {what}")
+            } else {
+                "running".to_string()
+            });
         }
         if class == Class::Blocked {
             *self.blocked.entry(what).or_default() += 1;
@@ -258,10 +323,19 @@ impl Profile {
         }
     }
 
-    fn report(&self, seconds: f64, traps_before: [u64; 4], sites_before: &HashMap<u64, u64>) -> String {
+    fn report(
+        &self,
+        seconds: f64,
+        traps_before: [u64; 4],
+        sites_before: &HashMap<u64, u64>,
+    ) -> String {
         let mut out = String::new();
         let rounds = self.rounds.max(1);
-        let _ = writeln!(out, "\n[xhost] ===== profile: {} rounds over {seconds:.1} s =====", self.rounds);
+        let _ = writeln!(
+            out,
+            "\n[xhost] ===== profile: {} rounds over {seconds:.1} s =====",
+            self.rounds
+        );
         let totals = dbg::signal_totals();
         let _ = writeln!(
             out,
@@ -271,10 +345,19 @@ impl Profile {
             totals[1] - traps_before[1],
             totals[2] - traps_before[2]
         );
-        let mut sites: Vec<(u64, u64)> = dbg::trap_sites(4096).into_iter().map(|(at, n)| (at, n - sites_before.get(&at).copied().unwrap_or(0))).filter(|s| s.1 != 0).collect();
+        let mut sites: Vec<(u64, u64)> = dbg::trap_sites(4096)
+            .into_iter()
+            .map(|(at, n)| (at, n - sites_before.get(&at).copied().unwrap_or(0)))
+            .filter(|s| s.1 != 0)
+            .collect();
         sites.sort_by_key(|s| std::cmp::Reverse(s.1));
         for (at, n) in sites.iter().take(12) {
-            let _ = writeln!(out, "[xhost]   trap site {}: {n} ({:.0}/s)", module::describe(*at as usize), *n as f64 / seconds);
+            let _ = writeln!(
+                out,
+                "[xhost]   trap site {}: {n} ({:.0}/s)",
+                module::describe(*at as usize),
+                *n as f64 / seconds
+            );
         }
         // Threads by running samples; one "core" is a thread running in every round.
         let mut threads: Vec<(&String, &[u64; 4])> = self.threads.iter().collect();
@@ -290,12 +373,27 @@ impl Profile {
             by_class[2] as f64 / rounds as f64,
             threads.len()
         );
-        let _ = writeln!(out, "[xhost] busiest threads (share of rounds: guest / host / signal / blocked), with where each ran most:");
+        let _ = writeln!(
+            out,
+            "[xhost] busiest threads (share of rounds: guest / host / signal / blocked), with where each ran most:"
+        );
         // The title's main thread first, whatever its share.
-        threads.sort_by_key(|t| (t.0.as_str() != "2000", std::cmp::Reverse(t.1[0] + t.1[1] + t.1[2])));
+        threads.sort_by_key(|t| {
+            (
+                t.0.as_str() != "2000",
+                std::cmp::Reverse(t.1[0] + t.1[1] + t.1[2]),
+            )
+        });
         for (name, c) in threads.iter().take(12) {
             let pct = |n: u64| 100.0 * n as f64 / rounds as f64;
-            let _ = writeln!(out, "[xhost]   thread {name}: {:.0}% / {:.0}% / {:.0}% / {:.0}%", pct(c[0]), pct(c[1]), pct(c[2]), pct(c[3]));
+            let _ = writeln!(
+                out,
+                "[xhost]   thread {name}: {:.0}% / {:.0}% / {:.0}% / {:.0}%",
+                pct(c[0]),
+                pct(c[1]),
+                pct(c[2]),
+                pct(c[3])
+            );
             if let Some(top) = self.thread_top.get(*name) {
                 let mut top: Vec<(&String, &u64)> = top.iter().collect();
                 top.sort_by_key(|t| std::cmp::Reverse(*t.1));
@@ -308,26 +406,51 @@ impl Profile {
             let mut rows: Vec<(&String, &u64)> = map.iter().collect();
             rows.sort_by_key(|r| std::cmp::Reverse(*r.1));
             let total: u64 = rows.iter().map(|r| *r.1).sum();
-            let _ = writeln!(out, "[xhost] {title} ({total} samples, {:.2} threads on average):", total as f64 / rounds as f64);
+            let _ = writeln!(
+                out,
+                "[xhost] {title} ({total} samples, {:.2} threads on average):",
+                total as f64 / rounds as f64
+            );
             for (what, n) in rows.iter().take(most) {
-                let _ = writeln!(out, "[xhost]   {:>6} {:>5.1}%  {what}", n, 100.0 * **n as f64 / total.max(1) as f64);
+                let _ = writeln!(
+                    out,
+                    "[xhost]   {:>6} {:>5.1}%  {what}",
+                    n,
+                    100.0 * **n as f64 / total.max(1) as f64
+                );
             }
         };
         // How parallel the process was: a frame that is a chain of hand-offs shows as
         // rounds with one or two threads running however many workers there are.
         let _ = write!(out, "[xhost] threads running at once, share of rounds:");
         for (n, r) in self.at_once.iter().enumerate().filter(|(_, r)| **r != 0) {
-            let _ = write!(out, " {n}{}: {:.0}%", if n + 1 == self.at_once.len() { "+" } else { "" }, 100.0 * *r as f64 / rounds as f64);
+            let _ = write!(
+                out,
+                " {n}{}: {:.0}%",
+                if n + 1 == self.at_once.len() { "+" } else { "" },
+                100.0 * *r as f64 / rounds as f64
+            );
         }
         let _ = writeln!(out);
-        let mut states: Vec<(&String, &(u64, u64, HashMap<String, u64>))> = self.while_main.iter().collect();
+        let mut states: Vec<(&String, &(u64, u64, HashMap<String, u64>))> =
+            self.while_main.iter().collect();
         states.sort_by_key(|s| std::cmp::Reverse(s.1.0));
         for (state, (n, running, places)) in states.iter().take(6) {
-            let _ = writeln!(out, "[xhost] while the main thread was {state} ({:.1}% of rounds): {:.2} threads running on average, most in:", 100.0 * *n as f64 / rounds as f64, *running as f64 / *n as f64);
+            let _ = writeln!(
+                out,
+                "[xhost] while the main thread was {state} ({:.1}% of rounds): {:.2} threads running on average, most in:",
+                100.0 * *n as f64 / rounds as f64,
+                *running as f64 / *n as f64
+            );
             let mut rows: Vec<(&String, &u64)> = places.iter().collect();
             rows.sort_by_key(|r| std::cmp::Reverse(*r.1));
             for (what, k) in rows.iter().take(14) {
-                let _ = writeln!(out, "[xhost]   {:>6} {:>5.1}%  {what}", k, 100.0 * **k as f64 / (*running).max(1) as f64);
+                let _ = writeln!(
+                    out,
+                    "[xhost]   {:>6} {:>5.1}%  {what}",
+                    k,
+                    100.0 * **k as f64 / (*running).max(1) as f64
+                );
             }
         }
         // Running time by who it belongs to: title code, or the part of the runtime.
@@ -374,7 +497,9 @@ pub fn parse(spec: &str) -> Option<(u64, u64, u64, Option<(usize, u32)>)> {
 /// Start the profiler thread (the SIGUSR2 handler is installed by `dbg::install`).
 pub fn start(spec: &str) {
     let Some((hz, from, seconds, when)) = parse(spec) else {
-        eprintln!("[xhost] XH_SAMPLE={spec}: expected <hz>[,<from seconds>[,<seconds>[,<hex address>=<hex value>]]]");
+        eprintln!(
+            "[xhost] XH_SAMPLE={spec}: expected <hz>[,<from seconds>[,<seconds>[,<hex address>=<hex value>]]]"
+        );
         return;
     };
     let _ = std::thread::Builder::new().name("xhost-prof".into()).spawn(move || {
@@ -427,28 +552,67 @@ mod tests {
 
     #[test]
     fn rust_symbols_are_shortened_to_their_path() {
-        assert_eq!(short_symbol("_RNvNtNtCsasnHpvGQxHi_11xenora_host8services4sync5Sleep+0x6f"), "xenora_host::services::sync::Sleep");
-        assert_eq!(short_symbol("_RNvNtCsasnHpvGQxHi_11xenora_host7handles4wait+0x26e"), "xenora_host::handles::wait");
+        assert_eq!(
+            short_symbol("_RNvNtNtCsasnHpvGQxHi_11xenora_host8services4sync5Sleep+0x6f"),
+            "xenora_host::services::sync::Sleep"
+        );
+        assert_eq!(
+            short_symbol("_RNvNtCsasnHpvGQxHi_11xenora_host7handles4wait+0x26e"),
+            "xenora_host::handles::wait"
+        );
         assert_eq!(short_symbol("__psynch_cvwait+0xa"), "__psynch_cvwait");
-        assert_eq!(short_symbol("_ZN3std6thread5sleep17h0123456789abcdefE"), "std::thread::sleep");
-        assert_eq!(short_symbol("mach_vm_read_overwrite+0x77"), "mach_vm_read_overwrite");
+        assert_eq!(
+            short_symbol("_ZN3std6thread5sleep17h0123456789abcdefE"),
+            "std::thread::sleep"
+        );
+        assert_eq!(
+            short_symbol("mach_vm_read_overwrite+0x77"),
+            "mach_vm_read_overwrite"
+        );
     }
 
     #[test]
     fn host_samples_are_charged_to_a_part_of_the_runtime() {
-        assert_eq!(host_part("host    zlib_rs::inflate::inflate_fast_help_avx2 in Nt::std::thread::local::LocalKey::victory_hle::modules::dstorage::inflate <- (no guest caller)"), "console layer: dstorage");
-        assert_eq!(host_part("host    Nt::victory_formats::bcpack::Lane::step <- (no guest caller)"), "formats: bcpack");
-        assert_eq!(host_part("host    alloc::collections::btree::search::find_key_index::B::victory_gpu <- game+0x4d9f200"), "gpu layer");
-        assert_eq!(host_part("host    swtch_pri in xenora_host::services::sync::Sleep <- game+0x43adc40"), "services: sync");
-        assert_eq!(host_part("host    semaphore_signal_trap in xenora_host::handles::signal_state_change::services::sync::Event <- game+0x4da4240"), "runtime: handles");
-        assert_eq!(host_part("host    _platform_memmove$VARIANT$Rosetta <- game+0x43adf30"), "system");
+        assert_eq!(
+            host_part(
+                "host    zlib_rs::inflate::inflate_fast_help_avx2 in Nt::std::thread::local::LocalKey::victory_hle::modules::dstorage::inflate <- (no guest caller)"
+            ),
+            "console layer: dstorage"
+        );
+        assert_eq!(
+            host_part("host    Nt::victory_formats::bcpack::Lane::step <- (no guest caller)"),
+            "formats: bcpack"
+        );
+        assert_eq!(
+            host_part(
+                "host    alloc::collections::btree::search::find_key_index::B::victory_gpu <- game+0x4d9f200"
+            ),
+            "gpu layer"
+        );
+        assert_eq!(
+            host_part("host    swtch_pri in xenora_host::services::sync::Sleep <- game+0x43adc40"),
+            "services: sync"
+        );
+        assert_eq!(
+            host_part(
+                "host    semaphore_signal_trap in xenora_host::handles::signal_state_change::services::sync::Event <- game+0x4da4240"
+            ),
+            "runtime: handles"
+        );
+        assert_eq!(
+            host_part("host    _platform_memmove$VARIANT$Rosetta <- game+0x43adf30"),
+            "system"
+        );
     }
 
     #[test]
     fn spec_parses() {
         assert_eq!(parse("50"), Some((50, 0, 20, None)));
         assert_eq!(parse("100, 120, 30"), Some((100, 120, 30, None)));
-        assert_eq!(parse("50,20,30,1498f828c=0"), Some((50, 20, 30, Some((0x1498f828c, 0)))));
+        assert_eq!(
+            parse("50,20,30,1498f828c=0"),
+            Some((50, 20, 30, Some((0x1498f828c, 0))))
+        );
         assert_eq!(parse("50,20,30,world"), None);
         assert_eq!(parse("0"), None);
         assert_eq!(parse("fast"), None);

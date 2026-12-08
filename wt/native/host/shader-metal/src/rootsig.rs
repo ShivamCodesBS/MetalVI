@@ -32,7 +32,10 @@
 //! part, or the bare part), so a signature can be passed around as bytes
 //! and hashed.
 
-use victory_shader::emit::{HostShader, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES, USER_DATA_SPACE};
+use victory_shader::emit::{
+    HostShader, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES,
+    USER_DATA_SPACE,
+};
 
 use crate::Stage;
 
@@ -118,8 +121,17 @@ pub enum ViewKind {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ParamKind {
     Table(Vec<Range>),
-    Constants { register: u32, space: u32, dwords: u32 },
-    View { kind: ViewKind, register: u32, space: u32, flags: u32 },
+    Constants {
+        register: u32,
+        space: u32,
+        dwords: u32,
+    },
+    View {
+        kind: ViewKind,
+        register: u32,
+        space: u32,
+        flags: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -192,7 +204,10 @@ impl HostRootSignature {
     /// The signature of one shader on its own: every parameter visible to all
     /// stages (it is bound to that stage only).
     pub fn for_shader(host: &HostShader, stage: Stage, views: RootViews) -> Self {
-        let mut s = HostRootSignature { flags: Self::flags_for(stage == Stage::Compute), ..Default::default() };
+        let mut s = HostRootSignature {
+            flags: Self::flags_for(stage == Stage::Compute),
+            ..Default::default()
+        };
         s.push_stage(host, Visibility::All, views);
         s
     }
@@ -202,7 +217,10 @@ impl HostRootSignature {
     /// compute stage), each stage's parameters with its visibility.
     pub fn for_pipeline(stages: &[(&HostShader, Stage)], views: RootViews) -> Self {
         let compute = matches!(stages, [(_, Stage::Compute)]);
-        let mut s = HostRootSignature { flags: Self::flags_for(compute), ..Default::default() };
+        let mut s = HostRootSignature {
+            flags: Self::flags_for(compute),
+            ..Default::default()
+        };
         for (host, stage) in stages {
             s.push_stage(host, Visibility::of(*stage), views);
         }
@@ -210,7 +228,11 @@ impl HostRootSignature {
     }
 
     fn flags_for(compute: bool) -> u32 {
-        let input = if compute { 0 } else { flags::ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT };
+        let input = if compute {
+            0
+        } else {
+            flags::ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
+        };
         input | flags::CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED | flags::SAMPLER_HEAP_DIRECTLY_INDEXED
     }
 
@@ -218,13 +240,19 @@ impl HostRootSignature {
         let dwords = host.user_data_dwords();
         if dwords > 0 {
             self.params.push(Param {
-                kind: ParamKind::Constants { register: 0, space: USER_DATA_SPACE, dwords },
+                kind: ParamKind::Constants {
+                    register: 0,
+                    space: USER_DATA_SPACE,
+                    dwords,
+                },
                 visibility,
             });
         }
-        for (slots, kind) in
-            [(&host.root_cbvs, ViewKind::Cbv), (&host.root_srvs, ViewKind::Srv), (&host.root_uavs, ViewKind::Uav)]
-        {
+        for (slots, kind) in [
+            (&host.root_cbvs, ViewKind::Cbv),
+            (&host.root_srvs, ViewKind::Srv),
+            (&host.root_uavs, ViewKind::Uav),
+        ] {
             for &slot in slots {
                 let ours = match kind {
                     ViewKind::Uav => slot == SLOT_FAULTS,
@@ -233,7 +261,11 @@ impl HostRootSignature {
                 let table = views == RootViews::Tables && kind != ViewKind::Cbv && !ours;
                 let kind = if table {
                     ParamKind::Table(vec![Range {
-                        kind: if kind == ViewKind::Uav { RangeKind::Uav } else { RangeKind::Srv },
+                        kind: if kind == ViewKind::Uav {
+                            RangeKind::Uav
+                        } else {
+                            RangeKind::Srv
+                        },
                         count: 1,
                         base_register: u32::from(slot),
                         space: ROOT_CBV_SPACE,
@@ -241,7 +273,12 @@ impl HostRootSignature {
                         offset: 0,
                     }])
                 } else {
-                    ParamKind::View { kind, register: u32::from(slot), space: ROOT_CBV_SPACE, flags: DATA_VOLATILE }
+                    ParamKind::View {
+                        kind,
+                        register: u32::from(slot),
+                        space: ROOT_CBV_SPACE,
+                        flags: DATA_VOLATILE,
+                    }
                 };
                 self.params.push(Param { kind, visibility });
             }
@@ -270,21 +307,40 @@ impl HostRootSignature {
         self.params
             .iter()
             .map(|p| match &p.kind {
-                ParamKind::Constants { register: 0, space, dwords } if *space == USER_DATA_SPACE => {
-                    Some(Role::UserData { dwords: *dwords })
-                }
-                ParamKind::View { kind, register, space, .. } if *space == ROOT_CBV_SPACE => {
-                    Some(Role::RootView { kind: *kind, slot: u8::try_from(*register).ok()? })
-                }
+                ParamKind::Constants {
+                    register: 0,
+                    space,
+                    dwords,
+                } if *space == USER_DATA_SPACE => Some(Role::UserData { dwords: *dwords }),
+                ParamKind::View {
+                    kind,
+                    register,
+                    space,
+                    ..
+                } if *space == ROOT_CBV_SPACE => Some(Role::RootView {
+                    kind: *kind,
+                    slot: u8::try_from(*register).ok()?,
+                }),
                 ParamKind::Table(ranges) => match ranges[..] {
-                    [Range { kind, count: 1, base_register, space, .. }] if space == ROOT_CBV_SPACE => {
+                    [
+                        Range {
+                            kind,
+                            count: 1,
+                            base_register,
+                            space,
+                            ..
+                        },
+                    ] if space == ROOT_CBV_SPACE => {
                         let kind = match kind {
                             RangeKind::Srv => ViewKind::Srv,
                             RangeKind::Uav => ViewKind::Uav,
                             RangeKind::Cbv => ViewKind::Cbv,
                             RangeKind::Sampler => return None,
                         };
-                        Some(Role::RootView { kind, slot: u8::try_from(base_register).ok()? })
+                        Some(Role::RootView {
+                            kind,
+                            slot: u8::try_from(base_register).ok()?,
+                        })
                     }
                     _ => None,
                 },
@@ -313,9 +369,18 @@ impl HostRootSignature {
             let kind = match &p.kind {
                 ParamKind::Table(_) => 0,
                 ParamKind::Constants { .. } => 1,
-                ParamKind::View { kind: ViewKind::Cbv, .. } => 2,
-                ParamKind::View { kind: ViewKind::Srv, .. } => 3,
-                ParamKind::View { kind: ViewKind::Uav, .. } => 4,
+                ParamKind::View {
+                    kind: ViewKind::Cbv,
+                    ..
+                } => 2,
+                ParamKind::View {
+                    kind: ViewKind::Srv,
+                    ..
+                } => 3,
+                ParamKind::View {
+                    kind: ViewKind::Uav,
+                    ..
+                } => 4,
             };
             put(&mut d, kind);
             put(&mut d, p.visibility as u32);
@@ -326,17 +391,33 @@ impl HostRootSignature {
                     let ranges_at = payload_at + payloads.len() + 4;
                     put(&mut payloads, ranges_at as u32);
                     for r in ranges {
-                        for v in [r.kind as u32, r.count, r.base_register, r.space, r.flags, r.offset] {
+                        for v in [
+                            r.kind as u32,
+                            r.count,
+                            r.base_register,
+                            r.space,
+                            r.flags,
+                            r.offset,
+                        ] {
                             put(&mut payloads, v);
                         }
                     }
                 }
-                ParamKind::Constants { register, space, dwords } => {
+                ParamKind::Constants {
+                    register,
+                    space,
+                    dwords,
+                } => {
                     for v in [*register, *space, *dwords] {
                         put(&mut payloads, v);
                     }
                 }
-                ParamKind::View { register, space, flags, .. } => {
+                ParamKind::View {
+                    register,
+                    space,
+                    flags,
+                    ..
+                } => {
                     for v in [*register, *space, *flags] {
                         put(&mut payloads, v);
                     }
@@ -394,15 +475,23 @@ impl HostRootSignature {
         if !matches!(version, 1 | 2) {
             return Err(RootSignatureError::Version(version));
         }
-        let (count, params_at, sampler_count, samplers_at) =
-            (u(4)? as usize, u(8)? as usize, u(12)? as usize, u(16)? as usize);
+        let (count, params_at, sampler_count, samplers_at) = (
+            u(4)? as usize,
+            u(8)? as usize,
+            u(12)? as usize,
+            u(16)? as usize,
+        );
         if count > 64 || sampler_count > 2048 {
             return Err(Malformed("too many parameters"));
         }
-        let mut s = HostRootSignature { flags: u(20)?, ..Default::default() };
+        let mut s = HostRootSignature {
+            flags: u(20)?,
+            ..Default::default()
+        };
         for i in 0..count {
             let at = params_at + 12 * i;
-            let visibility = Visibility::from_u32(u(at + 4)?).ok_or(Malformed("shader visibility"))?;
+            let visibility =
+                Visibility::from_u32(u(at + 4)?).ok_or(Malformed("shader visibility"))?;
             let p = u(at + 8)? as usize;
             let kind = match u(at)? {
                 0 => {
@@ -421,7 +510,11 @@ impl HostRootSignature {
                             3 => RangeKind::Sampler,
                             _ => return Err(Malformed("descriptor range type")),
                         };
-                        let (flags, offset) = if version == 1 { (0, u(at + 16)?) } else { (u(at + 16)?, u(at + 20)?) };
+                        let (flags, offset) = if version == 1 {
+                            (0, u(at + 16)?)
+                        } else {
+                            (u(at + 16)?, u(at + 20)?)
+                        };
                         ranges.push(Range {
                             kind,
                             count: u(at + 4)?,
@@ -433,7 +526,11 @@ impl HostRootSignature {
                     }
                     ParamKind::Table(ranges)
                 }
-                1 => ParamKind::Constants { register: u(p)?, space: u(p + 4)?, dwords: u(p + 8)? },
+                1 => ParamKind::Constants {
+                    register: u(p)?,
+                    space: u(p + 4)?,
+                    dwords: u(p + 8)?,
+                },
                 k @ 2..=4 => ParamKind::View {
                     kind: [ViewKind::Cbv, ViewKind::Srv, ViewKind::Uav][k as usize - 2],
                     register: u(p)?,
@@ -457,7 +554,8 @@ impl HostRootSignature {
                 max_lod: f32::from_bits(u(at + 36)?),
                 register: u(at + 40)?,
                 space: u(at + 44)?,
-                visibility: Visibility::from_u32(u(at + 48)?).ok_or(Malformed("sampler visibility"))?,
+                visibility: Visibility::from_u32(u(at + 48)?)
+                    .ok_or(Malformed("sampler visibility"))?,
             });
         }
         Ok(s)
@@ -479,7 +577,9 @@ fn rts0(blob: &[u8]) -> Result<&[u8], RootSignatureError> {
         let at = u(32 + 4 * i)?;
         if blob.get(at..at + 4) == Some(b"RTS0") {
             let size = u(at + 4)?;
-            return blob.get(at + 8..at + 8 + size).ok_or(Malformed("truncated RTS0 part"));
+            return blob
+                .get(at + 8..at + 8 + size)
+                .ok_or(Malformed("truncated RTS0 part"));
         }
     }
     Err(Malformed("no RTS0 part"))
@@ -493,11 +593,20 @@ mod tests {
         HostRootSignature {
             params: vec![
                 Param {
-                    kind: ParamKind::Constants { register: 0, space: 0, dwords: 12 },
+                    kind: ParamKind::Constants {
+                        register: 0,
+                        space: 0,
+                        dwords: 12,
+                    },
                     visibility: Visibility::Vertex,
                 },
                 Param {
-                    kind: ParamKind::View { kind: ViewKind::Cbv, register: 3, space: 1, flags: 2 },
+                    kind: ParamKind::View {
+                        kind: ViewKind::Cbv,
+                        register: 3,
+                        space: 1,
+                        flags: 2,
+                    },
                     visibility: Visibility::Vertex,
                 },
                 Param {
@@ -512,7 +621,12 @@ mod tests {
                     visibility: Visibility::Pixel,
                 },
                 Param {
-                    kind: ParamKind::View { kind: ViewKind::Uav, register: 253, space: 1, flags: 2 },
+                    kind: ParamKind::View {
+                        kind: ViewKind::Uav,
+                        register: 253,
+                        space: 1,
+                        flags: 2,
+                    },
                     visibility: Visibility::Pixel,
                 },
             ],
@@ -538,7 +652,10 @@ mod tests {
         let s = sample();
         let blob = s.serialize();
         assert_eq!(&blob[..4], b"DXBC");
-        assert_eq!(u32::from_le_bytes(blob[24..28].try_into().unwrap()) as usize, blob.len());
+        assert_eq!(
+            u32::from_le_bytes(blob[24..28].try_into().unwrap()) as usize,
+            blob.len()
+        );
         assert_eq!(HostRootSignature::parse(&blob), Ok(s.clone()));
         // The bare part reads the same.
         assert_eq!(HostRootSignature::parse(&blob[44..]), Ok(s));
@@ -550,9 +667,18 @@ mod tests {
             sample().roles(),
             [
                 Some(Role::UserData { dwords: 12 }),
-                Some(Role::RootView { kind: ViewKind::Cbv, slot: 3 }),
-                Some(Role::RootView { kind: ViewKind::Srv, slot: 7 }),
-                Some(Role::RootView { kind: ViewKind::Uav, slot: 253 }),
+                Some(Role::RootView {
+                    kind: ViewKind::Cbv,
+                    slot: 3
+                }),
+                Some(Role::RootView {
+                    kind: ViewKind::Srv,
+                    slot: 7
+                }),
+                Some(Role::RootView {
+                    kind: ViewKind::Uav,
+                    slot: 253
+                }),
             ]
         );
     }
@@ -560,7 +686,10 @@ mod tests {
     #[test]
     fn nonsense_is_refused() {
         assert!(HostRootSignature::parse(&[]).is_err());
-        assert_eq!(HostRootSignature::parse(&[9, 0, 0, 0, 0, 0, 0, 0]), Err(RootSignatureError::Version(9)));
+        assert_eq!(
+            HostRootSignature::parse(&[9, 0, 0, 0, 0, 0, 0, 0]),
+            Err(RootSignatureError::Version(9))
+        );
         let mut blob = sample().serialize();
         blob.truncate(blob.len() - 5);
         assert!(HostRootSignature::parse(&blob).is_err());
@@ -593,10 +722,22 @@ mod tests {
             s.roles(),
             [
                 Some(Role::UserData { dwords: 8 }),
-                Some(Role::RootView { kind: ViewKind::Cbv, slot: 4 }),
-                Some(Role::RootView { kind: ViewKind::Srv, slot: 6 }),
-                Some(Role::RootView { kind: ViewKind::Srv, slot: 255 }),
-                Some(Role::RootView { kind: ViewKind::Uav, slot: 9 }),
+                Some(Role::RootView {
+                    kind: ViewKind::Cbv,
+                    slot: 4
+                }),
+                Some(Role::RootView {
+                    kind: ViewKind::Srv,
+                    slot: 6
+                }),
+                Some(Role::RootView {
+                    kind: ViewKind::Srv,
+                    slot: 255
+                }),
+                Some(Role::RootView {
+                    kind: ViewKind::Uav,
+                    slot: 9
+                }),
             ]
         );
         assert!(s.params.iter().all(|p| p.visibility == Visibility::All));

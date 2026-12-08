@@ -78,7 +78,11 @@ pub(crate) fn read_into(src: *const u8, dst: &mut [u8]) -> bool {
 /// What a host read of title memory asks first ([`read_into`]): the zero-page
 /// watch is told, and memory given back is read again from its files.
 pub(crate) fn before_read(src: *const u8, len: usize) {
-    xenora_host::services::memory::zeros::touched(xenora_host::services::memory::zeros::T_KERNEL, src as usize, len);
+    xenora_host::services::memory::zeros::touched(
+        xenora_host::services::memory::zeros::T_KERNEL,
+        src as usize,
+        len,
+    );
     xenora_host::services::memory::filed::ensure(3, src as usize, len);
 }
 
@@ -87,13 +91,25 @@ pub(crate) fn kernel_read(src: *const u8, dst: &mut [u8]) -> bool {
     // The Mach calls, declared here (two functions do not warrant a crate).
     unsafe extern "C" {
         static mach_task_self_: u32;
-        fn mach_vm_read_overwrite(task: u32, address: u64, size: u64, data: u64, out_size: *mut u64) -> i32;
+        fn mach_vm_read_overwrite(
+            task: u32,
+            address: u64,
+            size: u64,
+            data: u64,
+            out_size: *mut u64,
+        ) -> i32;
     }
     let mut got = 0u64;
     // SAFETY: the kernel copies at most `dst.len()` bytes into `dst`, and
     // fails where there is nothing to read.
     let kr = unsafe {
-        mach_vm_read_overwrite(mach_task_self_, src as u64, dst.len() as u64, dst.as_mut_ptr() as u64, &mut got)
+        mach_vm_read_overwrite(
+            mach_task_self_,
+            src as u64,
+            dst.len() as u64,
+            dst.as_mut_ptr() as u64,
+            &mut got,
+        )
     };
     kr == 0 && got as usize == dst.len()
 }
@@ -106,14 +122,28 @@ pub(crate) fn kernel_read(src: *const u8, dst: &mut [u8]) -> bool {
 pub(crate) fn read_into_pieces(src: *const u8, dst: &mut [u8], piece: usize) -> bool {
     unsafe extern "C" {
         static mach_task_self_: u32;
-        fn mach_vm_read_overwrite(task: u32, address: u64, size: u64, data: u64, out_size: *mut u64) -> i32;
+        fn mach_vm_read_overwrite(
+            task: u32,
+            address: u64,
+            size: u64,
+            data: u64,
+            out_size: *mut u64,
+        ) -> i32;
     }
     let piece = piece.max(1);
     dst.chunks_mut(piece).enumerate().all(|(i, part)| {
         let mut got = 0u64;
         // SAFETY: the kernel copies at most `part.len()` bytes into `part`, and
         // fails where there is nothing to read.
-        let kr = unsafe { mach_vm_read_overwrite(mach_task_self_, src as u64 + (i * piece) as u64, part.len() as u64, part.as_mut_ptr() as u64, &mut got) };
+        let kr = unsafe {
+            mach_vm_read_overwrite(
+                mach_task_self_,
+                src as u64 + (i * piece) as u64,
+                part.len() as u64,
+                part.as_mut_ptr() as u64,
+                &mut got,
+            )
+        };
         kr == 0 && got as usize == part.len()
     })
 }
@@ -126,13 +156,24 @@ pub(crate) fn write_from(dst: *mut u8, src: &[u8]) -> bool {
         fn mach_vm_write(task: u32, address: u64, data: usize, count: u32) -> i32;
     }
     note_write(dst as usize, src);
-    xenora_host::services::memory::zeros::touched(xenora_host::services::memory::zeros::T_KERNEL, dst as usize, src.len());
+    xenora_host::services::memory::zeros::touched(
+        xenora_host::services::memory::zeros::T_KERNEL,
+        dst as usize,
+        src.len(),
+    );
     xenora_host::services::memory::filed::host_wrote(dst as usize, src.len());
     // The count is 32 bits: in pieces of at most 1 GiB.
     src.chunks(1 << 30).enumerate().all(|(i, piece)| {
         // SAFETY: the kernel copies `piece` to the address, and fails where
         // it cannot be written.
-        let kr = unsafe { mach_vm_write(mach_task_self_, dst as u64 + ((i as u64) << 30), piece.as_ptr() as usize, piece.len() as u32) };
+        let kr = unsafe {
+            mach_vm_write(
+                mach_task_self_,
+                dst as u64 + ((i as u64) << 30),
+                piece.as_ptr() as usize,
+                piece.len() as u32,
+            )
+        };
         kr == 0
     })
 }
@@ -143,12 +184,17 @@ type Noted = (usize, usize, bool, u64);
 
 /// The latest writes a backend made into title memory through [`write_from`]
 /// (`XH_GPU_WRITE_LOG=1`; a debugging aid for "who cleared this memory").
-static NOTED: std::sync::Mutex<std::collections::VecDeque<Noted>> = std::sync::Mutex::new(std::collections::VecDeque::new());
+static NOTED: std::sync::Mutex<std::collections::VecDeque<Noted>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
 const NOTED_KEPT: usize = 1 << 16;
 
 fn note_write(dst: usize, src: &[u8]) {
     static ON: OnceLock<Option<std::time::Instant>> = OnceLock::new();
-    let Some(start) = *ON.get_or_init(|| std::env::var_os("XH_GPU_WRITE_LOG").map(|_| std::time::Instant::now())) else { return };
+    let Some(start) =
+        *ON.get_or_init(|| std::env::var_os("XH_GPU_WRITE_LOG").map(|_| std::time::Instant::now()))
+    else {
+        return;
+    };
     keep_write(dst, src, start.elapsed().as_millis() as u64);
 }
 
@@ -179,18 +225,29 @@ pub fn writes_report(addresses: &[u64]) -> String {
                 all.push(f as u64);
             }
         }
-        pages + &crate::metal::buffers::writable_report(&all) + &crate::metal::buffers::physical_report(addresses)
+        pages
+            + &crate::metal::buffers::writable_report(&all)
+            + &crate::metal::buffers::physical_report(addresses)
     };
     #[cfg(not(target_os = "macos"))]
     let gpu = String::new();
-    let Ok(noted) = NOTED.try_lock() else { return gpu };
+    let Ok(noted) = NOTED.try_lock() else {
+        return gpu;
+    };
     if noted.is_empty() {
         return gpu;
     }
-    let mut out = format!("[xhost] backend writes into title memory kept: {} (latest at {} ms)\n", noted.len(), noted.back().map_or(0, |n| n.3));
+    let mut out = format!(
+        "[xhost] backend writes into title memory kept: {} (latest at {} ms)\n",
+        noted.len(),
+        noted.back().map_or(0, |n| n.3)
+    );
     for &a in addresses {
         let a = a as usize;
-        let near: Vec<&Noted> = noted.iter().filter(|n| a >= n.0 && a < n.0 + n.1 + (64 << 10)).collect();
+        let near: Vec<&Noted> = noted
+            .iter()
+            .filter(|n| a >= n.0 && a < n.0 + n.1 + (64 << 10))
+            .collect();
         for n in near.iter().rev().take(6).rev() {
             let _ = writeln!(
                 out,
@@ -261,7 +318,10 @@ mod tests {
     #[test]
     fn unwritable_memory_is_not_written() {
         let mut value = 0u64;
-        assert!(write_from((&raw mut value).cast(), &0x1122_3344_5566_7788_u64.to_le_bytes()));
+        assert!(write_from(
+            (&raw mut value).cast(),
+            &0x1122_3344_5566_7788_u64.to_le_bytes()
+        ));
         assert_eq!(value, 0x1122_3344_5566_7788);
         assert!(!write_from(8 as *mut u8, &[1, 2, 3]));
         assert!(write_from((&raw mut value).cast(), &[]));
@@ -272,8 +332,18 @@ mod tests {
         keep_write(0x7000_0000, &[0u8; 0x1000], 5);
         keep_write(0x7100_0000, &[1u8; 0x80], 9);
         let report = writes_report(&[0x7000_0800, 0x7100_0100, 0x7300_0000]);
-        assert!(report.contains("0x70000800 is inside a write of 0x1000 bytes at 0x70000000 (all zeros, at 5 ms)"), "{report}");
-        assert!(report.contains("0x71000100 is just past a write of 0x80 bytes at 0x71000000 (data, at 9 ms)"), "{report}");
+        assert!(
+            report.contains(
+                "0x70000800 is inside a write of 0x1000 bytes at 0x70000000 (all zeros, at 5 ms)"
+            ),
+            "{report}"
+        );
+        assert!(
+            report.contains(
+                "0x71000100 is just past a write of 0x80 bytes at 0x71000000 (data, at 9 ms)"
+            ),
+            "{report}"
+        );
         assert!(!report.contains("0x73000000 is"), "{report}");
     }
 }

@@ -34,7 +34,10 @@ const OF: u64 = 1 << 11;
 /// Architectural limit on instruction length.
 const MAX_LEN: usize = 15;
 
-pub unsafe fn emulate(ss: &mut __darwin_x86_thread_state64, fs: &mut __darwin_x86_float_state64) -> bool {
+pub unsafe fn emulate(
+    ss: &mut __darwin_x86_thread_state64,
+    fs: &mut __darwin_x86_float_state64,
+) -> bool {
     let code = ss.__rip as usize as *const u8;
     match unsafe { decode_and_run(ss, fs, code) } {
         Some(len) => {
@@ -113,7 +116,11 @@ enum Rm {
 
 enum Ea {
     /// base + index*scale + disp; registers 0..15, scale as a shift count.
-    Abs { base: Option<u8>, index: Option<(u8, u8)>, disp: i64 },
+    Abs {
+        base: Option<u8>,
+        index: Option<(u8, u8)>,
+        disp: i64,
+    },
     /// Relative to the address of the next instruction.
     Rip { disp: i64 },
 }
@@ -134,7 +141,12 @@ unsafe fn modrm(code: *const u8, p: &Prefixes) -> ModRm {
     let reg = ((m >> 3) & 7) | (p.r() << 3);
     let rm = m & 7;
     if md == 3 {
-        return ModRm { md, reg, rm: Rm::Reg(rm | (p.b() << 3)), len: 1 };
+        return ModRm {
+            md,
+            reg,
+            rm: Rm::Reg(rm | (p.b() << 3)),
+            len: 1,
+        };
     }
     let mut len = 1;
     let mut disp32 = md == 2;
@@ -173,8 +185,21 @@ unsafe fn modrm(code: *const u8, p: &Prefixes) -> ModRm {
     } else {
         0
     };
-    let ea = if rip { Ea::Rip { disp } } else { Ea::Abs { base: ea_base, index, disp } };
-    ModRm { md, reg, rm: Rm::Mem(ea), len }
+    let ea = if rip {
+        Ea::Rip { disp }
+    } else {
+        Ea::Abs {
+            base: ea_base,
+            index,
+            disp,
+        }
+    };
+    ModRm {
+        md,
+        reg,
+        rm: Rm::Mem(ea),
+        len,
+    }
 }
 
 fn gpr(ss: &mut __darwin_x86_thread_state64, n: u8) -> &mut u64 {
@@ -198,7 +223,12 @@ fn gpr(ss: &mut __darwin_x86_thread_state64, n: u8) -> &mut u64 {
     }
 }
 
-fn effective_address(ss: &mut __darwin_x86_thread_state64, ea: &Ea, next_rip: u64, addr32: bool) -> u64 {
+fn effective_address(
+    ss: &mut __darwin_x86_thread_state64,
+    ea: &Ea,
+    next_rip: u64,
+    addr32: bool,
+) -> u64 {
     let a = match *ea {
         Ea::Rip { disp } => next_rip.wrapping_add(disp as u64),
         Ea::Abs { base, index, disp } => {
@@ -233,7 +263,11 @@ unsafe fn xmm_set_low(fs: &mut __darwin_x86_float_state64, n: u8, v: u64) {
 /// SSE4a field descriptor: length 0 means 64; both taken modulo 64.
 fn field(len: u64, idx: u64) -> (u64, u32) {
     let len = (len & 63) as u32;
-    let mask = if len == 0 { u64::MAX } else { (1u64 << len) - 1 };
+    let mask = if len == 0 {
+        u64::MAX
+    } else {
+        (1u64 << len) - 1
+    };
     (mask, (idx & 63) as u32)
 }
 
@@ -296,7 +330,13 @@ fn cmp_flags(a: u64, b: u64) -> u64 {
 /// loop, the loop is run here: up to `FUSE_LINES` iterations per trap, leaving the
 /// registers, flags and memory as that many iterations leave them. Returns how far `rip`
 /// moves: past the loop when it finished, 0 (still at the head) when iterations remain.
-unsafe fn fused_line_loop(ss: &mut __darwin_x86_thread_state64, code: *const u8, op_len: usize, reg: u8, zero: bool) -> Option<usize> {
+unsafe fn fused_line_loop(
+    ss: &mut __darwin_x86_thread_state64,
+    code: *const u8,
+    op_len: usize,
+    reg: u8,
+    zero: bool,
+) -> Option<usize> {
     let q = |i: usize| unsafe { *code.add(op_len + i) };
     // add R, 0x40: REX.W(+B) 83 /0 ib
     if q(0) & 0xFE != 0x48 || q(1) != 0x83 || q(2) & 0xF8 != 0xC0 || q(3) != 0x40 {
@@ -310,7 +350,10 @@ unsafe fn fused_line_loop(ss: &mut __darwin_x86_thread_state64, code: *const u8,
     if rex & 0xFA != 0x48 || m >> 6 != 3 {
         return None;
     }
-    let (reg_field, rm_field) = (((m >> 3) & 7) | ((rex & 4) << 1), (m & 7) | ((rex & 1) << 3));
+    let (reg_field, rm_field) = (
+        ((m >> 3) & 7) | ((rex & 4) << 1),
+        (m & 7) | ((rex & 1) << 3),
+    );
     let (first, limit) = match q(5) {
         0x39 => (rm_field, reg_field),
         0x3B => (reg_field, rm_field),
@@ -415,7 +458,11 @@ unsafe fn decode_and_run(
                 return None;
             }
             // `clwb [R]` at the head of a line loop: run the loop (nothing to do per line).
-            if let Rm::Mem(Ea::Abs { base: Some(b), index: None, disp: 0 }) = m.rm
+            if let Rm::Mem(Ea::Abs {
+                base: Some(b),
+                index: None,
+                disp: 0,
+            }) = m.rm
                 && p.seg == 0
                 && !p.addr32
                 && let Some(moved) = unsafe { fused_line_loop(ss, code, len, b, false) }
@@ -456,7 +503,9 @@ unsafe fn decode_and_run(
                 (true, true) => {
                     let s = unsafe { xmm_get(fs, rm, 0) };
                     let d = unsafe { xmm_get(fs, m.reg, 0) };
-                    unsafe { xmm_set_low(fs, m.reg, insertq(d, s, at(i0) as u64, at(i0 + 1) as u64)) };
+                    unsafe {
+                        xmm_set_low(fs, m.reg, insertq(d, s, at(i0) as u64, at(i0 + 1) as u64))
+                    };
                 }
                 (true, false) => {
                     let s = unsafe { xmm_get(fs, rm, 0) };
@@ -476,7 +525,8 @@ unsafe fn decode_and_run(
             if m.reg & 7 != 7 || len > MAX_LEN {
                 return None;
             }
-            *gpr(ss, rm) = (crate::teb::current_thread_id() % crate::teb::logical_processors()) as u64;
+            *gpr(ss, rm) =
+                (crate::teb::current_thread_id() % crate::teb::logical_processors()) as u64;
             Some(len)
         }
         0x01 if p.rep == 0 => {
@@ -493,7 +543,11 @@ unsafe fn decode_and_run(
                     {
                         return Some(moved);
                     }
-                    let a = if p.addr32 { ss.__rax & 0xFFFF_FFFF } else { ss.__rax };
+                    let a = if p.addr32 {
+                        ss.__rax & 0xFFFF_FFFF
+                    } else {
+                        ss.__rax
+                    };
                     unsafe { std::ptr::write_bytes((a & !63) as usize as *mut u8, 0, 64) };
                 }
                 // MONITORX: arming the address monitor has no observable effect for us.
@@ -514,10 +568,15 @@ unsafe fn decode_and_run(
                 // so APERF/MPERF reads as nominal frequency.
                 0xFD => {
                     let ok = (ss.__rcx as u32) < 2;
-                    let v = if ok { unsafe { core::arch::x86_64::_rdtsc() } } else { 0 };
+                    let v = if ok {
+                        unsafe { core::arch::x86_64::_rdtsc() }
+                    } else {
+                        0
+                    };
                     ss.__rax = v & 0xFFFF_FFFF;
                     ss.__rdx = v >> 32;
-                    ss.__rflags = (ss.__rflags & !(CF | PF | AF | ZF | SF | OF)) | if ok { CF } else { 0 };
+                    ss.__rflags =
+                        (ss.__rflags & !(CF | PF | AF | ZF | SF | OF)) | if ok { CF } else { 0 };
                 }
                 _ => return None,
             }
@@ -564,10 +623,22 @@ mod tests {
         }
         /// Random operand, biased towards carry edge cases.
         fn operand(&mut self) -> u64 {
-            const EDGE: [u64; 8] =
-                [0, 1, u64::MAX, u64::MAX - 1, 0xFFFF_FFFF, 0x1_0000_0000, 0x8000_0000_0000_0000, 0x7FFF_FFFF_FFFF_FFFF];
+            const EDGE: [u64; 8] = [
+                0,
+                1,
+                u64::MAX,
+                u64::MAX - 1,
+                0xFFFF_FFFF,
+                0x1_0000_0000,
+                0x8000_0000_0000_0000,
+                0x7FFF_FFFF_FFFF_FFFF,
+            ];
             let r = self.next();
-            if r % 4 == 0 { EDGE[(r >> 8) as usize % 8] } else { self.next() }
+            if r % 4 == 0 {
+                EDGE[(r >> 8) as usize % 8]
+            } else {
+                self.next()
+            }
         }
     }
 
@@ -612,7 +683,12 @@ mod tests {
     /// Build a snippet: load all GPRs, rflags and XMM registers from a context block, run `insn`,
     /// store them back. `data` is written into the page (before it becomes RX) at the given offsets.
     fn build_with(insn: &[u8], data: impl FnOnce(usize) -> Vec<(usize, Vec<u8>)>) -> Snip {
-        let ctx = Box::into_raw(Box::new(Ctx { gpr: [0; 16], flags: 0, xmm: [[0; 2]; 16], saved_rsp: 0 }));
+        let ctx = Box::into_raw(Box::new(Ctx {
+            gpr: [0; 16],
+            flags: 0,
+            xmm: [[0; 2]; 16],
+            saved_rsp: 0,
+        }));
         let b = (ctx as u64).to_le_bytes();
         let mut c = Vec::new();
         c.extend([0x53, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57]); // push rbx,rbp,r12..r15
@@ -648,7 +724,9 @@ mod tests {
             xmm_mov(&mut c, x, OFF_XMM + 16 * x as i32, true);
         }
         ld64(&mut c, 4, OFF_SAVED_RSP);
-        c.extend([0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5D, 0x5B, 0xC3]);
+        c.extend([
+            0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5D, 0x5B, 0xC3,
+        ]);
         unsafe {
             let page = libc::mmap(
                 std::ptr::null_mut(),
@@ -662,12 +740,23 @@ mod tests {
             std::ptr::write_bytes(page, 0xCC, 4096);
             std::ptr::copy_nonoverlapping(c.as_ptr(), page, c.len());
             for (off, bytes) in data(insn_off) {
-                assert!(off >= c.len() && off + bytes.len() <= 4096, "data overlaps code");
+                assert!(
+                    off >= c.len() && off + bytes.len() <= 4096,
+                    "data overlaps code"
+                );
                 std::ptr::copy_nonoverlapping(bytes.as_ptr(), page.add(off), bytes.len());
             }
-            assert_eq!(libc::mprotect(page as *mut _, 4096, libc::PROT_READ | libc::PROT_EXEC), 0);
+            assert_eq!(
+                libc::mprotect(page as *mut _, 4096, libc::PROT_READ | libc::PROT_EXEC),
+                0
+            );
             // Pages are never unmapped or rewritten: Rosetta caches translations by address.
-            Snip { page, ctx, insn_off, insn_len: insn.len() }
+            Snip {
+                page,
+                ctx,
+                insn_off,
+                insn_len: insn.len(),
+            }
         }
     }
 
@@ -702,7 +791,12 @@ mod tests {
     }
 
     fn random_ctx(rng: &mut Rng, scratch: &Scratch) -> Ctx {
-        let mut c = Ctx { gpr: [0; 16], flags: 0x202 | (rng.next() & ARITH), xmm: [[0; 2]; 16], saved_rsp: 0 };
+        let mut c = Ctx {
+            gpr: [0; 16],
+            flags: 0x202 | (rng.next() & ARITH),
+            xmm: [[0; 2]; 16],
+            saved_rsp: 0,
+        };
         for r in 0..16 {
             c.gpr[r] = rng.operand();
         }
@@ -714,7 +808,13 @@ mod tests {
     }
 
     fn check_flags(out: &Ctx, input: &Ctx, expect_arith: u64, what: &str) {
-        assert_eq!(out.flags & ARITH, expect_arith, "{what}: flags in {:#x} out {:#x}", input.flags, out.flags);
+        assert_eq!(
+            out.flags & ARITH,
+            expect_arith,
+            "{what}: flags in {:#x} out {:#x}",
+            input.flags,
+            out.flags
+        );
     }
 
     // ---------------------------------------------------------------- ADCX / ADOX
@@ -757,21 +857,105 @@ mod tests {
     fn adx_cases() -> Vec<Adx> {
         use Src::*;
         vec![
-            Adx { name: "adcx eax,ecx", bytes: &[0x66, 0x0f, 0x38, 0xf6, 0xc1], ox: false, wide: false, dst: 0, src: Reg(1) },
-            Adx { name: "adcx rax,rcx", bytes: &[0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc1], ox: false, wide: true, dst: 0, src: Reg(1) },
-            Adx { name: "adcx r9,r14", bytes: &[0x66, 0x4d, 0x0f, 0x38, 0xf6, 0xce], ox: false, wide: true, dst: 9, src: Reg(14) },
-            Adx { name: "adcx r15d,eax", bytes: &[0x66, 0x44, 0x0f, 0x38, 0xf6, 0xf8], ox: false, wide: false, dst: 15, src: Reg(0) },
-            Adx { name: "adcx rbx,rbx", bytes: &[0x66, 0x48, 0x0f, 0x38, 0xf6, 0xdb], ox: false, wide: true, dst: 3, src: Reg(3) },
-            Adx { name: "adox r8,rdx", bytes: &[0xf3, 0x4c, 0x0f, 0x38, 0xf6, 0xc2], ox: true, wide: true, dst: 8, src: Reg(2) },
-            Adx { name: "adox eax,r11d", bytes: &[0xf3, 0x41, 0x0f, 0x38, 0xf6, 0xc3], ox: true, wide: false, dst: 0, src: Reg(11) },
-            Adx { name: "adox r13,r13", bytes: &[0xf3, 0x4d, 0x0f, 0x38, 0xf6, 0xed], ox: true, wide: true, dst: 13, src: Reg(13) },
+            Adx {
+                name: "adcx eax,ecx",
+                bytes: &[0x66, 0x0f, 0x38, 0xf6, 0xc1],
+                ox: false,
+                wide: false,
+                dst: 0,
+                src: Reg(1),
+            },
+            Adx {
+                name: "adcx rax,rcx",
+                bytes: &[0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc1],
+                ox: false,
+                wide: true,
+                dst: 0,
+                src: Reg(1),
+            },
+            Adx {
+                name: "adcx r9,r14",
+                bytes: &[0x66, 0x4d, 0x0f, 0x38, 0xf6, 0xce],
+                ox: false,
+                wide: true,
+                dst: 9,
+                src: Reg(14),
+            },
+            Adx {
+                name: "adcx r15d,eax",
+                bytes: &[0x66, 0x44, 0x0f, 0x38, 0xf6, 0xf8],
+                ox: false,
+                wide: false,
+                dst: 15,
+                src: Reg(0),
+            },
+            Adx {
+                name: "adcx rbx,rbx",
+                bytes: &[0x66, 0x48, 0x0f, 0x38, 0xf6, 0xdb],
+                ox: false,
+                wide: true,
+                dst: 3,
+                src: Reg(3),
+            },
+            Adx {
+                name: "adox r8,rdx",
+                bytes: &[0xf3, 0x4c, 0x0f, 0x38, 0xf6, 0xc2],
+                ox: true,
+                wide: true,
+                dst: 8,
+                src: Reg(2),
+            },
+            Adx {
+                name: "adox eax,r11d",
+                bytes: &[0xf3, 0x41, 0x0f, 0x38, 0xf6, 0xc3],
+                ox: true,
+                wide: false,
+                dst: 0,
+                src: Reg(11),
+            },
+            Adx {
+                name: "adox r13,r13",
+                bytes: &[0xf3, 0x4d, 0x0f, 0x38, 0xf6, 0xed],
+                ox: true,
+                wide: true,
+                dst: 13,
+                src: Reg(13),
+            },
             // Prefix handling: repeated legacy prefixes, and a REX that does not directly precede
             // the opcode (ignored, so this is the 32-bit form).
-            Adx { name: "66 66 adcx rax,rcx", bytes: &[0x66, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc1], ox: false, wide: true, dst: 0, src: Reg(1) },
-            Adx { name: "REX 66 adcx eax,ecx", bytes: &[0x48, 0x66, 0x0f, 0x38, 0xf6, 0xc1], ox: false, wide: false, dst: 0, src: Reg(1) },
-            Adx { name: "66 F3 adox rax,rcx", bytes: &[0x66, 0xf3, 0x48, 0x0f, 0x38, 0xf6, 0xc1], ox: true, wide: true, dst: 0, src: Reg(1) },
+            Adx {
+                name: "66 66 adcx rax,rcx",
+                bytes: &[0x66, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0xc1],
+                ox: false,
+                wide: true,
+                dst: 0,
+                src: Reg(1),
+            },
+            Adx {
+                name: "REX 66 adcx eax,ecx",
+                bytes: &[0x48, 0x66, 0x0f, 0x38, 0xf6, 0xc1],
+                ox: false,
+                wide: false,
+                dst: 0,
+                src: Reg(1),
+            },
+            Adx {
+                name: "66 F3 adox rax,rcx",
+                bytes: &[0x66, 0xf3, 0x48, 0x0f, 0x38, 0xf6, 0xc1],
+                ox: true,
+                wide: true,
+                dst: 0,
+                src: Reg(1),
+            },
             // Memory operands.
-            Adx { name: "adcx rax,[rbx]", bytes: &[0x66, 0x48, 0x0f, 0x38, 0xf6, 0x03], ox: false, wide: true, dst: 0, src: Mem(|g, t, _| g[3] = t) },
+            Adx {
+                name: "adcx rax,[rbx]",
+                bytes: &[0x66, 0x48, 0x0f, 0x38, 0xf6, 0x03],
+                ox: false,
+                wide: true,
+                dst: 0,
+                src: Mem(|g, t, _| g[3] = t),
+            },
             Adx {
                 name: "adcx rax,[rsi+rdi*4+0x10]",
                 bytes: &[0x66, 0x48, 0x0f, 0x38, 0xf6, 0x44, 0xbe, 0x10],
@@ -785,13 +969,22 @@ mod tests {
             },
             Adx {
                 name: "adcx rax,[r12+0x1000]",
-                bytes: &[0x66, 0x49, 0x0f, 0x38, 0xf6, 0x84, 0x24, 0x00, 0x10, 0x00, 0x00],
+                bytes: &[
+                    0x66, 0x49, 0x0f, 0x38, 0xf6, 0x84, 0x24, 0x00, 0x10, 0x00, 0x00,
+                ],
                 ox: false,
                 wide: true,
                 dst: 0,
                 src: Mem(|g, t, _| g[12] = t.wrapping_sub(0x1000)),
             },
-            Adx { name: "adcx rax,[r13]", bytes: &[0x66, 0x49, 0x0f, 0x38, 0xf6, 0x45, 0x00], ox: false, wide: true, dst: 0, src: Mem(|g, t, _| g[13] = t) },
+            Adx {
+                name: "adcx rax,[r13]",
+                bytes: &[0x66, 0x49, 0x0f, 0x38, 0xf6, 0x45, 0x00],
+                ox: false,
+                wide: true,
+                dst: 0,
+                src: Mem(|g, t, _| g[13] = t),
+            },
             Adx {
                 name: "adcx rax,[rbp+0x7f]",
                 bytes: &[0x66, 0x48, 0x0f, 0x38, 0xf6, 0x45, 0x7f],
@@ -819,10 +1012,19 @@ mod tests {
                 dst: 0,
                 src: Mem(|g, t, _| g[RSP] = t - 0x40),
             },
-            Adx { name: "adcx rax,[rip+0x7c0]", bytes: &[0x66, 0x48, 0x0f, 0x38, 0xf6, 0x05, 0xc0, 0x07, 0x00, 0x00], ox: false, wide: true, dst: 0, src: Rip(0x7c0) },
+            Adx {
+                name: "adcx rax,[rip+0x7c0]",
+                bytes: &[0x66, 0x48, 0x0f, 0x38, 0xf6, 0x05, 0xc0, 0x07, 0x00, 0x00],
+                ox: false,
+                wide: true,
+                dst: 0,
+                src: Rip(0x7c0),
+            },
             Adx {
                 name: "adcx rax,[r9*2+0x100]",
-                bytes: &[0x66, 0x4a, 0x0f, 0x38, 0xf6, 0x04, 0x4d, 0x00, 0x01, 0x00, 0x00],
+                bytes: &[
+                    0x66, 0x4a, 0x0f, 0x38, 0xf6, 0x04, 0x4d, 0x00, 0x01, 0x00, 0x00,
+                ],
                 ox: false,
                 wide: true,
                 dst: 0,
@@ -839,9 +1041,30 @@ mod tests {
                     g[0] = t.wrapping_sub(r.wrapping_mul(2)).wrapping_sub(8);
                 }),
             },
-            Adx { name: "adcx rax,ds:[rbx]", bytes: &[0x3e, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0x03], ox: false, wide: true, dst: 0, src: Mem(|g, t, _| g[3] = t) },
-            Adx { name: "adcx rax,cs:ds:[rbx]", bytes: &[0x2e, 0x3e, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0x03], ox: false, wide: true, dst: 0, src: Mem(|g, t, _| g[3] = t) },
-            Adx { name: "adcx r10d,[rbx]", bytes: &[0x66, 0x44, 0x0f, 0x38, 0xf6, 0x13], ox: false, wide: false, dst: 10, src: Mem(|g, t, _| g[3] = t) },
+            Adx {
+                name: "adcx rax,ds:[rbx]",
+                bytes: &[0x3e, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0x03],
+                ox: false,
+                wide: true,
+                dst: 0,
+                src: Mem(|g, t, _| g[3] = t),
+            },
+            Adx {
+                name: "adcx rax,cs:ds:[rbx]",
+                bytes: &[0x2e, 0x3e, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0x03],
+                ox: false,
+                wide: true,
+                dst: 0,
+                src: Mem(|g, t, _| g[3] = t),
+            },
+            Adx {
+                name: "adcx r10d,[rbx]",
+                bytes: &[0x66, 0x44, 0x0f, 0x38, 0xf6, 0x13],
+                ox: false,
+                wide: false,
+                dst: 10,
+                src: Mem(|g, t, _| g[3] = t),
+            },
             Adx {
                 name: "adcx r10d,[rsi+rdi*4+0x10]",
                 bytes: &[0x66, 0x44, 0x0f, 0x38, 0xf6, 0x54, 0xbe, 0x10],
@@ -853,16 +1076,32 @@ mod tests {
                     g[6] = t.wrapping_sub(r.wrapping_mul(4)).wrapping_sub(0x10);
                 }),
             },
-            Adx { name: "adcx r10d,[rip+0x7c0]", bytes: &[0x66, 0x44, 0x0f, 0x38, 0xf6, 0x15, 0xc0, 0x07, 0x00, 0x00], ox: false, wide: false, dst: 10, src: Rip(0x7c0) },
+            Adx {
+                name: "adcx r10d,[rip+0x7c0]",
+                bytes: &[0x66, 0x44, 0x0f, 0x38, 0xf6, 0x15, 0xc0, 0x07, 0x00, 0x00],
+                ox: false,
+                wide: false,
+                dst: 10,
+                src: Rip(0x7c0),
+            },
             Adx {
                 name: "adcx r10d,[r12+0x1000]",
-                bytes: &[0x66, 0x45, 0x0f, 0x38, 0xf6, 0x94, 0x24, 0x00, 0x10, 0x00, 0x00],
+                bytes: &[
+                    0x66, 0x45, 0x0f, 0x38, 0xf6, 0x94, 0x24, 0x00, 0x10, 0x00, 0x00,
+                ],
                 ox: false,
                 wide: false,
                 dst: 10,
                 src: Mem(|g, t, _| g[12] = t.wrapping_sub(0x1000)),
             },
-            Adx { name: "adox r14,[rbx]", bytes: &[0xf3, 0x4c, 0x0f, 0x38, 0xf6, 0x33], ox: true, wide: true, dst: 14, src: Mem(|g, t, _| g[3] = t) },
+            Adx {
+                name: "adox r14,[rbx]",
+                bytes: &[0xf3, 0x4c, 0x0f, 0x38, 0xf6, 0x33],
+                ox: true,
+                wide: true,
+                dst: 14,
+                src: Mem(|g, t, _| g[3] = t),
+            },
             Adx {
                 name: "adox r14,[rsi+rdi*4+0x10]",
                 bytes: &[0xf3, 0x4c, 0x0f, 0x38, 0xf6, 0x74, 0xbe, 0x10],
@@ -874,9 +1113,30 @@ mod tests {
                     g[6] = t.wrapping_sub(r.wrapping_mul(4)).wrapping_sub(0x10);
                 }),
             },
-            Adx { name: "adox r14,[rip+0x7c0]", bytes: &[0xf3, 0x4c, 0x0f, 0x38, 0xf6, 0x35, 0xc0, 0x07, 0x00, 0x00], ox: true, wide: true, dst: 14, src: Rip(0x7c0) },
-            Adx { name: "adox r14,[r13]", bytes: &[0xf3, 0x4d, 0x0f, 0x38, 0xf6, 0x75, 0x00], ox: true, wide: true, dst: 14, src: Mem(|g, t, _| g[13] = t) },
-            Adx { name: "adox ecx,[rbx]", bytes: &[0xf3, 0x0f, 0x38, 0xf6, 0x0b], ox: true, wide: false, dst: 1, src: Mem(|g, t, _| g[3] = t) },
+            Adx {
+                name: "adox r14,[rip+0x7c0]",
+                bytes: &[0xf3, 0x4c, 0x0f, 0x38, 0xf6, 0x35, 0xc0, 0x07, 0x00, 0x00],
+                ox: true,
+                wide: true,
+                dst: 14,
+                src: Rip(0x7c0),
+            },
+            Adx {
+                name: "adox r14,[r13]",
+                bytes: &[0xf3, 0x4d, 0x0f, 0x38, 0xf6, 0x75, 0x00],
+                ox: true,
+                wide: true,
+                dst: 14,
+                src: Mem(|g, t, _| g[13] = t),
+            },
+            Adx {
+                name: "adox ecx,[rbx]",
+                bytes: &[0xf3, 0x0f, 0x38, 0xf6, 0x0b],
+                ox: true,
+                wide: false,
+                dst: 1,
+                src: Mem(|g, t, _| g[3] = t),
+            },
             Adx {
                 name: "adox ecx,[rsp+0x40]",
                 bytes: &[0xf3, 0x0f, 0x38, 0xf6, 0x4c, 0x24, 0x40],
@@ -887,7 +1147,9 @@ mod tests {
             },
             Adx {
                 name: "adox ecx,[r9*2+0x100]",
-                bytes: &[0xf3, 0x42, 0x0f, 0x38, 0xf6, 0x0c, 0x4d, 0x00, 0x01, 0x00, 0x00],
+                bytes: &[
+                    0xf3, 0x42, 0x0f, 0x38, 0xf6, 0x0c, 0x4d, 0x00, 0x01, 0x00, 0x00,
+                ],
                 ox: true,
                 wide: false,
                 dst: 1,
@@ -912,12 +1174,20 @@ mod tests {
                         let tail = rng.next();
                         let s = build_with(c.bytes, |off| {
                             let at = (off + c.bytes.len()) as i64 + disp;
-                            vec![(at as usize, [val.to_le_bytes(), tail.to_le_bytes()].concat())]
+                            vec![(
+                                at as usize,
+                                [val.to_le_bytes(), tail.to_le_bytes()].concat(),
+                            )]
                         });
-                        assert_eq!(s.insn_off + s.insn_len + 0x7c0, s.insn_off + c.bytes.len() + disp as usize);
+                        assert_eq!(
+                            s.insn_off + s.insn_len + 0x7c0,
+                            s.insn_off + c.bytes.len() + disp as usize
+                        );
                         for i in 0..4 {
                             let mut input = random_ctx(&mut rng, &scratch);
-                            input.flags = (input.flags & !(CF | OF)) | if i & 1 != 0 { CF } else { 0 } | if i & 2 != 0 { OF } else { 0 };
+                            input.flags = (input.flags & !(CF | OF))
+                                | if i & 1 != 0 { CF } else { 0 }
+                                | if i & 2 != 0 { OF } else { 0 };
                             let out = run(&s, &input);
                             let e = expect_adx(&c, &input, val);
                             assert_eq!(out.gpr, e.gpr, "{}", c.name);
@@ -931,7 +1201,9 @@ mod tests {
                     for i in 0..256 {
                         let mut input = random_ctx(&mut rng, &scratch);
                         // Walk through every CF/OF carry-in combination; other flags random.
-                        input.flags = (input.flags & !(CF | OF)) | if i & 1 != 0 { CF } else { 0 } | if i & 2 != 0 { OF } else { 0 };
+                        input.flags = (input.flags & !(CF | OF))
+                            | if i & 1 != 0 { CF } else { 0 }
+                            | if i & 2 != 0 { OF } else { 0 };
                         let src = match c.src {
                             Src::Reg(r) => input.gpr[r],
                             Src::Mem(place) => {
@@ -959,7 +1231,12 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(emulated() - before, runs, "{}: handler not entered for every execution", c.name);
+            assert_eq!(
+                emulated() - before,
+                runs,
+                "{}: handler not entered for every execution",
+                c.name
+            );
         }
     }
 
@@ -973,10 +1250,19 @@ mod tests {
         let forms: &[(&str, &[u8])] = &[
             ("clwb [rax]", &[0x66, 0x0f, 0xae, 0x30]),
             ("clwb [rsp+8]", &[0x66, 0x0f, 0xae, 0x74, 0x24, 0x08]),
-            ("clwb [r12+r13*8+0x12345678]", &[0x66, 0x43, 0x0f, 0xae, 0xb4, 0xec, 0x78, 0x56, 0x34, 0x12]),
-            ("clwb [rip+0x100]", &[0x66, 0x0f, 0xae, 0x35, 0x00, 0x01, 0x00, 0x00]),
+            (
+                "clwb [r12+r13*8+0x12345678]",
+                &[0x66, 0x43, 0x0f, 0xae, 0xb4, 0xec, 0x78, 0x56, 0x34, 0x12],
+            ),
+            (
+                "clwb [rip+0x100]",
+                &[0x66, 0x0f, 0xae, 0x35, 0x00, 0x01, 0x00, 0x00],
+            ),
             ("clwb [rbp]", &[0x66, 0x0f, 0xae, 0x75, 0x00]),
-            ("clwb [r13+0x80]", &[0x66, 0x41, 0x0f, 0xae, 0xb5, 0x80, 0x00, 0x00, 0x00]),
+            (
+                "clwb [r13+0x80]",
+                &[0x66, 0x41, 0x0f, 0xae, 0xb5, 0x80, 0x00, 0x00, 0x00],
+            ),
         ];
         for (name, bytes) in forms {
             let s = build(bytes);
@@ -1044,18 +1330,52 @@ mod tests {
         let scratch = Scratch::new();
         // (name, encoding with placeholder immediates, insert?, dest xmm, src xmm)
         let imm_forms: &[(&str, &[u8], bool, usize, usize)] = &[
-            ("extrq xmm0,i,i", &[0x66, 0x0f, 0x78, 0xc0, 0x05, 0x03], false, 0, 0),
-            ("extrq xmm9,i,i", &[0x66, 0x41, 0x0f, 0x78, 0xc1, 0x00, 0x00], false, 9, 9),
-            ("insertq xmm0,xmm1,i,i", &[0xf2, 0x0f, 0x78, 0xc1, 0x07, 0x09], true, 0, 1),
-            ("insertq xmm8,xmm15,i,i", &[0xf2, 0x45, 0x0f, 0x78, 0xc7, 0x00, 0x00], true, 8, 15),
+            (
+                "extrq xmm0,i,i",
+                &[0x66, 0x0f, 0x78, 0xc0, 0x05, 0x03],
+                false,
+                0,
+                0,
+            ),
+            (
+                "extrq xmm9,i,i",
+                &[0x66, 0x41, 0x0f, 0x78, 0xc1, 0x00, 0x00],
+                false,
+                9,
+                9,
+            ),
+            (
+                "insertq xmm0,xmm1,i,i",
+                &[0xf2, 0x0f, 0x78, 0xc1, 0x07, 0x09],
+                true,
+                0,
+                1,
+            ),
+            (
+                "insertq xmm8,xmm15,i,i",
+                &[0xf2, 0x45, 0x0f, 0x78, 0xc7, 0x00, 0x00],
+                true,
+                8,
+                15,
+            ),
         ];
         for &(name, enc, insert, d, sx) in imm_forms {
             let before = emulated();
             let mut runs = 0;
             for k in 0..24 {
-                let (l, i) = if k == 0 { (0, 0) } else if k == 1 { (enc[enc.len() - 2], enc[enc.len() - 1]) } else { defined_field(&mut rng) };
+                let (l, i) = if k == 0 {
+                    (0, 0)
+                } else if k == 1 {
+                    (enc[enc.len() - 2], enc[enc.len() - 1])
+                } else {
+                    defined_field(&mut rng)
+                };
                 // Garbage in the unused immediate bits must be ignored.
-                let (lb, ib) = if k > 1 { (l | (rng.next() as u8 & 0xC0), i | (rng.next() as u8 & 0xC0)) } else { (l, i) };
+                let (lb, ib) = if k > 1 {
+                    (l | (rng.next() as u8 & 0xC0), i | (rng.next() as u8 & 0xC0))
+                } else {
+                    (l, i)
+                };
                 let mut bytes = enc.to_vec();
                 let n = bytes.len();
                 bytes[n - 2] = lb;
@@ -1079,9 +1399,21 @@ mod tests {
         // Register-controlled forms: (name, encoding, insert?, dest, src/control)
         let reg_forms: &[(&str, &[u8], bool, usize, usize)] = &[
             ("extrq xmm2,xmm3", &[0x66, 0x0f, 0x79, 0xd3], false, 2, 3),
-            ("extrq xmm12,xmm1", &[0x66, 0x44, 0x0f, 0x79, 0xe1], false, 12, 1),
+            (
+                "extrq xmm12,xmm1",
+                &[0x66, 0x44, 0x0f, 0x79, 0xe1],
+                false,
+                12,
+                1,
+            ),
             ("insertq xmm1,xmm2", &[0xf2, 0x0f, 0x79, 0xca], true, 1, 2),
-            ("insertq xmm11,xmm3", &[0xf2, 0x44, 0x0f, 0x79, 0xdb], true, 11, 3),
+            (
+                "insertq xmm11,xmm3",
+                &[0xf2, 0x44, 0x0f, 0x79, 0xdb],
+                true,
+                11,
+                3,
+            ),
         ];
         for &(name, enc, insert, d, sx) in reg_forms {
             let s = build(enc);
@@ -1176,22 +1508,75 @@ mod tests {
         }
         let cases = [
             // clzero; add rax,0x40; cmp rax,r8; jb   (game+0x4e8aad0)
-            Case { name: "clzero/r8", op: &[0x0f, 0x01, 0xfc], nop: &NOP3, add: [0x48, 0x83, 0xc0, 0x40], cmp: [0x4c, 0x39, 0xc0], jcc: 0x72, reg: 0, limit: 8, zero: true },
+            Case {
+                name: "clzero/r8",
+                op: &[0x0f, 0x01, 0xfc],
+                nop: &NOP3,
+                add: [0x48, 0x83, 0xc0, 0x40],
+                cmp: [0x4c, 0x39, 0xc0],
+                jcc: 0x72,
+                reg: 0,
+                limit: 8,
+                zero: true,
+            },
             // clzero; add rax,0x40; cmp rax,rdx; jb
-            Case { name: "clzero/rdx", op: &[0x0f, 0x01, 0xfc], nop: &NOP3, add: [0x48, 0x83, 0xc0, 0x40], cmp: [0x48, 0x39, 0xd0], jcc: 0x72, reg: 0, limit: 2, zero: true },
+            Case {
+                name: "clzero/rdx",
+                op: &[0x0f, 0x01, 0xfc],
+                nop: &NOP3,
+                add: [0x48, 0x83, 0xc0, 0x40],
+                cmp: [0x48, 0x39, 0xd0],
+                jcc: 0x72,
+                reg: 0,
+                limit: 2,
+                zero: true,
+            },
             // clwb [rax]; add rax,0x40; cmp rax,rcx; jbe   (game+0x532f1b0)
-            Case { name: "clwb/rax", op: &[0x66, 0x0f, 0xae, 0x30], nop: &NOP4, add: [0x48, 0x83, 0xc0, 0x40], cmp: [0x48, 0x39, 0xc8], jcc: 0x76, reg: 0, limit: 1, zero: false },
+            Case {
+                name: "clwb/rax",
+                op: &[0x66, 0x0f, 0xae, 0x30],
+                nop: &NOP4,
+                add: [0x48, 0x83, 0xc0, 0x40],
+                cmp: [0x48, 0x39, 0xc8],
+                jcc: 0x76,
+                reg: 0,
+                limit: 1,
+                zero: false,
+            },
             // clwb [r9]; add r9,0x40; cmp r9,rax; jbe
-            Case { name: "clwb/r9", op: &[0x66, 0x41, 0x0f, 0xae, 0x31], nop: &NOP5, add: [0x49, 0x83, 0xc1, 0x40], cmp: [0x49, 0x39, 0xc1], jcc: 0x76, reg: 9, limit: 0, zero: false },
+            Case {
+                name: "clwb/r9",
+                op: &[0x66, 0x41, 0x0f, 0xae, 0x31],
+                nop: &NOP5,
+                add: [0x49, 0x83, 0xc1, 0x40],
+                cmp: [0x49, 0x39, 0xc1],
+                jcc: 0x76,
+                reg: 9,
+                limit: 0,
+                zero: false,
+            },
             // clwb [r8]; add r8,0x40; cmp r8,r9 (3B form); jbe
-            Case { name: "clwb/r8 3B", op: &[0x66, 0x41, 0x0f, 0xae, 0x30], nop: &NOP5, add: [0x49, 0x83, 0xc0, 0x40], cmp: [0x4d, 0x3b, 0xc1], jcc: 0x76, reg: 8, limit: 9, zero: false },
+            Case {
+                name: "clwb/r8 3B",
+                op: &[0x66, 0x41, 0x0f, 0xae, 0x30],
+                nop: &NOP5,
+                add: [0x49, 0x83, 0xc0, 0x40],
+                cmp: [0x4d, 0x3b, 0xc1],
+                jcc: 0x76,
+                reg: 8,
+                limit: 9,
+                zero: false,
+            },
         ];
         for c in &cases {
             let s = build(&line_loop(c.op, c.add, c.cmp, c.jcc));
             let reference = build(&line_loop(c.nop, c.add, c.cmp, c.jcc));
             // Lengths in bytes from the start register to the limit: one line, exact
             // multiples, ragged ends, a limit at or below the start (the loop still runs once).
-            for (i, span) in [1i64, 63, 64, 65, 128, 1000, 4096, 4097, 0, -64, -1].into_iter().enumerate() {
+            for (i, span) in [1i64, 63, 64, 65, 128, 1000, 4096, 4097, 0, -64, -1]
+                .into_iter()
+                .enumerate()
+            {
                 let base = scratch.data();
                 unsafe { std::ptr::write_bytes(base, 0xAA, 8192) };
                 let mut input = random_ctx(&mut rng, &scratch);
@@ -1209,7 +1594,12 @@ mod tests {
                 for k in 0..8192u64 {
                     let v = unsafe { *base.add(k as usize) };
                     let cleared = c.zero && k >= first && k < first + lines * 64;
-                    assert_eq!(v, if cleared { 0 } else { 0xAA }, "{} span {span}: byte {k}", c.name);
+                    assert_eq!(
+                        v,
+                        if cleared { 0 } else { 0xAA },
+                        "{} span {span}: byte {k}",
+                        c.name
+                    );
                 }
             }
         }
@@ -1224,7 +1614,12 @@ mod tests {
         let base = (big.as_mut_ptr() as u64 + 63) & !63;
         let scratch = Scratch::new();
         let mut rng = Rng(11);
-        let s = build(&line_loop(&[0x0f, 0x01, 0xfc], [0x48, 0x83, 0xc0, 0x40], [0x4c, 0x39, 0xc0], 0x72));
+        let s = build(&line_loop(
+            &[0x0f, 0x01, 0xfc],
+            [0x48, 0x83, 0xc0, 0x40],
+            [0x4c, 0x39, 0xc0],
+            0x72,
+        ));
         let mut input = random_ctx(&mut rng, &scratch);
         input.gpr[0] = base;
         input.gpr[8] = base + lines * 64;
@@ -1232,10 +1627,16 @@ mod tests {
         let out = run(&s, &input);
         assert_eq!(emulated() - before, 3, "two full stretches and the rest");
         assert_eq!(out.gpr[0], base + lines * 64);
-        assert_eq!(out.flags & ARITH, cmp_flags(base + lines * 64, base + lines * 64));
+        assert_eq!(
+            out.flags & ARITH,
+            cmp_flags(base + lines * 64, base + lines * 64)
+        );
         let off = (base - big.as_ptr() as u64) as usize;
         assert!(big[off..off + lines as usize * 64].iter().all(|&b| b == 0));
-        assert!(big[..off].iter().all(|&b| b == 0xAA) && big[off + lines as usize * 64..].iter().all(|&b| b == 0xAA));
+        assert!(
+            big[..off].iter().all(|&b| b == 0xAA)
+                && big[off + lines as usize * 64..].iter().all(|&b| b == 0xAA)
+        );
     }
 
     /// What is not exactly the loop is emulated an instruction at a time, as before.
@@ -1245,13 +1646,32 @@ mod tests {
         let mut rng = Rng(13);
         let mut scratch = Scratch::new();
         // add rax,0x7f instead of 0x40; jb back to the head.
-        let odd_step = line_loop(&[0x0f, 0x01, 0xfc], [0x48, 0x83, 0xc0, 0x7f], [0x4c, 0x39, 0xc0], 0x72);
+        let odd_step = line_loop(
+            &[0x0f, 0x01, 0xfc],
+            [0x48, 0x83, 0xc0, 0x7f],
+            [0x4c, 0x39, 0xc0],
+            0x72,
+        );
         // The branch does not go back to the instruction: jb +0 (falls through either way).
-        let mut no_loop = line_loop(&[0x0f, 0x01, 0xfc], [0x48, 0x83, 0xc0, 0x40], [0x4c, 0x39, 0xc0], 0x72);
+        let mut no_loop = line_loop(
+            &[0x0f, 0x01, 0xfc],
+            [0x48, 0x83, 0xc0, 0x40],
+            [0x4c, 0x39, 0xc0],
+            0x72,
+        );
         *no_loop.last_mut().unwrap() = 0;
         // clwb [rax] but the loop advances rcx.
-        let other_reg = line_loop(&[0x66, 0x0f, 0xae, 0x30], [0x48, 0x83, 0xc1, 0x40], [0x48, 0x39, 0xd1], 0x76);
-        for (name, code, traps) in [("odd step", odd_step, 2u64), ("no loop", no_loop, 1), ("other register", other_reg, 2)] {
+        let other_reg = line_loop(
+            &[0x66, 0x0f, 0xae, 0x30],
+            [0x48, 0x83, 0xc1, 0x40],
+            [0x48, 0x39, 0xd1],
+            0x76,
+        );
+        for (name, code, traps) in [
+            ("odd step", odd_step, 2u64),
+            ("no loop", no_loop, 1),
+            ("other register", other_reg, 2),
+        ] {
             let s = build(&code);
             let base = scratch.data();
             unsafe { std::ptr::write_bytes(base, 0xAA, 1024) };
@@ -1279,7 +1699,13 @@ mod tests {
                 input.gpr[8] = input.gpr[0].wrapping_add(rng.next() % 3).wrapping_sub(1);
             }
             let out = run(&s, &input);
-            assert_eq!(out.flags & ARITH, cmp_flags(input.gpr[0], input.gpr[8]), "cmp {:#x}, {:#x}", input.gpr[0], input.gpr[8]);
+            assert_eq!(
+                out.flags & ARITH,
+                cmp_flags(input.gpr[0], input.gpr[8]),
+                "cmp {:#x}, {:#x}",
+                input.gpr[0],
+                input.gpr[8]
+            );
         }
     }
 
@@ -1312,7 +1738,10 @@ mod tests {
         unsafe { crate::teb::setup_thread() };
         let mut rng = Rng(99);
         let scratch = Scratch::new();
-        for (name, bytes, reg) in [("rdpid rax", &[0xf3u8, 0x0f, 0xc7, 0xf8][..], 0usize), ("rdpid r10", &[0xf3, 0x41, 0x0f, 0xc7, 0xfa][..], 10)] {
+        for (name, bytes, reg) in [
+            ("rdpid rax", &[0xf3u8, 0x0f, 0xc7, 0xf8][..], 0usize),
+            ("rdpid r10", &[0xf3, 0x41, 0x0f, 0xc7, 0xfa][..], 10),
+        ] {
             let s = build(bytes);
             let before = emulated();
             let input = random_ctx(&mut rng, &scratch);
@@ -1320,7 +1749,11 @@ mod tests {
             let mut e = input;
             e.gpr[reg] = out.gpr[reg];
             assert_eq!(out, e, "{name}");
-            assert!(out.gpr[reg] < crate::teb::LOGICAL_PROCESSORS as u64, "{name}: {}", out.gpr[reg]);
+            assert!(
+                out.gpr[reg] < crate::teb::LOGICAL_PROCESSORS as u64,
+                "{name}: {}",
+                out.gpr[reg]
+            );
             assert_eq!(run(&s, &input).gpr[reg], out.gpr[reg], "{name}: not stable");
             assert_eq!(emulated() - before, 2, "{name}");
         }
@@ -1362,7 +1795,10 @@ mod tests {
             ("gs: adcx", &[0x65, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0x03]),
             ("fs: adcx", &[0x64, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0x03]),
             ("F2 0F 38 F6", &[0xf2, 0x48, 0x0f, 0x38, 0xf6, 0xc1]),
-            ("no mandatory prefix 0F 38 F6", &[0x48, 0x0f, 0x38, 0xf6, 0xc1]),
+            (
+                "no mandatory prefix 0F 38 F6",
+                &[0x48, 0x0f, 0x38, 0xf6, 0xc1],
+            ),
             ("lock adcx", &[0xf0, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0x03]),
             ("tpause (66 0F AE /6 reg)", &[0x66, 0x0f, 0xae, 0xf0]),
             ("66 0F AE /5 mem", &[0x66, 0x0f, 0xae, 0x28]),
@@ -1371,7 +1807,13 @@ mod tests {
             ("extrq without prefix", &[0x0f, 0x79, 0xc1]),
             ("rdpid memory form", &[0xf3, 0x0f, 0xc7, 0x38]),
             ("ud2", &[0x0f, 0x0b]),
-            ("16 bytes", &[0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x66, 0x48, 0x0f, 0x38, 0xf6, 0x03]),
+            (
+                "16 bytes",
+                &[
+                    0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x2e, 0x66, 0x48, 0x0f,
+                    0x38, 0xf6, 0x03,
+                ],
+            ),
             ("15 prefixes", &[0x66; 16]),
         ];
         for (name, bytes) in cases {
@@ -1397,7 +1839,10 @@ mod tests {
         ss.__rax = 1;
         ss.__rflags = CF;
         assert!(unsafe { emulate(&mut ss, &mut fs) });
-        assert_eq!((ss.__rax, ss.__rflags, ss.__rip - buf.as_ptr() as u64), (7, 0, 15));
+        assert_eq!(
+            (ss.__rax, ss.__rflags, ss.__rip - buf.as_ptr() as u64),
+            (7, 0, 15)
+        );
     }
 
     // ---------------------------------------------------------------- cost

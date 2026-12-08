@@ -137,14 +137,18 @@ fn r32_xor_texels_match_each_console_layout() {
         let texture = Texture::new_for(&desc, pipes).unwrap();
         let layout = &texture.planes[0].layout;
         let mut tiled = vec![0; layout.size as usize];
-        layout.tile(&mut tiled, 0, 0, &linear, row, linear.len()).unwrap();
+        layout
+            .tile(&mut tiled, 0, 0, &linear, row, linear.len())
+            .unwrap();
         let digest = tiled.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, &byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         });
         assert_eq!(digest, expected, "{pipes:?}");
 
         let mut detiled = vec![0; linear.len()];
-        layout.detile(&tiled, 0, 0, &mut detiled, row, linear.len()).unwrap();
+        layout
+            .detile(&tiled, 0, 0, &mut detiled, row, linear.len())
+            .unwrap();
         assert_eq!(detiled, linear, "{pipes:?}");
     }
 }
@@ -319,8 +323,7 @@ fn walk_matches_per_element_xor_address_across_modes() {
                     let slab_base = u64::from(slab) * l.slice_size + m.offset;
                     for y in 0..m.height {
                         for x in 0..m.width {
-                            let lin =
-                                z as usize * plane + y as usize * row + x as usize * n;
+                            let lin = z as usize * plane + y as usize * row + x as usize * n;
                             let want =
                                 (slab_base + l.xor_address(xor, &m, x, y, slice + z)) as usize;
                             assert_eq!(
@@ -395,7 +398,11 @@ fn partial_xor_runs_with_pipe_bank_xor_round_trip_every_element_size() {
     let config = PipeConfig::DEFAULT;
     for e in 0..5u32 {
         let bpe = 1 << e;
-        for swizzle in [Swizzle::SW_64KB_S_X, Swizzle::SW_64KB_D_X, Swizzle::SW_4KB_S_X] {
+        for swizzle in [
+            Swizzle::SW_64KB_S_X,
+            Swizzle::SW_64KB_D_X,
+            Swizzle::SW_4KB_S_X,
+        ] {
             let d = desc(67, 35, 6, bpe, swizzle);
             let l = Layout::new_for(&d, config)
                 .unwrap()
@@ -420,7 +427,8 @@ fn xor_detile_throughput() {
         let iters = 20u32;
         let started = std::time::Instant::now();
         for _ in 0..iters {
-            l.detile(&tiled, 0, 0, &mut linear, row, slice_pitch).unwrap();
+            l.detile(&tiled, 0, 0, &mut linear, row, slice_pitch)
+                .unwrap();
             std::hint::black_box(&linear);
         }
         let per_ms = started.elapsed().as_secs_f64() * 1000.0 / f64::from(iters);

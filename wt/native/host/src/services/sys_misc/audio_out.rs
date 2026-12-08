@@ -68,7 +68,11 @@ unsafe impl Send for Ring {}
 impl Ring {
     pub fn new(frames: usize) -> Ring {
         assert!(frames.is_power_of_two());
-        Ring { samples: UnsafeCell::new(vec![0.0; frames * 2].into_boxed_slice()), written: AtomicUsize::new(0), read: AtomicUsize::new(0) }
+        Ring {
+            samples: UnsafeCell::new(vec![0.0; frames * 2].into_boxed_slice()),
+            written: AtomicUsize::new(0),
+            read: AtomicUsize::new(0),
+        }
     }
 
     fn capacity(&self) -> usize {
@@ -77,7 +81,9 @@ impl Ring {
 
     /// Frames waiting to be read.
     pub fn len(&self) -> usize {
-        self.written.load(Ordering::Acquire).wrapping_sub(self.read.load(Ordering::Acquire))
+        self.written
+            .load(Ordering::Acquire)
+            .wrapping_sub(self.read.load(Ordering::Acquire))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -97,7 +103,8 @@ impl Ring {
             buf[at] = frames[i * 2];
             buf[at + 1] = frames[i * 2 + 1];
         }
-        self.written.store(written.wrapping_add(n), Ordering::Release);
+        self.written
+            .store(written.wrapping_add(n), Ordering::Release);
         n
     }
 
@@ -130,7 +137,8 @@ impl Ring {
 
     /// Reader: forgets everything waiting.
     fn discard(&self) {
-        self.read.store(self.written.load(Ordering::Acquire), Ordering::Release);
+        self.read
+            .store(self.written.load(Ordering::Acquire), Ordering::Release);
     }
 }
 
@@ -193,7 +201,11 @@ pub struct Levels {
 }
 
 pub fn dbfs(level: f32) -> f32 {
-    if level <= 0.0 { -120.0 } else { (20.0 * level.log10()).max(-120.0) }
+    if level <= 0.0 {
+        -120.0
+    } else {
+        (20.0 * level.log10()).max(-120.0)
+    }
 }
 
 /// What the device has been given since it started, and how that went.
@@ -296,7 +308,8 @@ impl Output {
     }
 
     pub fn set_gain(&self, gain: f32) {
-        self.gain.store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.gain
+            .store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
 
     fn now(&self) -> u64 {
@@ -308,7 +321,10 @@ impl Output {
 
     /// The latency: how much sound is kept queued, in milliseconds (20 to 200).
     pub fn set_latency_ms(&self, ms: u32) {
-        self.least.store(ms.clamp(20, 200) as usize * RATE as usize / 1000, Ordering::Relaxed);
+        self.least.store(
+            ms.clamp(20, 200) as usize * RATE as usize / 1000,
+            Ordering::Relaxed,
+        );
     }
 
     /// A new source for a stream, or `None` when the table is full.
@@ -328,7 +344,15 @@ impl Output {
         // The table holds a reference of its own.
         let raw = Arc::into_raw(s.clone()) as *mut Source;
         for slot in &self.sources {
-            if slot.compare_exchange(std::ptr::null_mut(), raw, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+            if slot
+                .compare_exchange(
+                    std::ptr::null_mut(),
+                    raw,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                )
+                .is_ok()
+            {
                 return Some(s);
             }
         }
@@ -342,7 +366,15 @@ impl Output {
         s.started.store(false, Ordering::SeqCst);
         let raw = Arc::as_ptr(s) as *mut Source;
         for slot in &self.sources {
-            if slot.compare_exchange(raw, std::ptr::null_mut(), Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+            if slot
+                .compare_exchange(
+                    raw,
+                    std::ptr::null_mut(),
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                )
+                .is_ok()
+            {
                 let mut retired = self.retired.lock().unwrap_or_else(|e| e.into_inner());
                 retired.push((raw as usize, self.callbacks.load(Ordering::SeqCst)));
             }
@@ -387,7 +419,8 @@ impl Output {
     /// The title's side: one period (or the rest of one) of interleaved stereo frames.
     pub fn deliver(&self, s: &Source, frames: &[f32]) {
         let taken = s.ring.push(frames);
-        s.overflowed.fetch_add((frames.len() / 2 - taken) as u64, Ordering::Relaxed);
+        s.overflowed
+            .fetch_add((frames.len() / 2 - taken) as u64, Ordering::Relaxed);
         s.asked_at.store(0, Ordering::SeqCst);
         self.pace();
     }
@@ -399,14 +432,17 @@ impl Output {
     /// few milliseconds late.
     pub fn not_ready(&self, s: &Source) {
         s.not_ready.fetch_add(1, Ordering::Relaxed);
-        s.asked_at.store(self.now() - (ASK_AGAIN_MS - RETRY_MS), Ordering::SeqCst);
+        s.asked_at
+            .store(self.now() - (ASK_AGAIN_MS - RETRY_MS), Ordering::SeqCst);
     }
 
     /// The level sources are kept at: the latency asked for, and at least what the
     /// device takes at once and two periods more.
     pub fn target(&self) -> usize {
         let least = self.least.load(Ordering::Relaxed);
-        least.max(self.largest_callback.load(Ordering::Relaxed) as usize + 2 * PERIOD).min(RING_FRAMES * 3 / 4)
+        least
+            .max(self.largest_callback.load(Ordering::Relaxed) as usize + 2 * PERIOD)
+            .min(RING_FRAMES * 3 / 4)
     }
 
     /// Asks the title for a period on every started stream when the emptiest of them is
@@ -425,7 +461,9 @@ impl Output {
             .map(|p| unsafe { &*p })
             .filter(|s| s.started())
             .collect();
-        let Some(least) = started.iter().map(|s| s.queued()).min() else { return 0 };
+        let Some(least) = started.iter().map(|s| s.queued()).min() else {
+            return 0;
+        };
         if least >= self.target() {
             return 0;
         }
@@ -452,7 +490,8 @@ impl Output {
         let frames = out.len() / 2;
         out.fill(0.0);
         self.callbacks.fetch_add(1, Ordering::SeqCst);
-        self.largest_callback.fetch_max(frames as u64, Ordering::Relaxed);
+        self.largest_callback
+            .fetch_max(frames as u64, Ordering::Relaxed);
         let target = self.target();
         let mut fed = 0;
         for slot in &self.sources {
@@ -472,7 +511,11 @@ impl Output {
                 continue;
             }
             if !s.primed.load(Ordering::Relaxed) {
-                let enough = if s.ran_dry.load(Ordering::Relaxed) { (target / 2).max(frames) } else { target };
+                let enough = if s.ran_dry.load(Ordering::Relaxed) {
+                    (target / 2).max(frames)
+                } else {
+                    target
+                };
                 if s.ring.len() < enough {
                     continue;
                 }
@@ -483,7 +526,8 @@ impl Output {
             if got < frames {
                 // Ran dry: one gap now, and no more until the title has caught up.
                 self.underruns.fetch_add(1, Ordering::Relaxed);
-                self.underrun_frames.fetch_add((frames - got) as u64, Ordering::Relaxed);
+                self.underrun_frames
+                    .fetch_add((frames - got) as u64, Ordering::Relaxed);
                 s.primed.store(false, Ordering::Relaxed);
                 s.ran_dry.store(true, Ordering::Relaxed);
             }
@@ -499,21 +543,28 @@ impl Output {
                 clipped += 1;
             }
             // Not-a-number (a title's bad sample) must not reach the device.
-            *v = if x.is_finite() { x.clamp(-1.0, 1.0) } else { 0.0 };
+            *v = if x.is_finite() {
+                x.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
         }
         if peak.is_finite() {
             self.level_peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
         }
         if squares.is_finite() {
-            self.level_squares.fetch_add((squares * 4_294_967_296.0) as u64, Ordering::Relaxed);
+            self.level_squares
+                .fetch_add((squares * 4_294_967_296.0) as u64, Ordering::Relaxed);
         }
-        self.level_frames.fetch_add(frames as u64, Ordering::Relaxed);
+        self.level_frames
+            .fetch_add(frames as u64, Ordering::Relaxed);
         self.clipped.fetch_add(clipped, Ordering::Relaxed);
         self.fed.fetch_add(fed as u64, Ordering::Relaxed);
         self.frames.fetch_add(frames as u64, Ordering::Relaxed);
         if let Some(tap) = self.tap.get() {
             let taken = tap.push(out);
-            self.tap_lost.fetch_add((frames - taken) as u64, Ordering::Relaxed);
+            self.tap_lost
+                .fetch_add((frames - taken) as u64, Ordering::Relaxed);
         }
         if let Some(w) = self.wake.get() {
             // SAFETY: a semaphore made by `dispatch_semaphore_create`, never released.
@@ -538,7 +589,11 @@ impl Output {
         let frames = self.level_frames.swap(0, Ordering::Relaxed);
         let peak = f32::from_bits(self.level_peak.swap(0, Ordering::Relaxed));
         let squares = self.level_squares.swap(0, Ordering::Relaxed) as f64 / 4_294_967_296.0;
-        let rms = if frames == 0 { 0.0 } else { (squares / (frames * 2) as f64).sqrt() as f32 };
+        let rms = if frames == 0 {
+            0.0
+        } else {
+            (squares / (frames * 2) as f64).sqrt() as f32
+        };
         Levels { frames, peak, rms }
     }
 
@@ -546,7 +601,12 @@ impl Output {
     pub fn not_ready_periods(&self) -> u64 {
         let _walking = self.walkers.read().unwrap_or_else(|e| e.into_inner());
         // SAFETY: as in `pace`.
-        self.sources.iter().map(|slot| slot.load(Ordering::SeqCst)).filter(|p| !p.is_null()).map(|p| unsafe { (*p).not_ready.load(Ordering::Relaxed) }).sum()
+        self.sources
+            .iter()
+            .map(|slot| slot.load(Ordering::SeqCst))
+            .filter(|p| !p.is_null())
+            .map(|p| unsafe { (*p).not_ready.load(Ordering::Relaxed) })
+            .sum()
     }
 
     /// Started sources and the frames queued in the emptiest and the fullest.
@@ -562,7 +622,11 @@ impl Output {
             .filter(|s| s.started())
             .map(|s| s.queued())
             .collect();
-        (queued.len(), queued.iter().copied().min().unwrap_or(0), queued.iter().copied().max().unwrap_or(0))
+        (
+            queued.len(),
+            queued.iter().copied().min().unwrap_or(0),
+            queued.iter().copied().max().unwrap_or(0),
+        )
     }
 }
 
@@ -697,27 +761,31 @@ pub fn start_device() {
 /// title that waits behind ordinary work is a hole in the sound.
 fn urgent_thread() {
     // SAFETY: sets the calling thread's own class; a failure changes nothing.
-    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0)
+    };
 }
 
 /// Stands in for the hardware: 10 ms of audio every 10 ms of wall time, thrown away.
 fn timer_device() {
-    let _ = std::thread::Builder::new().name("xhost-audio-timer".into()).spawn(|| {
-        urgent_thread();
-        let period = Duration::from_millis(10);
-        let mut next = Instant::now() + period;
-        let mut buf = [0.0f32; PERIOD * 2];
-        loop {
-            let now = Instant::now();
-            if next > now {
-                std::thread::sleep(next - now);
-            } else if now - next > period * 10 {
-                next = now; // far behind (the process was stopped): no replay of the backlog
+    let _ = std::thread::Builder::new()
+        .name("xhost-audio-timer".into())
+        .spawn(|| {
+            urgent_thread();
+            let period = Duration::from_millis(10);
+            let mut next = Instant::now() + period;
+            let mut buf = [0.0f32; PERIOD * 2];
+            loop {
+                let now = Instant::now();
+                if next > now {
+                    std::thread::sleep(next - now);
+                } else if now - next > period * 10 {
+                    next = now; // far behind (the process was stopped): no replay of the backlog
+                }
+                next += period;
+                output().render(&mut buf);
             }
-            next += period;
-            output().render(&mut buf);
-        }
-    });
+        });
 }
 
 /// Signals the title's events as the device takes frames, feeds the WAV file, and once a
@@ -789,7 +857,10 @@ pub fn stats() -> Option<String> {
     let t = output().totals();
     let wall = started.elapsed().as_secs_f64();
     let played = t.frames as f64 / f64::from(RATE);
-    let levels = LAST_SECOND.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default();
+    let levels = LAST_SECOND
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_default();
     Some(format!(
         "audio: {played:.2} s played in {wall:.2} s ({:+.0} ppm), {:.2} s from the title; {} underruns ({} frames), {} clipped; last second peak {:.1} dBFS, rms {:.1} dBFS",
         (played / wall.max(1e-9) - 1.0) * 1e6,
@@ -848,7 +919,14 @@ mod coreaudio {
         buffers: [Buffer; 1],
     }
 
-    type RenderCallback = unsafe extern "C" fn(*mut c_void, *mut u32, *const c_void, u32, u32, *mut BufferList) -> i32;
+    type RenderCallback = unsafe extern "C" fn(
+        *mut c_void,
+        *mut u32,
+        *const c_void,
+        u32,
+        u32,
+        *mut BufferList,
+    ) -> i32;
 
     #[repr(C)]
     struct CallbackStruct {
@@ -858,10 +936,27 @@ mod coreaudio {
 
     #[link(name = "AudioToolbox", kind = "framework")]
     unsafe extern "C" {
-        fn AudioComponentFindNext(after: *mut c_void, description: *const ComponentDescription) -> *mut c_void;
+        fn AudioComponentFindNext(
+            after: *mut c_void,
+            description: *const ComponentDescription,
+        ) -> *mut c_void;
         fn AudioComponentInstanceNew(component: *mut c_void, out: *mut *mut c_void) -> i32;
-        fn AudioUnitSetProperty(unit: *mut c_void, id: u32, scope: u32, element: u32, data: *const c_void, size: u32) -> i32;
-        fn AudioUnitGetProperty(unit: *mut c_void, id: u32, scope: u32, element: u32, data: *mut c_void, size: *mut u32) -> i32;
+        fn AudioUnitSetProperty(
+            unit: *mut c_void,
+            id: u32,
+            scope: u32,
+            element: u32,
+            data: *const c_void,
+            size: u32,
+        ) -> i32;
+        fn AudioUnitGetProperty(
+            unit: *mut c_void,
+            id: u32,
+            scope: u32,
+            element: u32,
+            data: *mut c_void,
+            size: *mut u32,
+        ) -> i32;
         fn AudioUnitInitialize(unit: *mut c_void) -> i32;
         fn AudioOutputUnitStart(unit: *mut c_void) -> i32;
     }
@@ -880,7 +975,14 @@ mod coreaudio {
     const SCOPE_OUTPUT: u32 = 2;
 
     /// The device asks for `frames` frames. Runs on CoreAudio's realtime thread.
-    unsafe extern "C" fn render(_context: *mut c_void, _flags: *mut u32, _time: *const c_void, _bus: u32, frames: u32, data: *mut BufferList) -> i32 {
+    unsafe extern "C" fn render(
+        _context: *mut c_void,
+        _flags: *mut u32,
+        _time: *const c_void,
+        _bus: u32,
+        frames: u32,
+        data: *mut BufferList,
+    ) -> i32 {
         unsafe {
             if data.is_null() || (*data).count == 0 {
                 return 0;
@@ -898,15 +1000,29 @@ mod coreaudio {
     /// to whatever the hardware runs at) and starts it. Returns a description of it.
     pub unsafe fn start() -> Result<String, String> {
         unsafe {
-            let description =
-                ComponentDescription { kind: TYPE_OUTPUT, sub_kind: SUBTYPE_DEFAULT_OUTPUT, manufacturer: MANUFACTURER_APPLE, flags: 0, flags_mask: 0 };
+            let description = ComponentDescription {
+                kind: TYPE_OUTPUT,
+                sub_kind: SUBTYPE_DEFAULT_OUTPUT,
+                manufacturer: MANUFACTURER_APPLE,
+                flags: 0,
+                flags_mask: 0,
+            };
             let component = AudioComponentFindNext(std::ptr::null_mut(), &description);
             if component.is_null() {
                 return Err("no default output unit".to_string());
             }
             let mut unit = std::ptr::null_mut();
-            let check = |status: i32, what: &str| if status == 0 { Ok(()) } else { Err(format!("{what}: status {status}")) };
-            check(AudioComponentInstanceNew(component, &mut unit), "AudioComponentInstanceNew")?;
+            let check = |status: i32, what: &str| {
+                if status == 0 {
+                    Ok(())
+                } else {
+                    Err(format!("{what}: status {status}"))
+                }
+            };
+            check(
+                AudioComponentInstanceNew(component, &mut unit),
+                "AudioComponentInstanceNew",
+            )?;
             let format = StreamDescription {
                 sample_rate: f64::from(RATE),
                 format_id: FORMAT_LINEAR_PCM,
@@ -919,22 +1035,49 @@ mod coreaudio {
                 reserved: 0,
             };
             check(
-                AudioUnitSetProperty(unit, PROPERTY_STREAM_FORMAT, SCOPE_INPUT, 0, (&raw const format).cast(), size_of::<StreamDescription>() as u32),
+                AudioUnitSetProperty(
+                    unit,
+                    PROPERTY_STREAM_FORMAT,
+                    SCOPE_INPUT,
+                    0,
+                    (&raw const format).cast(),
+                    size_of::<StreamDescription>() as u32,
+                ),
                 "stream format",
             )?;
-            let callback = CallbackStruct { proc_: render, context: std::ptr::null_mut() };
+            let callback = CallbackStruct {
+                proc_: render,
+                context: std::ptr::null_mut(),
+            };
             check(
-                AudioUnitSetProperty(unit, PROPERTY_SET_RENDER_CALLBACK, SCOPE_INPUT, 0, (&raw const callback).cast(), size_of::<CallbackStruct>() as u32),
+                AudioUnitSetProperty(
+                    unit,
+                    PROPERTY_SET_RENDER_CALLBACK,
+                    SCOPE_INPUT,
+                    0,
+                    (&raw const callback).cast(),
+                    size_of::<CallbackStruct>() as u32,
+                ),
                 "render callback",
             )?;
             check(AudioUnitInitialize(unit), "AudioUnitInitialize")?;
             // What the hardware side runs at, for the log.
             let mut hardware = StreamDescription::default();
             let mut size = size_of::<StreamDescription>() as u32;
-            let known = AudioUnitGetProperty(unit, PROPERTY_STREAM_FORMAT, SCOPE_OUTPUT, 0, (&raw mut hardware).cast(), &mut size) == 0;
+            let known = AudioUnitGetProperty(
+                unit,
+                PROPERTY_STREAM_FORMAT,
+                SCOPE_OUTPUT,
+                0,
+                (&raw mut hardware).cast(),
+                &mut size,
+            ) == 0;
             check(AudioOutputUnitStart(unit), "AudioOutputUnitStart")?;
             Ok(if known {
-                format!("the system's default output ({} Hz, {} channels)", hardware.sample_rate, hardware.channels_per_frame)
+                format!(
+                    "the system's default output ({} Hz, {} channels)",
+                    hardware.sample_rate, hardware.channels_per_frame
+                )
             } else {
                 "the system's default output".to_string()
             })
@@ -992,7 +1135,11 @@ mod tests {
         assert!(waiting());
         out.render(&mut buf);
         assert!(buf.iter().all(|&v| v == 0.0), "not primed: silence");
-        assert_eq!(out.totals().underruns, 0, "waiting for the first periods is not an underrun");
+        assert_eq!(
+            out.totals().underruns,
+            0,
+            "waiting for the first periods is not an underrun"
+        );
         out.deliver(&s, &period(0.25));
         assert!(!waiting(), "three periods queued: the title is left alone");
         assert_eq!(s.queued(), 3 * PERIOD);
@@ -1013,7 +1160,11 @@ mod tests {
         assert_eq!(out.pace(), 1);
         assert!(waiting());
         out.not_ready(&s);
-        assert_eq!(s.queued(), 2 * PERIOD, "nothing is queued for a period that was not ready");
+        assert_eq!(
+            s.queued(),
+            2 * PERIOD,
+            "nothing is queued for a period that was not ready"
+        );
         out.time.store(5_011, Ordering::Relaxed);
         assert_eq!(out.pace(), 0);
         out.time.store(5_012, Ordering::Relaxed);
@@ -1022,11 +1173,18 @@ mod tests {
         out.deliver(&s, &period(0.5));
         assert_eq!(s.queued(), 3 * PERIOD);
         let t = out.totals();
-        assert_eq!((t.frames, t.fed, t.underruns), (2 * PERIOD as u64, PERIOD as u64, 0));
+        assert_eq!(
+            (t.frames, t.fed, t.underruns),
+            (2 * PERIOD as u64, PERIOD as u64, 0)
+        );
         let levels = out.take_levels();
         assert_eq!(levels.frames, 2 * PERIOD as u64);
         assert_eq!(levels.peak, 0.25);
-        assert!((levels.rms - 0.25 / 2f32.sqrt()).abs() < 1e-4, "half of the frames were silence: {}", levels.rms);
+        assert!(
+            (levels.rms - 0.25 / 2f32.sqrt()).abs() < 1e-4,
+            "half of the frames were silence: {}",
+            levels.rms
+        );
         assert_eq!(out.take_levels(), Levels::default());
 
         // The title falls behind: the device plays what there is, counts one underrun,
@@ -1044,8 +1202,15 @@ mod tests {
         out.deliver(&s, &period(0.5));
         out.deliver(&s, &period(0.5));
         out.render(&mut buf);
-        assert!(buf.iter().all(|&v| v == 0.0), "two periods are not half the target");
-        assert_eq!(out.totals().underruns, 1, "no second underrun while it catches up");
+        assert!(
+            buf.iter().all(|&v| v == 0.0),
+            "two periods are not half the target"
+        );
+        assert_eq!(
+            out.totals().underruns,
+            1,
+            "no second underrun while it catches up"
+        );
         out.deliver(&s, &period(0.5));
         out.render(&mut buf);
         assert!(buf.iter().all(|&v| v == 0.5), "three are");
@@ -1061,7 +1226,11 @@ mod tests {
         assert_eq!(s.queued(), 0);
 
         out.remove_source(&s);
-        assert_eq!(Arc::strong_count(&s), 2, "the device may still be looking at it");
+        assert_eq!(
+            Arc::strong_count(&s),
+            2,
+            "the device may still be looking at it"
+        );
         out.render(&mut buf);
         out.render(&mut buf);
         out.reclaim();
@@ -1114,9 +1283,17 @@ mod tests {
         let out = Output::new();
         out.set_latency_ms(30);
         out.time.store(5_000, Ordering::Relaxed);
-        let events = unsafe { [CreateEventA(0, 0, 0, std::ptr::null()), CreateEventA(0, 0, 0, std::ptr::null())] };
+        let events = unsafe {
+            [
+                CreateEventA(0, 0, 0, std::ptr::null()),
+                CreateEventA(0, 0, 0, std::ptr::null()),
+            ]
+        };
         let waiting = |e: u64| unsafe { WaitForSingleObject(e, 0) } == 0;
-        let (a, b) = (out.add_source(events[0]).unwrap(), out.add_source(events[1]).unwrap());
+        let (a, b) = (
+            out.add_source(events[0]).unwrap(),
+            out.add_source(events[1]).unwrap(),
+        );
         out.start(&a);
         assert!(waiting(events[0]));
         for _ in 0..3 {
@@ -1148,9 +1325,23 @@ mod tests {
         // The header says three frames (the last update), the samples follow it.
         assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 12);
         assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 48);
-        assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 48_000);
-        let sample = |i: usize| i16::from_le_bytes(bytes[44 + 2 * i..46 + 2 * i].try_into().unwrap());
-        assert_eq!([sample(0), sample(1), sample(2), sample(3), sample(4), sample(5)], [0, 32767, -32767, 16384, 32767, -32767]);
+        assert_eq!(
+            u32::from_le_bytes(bytes[24..28].try_into().unwrap()),
+            48_000
+        );
+        let sample =
+            |i: usize| i16::from_le_bytes(bytes[44 + 2 * i..46 + 2 * i].try_into().unwrap());
+        assert_eq!(
+            [
+                sample(0),
+                sample(1),
+                sample(2),
+                sample(3),
+                sample(4),
+                sample(5)
+            ],
+            [0, 32767, -32767, 16384, 32767, -32767]
+        );
     }
 
     #[test]

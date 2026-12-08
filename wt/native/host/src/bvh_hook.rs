@@ -39,19 +39,21 @@ static PREBUILD: OnceLock<usize> = OnceLock::new();
 pub const PREBUILD_EXPORT: &str = "?GetRaytracingAccelerationStructurePrebuildInfo@XboxBvhBuilder@@QEAAXPEBUD3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS@@PEBUD3D12XBOX_XDXR_STREAM_DESC@@PEAUD3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO@@@Z";
 
 fn export_of(name: &str) -> Option<Export> {
-    Some(if name.starts_with("?BuildRaytracingAccelerationStructureBatched2X@") {
-        Export::BuildBatched2
-    } else if name.starts_with("?BuildRaytracingAccelerationStructure@") {
-        Export::Build
-    } else if name.starts_with("?RehydrateRaytracingAccelerationStructureBatched") {
-        Export::RehydrateBatched
-    } else if name.starts_with("?RehydrateRaytracingAccelerationStructureX@") {
-        Export::Rehydrate
-    } else if name.starts_with("?CopyRaytracingAccelerationStructure@") {
-        Export::Copy
-    } else {
-        return None;
-    })
+    Some(
+        if name.starts_with("?BuildRaytracingAccelerationStructureBatched2X@") {
+            Export::BuildBatched2
+        } else if name.starts_with("?BuildRaytracingAccelerationStructure@") {
+            Export::Build
+        } else if name.starts_with("?RehydrateRaytracingAccelerationStructureBatched") {
+            Export::RehydrateBatched
+        } else if name.starts_with("?RehydrateRaytracingAccelerationStructureX@") {
+            Export::Rehydrate
+        } else if name.starts_with("?CopyRaytracingAccelerationStructure@") {
+            Export::Copy
+        } else {
+            return None;
+        },
+    )
 }
 
 /// For `module::resolve`: an import of `dll!name` bound to the guest address `target`
@@ -68,8 +70,17 @@ pub fn wrap(dll: &str, name: &str, target: usize, prebuild: Option<usize>) -> Op
     #[cfg(not(target_arch = "x86_64"))]
     {
         let stub = crate::guest::stub_unique(marshal);
-        HOOKED.lock().unwrap_or_else(|e| e.into_inner()).push(Hooked { stub, export, target });
-        eprintln!("[xhost] structure builder: {name} hooked (its ranges recorded for the GPU backend)");
+        HOOKED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Hooked {
+                stub,
+                export,
+                target,
+            });
+        eprintln!(
+            "[xhost] structure builder: {name} hooked (its ranges recorded for the GPU backend)"
+        );
         Some(stub)
     }
     #[cfg(target_arch = "x86_64")]
@@ -113,7 +124,12 @@ fn prebuild(this: u64, inputs: u64, stream: u64) -> Option<[u64; 3]> {
 /// IndexCount @24, VertexCount @28, IndexBuffer @32, VertexBuffer start @40, stride @48;
 /// for procedural geometry (type 1) AABBs: count @8, start @16, stride @24.
 fn record_inputs(record: fn(u32, u64, u64), inputs: u64) {
-    let (kind, n, layout, at) = (read32(inputs), u64::from(read32(inputs + 8)), read32(inputs + 12), read64(inputs + 16));
+    let (kind, n, layout, at) = (
+        read32(inputs),
+        u64::from(read32(inputs + 8)),
+        read32(inputs + 12),
+        read64(inputs + 16),
+    );
     if at == 0 || n == 0 {
         return;
     }
@@ -130,13 +146,26 @@ fn record_inputs(record: fn(u32, u64, u64), inputs: u64) {
         return;
     }
     for i in 0..n.min(1 << 16) {
-        let g = if layout == 0 { at + i * 56 } else { read64(at + i * 8) };
+        let g = if layout == 0 {
+            at + i * 56
+        } else {
+            read64(at + i * 8)
+        };
         if g == 0 {
             continue;
         }
         if read32(g) == 0 {
-            let (index_format, index_count, vertex_count) = (read32(g + 16), u64::from(read32(g + 24)), u64::from(read32(g + 28)));
-            let (transform, index, vertex, stride) = (read64(g + 8), read64(g + 32), read64(g + 40), read64(g + 48));
+            let (index_format, index_count, vertex_count) = (
+                read32(g + 16),
+                u64::from(read32(g + 24)),
+                u64::from(read32(g + 28)),
+            );
+            let (transform, index, vertex, stride) = (
+                read64(g + 8),
+                read64(g + 32),
+                read64(g + 40),
+                read64(g + 48),
+            );
             // (DXGI R16_UINT 57, R32_UINT 42; none: 0.)
             let index_bytes = match index_format {
                 57 => 2,
@@ -154,13 +183,22 @@ fn record_inputs(record: fn(u32, u64, u64), inputs: u64) {
 }
 
 fn record_desc(record: fn(u32, u64, u64), this: u64, desc: u64, stream: u64) {
-    let (dest, inputs, source, scratch) = (read64(desc), desc + 8, read64(desc + 0x20), read64(desc + 0x28));
+    let (dest, inputs, source, scratch) = (
+        read64(desc),
+        desc + 8,
+        read64(desc + 0x20),
+        read64(desc + 0x28),
+    );
     record_inputs(record, inputs);
     let update = read32(desc + 12) & 0x20 != 0;
     match prebuild(this, inputs, stream) {
         Some([result, scratch_size, update_scratch]) if result != 0 => {
             record(0, dest, result);
-            record(1, scratch, if update { update_scratch } else { scratch_size });
+            record(
+                1,
+                scratch,
+                if update { update_scratch } else { scratch_size },
+            );
             if update && source != 0 && source != dest {
                 record(2, source, result);
             }
@@ -168,7 +206,9 @@ fn record_desc(record: fn(u32, u64, u64), this: u64, desc: u64, stream: u64) {
         _ => {
             static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                eprintln!("[xhost] structure builder: no prebuild size for a build at {dest:#x}: not recorded");
+                eprintln!(
+                    "[xhost] structure builder: no prebuild size for a build at {dest:#x}: not recorded"
+                );
             }
         }
     }
@@ -176,9 +216,17 @@ fn record_desc(record: fn(u32, u64, u64), this: u64, desc: u64, stream: u64) {
 
 #[cfg(not(target_arch = "x86_64"))]
 unsafe fn marshal(frame: &mut crate::guest::Frame) {
-    let found = HOOKED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|h| h.stub == frame.stub).map(|h| (h.export, h.target));
+    let found = HOOKED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|h| h.stub == frame.stub)
+        .map(|h| (h.export, h.target));
     let Some((export, target)) = found else {
-        eprintln!("[xhost] structure builder hook {:#x} has no record", frame.stub);
+        eprintln!(
+            "[xhost] structure builder hook {:#x} has no record",
+            frame.stub
+        );
         std::process::abort();
     };
     // SAFETY: the frame of the call the title made (five arguments at most).

@@ -105,8 +105,17 @@ guest_fn! {
 
 pub fn register(r: &mut Registry) {
     reg!(
-        r, ___lc_codepage_func, ___lc_collate_cp_func, ___mb_cur_max_func, __pctype_func, _lock_locales,
-        _unlock_locales, ___lc_locale_name_func, _configthreadlocale, setlocale, localeconv
+        r,
+        ___lc_codepage_func,
+        ___lc_collate_cp_func,
+        ___mb_cur_max_func,
+        __pctype_func,
+        _lock_locales,
+        _unlock_locales,
+        ___lc_locale_name_func,
+        _configthreadlocale,
+        setlocale,
+        localeconv
     );
 }
 
@@ -131,7 +140,10 @@ mod tests {
             assert_eq!((*lc).chars[0], 127);
             assert_eq!(crate::util::wstr((*lc).wide[0] as *const u16), ".");
             let names = ___lc_locale_name_func();
-            assert!((0..6).all(|i| *names.add(i) == 0), "no locale names in the C locale");
+            assert!(
+                (0..6).all(|i| *names.add(i) == 0),
+                "no locale names in the C locale"
+            );
             assert_eq!(_configthreadlocale(0), 0);
             assert_eq!(_configthreadlocale(1), 0);
             assert_eq!(_configthreadlocale(0), 1);

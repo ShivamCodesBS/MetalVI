@@ -70,9 +70,23 @@ pub(crate) extern "win64" fn create(
 #[cfg(test)]
 pub(crate) fn test_signature(stride: u32, kind: u32) -> This {
     let arguments = [[kind, 0, 0, 0]];
-    let desc = Desc { stride, count: 1, arguments: arguments.as_ptr(), nodes: 0 };
+    let desc = Desc {
+        stride,
+        count: 1,
+        arguments: arguments.as_ptr(),
+        nodes: 0,
+    };
     let mut out = std::ptr::null();
-    assert_eq!(create(std::ptr::null(), &desc, std::ptr::null(), &SIGNATURE_IIDS[0], &mut out), 0);
+    assert_eq!(
+        create(
+            std::ptr::null(),
+            &desc,
+            std::ptr::null(),
+            &SIGNATURE_IIDS[0],
+            &mut out
+        ),
+        0
+    );
     out
 }
 
@@ -240,8 +254,7 @@ mod tests {
             S_OK
         );
         assert!(!signature.is_null());
-        let query =
-            slot::<test_fn!(fn(This, *const Iid, *mut This) -> HRESULT)>(signature, 0x0);
+        let query = slot::<test_fn!(fn(This, *const Iid, *mut This) -> HRESULT)>(signature, 0x0);
         // Every interface the signature answers to hands out the same object.
         for iid in &SIGNATURE_IIDS {
             let mut out = null;

@@ -189,7 +189,9 @@ pub fn errno_to_win32(e: i32) -> u32 {
 }
 
 fn io_code(e: &std::io::Error) -> u32 {
-    e.raw_os_error().map(errno_to_win32).unwrap_or(err::GEN_FAILURE)
+    e.raw_os_error()
+        .map(errno_to_win32)
+        .unwrap_or(err::GEN_FAILURE)
 }
 
 fn last_errno() -> i32 {
@@ -198,12 +200,20 @@ fn last_errno() -> i32 {
 
 /// Win32 error for a missing path: FILE_NOT_FOUND if the parent directory exists, else PATH_NOT_FOUND.
 fn not_found(host: &Path) -> u32 {
-    if host.parent().is_some_and(|p| p.is_dir()) { err::FILE_NOT_FOUND } else { err::PATH_NOT_FOUND }
+    if host.parent().is_some_and(|p| p.is_dir()) {
+        err::FILE_NOT_FOUND
+    } else {
+        err::PATH_NOT_FOUND
+    }
 }
 
 /// errno from an operation on `host`, with ENOENT refined into FILE/PATH_NOT_FOUND.
 fn path_errno(e: i32, host: &Path) -> u32 {
-    if e == libc::ENOENT { not_found(host) } else { errno_to_win32(e) }
+    if e == libc::ENOENT {
+        not_found(host)
+    } else {
+        errno_to_win32(e)
+    }
 }
 
 pub fn win32_to_nt(e: u32) -> u32 {
@@ -260,18 +270,30 @@ fn cpath(p: &Path) -> CString {
 fn stat_path(p: &Path) -> Result<libc::stat, i32> {
     let c = cpath(p);
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::stat(c.as_ptr(), &mut st) } == 0 { Ok(st) } else { Err(last_errno()) }
+    if unsafe { libc::stat(c.as_ptr(), &mut st) } == 0 {
+        Ok(st)
+    } else {
+        Err(last_errno())
+    }
 }
 
 fn lstat_path(p: &Path) -> Result<libc::stat, i32> {
     let c = cpath(p);
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::lstat(c.as_ptr(), &mut st) } == 0 { Ok(st) } else { Err(last_errno()) }
+    if unsafe { libc::lstat(c.as_ptr(), &mut st) } == 0 {
+        Ok(st)
+    } else {
+        Err(last_errno())
+    }
 }
 
 fn fstat_fd(fd: i32) -> Result<libc::stat, i32> {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstat(fd, &mut st) } == 0 { Ok(st) } else { Err(last_errno()) }
+    if unsafe { libc::fstat(fd, &mut st) } == 0 {
+        Ok(st)
+    } else {
+        Err(last_errno())
+    }
 }
 
 fn is_dir(st: &libc::stat) -> bool {
@@ -284,7 +306,11 @@ fn is_readonly(st: &libc::stat) -> bool {
 
 /// Windows attributes for a host stat result.
 pub fn attributes_of(st: &libc::stat) -> u32 {
-    let mut a = if is_dir(st) { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_ARCHIVE };
+    let mut a = if is_dir(st) {
+        FILE_ATTRIBUTE_DIRECTORY
+    } else {
+        FILE_ATTRIBUTE_ARCHIVE
+    };
     if is_readonly(st) {
         a |= FILE_ATTRIBUTE_READONLY;
     }
@@ -305,7 +331,9 @@ fn ci_starts_with(p: &Path, base: &Path) -> bool {
     let mut pc = p.components();
     for b in base.components() {
         match pc.next() {
-            Some(c) if c.as_os_str().to_string_lossy().to_lowercase() == b.as_os_str().to_string_lossy().to_lowercase() => {}
+            Some(c)
+                if c.as_os_str().to_string_lossy().to_lowercase()
+                    == b.as_os_str().to_string_lossy().to_lowercase() => {}
             _ => return false,
         }
     }
@@ -362,7 +390,11 @@ fn roots() -> &'static Roots {
     static R: OnceLock<Roots> = OnceLock::new();
     R.get_or_init(|| {
         let game = resolve(crate::module::game_dir());
-        Roots { game_state: game.join("xhost-state"), state: resolve(paths::state_dir()), game }
+        Roots {
+            game_state: game.join("xhost-state"),
+            state: resolve(paths::state_dir()),
+            game,
+        }
     })
 }
 
@@ -370,7 +402,9 @@ fn roots() -> &'static Roots {
 fn pristine(host: &Path) -> bool {
     let r = roots();
     let p = resolve(host);
-    ci_starts_with(&p, &r.game) && !ci_starts_with(&p, &r.state) && !ci_starts_with(&p, &r.game_state)
+    ci_starts_with(&p, &r.game)
+        && !ci_starts_with(&p, &r.state)
+        && !ci_starts_with(&p, &r.game_state)
 }
 
 static DENY_LOGGED: AtomicBool = AtomicBool::new(false);
@@ -380,7 +414,12 @@ fn deny_if_pristine(host: &Path, op: &str) -> bool {
     if !pristine(host) {
         return false;
     }
-    log_once(&DENY_LOGGED, || format!("file: refusing to modify the game folder ({op} {}); later refusals are not logged", host.display()));
+    log_once(&DENY_LOGGED, || {
+        format!(
+            "file: refusing to modify the game folder ({op} {}); later refusals are not logged",
+            host.display()
+        )
+    });
     teb::set_last_error(err::ACCESS_DENIED);
     true
 }
@@ -447,7 +486,10 @@ impl Drop for FileObj {
                 _ => std::fs::remove_file(&self.host),
             };
             if let Err(e) = r {
-                eprintln!("[xhost] file: delete-on-close of {} failed: {e}", self.host.display());
+                eprintln!(
+                    "[xhost] file: delete-on-close of {} failed: {e}",
+                    self.host.display()
+                );
             }
         }
     }
@@ -514,7 +556,8 @@ impl FileObj {
                 Ok(done as u32)
             }
             Kind::Console(fd) => loop {
-                let r = unsafe { libc::read(*fd, dst.as_mut_ptr() as *mut libc::c_void, dst.len()) };
+                let r =
+                    unsafe { libc::read(*fd, dst.as_mut_ptr() as *mut libc::c_void, dst.len()) };
                 if r >= 0 {
                     return Ok(r as u32);
                 }
@@ -530,7 +573,11 @@ impl FileObj {
 
     /// Write `n` bytes at `off` (`None` = at the current end of file). Returns (written, end offset).
     fn write_at(&self, buf: usize, n: u32, off: Option<u64>) -> Result<(u32, u64), u32> {
-        let src = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(buf as *const u8, n as usize) } };
+        let src = if n == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(buf as *const u8, n as usize) }
+        };
         match &self.kind {
             Kind::Disk(f) => {
                 let off = match off {
@@ -554,7 +601,13 @@ impl FileObj {
             Kind::Console(fd) => {
                 let mut done = 0usize;
                 while done < src.len() {
-                    let r = unsafe { libc::write(*fd, src[done..].as_ptr() as *const libc::c_void, src.len() - done) };
+                    let r = unsafe {
+                        libc::write(
+                            *fd,
+                            src[done..].as_ptr() as *const libc::c_void,
+                            src.len() - done,
+                        )
+                    };
                     if r < 0 {
                         let e = last_errno();
                         if e == libc::EINTR {
@@ -667,7 +720,12 @@ fn special_name(guest: &str) -> Option<Special> {
     if lower.starts_with("\\\\.\\pipe\\") || lower.starts_with("\\\\?\\pipe\\") {
         return Some(Special::Pipe);
     }
-    let last = g.rsplit('\\').next().unwrap_or(&g).trim_end_matches([' ', '.']).to_ascii_uppercase();
+    let last = g
+        .rsplit('\\')
+        .next()
+        .unwrap_or(&g)
+        .trim_end_matches([' ', '.'])
+        .to_ascii_uppercase();
     match last.as_str() {
         "NUL" => return Some(Special::Null),
         "CONIN$" => return Some(Special::Con(0)),
@@ -677,7 +735,10 @@ fn special_name(guest: &str) -> Option<Special> {
     }
     if let Some(rest) = lower.strip_prefix("\\\\.\\") {
         let b = rest.as_bytes();
-        let drive_path = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'\\');
+        let drive_path = b.len() >= 2
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && (b.len() == 2 || b[2] == b'\\');
         if !drive_path || b.len() == 2 {
             return Some(Special::Device);
         }
@@ -707,12 +768,14 @@ fn create_file(guest: &str, access: u32, disposition: u32, attrs: u32, flags: u3
         access |= DELETE;
     }
     let all = access & GENERIC_ALL != 0;
-    let can_read = all || access & (GENERIC_READ | GENERIC_EXECUTE | FILE_READ_DATA | FILE_EXECUTE) != 0;
+    let can_read =
+        all || access & (GENERIC_READ | GENERIC_EXECUTE | FILE_READ_DATA | FILE_EXECUTE) != 0;
     let write_data = all || access & (GENERIC_WRITE | FILE_WRITE_DATA) != 0;
     let append = all || access & (GENERIC_WRITE | FILE_APPEND_DATA) != 0;
     let can_write = write_data || append;
     let write_attrs = all || access & (GENERIC_WRITE | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA) != 0;
-    let modifying_rights = can_write || write_attrs || access & (DELETE | WRITE_DAC | WRITE_OWNER) != 0;
+    let modifying_rights =
+        can_write || write_attrs || access & (DELETE | WRITE_DAC | WRITE_OWNER) != 0;
 
     if disposition == TRUNCATE_EXISTING && !write_data {
         return fail(err::INVALID_PARAMETER, BAD);
@@ -720,11 +783,15 @@ fn create_file(guest: &str, access: u32, disposition: u32, attrs: u32, flags: u3
 
     match special_name(guest) {
         Some(Special::Pipe) => {
-            log_once(&PIPE_LOGGED, || format!("STUB CreateFile: named pipes are not supported ({guest})"));
+            log_once(&PIPE_LOGGED, || {
+                format!("STUB CreateFile: named pipes are not supported ({guest})")
+            });
             return fail(err::NOT_SUPPORTED, BAD);
         }
         Some(Special::Device) => {
-            log_once(&DEVICE_LOGGED, || format!("STUB CreateFile: device paths are not supported ({guest})"));
+            log_once(&DEVICE_LOGGED, || {
+                format!("STUB CreateFile: device paths are not supported ({guest})")
+            });
             return fail(err::FILE_NOT_FOUND, BAD);
         }
         Some(Special::Null) => {
@@ -793,7 +860,9 @@ fn create_file(guest: &str, access: u32, disposition: u32, attrs: u32, flags: u3
                 _ => {}
             }
             let creating = existing.is_none();
-            if (creating || truncating || modifying_rights) && deny_if_pristine(&host, "open for writing") {
+            if (creating || truncating || modifying_rights)
+                && deny_if_pristine(&host, "open for writing")
+            {
                 return BAD;
             }
             let host_write = can_write || truncating;
@@ -810,7 +879,11 @@ fn create_file(guest: &str, access: u32, disposition: u32, attrs: u32, flags: u3
                 TRUNCATE_EXISTING => libc::O_TRUNC,
                 _ => 0,
             };
-            let mode: libc::c_uint = if creating && attrs & FILE_ATTRIBUTE_READONLY != 0 { 0o444 } else { 0o666 };
+            let mode: libc::c_uint = if creating && attrs & FILE_ATTRIBUTE_READONLY != 0 {
+                0o444
+            } else {
+                0o666
+            };
             let c = cpath(&host);
             let fd = unsafe { libc::open(c.as_ptr(), oflags, mode) };
             if fd < 0 {
@@ -909,8 +982,14 @@ fn note_failed_open(path: &str, handle: u64) -> u64 {
     if handle == INVALID_HANDLE_VALUE {
         static SEEN: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
         let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-        if seen.get_or_insert_with(Default::default).insert(path.to_owned()) {
-            eprintln!("[xhost] file: the title could not open {path:?} (error {})", teb::last_error());
+        if seen
+            .get_or_insert_with(Default::default)
+            .insert(path.to_owned())
+        {
+            eprintln!(
+                "[xhost] file: the title could not open {path:?} (error {})",
+                teb::last_error()
+            );
         }
     }
     handle
@@ -978,7 +1057,12 @@ unsafe fn complete(f: &FileObj, ov: *mut Overlapped, ev: u64, status: u32, bytes
     if ev & 1 == 0 {
         let port = f.port.lock().unwrap().clone();
         if let Some((p, key)) = port {
-            p.post(iocp::Packet { key, overlapped: ov as u64, bytes, status });
+            p.post(iocp::Packet {
+                key,
+                overlapped: ov as u64,
+                bytes,
+                status,
+            });
         }
     }
 }
@@ -1018,8 +1102,16 @@ mod pool {
 
 #[derive(Clone, Copy)]
 enum Op {
-    Read { buf: usize, n: u32, off: u64 },
-    Write { buf: usize, n: u32, off: Option<u64> },
+    Read {
+        buf: usize,
+        n: u32,
+        off: u64,
+    },
+    Write {
+        buf: usize,
+        n: u32,
+        off: Option<u64>,
+    },
 }
 
 /// Start an operation on an overlapped handle: always returns FALSE / ERROR_IO_PENDING
@@ -1192,7 +1284,8 @@ unsafe fn overlapped_result(ov: *mut Overlapped, bytes: *mut u32, timeout_ms: u3
         if timeout_ms == 0 {
             return fail(err::IO_INCOMPLETE, 0);
         }
-        let deadline = (timeout_ms != handles::INFINITE).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
+        let deadline = (timeout_ms != handles::INFINITE)
+            .then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
         let mut g = IO_LOCK.lock().unwrap();
         while unsafe { ov_status(ov) } == nt::PENDING {
             match deadline {
@@ -1213,7 +1306,11 @@ unsafe fn overlapped_result(ov: *mut Overlapped, bytes: *mut u32, timeout_ms: u3
     if !bytes.is_null() {
         unsafe { bytes.write_unaligned(n) };
     }
-    if (status as i32) < 0 { fail(nt_to_win32(status), 0) } else { 1 }
+    if (status as i32) < 0 {
+        fail(nt_to_win32(status), 0)
+    } else {
+        1
+    }
 }
 
 guest_fn! {

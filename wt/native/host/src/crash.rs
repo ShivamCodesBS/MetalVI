@@ -23,9 +23,13 @@ unsafe fn after_call(ret: usize) -> bool {
 
 /// True if `v` points into the code of a guest module, just after a call instruction.
 pub fn is_guest_return_address(v: usize) -> bool {
-    let Some(m) = module::find_by_addr(v).filter(|m| v > m.base + 0x1000) else { return false };
+    let Some(m) = module::find_by_addr(v).filter(|m| v > m.base + 0x1000) else {
+        return false;
+    };
     let executable = m.info.sections.iter().any(|s| {
-        s.chars & crate::pe::SCN_MEM_EXECUTE != 0 && v >= m.base + s.rva as usize && v < m.base + s.rva as usize + s.vsize as usize
+        s.chars & crate::pe::SCN_MEM_EXECUTE != 0
+            && v >= m.base + s.rva as usize
+            && v < m.base + s.rva as usize + s.vsize as usize
     });
     executable && unsafe { after_call(v) }
 }
@@ -33,7 +37,11 @@ pub fn is_guest_return_address(v: usize) -> bool {
 /// Scan the stack upwards from `sp` for values that are return addresses into guest modules.
 pub unsafe fn stack_scan(sp: usize, max_frames: usize) {
     let t = teb::current();
-    let top = if t.is_null() { sp + 0x4000 } else { unsafe { (t.add(teb::TEB_STACK_BASE) as *const usize).read() } };
+    let top = if t.is_null() {
+        sp + 0x4000
+    } else {
+        unsafe { (t.add(teb::TEB_STACK_BASE) as *const usize).read() }
+    };
     let mut p = sp & !7;
     let mut shown = 0;
     // (Each page is probed before it is read: a thread whose TEB does not name this stack,
@@ -63,7 +71,12 @@ pub fn only_the_first_dies() {
     static DYING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // SAFETY: plain calls.
     let me = unsafe { libc::pthread_self() } as u64;
-    match DYING.compare_exchange(0, me, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst) {
+    match DYING.compare_exchange(
+        0,
+        me,
+        std::sync::atomic::Ordering::SeqCst,
+        std::sync::atomic::Ordering::SeqCst,
+    ) {
         Ok(_) => {}
         Err(first) if first == me => {}
         Err(_) => loop {
@@ -103,7 +116,10 @@ pub fn end(code: i32) -> ! {
 #[inline(never)]
 pub fn guest_backtrace_here(why: &str) {
     let marker = 0usize;
-    eprintln!("[xhost] guest backtrace ({why}), thread {:x}:", teb::current_thread_id());
+    eprintln!(
+        "[xhost] guest backtrace ({why}), thread {:x}:",
+        teb::current_thread_id()
+    );
     unsafe { stack_scan(&marker as *const usize as usize, 24) };
 }
 
@@ -127,11 +143,20 @@ pub struct JitInfo {
 /// reports.
 pub fn repairs_report(pc: Option<u64>) -> String {
     use std::fmt::Write as _;
-    let Some(j) = JIT_INFO.get() else { return String::new() };
+    let Some(j) = JIT_INFO.get() else {
+        return String::new();
+    };
     let list = (j.repairs)();
-    let mut out = format!("[xhost]   the translator's last {} unaligned-access repairs (host pc: word before -> after), newest first:", list.len());
+    let mut out = format!(
+        "[xhost]   the translator's last {} unaligned-access repairs (host pc: word before -> after), newest first:",
+        list.len()
+    );
     for (at, before, after) in list.iter().take(16) {
-        let _ = write!(out, " {at:#x}: {before:#010x}->{after:#010x}{}", if Some(*at) == pc { " (THIS PC)" } else { "" });
+        let _ = write!(
+            out,
+            " {at:#x}: {before:#010x}->{after:#010x}{}",
+            if Some(*at) == pc { " (THIS PC)" } else { "" }
+        );
     }
     if let Some(pc) = pc
         && list.iter().any(|r| r.0 <= pc && pc < r.0 + 16)
@@ -148,12 +173,22 @@ pub fn repairs_report(pc: Option<u64>) -> String {
 #[cfg(not(target_arch = "x86_64"))]
 fn fault_report(pc: usize, addr: usize) {
     let word = crate::dbg::read_mem(pc, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-    let (jit, repair, repair_pc) = JIT_INFO.get().map_or((None, None, 0), |j| (Some((j.is_jit)(pc as u64)), Some((j.last_repair)()), (j.last_repair_pc)()));
+    let (jit, repair, repair_pc) = JIT_INFO.get().map_or((None, None, 0), |j| {
+        (
+            Some((j.is_jit)(pc as u64)),
+            Some((j.last_repair)()),
+            (j.last_repair_pc)(),
+        )
+    });
     // (The answer is the thread's last repair, which may be of another fault.)
     let repair = match repair {
-        Some(_) if repair_pc != pc as u64 && repair_pc != 0 => "the thread's last repair was at another pc (not this fault)",
+        Some(_) if repair_pc != pc as u64 && repair_pc != 0 => {
+            "the thread's last repair was at another pc (not this fault)"
+        }
         Some(1) => "repaired at this pc, and it faulted again",
-        Some(0) => "attempted: FEXCore does not repair this instruction (not an atomic or ordered access: no alignment fault)",
+        Some(0) => {
+            "attempted: FEXCore does not repair this instruction (not an atomic or ordered access: no alignment fault)"
+        }
         Some(-1) => "not attempted: the pc is not translated code",
         Some(-2) => "not attempted: no translator state on this thread",
         Some(_) => "none on this thread yet",
@@ -163,19 +198,35 @@ fn fault_report(pc: usize, addr: usize) {
         "\n[xhost] fault report: instruction {} at pc {pc:#x}; pc in translated code: {jit:?}; unaligned repair: {repair}",
         word.map_or("unreadable".to_string(), |w| format!("{w:#010x}"))
     );
-    eprintln!("[xhost]   pc: {}", crate::services::memory::census::region_line(pc));
+    eprintln!(
+        "[xhost]   pc: {}",
+        crate::services::memory::census::region_line(pc)
+    );
     // The host instruction words around the pc.
     if let Some(words) = crate::dbg::read_mem(pc.saturating_sub(16), 36) {
-        let w: Vec<String> = words.chunks(4).map(|c| format!("{:08x}", u32::from_le_bytes([c[0], c[1], c[2], c[3]]))).collect();
+        let w: Vec<String> = words
+            .chunks(4)
+            .map(|c| format!("{:08x}", u32::from_le_bytes([c[0], c[1], c[2], c[3]])))
+            .collect();
         eprintln!("[xhost]   host words pc-16..pc+20: {}", w.join(" "));
     }
     eprintln!("{}", repairs_report(Some(pc as u64)));
-    eprintln!("[xhost]   fault address {addr:#x}: {}", crate::services::memory::census::region_line(addr));
+    eprintln!(
+        "[xhost]   fault address {addr:#x}: {}",
+        crate::services::memory::census::region_line(addr)
+    );
     let mut ops = [(0u64, 0usize, 0usize, 0u32); 8];
     let n = crate::services::memory::vm::ops_covering(addr, &mut ops);
-    eprintln!("[xhost]   the memory service's last {n} operations over it (newest first; now {} ms):", crate::services::memory::vm::now_ms());
+    eprintln!(
+        "[xhost]   the memory service's last {n} operations over it (newest first; now {} ms):",
+        crate::services::memory::vm::now_ms()
+    );
     for &(kind, at, len, ms) in &ops[..n] {
-        eprintln!("[xhost]     {} {at:#x}+{len:#x} (arg {:#x}) at {ms} ms", crate::services::memory::vm::op_name(kind), kind >> 8);
+        eprintln!(
+            "[xhost]     {} {at:#x}+{len:#x} (arg {:#x}) at {ms} ms",
+            crate::services::memory::vm::op_name(kind),
+            kind >> 8
+        );
     }
 }
 
@@ -239,7 +290,22 @@ extern "C" fn on_fault(sig: libc::c_int, info: *mut libc::siginfo_t, uc: *mut li
         let x = &ss.__x;
         eprintln!(
             "[xhost]  if in translated code: rax={:x} rcx={:x} rdx={:x} rbx={:x} rsp={:x} rbp={:x} rsi={:x} rdi={:x} r8={:x} r9={:x} r10={:x} r11={:x} r12={:x} r13={:x} r14={:x} r15={:x}",
-            x[4], x[7], x[5], x[6], x[8], x[9], x[10], x[11], x[12], x[13], x[14], x[15], x[16], x[17], x[19], ss.__fp
+            x[4],
+            x[7],
+            x[5],
+            x[6],
+            x[8],
+            x[9],
+            x[10],
+            x[11],
+            x[12],
+            x[13],
+            x[14],
+            x[15],
+            x[16],
+            x[17],
+            x[19],
+            ss.__fp
         );
         // (The top of the guest's stack: after a call to a bad address the first word is the
         // return address, the caller.)
@@ -253,7 +319,15 @@ extern "C" fn on_fault(sig: libc::c_int, info: *mut libc::siginfo_t, uc: *mut li
                 break;
             }
             let v = usize::from_le_bytes(word);
-            eprintln!("[xhost]   [rsp+{:#04x}] {v:#018x} {}", i * 8, if module::find_by_addr(v).is_some() { module::describe(v) } else { String::new() });
+            eprintln!(
+                "[xhost]   [rsp+{:#04x}] {v:#018x} {}",
+                i * 8,
+                if module::find_by_addr(v).is_some() {
+                    module::describe(v)
+                } else {
+                    String::new()
+                }
+            );
         }
         // The host's frames from the faulting context on (frame pointers: translated code
         // keeps none, so the walk ends where the translator was entered), named by dyld.
@@ -266,7 +340,11 @@ extern "C" fn on_fault(sig: libc::c_int, info: *mut libc::siginfo_t, uc: *mut li
         n += 1;
         frames[n] = ss.__lr as *mut libc::c_void;
         n += 1;
-        while n < frames.len() && fp != 0 && fp % 8 == 0 && crate::services::memory::vm::readable(fp, 16) {
+        while n < frames.len()
+            && fp != 0
+            && fp % 8 == 0
+            && crate::services::memory::vm::readable(fp, 16)
+        {
             let (next, ret) = (*(fp as *const usize), *((fp + 8) as *const usize));
             if ret == 0 || next <= fp {
                 break;
@@ -281,7 +359,11 @@ extern "C" fn on_fault(sig: libc::c_int, info: *mut libc::siginfo_t, uc: *mut li
             if crate::dbg::in_host_image(*f as usize) {
                 backtrace_symbols_fd(f, 1, 2);
             } else {
-                eprintln!("{i:<3} ???  {:#018x} (not a host image: {})", *f as usize, module::describe(*f as usize));
+                eprintln!(
+                    "{i:<3} ???  {:#018x} (not a host image: {})",
+                    *f as usize,
+                    module::describe(*f as usize)
+                );
             }
         }
         dump_threads_once("fatal signal");
@@ -299,7 +381,9 @@ extern "C" fn on_fault(sig: libc::c_int, info: *mut libc::siginfo_t, uc: *mut li
         }
         // (`XH_TRACK_LOADS`: the first write to a guarded page of a loaded chunk is
         // noted and let through.)
-        if (sig == libc::SIGBUS || sig == libc::SIGSEGV) && crate::services::memory::track::fault((*info).si_addr as usize, ss.__rip as usize) {
+        if (sig == libc::SIGBUS || sig == libc::SIGSEGV)
+            && crate::services::memory::track::fault((*info).si_addr as usize, ss.__rip as usize)
+        {
             return;
         }
         crate::dbg::count_signal(sig, ss.__rip);
@@ -343,22 +427,48 @@ extern "C" fn on_fault(sig: libc::c_int, info: *mut libc::siginfo_t, uc: *mut li
             module::describe(ss.__rip as usize),
             (*info).si_addr as usize
         );
-        eprintln!("[xhost]  rax={:016x} rbx={:016x} rcx={:016x} rdx={:016x}", ss.__rax, ss.__rbx, ss.__rcx, ss.__rdx);
-        eprintln!("[xhost]  rsi={:016x} rdi={:016x} rbp={:016x} rsp={:016x}", ss.__rsi, ss.__rdi, ss.__rbp, ss.__rsp);
-        eprintln!("[xhost]  r8 ={:016x} r9 ={:016x} r10={:016x} r11={:016x}", ss.__r8, ss.__r9, ss.__r10, ss.__r11);
-        eprintln!("[xhost]  r12={:016x} r13={:016x} r14={:016x} r15={:016x}", ss.__r12, ss.__r13, ss.__r14, ss.__r15);
+        eprintln!(
+            "[xhost]  rax={:016x} rbx={:016x} rcx={:016x} rdx={:016x}",
+            ss.__rax, ss.__rbx, ss.__rcx, ss.__rdx
+        );
+        eprintln!(
+            "[xhost]  rsi={:016x} rdi={:016x} rbp={:016x} rsp={:016x}",
+            ss.__rsi, ss.__rdi, ss.__rbp, ss.__rsp
+        );
+        eprintln!(
+            "[xhost]  r8 ={:016x} r9 ={:016x} r10={:016x} r11={:016x}",
+            ss.__r8, ss.__r9, ss.__r10, ss.__r11
+        );
+        eprintln!(
+            "[xhost]  r12={:016x} r13={:016x} r14={:016x} r15={:016x}",
+            ss.__r12, ss.__r13, ss.__r14, ss.__r15
+        );
         let rip = ss.__rip as usize;
         if module::find_by_addr(rip).is_some() {
-            let bytes: Vec<String> = (0..16).map(|i| format!("{:02x}", *((rip + i) as *const u8))).collect();
+            let bytes: Vec<String> = (0..16)
+                .map(|i| format!("{:02x}", *((rip + i) as *const u8)))
+                .collect();
             eprintln!("[xhost]  code at rip: {}", bytes.join(" "));
         }
         eprintln!("[xhost] guest backtrace (stack scan):");
         stack_scan(ss.__rsp as usize, 24);
         if crate::dbg::enabled() {
             crate::dbg::dump_register_memory(&[
-                ("rax", ss.__rax), ("rbx", ss.__rbx), ("rcx", ss.__rcx), ("rdx", ss.__rdx), ("rsi", ss.__rsi), ("rdi", ss.__rdi),
-                ("rbp", ss.__rbp), ("r8", ss.__r8), ("r9", ss.__r9), ("r10", ss.__r10), ("r11", ss.__r11), ("r12", ss.__r12),
-                ("r13", ss.__r13), ("r14", ss.__r14), ("r15", ss.__r15),
+                ("rax", ss.__rax),
+                ("rbx", ss.__rbx),
+                ("rcx", ss.__rcx),
+                ("rdx", ss.__rdx),
+                ("rsi", ss.__rsi),
+                ("rdi", ss.__rdi),
+                ("rbp", ss.__rbp),
+                ("r8", ss.__r8),
+                ("r9", ss.__r9),
+                ("r10", ss.__r10),
+                ("r11", ss.__r11),
+                ("r12", ss.__r12),
+                ("r13", ss.__r13),
+                ("r14", ss.__r14),
+                ("r15", ss.__r15),
             ]);
             crate::dbg::dump_all_threads("fatal signal");
         }
@@ -386,7 +496,13 @@ pub fn install() {
         libc::sigemptyset(&mut sa.sa_mask);
         libc::sigaddset(&mut sa.sa_mask, libc::SIGUSR1);
         libc::sigaddset(&mut sa.sa_mask, libc::SIGUSR2);
-        for s in [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGTRAP, libc::SIGFPE] {
+        for s in [
+            libc::SIGSEGV,
+            libc::SIGBUS,
+            libc::SIGILL,
+            libc::SIGTRAP,
+            libc::SIGFPE,
+        ] {
             libc::sigaction(s, &sa, std::ptr::null_mut());
         }
         // An abort (a failed assertion in a system library, such as Metal's "Command encoder

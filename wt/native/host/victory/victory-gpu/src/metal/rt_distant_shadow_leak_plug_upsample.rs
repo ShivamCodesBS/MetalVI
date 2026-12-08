@@ -25,7 +25,11 @@ use super::rt_distant_shadow_upsample::{self as sister, Kernels};
 
 pub(super) const HASH: &str = "afeea48bbb9913ad";
 
-const SOURCE: &str = concat!(include_str!("rt_common.metal"), "#define LEAK_PLUG 1\n", include_str!("rt_distant_shadow_upsample.metal"));
+const SOURCE: &str = concat!(
+    include_str!("rt_common.metal"),
+    "#define LEAK_PLUG 1\n",
+    include_str!("rt_distant_shadow_upsample.metal")
+);
 
 /// The upsample sister's counters, then threads that traced the leak plug, leak-plug hits, texels
 /// stored with bit 13 (the kernel's `stats` 16-18).
@@ -43,21 +47,58 @@ static LAST_CALL: Mutex<String> = Mutex::new(String::new());
 
 /// The title's dispatch of the program, run as the kernel.
 pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &'static str> {
-    sister::dispatch_variant(run, record, &sister::Variant { kernels, leak_plug: true, dispatches: &DISPATCHES, last_call: &LAST_CALL })
+    sister::dispatch_variant(
+        run,
+        record,
+        &sister::Variant {
+            kernels,
+            leak_plug: true,
+            dispatches: &DISPATCHES,
+            last_call: &LAST_CALL,
+        },
+    )
 }
 
 /// For the `[xhost] rt-metal` line: the kernel's own counters since the start.
 pub(super) fn stats_line() -> String {
     use objc2_metal::MTLBuffer as _;
-    let Some(host) = super::host() else { return String::new() };
-    let Some(k) = kernels(host) else { return "no kernel".to_owned() };
+    let Some(host) = super::host() else {
+        return String::new();
+    };
+    let Some(k) = kernels(host) else {
+        return "no kernel".to_owned();
+    };
     // SAFETY: the buffer holds STATS words; the GPU may be adding to them (a count read a little early).
-    let w: [u32; STATS] = unsafe { k.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
+    let w: [u32; STATS] = unsafe {
+        k.stats
+            .contents()
+            .as_ptr()
+            .cast::<[u32; STATS]>()
+            .read_volatile()
+    };
     let last = LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()).clone();
     format!(
         "last call {last}; dispatches={} with_tile={} in_view={} t1_rays={} t1_hits={} t2_rays={} t2_hits={} non_opaque_by_material={} alpha_tested={} non_opaque_accepted={} history_reset={} texels_stored={} texels_blended={} texels_history_copied={} texels_filled_from_neighbour={} texels_filled_own={} texels_history_unusable={} lp_rays={} lp_hits={} stored_bit13={}",
         DISPATCHES.load(Ordering::Relaxed),
-        w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15], w[16], w[17], w[18]
+        w[0],
+        w[1],
+        w[2],
+        w[3],
+        w[4],
+        w[5],
+        w[6],
+        w[7],
+        w[8],
+        w[9],
+        w[10],
+        w[11],
+        w[12],
+        w[13],
+        w[14],
+        w[15],
+        w[16],
+        w[17],
+        w[18]
     )
 }
 
@@ -67,17 +108,30 @@ mod tests {
     use crate::metal::buffers::Views;
     use crate::metal::heaps::Use;
     use crate::metal::rt_accel;
-    use crate::metal::rt_distant_shadow_upsample::tests::{blas_build, buf, instance, square, tex, tlas_build, words};
-    use crate::metal::rt_distant_shadow_upsample::{Args, Bound, GROUP, encode};
     use crate::metal::rt_distant_shadow_32::encode_leak_plug;
-    use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLComputeCommandEncoder, MTLPixelFormat, MTLSize};
+    use crate::metal::rt_distant_shadow_upsample::tests::{
+        blas_build, buf, instance, square, tex, tlas_build, words,
+    };
+    use crate::metal::rt_distant_shadow_upsample::{Args, Bound, GROUP, encode};
+    use objc2_metal::{
+        MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLComputeCommandEncoder,
+        MTLPixelFormat, MTLSize,
+    };
 
     /// The kernel is Metal: both depth variants compile and make pipelines on this machine's GPU.
     #[test]
     fn rt_distant_shadow_leak_plug_upsample_kernel_compiles() {
-        let Some(host) = crate::metal::test_host() else { return };
-        assert!(sister::compile_source(host, SOURCE, false).is_some(), "the kernel (depth as a color texture) does not compile");
-        assert!(sister::compile_source(host, SOURCE, true).is_some(), "the kernel (depth as a depth texture) does not compile");
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
+        assert!(
+            sister::compile_source(host, SOURCE, false).is_some(),
+            "the kernel (depth as a color texture) does not compile"
+        );
+        assert!(
+            sister::compile_source(host, SOURCE, true).is_some(),
+            "the kernel (depth as a depth texture) does not compile"
+        );
     }
 
     /// The scene's raw depth, constant over each half-resolution texel (hx, hy) (so no pixel
@@ -141,37 +195,82 @@ mod tests {
         let cmd = host.queue.commandBuffer().unwrap();
         let mut views = Views::default();
         let mut scratch = Vec::new();
-        for b in [blas_build(va_far, &blas_far), blas_build(va_lpb, &blas_lp), tlas_build(va_main, &inst_main), tlas_build(va_lp, &inst_lp)] {
-            assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some());
+        for b in [
+            blas_build(va_far, &blas_far),
+            blas_build(va_lpb, &blas_lp),
+            tlas_build(va_main, &inst_main),
+            tlas_build(va_lp, &inst_lp),
+        ] {
+            assert!(
+                rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some()
+            );
         }
         let t_main = rt_accel::get_tlas(va_main).unwrap();
         let t357 = rt_accel::get_tlas(va_lp).unwrap();
         let meta = t_main.instance_meta.clone().unwrap();
 
         let f = |x: f32| x.to_bits();
-        let t364 = tex(host, MTLPixelFormat::R32Float, 16, 16, 4, |x, y| depth(x, y).to_le_bytes().to_vec());
-        let t205 = tex(host, MTLPixelFormat::RGBA8Unorm, 16, 16, 4, |_, _| vec![0, 0x00, 0x08, 0x80]);
+        let t364 = tex(host, MTLPixelFormat::R32Float, 16, 16, 4, |x, y| {
+            depth(x, y).to_le_bytes().to_vec()
+        });
+        let t205 = tex(host, MTLPixelFormat::RGBA8Unorm, 16, 16, 4, |_, _| {
+            vec![0, 0x00, 0x08, 0x80]
+        });
         let t209 = tex(host, MTLPixelFormat::RG8Uint, 16, 16, 2, |_, _| vec![0, 0]);
-        let t204 = tex(host, MTLPixelFormat::RGBA8Unorm, 16, 16, 4, |_, _| vec![0, 0, 0, 0]);
-        let t363 = tex(host, MTLPixelFormat::RG16Float, 16, 16, 4, |_, _| vec![0, 0, 0, 0]);
-        let t365 = tex(host, MTLPixelFormat::R32Float, 16, 16, 4, |x, y| (1.0f32 / (1.0 - depth(x, y))).to_le_bytes().to_vec());
+        let t204 = tex(host, MTLPixelFormat::RGBA8Unorm, 16, 16, 4, |_, _| {
+            vec![0, 0, 0, 0]
+        });
+        let t363 = tex(host, MTLPixelFormat::RG16Float, 16, 16, 4, |_, _| {
+            vec![0, 0, 0, 0]
+        });
+        let t365 = tex(host, MTLPixelFormat::R32Float, 16, 16, 4, |x, y| {
+            (1.0f32 / (1.0 - depth(x, y))).to_le_bytes().to_vec()
+        });
         let word = if history { 9u32 << 8 | 128 } else { 0 };
-        let t366 = tex(host, MTLPixelFormat::R32Uint, 8, 8, 4, |_, _| word.to_le_bytes().to_vec());
+        let t366 = tex(host, MTLPixelFormat::R32Uint, 8, 8, 4, |_, _| {
+            word.to_le_bytes().to_vec()
+        });
         // (The output starts as 7: a texel the kernel does not write keeps it.)
-        let u44 = tex(host, MTLPixelFormat::R32Uint, 8, 8, 4, |_, _| 7u32.to_le_bytes().to_vec());
+        let u44 = tex(host, MTLPixelFormat::R32Uint, 8, 8, 4, |_, _| {
+            7u32.to_le_bytes().to_vec()
+        });
 
-        let t16 = buf(host, 288, &[
-            (0x04, f(1.0)), (0x08, f(1.0)), (0x0c, f(0.0)),
-            (0x10, f(16.0)), (0x18, f(15.0)), (0x20, f(-16.0)), (0x24, f(15.0)), (0x30, f(1.0)),
-            (0x44, f(16.0)), (0x48, f(16.0)), (0x4c, f(0.0625)), (0x50, f(0.0625)),
-        ]);
+        let t16 = buf(
+            host,
+            288,
+            &[
+                (0x04, f(1.0)),
+                (0x08, f(1.0)),
+                (0x0c, f(0.0)),
+                (0x10, f(16.0)),
+                (0x18, f(15.0)),
+                (0x20, f(-16.0)),
+                (0x24, f(15.0)),
+                (0x30, f(1.0)),
+                (0x44, f(16.0)),
+                (0x48, f(16.0)),
+                (0x4c, f(0.0625)),
+                (0x50, f(0.0625)),
+            ],
+        );
         let b32 = buf(host, 16, &[(0, 0)]);
         let t362 = buf(host, 16, &[(0, 0), (4, 1)]);
         let u31 = buf(host, 16, &[(0, 1 << 18 | u32::from(bit29) << 29)]);
-        let b33 = buf(host, 256, &[
-            (0x00, f(16.0)), (0x08, f(15.0)), (0x14, f(-16.0)), (0x18, f(15.0)), (0x28, f(1.0)),
-            (0xd0, f(0.0)), (0xd4, 0), (0xdc, 0), (0xe4, dw57),
-        ]);
+        let b33 = buf(
+            host,
+            256,
+            &[
+                (0x00, f(16.0)),
+                (0x08, f(15.0)),
+                (0x14, f(-16.0)),
+                (0x18, f(15.0)),
+                (0x28, f(1.0)),
+                (0xd0, f(0.0)),
+                (0xd4, 0),
+                (0xdc, 0),
+                (0xe4, dw57),
+            ],
+        );
         let t13 = buf(host, 2048, &[(0x5f0, 0), (0x710, 0xdead)]);
         let t347 = buf(host, 68, &[]);
         let t340 = buf(host, 116, &[]);
@@ -185,13 +284,31 @@ mod tests {
         let (stats, _) = buf(host, STATS * 4, &[]);
 
         let args = Args {
-            b16: 288, b32: 16, b362: 16, b31: 16, f31: 0, b33: 256, b13: 2048, b347: 68, n340: 1, b351: 32, b17: 512,
-            b10: 340, n355: 1, n356: 1, nheap: 0, stencil_in_x: 0, b18: 48, pad: [0; 3],
+            b16: 288,
+            b32: 16,
+            b362: 16,
+            b31: 16,
+            f31: 0,
+            b33: 256,
+            b13: 2048,
+            b347: 68,
+            n340: 1,
+            b351: 32,
+            b17: 512,
+            b10: 340,
+            n355: 1,
+            n356: 1,
+            nheap: 0,
+            stencil_in_x: 0,
+            b18: 48,
+            pad: [0; 3],
         };
         let bound = Bound {
             tlases: [&t_main, &t_main],
             metas: [&meta, &meta],
-            buffers: [&t16, &b32, &t362, &u31, &b33, &t13, &t347, &t340, &t351, &b17, &t10, &b18],
+            buffers: [
+                &t16, &b32, &t362, &u31, &b33, &t13, &t347, &t340, &t351, &b17, &t10, &b18,
+            ],
             heap: &heap,
             textures: [&t364, &t205, &t209, &t204, &t363, &t365, &t366, &u44],
             args,
@@ -200,15 +317,29 @@ mod tests {
         encode(&encoder, kernels, &stats, &bound);
         encode_leak_plug(&encoder, &t357);
         encoder.dispatchThreadgroups_threadsPerThreadgroup(
-            MTLSize { width: 1, height: 1, depth: 1 },
-            MTLSize { width: GROUP[0] as usize, height: GROUP[1] as usize, depth: 1 },
+            MTLSize {
+                width: 1,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: GROUP[0] as usize,
+                height: GROUP[1] as usize,
+                depth: 1,
+            },
         );
         encoder.endEncoding();
         cmd.commit();
         cmd.waitUntilCompleted();
         assert_eq!(cmd.status(), objc2_metal::MTLCommandBufferStatus::Completed);
         // SAFETY: the counters' buffer holds STATS words.
-        let counted: [u32; STATS] = unsafe { stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
+        let counted: [u32; STATS] = unsafe {
+            stats
+                .contents()
+                .as_ptr()
+                .cast::<[u32; STATS]>()
+                .read_volatile()
+        };
         for &v in &va {
             rt_accel::mapping_replaced(v as usize, 64);
         }
@@ -216,13 +347,21 @@ mod tests {
         (words(&u44, 8, 8), counted.to_vec())
     }
 
-    fn check(texels: &[u32], counted: &[u32], want: impl Fn(usize, usize) -> u32, want_counts: [u32; STATS]) -> Vec<String> {
+    fn check(
+        texels: &[u32],
+        counted: &[u32],
+        want: impl Fn(usize, usize) -> u32,
+        want_counts: [u32; STATS],
+    ) -> Vec<String> {
         let mut failures = Vec::new();
         for hy in 0..8 {
             for hx in 0..8 {
                 let w = want(hx, hy);
                 if texels[hy * 8 + hx] != w {
-                    failures.push(format!("u44 ({hx}, {hy}) = {:#x}, want {w:#x}", texels[hy * 8 + hx]));
+                    failures.push(format!(
+                        "u44 ({hx}, {hy}) = {:#x}, want {w:#x}",
+                        texels[hy * 8 + hx]
+                    ));
                 }
             }
         }
@@ -269,10 +408,19 @@ mod tests {
                 (3, 0) => 0x100,
                 _ => 0x1ff,
             },
-            [16, 16, 16, 0, 16, 0, 0, 0, 0, 0, 64, 0, 0, 1, 47, 64, 16, 1, 4],
+            [
+                16, 16, 16, 0, 16, 0, 0, 0, 0, 0, 64, 0, 0, 1, 47, 64, 16, 1, 4,
+            ],
         );
         let (texels, counted) = run(false, false, 0);
-        failures.extend(check(&texels, &counted, |_, _| 0x1ff, [16, 16, 16, 0, 16, 0, 0, 0, 0, 0, 64, 0, 0, 1, 47, 64, 0, 0, 0]));
+        failures.extend(check(
+            &texels,
+            &counted,
+            |_, _| 0x1ff,
+            [
+                16, 16, 16, 0, 16, 0, 0, 0, 0, 0, 64, 0, 0, 1, 47, 64, 0, 0, 0,
+            ],
+        ));
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
@@ -309,7 +457,9 @@ mod tests {
                 (true, false) => 0x1ff,
                 _ => copied(hx, hy),
             },
-            [16, 16, 16, 0, 16, 0, 0, 0, 0, 0, 64, 16, 48, 0, 0, 0, 16, 1, 4],
+            [
+                16, 16, 16, 0, 16, 0, 0, 0, 0, 0, 64, 16, 48, 0, 0, 0, 16, 1, 4,
+            ],
         );
         let (texels, counted) = run(true, true, 2);
         failures.extend(check(
@@ -320,14 +470,18 @@ mod tests {
                 (true, false) => 0x0ff,
                 _ => copied(hx, hy),
             },
-            [16, 16, 16, 0, 16, 0, 0, 0, 0, 16, 64, 16, 48, 0, 0, 0, 16, 1, 4],
+            [
+                16, 16, 16, 0, 16, 0, 0, 0, 0, 16, 64, 16, 48, 0, 0, 0, 16, 1, 4,
+            ],
         ));
         let (texels, counted) = run(false, true, 2);
         failures.extend(check(
             &texels,
             &counted,
             |hx, hy| if traced(hx, hy) { 0x4a9 } else { 0x980 },
-            [16, 16, 16, 0, 16, 0, 0, 0, 0, 0, 64, 16, 48, 0, 0, 0, 0, 0, 0],
+            [
+                16, 16, 16, 0, 16, 0, 0, 0, 0, 0, 64, 16, 48, 0, 0, 0, 0, 0, 0,
+            ],
         ));
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }

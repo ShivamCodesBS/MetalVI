@@ -34,9 +34,9 @@ use objc2_metal::{
     MTLAccelerationStructureUserIDInstanceDescriptor, MTLAttributeFormat, MTLBarrierScope,
     MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
     MTLCommandQueue, MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState,
-    MTLDevice, MTLIndexType, MTLLanguageVersion, MTLLibrary,
-    MTLPrimitiveAccelerationStructureDescriptor, MTLResource, MTLResourceOptions, MTLResourceUsage, MTLSize,
-    MTLInstanceAccelerationStructureDescriptor,
+    MTLDevice, MTLIndexType, MTLInstanceAccelerationStructureDescriptor, MTLLanguageVersion,
+    MTLLibrary, MTLPrimitiveAccelerationStructureDescriptor, MTLResource, MTLResourceOptions,
+    MTLResourceUsage, MTLSize,
 };
 
 use super::buffers::Views;
@@ -66,9 +66,15 @@ pub fn install() {
         return;
     }
     let overrides: &[(&str, usize)] = &[
-        ("??0XboxBvhBuilder@@QEAA@PEAUID3D12Device11@@_N@Z", xh_guest::addr!(bvh_ctor)),
+        (
+            "??0XboxBvhBuilder@@QEAA@PEAUID3D12Device11@@_N@Z",
+            xh_guest::addr!(bvh_ctor),
+        ),
         ("??1XboxBvhBuilder@@QEAA@XZ", xh_guest::addr!(bvh_dtor)),
-        ("?Set64BitMortonCodes@XboxBvhBuilder@@QEAAX_N@Z", xh_guest::addr!(bvh_set_morton)),
+        (
+            "?Set64BitMortonCodes@XboxBvhBuilder@@QEAAX_N@Z",
+            xh_guest::addr!(bvh_set_morton),
+        ),
         (
             "?GetRaytracingAccelerationStructurePrebuildInfo@XboxBvhBuilder@@QEAAXPEBUD3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS@@PEBUD3D12XBOX_XDXR_STREAM_DESC@@PEAUD3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO@@@Z",
             xh_guest::addr!(bvh_prebuild_info),
@@ -247,7 +253,10 @@ fn parse_build_desc(desc_va: u64, post_count: u32, post_va: u64) -> Option<RtBui
                 let p_dst = u64_le(&pbuf, 0);
                 let p_type = u32_le(&pbuf, 8);
                 if p_dst != 0 {
-                    postbuild.push(RtPostbuild { dest_va: p_dst, info_type: p_type });
+                    postbuild.push(RtPostbuild {
+                        dest_va: p_dst,
+                        info_type: p_type,
+                    });
                 }
             }
         }
@@ -301,7 +310,12 @@ fn compact_prebuild_on() -> bool {
 }
 
 #[xh_guest::guest]
-extern "win64" fn bvh_prebuild_info(_this: u64, inputs_va: u64, _stream_va: u64, out_va: u64) -> u64 {
+extern "win64" fn bvh_prebuild_info(
+    _this: u64,
+    inputs_va: u64,
+    _stream_va: u64,
+    out_va: u64,
+) -> u64 {
     if out_va == 0 {
         return 0;
     }
@@ -315,7 +329,9 @@ extern "win64" fn bvh_prebuild_info(_this: u64, inputs_va: u64, _stream_va: u64,
             let layout = u32_le(&hdr, 12);
             let p_descs = u64_le(&hdr, 16);
             let res = if kind == 0 {
-                (num_descs * 128 + 4096).next_multiple_of(256).clamp(4096, 64 << 20)
+                (num_descs * 128 + 4096)
+                    .next_multiple_of(256)
+                    .clamp(4096, 64 << 20)
             } else {
                 let mut total_prims = 0u64;
                 if p_descs != 0 && num_descs != 0 {
@@ -349,7 +365,9 @@ extern "win64" fn bvh_prebuild_info(_this: u64, inputs_va: u64, _stream_va: u64,
                 } else {
                     total_prims = 64;
                 }
-                (total_prims * 64 + 4096).next_multiple_of(256).clamp(4096, 64 << 20)
+                (total_prims * 64 + 4096)
+                    .next_multiple_of(256)
+                    .clamp(4096, 64 << 20)
             };
             (res, 4096u64, 4096u64)
         } else {
@@ -365,7 +383,13 @@ extern "win64" fn bvh_prebuild_info(_this: u64, inputs_va: u64, _stream_va: u64,
 }
 
 #[xh_guest::guest]
-extern "win64" fn bvh_build(_this: u64, list: u64, desc_va: u64, num_post: u64, post_va: u64) -> u64 {
+extern "win64" fn bvh_build(
+    _this: u64,
+    list: u64,
+    desc_va: u64,
+    num_post: u64,
+    post_va: u64,
+) -> u64 {
     if list != 0
         && let Some(build) = parse_build_desc(desc_va, num_post as u32, post_va)
     {
@@ -400,7 +424,13 @@ extern "win64" fn bvh_copy(_this: u64, list: u64, dst: u64, src: u64, mode: u64)
 }
 
 #[xh_guest::guest]
-extern "win64" fn bvh_rehydrate_batched2x(_this: u64, list: u64, count: u64, descs_va: u64, _stream_ptrs: u64) -> u64 {
+extern "win64" fn bvh_rehydrate_batched2x(
+    _this: u64,
+    list: u64,
+    count: u64,
+    descs_va: u64,
+    _stream_ptrs: u64,
+) -> u64 {
     if list == 0 || descs_va == 0 {
         return 0;
     }
@@ -544,7 +574,10 @@ fn bury_rt(items: Vec<RetiredRt>, frame: u64) {
         for item in items {
             graves.push_back((barrier, frame, item));
         }
-        while graves.front().is_some_and(|(until, at, _)| done >= *until || at.saturating_add(64) <= frame) {
+        while graves
+            .front()
+            .is_some_and(|(until, at, _)| done >= *until || at.saturating_add(64) <= frame)
+        {
             if let Some((_, _, old)) = graves.pop_front() {
                 dropped.push(old);
             }
@@ -590,7 +623,13 @@ const BLAS_SOFT_MIN_IDLE_FRAMES: u64 = 30;
 const BLAS_SWEEP_INTERVAL: u64 = 30;
 
 impl SceneState {
-    fn evict_stale_blases(&mut self, frame: u64, idle_frames: u64, soft_cap: usize, soft_min_idle: u64) -> Vec<RetiredRt> {
+    fn evict_stale_blases(
+        &mut self,
+        frame: u64,
+        idle_frames: u64,
+        soft_cap: usize,
+        soft_min_idle: u64,
+    ) -> Vec<RetiredRt> {
         if (idle_frames == 0 && soft_cap == 0) || self.blas.is_empty() {
             return Vec::new();
         }
@@ -643,7 +682,12 @@ impl SceneState {
     }
 }
 
-fn evict_stale_blases_with(frame: u64, idle_frames: u64, soft_cap: usize, soft_min_idle: u64) -> usize {
+fn evict_stale_blases_with(
+    frame: u64,
+    idle_frames: u64,
+    soft_cap: usize,
+    soft_min_idle: u64,
+) -> usize {
     let retired = {
         let mut st = scenes().lock().unwrap_or_else(|e| e.into_inner());
         st.evict_stale_blases(frame, idle_frames, soft_cap, soft_min_idle)
@@ -671,7 +715,12 @@ fn periodic_maintenance(frame: u64) {
     {
         return;
     }
-    let _ = evict_stale_blases_with(frame, blas_idle_frames(), blas_soft_cap(), BLAS_SOFT_MIN_IDLE_FRAMES);
+    let _ = evict_stale_blases_with(
+        frame,
+        blas_idle_frames(),
+        blas_soft_cap(),
+        BLAS_SOFT_MIN_IDLE_FRAMES,
+    );
     let _ = private_pool().trim(frame, POOL_IDLE_FRAMES, POOL_MAX_IDLE_BYTES);
     let _ = shared_pool().trim(frame, POOL_IDLE_FRAMES, POOL_MAX_IDLE_BYTES);
 }
@@ -681,7 +730,12 @@ fn scenes() -> &'static Mutex<SceneState> {
 }
 
 pub(crate) fn get_tlas(va: u64) -> Option<Arc<RtTlasEntry>> {
-    scenes().lock().unwrap_or_else(|e| e.into_inner()).tlas.get(&va).cloned()
+    scenes()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .tlas
+        .get(&va)
+        .cloned()
 }
 
 /// Total live Metal GPU bytes owned by `rt_accel` (BLAS/TLAS acceleration
@@ -719,7 +773,12 @@ pub(crate) fn allocated_bytes() -> u64 {
 }
 
 pub(crate) fn get_blas(va: u64) -> Option<Arc<RtBlasEntry>> {
-    scenes().lock().unwrap_or_else(|e| e.into_inner()).blas.get(&va).cloned()
+    scenes()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .blas
+        .get(&va)
+        .cloned()
 }
 
 /// Extract TLAS guest VA from a D3D12 shader descriptor table handle.
@@ -787,14 +846,20 @@ pub(crate) fn mapping_replaced(at: usize, len: usize) {
 
 /// Shared empty BLAS used as a placeholder slot in TLAS when an instance's
 /// BLAS address isn't built or TLAS has 0 valid instances (mask = 0).
-fn dummy_blas(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>, scratch_keep: &mut Vec<Buffer>) -> Option<Shared<ProtocolObject<dyn MTLAccelerationStructure>>> {
+fn dummy_blas(
+    host: &Host,
+    commands: &ProtocolObject<dyn MTLCommandBuffer>,
+    scratch_keep: &mut Vec<Buffer>,
+) -> Option<Shared<ProtocolObject<dyn MTLAccelerationStructure>>> {
     {
         let state = scenes().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(d) = &state.dummy_blas {
             return Some(d.clone());
         }
     }
-    let tri_buf = host.device.newBufferWithLength_options(36, MTLResourceOptions::StorageModeShared)?;
+    let tri_buf = host
+        .device
+        .newBufferWithLength_options(36, MTLResourceOptions::StorageModeShared)?;
     let geom = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
     geom.setVertexBuffer(Some(&tri_buf));
     geom.setVertexFormat(MTLAttributeFormat::Float3);
@@ -803,20 +868,33 @@ fn dummy_blas(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>, scra
         geom.setTriangleCount(1);
     }
     geom.setOpaque(true);
-    let base_geom: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geom);
+    let base_geom: Retained<MTLAccelerationStructureGeometryDescriptor> =
+        Retained::into_super(geom);
     let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
     desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[base_geom])));
     let sizes = host.device.accelerationStructureSizesWithDescriptor(&desc);
-    let accel = host.device.newAccelerationStructureWithSize(sizes.accelerationStructureSize.max(256))?;
-    let scratch = host.device.newBufferWithLength_options(sizes.buildScratchBufferSize.max(256), MTLResourceOptions::StorageModePrivate)?;
+    let accel = host
+        .device
+        .newAccelerationStructureWithSize(sizes.accelerationStructureSize.max(256))?;
+    let scratch = host.device.newBufferWithLength_options(
+        sizes.buildScratchBufferSize.max(256),
+        MTLResourceOptions::StorageModePrivate,
+    )?;
     let enc = super::gputime::accel_encoder(commands, "dummy blas build")?;
-    enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &scratch, 0);
+    enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(
+        &accel, &desc, &scratch, 0,
+    );
     enc.endEncoding();
     scratch_keep.push(Shared(tri_buf));
     scratch_keep.push(Shared(scratch));
     let shared = Shared(accel);
     let mut state = scenes().lock().unwrap_or_else(|e| e.into_inner());
-    Some(state.dummy_blas.get_or_insert_with(|| shared.clone()).clone())
+    Some(
+        state
+            .dummy_blas
+            .get_or_insert_with(|| shared.clone())
+            .clone(),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1109,12 +1187,17 @@ fn prep_pipelines(host: &Host) -> Option<&'static PrepPipelines> {
         .get_or_init(|| {
             let opts = MTLCompileOptions::new();
             opts.setLanguageVersion(MTLLanguageVersion::Version3_1);
-            let lib: Retained<ProtocolObject<dyn MTLLibrary>> =
-                host.device.newLibraryWithSource_options_error(&NSString::from_str(PREP_MSL), Some(&opts)).ok()?;
-            let make = |name: &str| -> Option<Retained<ProtocolObject<dyn MTLComputePipelineState>>> {
-                let func = lib.newFunctionWithName(&NSString::from_str(name))?;
-                host.device.newComputePipelineStateWithFunction_error(&func).ok()
-            };
+            let lib: Retained<ProtocolObject<dyn MTLLibrary>> = host
+                .device
+                .newLibraryWithSource_options_error(&NSString::from_str(PREP_MSL), Some(&opts))
+                .ok()?;
+            let make =
+                |name: &str| -> Option<Retained<ProtocolObject<dyn MTLComputePipelineState>>> {
+                    let func = lib.newFunctionWithName(&NSString::from_str(name))?;
+                    host.device
+                        .newComputePipelineStateWithFunction_error(&func)
+                        .ok()
+                };
             Some(PrepPipelines {
                 convert_vertices: make("rt_convert_vertices")?,
                 convert_indices: make("rt_convert_indices")?,
@@ -1124,15 +1207,27 @@ fn prep_pipelines(host: &Host) -> Option<&'static PrepPipelines> {
         .as_ref()
 }
 
-fn dispatch_1d(enc: &ProtocolObject<dyn MTLComputeCommandEncoder>, pso: &ProtocolObject<dyn MTLComputePipelineState>, count: usize) {
+fn dispatch_1d(
+    enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
+    pso: &ProtocolObject<dyn MTLComputePipelineState>,
+    count: usize,
+) {
     if count == 0 {
         return;
     }
     let width = pso.threadExecutionWidth().max(1).min(count);
     enc.setComputePipelineState(pso);
     enc.dispatchThreads_threadsPerThreadgroup(
-        MTLSize { width: count, height: 1, depth: 1 },
-        MTLSize { width, height: 1, depth: 1 },
+        MTLSize {
+            width: count,
+            height: 1,
+            depth: 1,
+        },
+        MTLSize {
+            width,
+            height: 1,
+            depth: 1,
+        },
     );
 }
 
@@ -1160,7 +1255,10 @@ struct BufferPool {
 
 impl BufferPool {
     fn new(options: MTLResourceOptions) -> Self {
-        Self { slots: Mutex::new(Vec::new()), options }
+        Self {
+            slots: Mutex::new(Vec::new()),
+            options,
+        }
     }
 
     fn acquire(
@@ -1193,14 +1291,24 @@ impl BufferPool {
         // buffers don't stay wired forever on 16 GiB Macs.
         let mut idle_bytes: usize = slots
             .iter()
-            .filter(|s| matches!(s.cmd.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error))
+            .filter(|s| {
+                matches!(
+                    s.cmd.status(),
+                    MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error
+                )
+            })
             .map(|s| s.buf.length())
             .sum();
         while idle_bytes > POOL_MAX_IDLE_BYTES || slots.len() >= 24 {
             let victim = slots
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| matches!(s.cmd.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error))
+                .filter(|(_, s)| {
+                    matches!(
+                        s.cmd.status(),
+                        MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error
+                    )
+                })
                 .max_by_key(|(_, s)| s.buf.length())
                 .map(|(i, _)| i);
             let Some(pos) = victim else { break };
@@ -1209,7 +1317,11 @@ impl BufferPool {
         }
         let alloc_bytes = need.next_power_of_two().max(4096);
         let buf = Shared(device.newBufferWithLength_options(alloc_bytes, self.options)?);
-        slots.push(PoolSlot { cmd: objc2::Message::retain(cmd), buf: buf.clone(), last_used_frame: frame });
+        slots.push(PoolSlot {
+            cmd: objc2::Message::retain(cmd),
+            buf: buf.clone(),
+            last_used_frame: frame,
+        });
         Some(buf)
     }
 
@@ -1222,7 +1334,10 @@ impl BufferPool {
         let mut dropped_bytes = 0usize;
         if max_idle_frames > 0 {
             slots.retain(|s| {
-                let completed = matches!(s.cmd.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error);
+                let completed = matches!(
+                    s.cmd.status(),
+                    MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error
+                );
                 let stale = completed && frame.saturating_sub(s.last_used_frame) > max_idle_frames;
                 if stale {
                     dropped_count += 1;
@@ -1233,14 +1348,24 @@ impl BufferPool {
         }
         let mut idle_bytes: usize = slots
             .iter()
-            .filter(|s| matches!(s.cmd.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error))
+            .filter(|s| {
+                matches!(
+                    s.cmd.status(),
+                    MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error
+                )
+            })
             .map(|s| s.buf.length())
             .sum();
         while idle_bytes > max_idle_bytes {
             let victim = slots
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| matches!(s.cmd.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error))
+                .filter(|(_, s)| {
+                    matches!(
+                        s.cmd.status(),
+                        MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error
+                    )
+                })
                 .max_by_key(|(_, s)| s.buf.length())
                 .map(|(i, _)| i);
             let Some(pos) = victim else { break };
@@ -1345,11 +1470,7 @@ fn stage_writes_batch_fenced(
         for (_, dst_buf, dst_off, src_off, len) in copies {
             unsafe {
                 blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
-                    &src_buf,
-                    src_off,
-                    &dst_buf,
-                    dst_off,
-                    len,
+                    &src_buf, src_off, &dst_buf, dst_off, len,
                 );
             }
         }
@@ -1376,7 +1497,13 @@ fn stage_bytes_write(
     }
     let mut buf = [0u8; STUB_HEADER_BYTES];
     buf[..bytes.len()].copy_from_slice(bytes);
-    stage_writes_batch(host, commands, views, scratch, &[(dst_va, buf, bytes.len())]);
+    stage_writes_batch(
+        host,
+        commands,
+        views,
+        scratch,
+        &[(dst_va, buf, bytes.len())],
+    );
 }
 
 fn stub_header_bytes(is_tlas: bool) -> [u8; STUB_HEADER_BYTES] {
@@ -1404,7 +1531,8 @@ struct MetalUserIdInstance {
 }
 
 const _: () = assert!(
-    size_of::<MetalUserIdInstance>() == size_of::<MTLAccelerationStructureUserIDInstanceDescriptor>()
+    size_of::<MetalUserIdInstance>()
+        == size_of::<MTLAccelerationStructureUserIDInstanceDescriptor>()
         && size_of::<MetalUserIdInstance>() == 68
 );
 
@@ -1475,19 +1603,36 @@ struct Wrapped {
 /// `[at, at + len)` of title memory as a Metal buffer: the memory itself where Metal wraps it,
 /// else a copy made now of what the CPU reads there (index lists and static vertices are the
 /// CPU's; counted as `copied`), else nothing (counted, with the first address of the kind).
-fn wrapped(host: &Host, views: &mut Views, scratch: &mut Vec<Buffer>, at: usize, len: usize, what: &'static str) -> Option<Wrapped> {
+fn wrapped(
+    host: &Host,
+    views: &mut Views,
+    scratch: &mut Vec<Buffer>,
+    at: usize,
+    len: usize,
+    what: &'static str,
+) -> Option<Wrapped> {
     if let Some(v) = views.of(host, at, len, false) {
-        return Some(Wrapped { buffer: v.buffer, offset: v.offset });
+        return Some(Wrapped {
+            buffer: v.buffer,
+            offset: v.offset,
+        });
     }
     let mut bytes = vec![0u8; len];
     if at != 0 && crate::null::read_into(at as *const u8, &mut bytes) {
-        let b = host.device.newBufferWithLength_options(len.max(16), MTLResourceOptions::StorageModeShared)?;
+        let b = host
+            .device
+            .newBufferWithLength_options(len.max(16), MTLResourceOptions::StorageModeShared)?;
         // SAFETY: the new buffer holds `len` bytes.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), b.contents().as_ptr().cast::<u8>(), len) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), b.contents().as_ptr().cast::<u8>(), len)
+        };
         let b = Shared(b);
         scratch.push(b.clone());
         report::copied();
-        return Some(Wrapped { buffer: b, offset: 0 });
+        return Some(Wrapped {
+            buffer: b,
+            offset: 0,
+        });
     }
     report::no_memory(what, at as u64, len)
 }
@@ -1495,7 +1640,9 @@ fn wrapped(host: &Host, views: &mut Views, scratch: &mut Vec<Buffer>, at: usize,
 /// A geometry of one triangle without area: it keeps a geometry's index in its bottom level
 /// where the geometry itself could not be given to Metal (a hit's geometry index is the
 /// title's: `native-tracers.md`, section 4). No ray meets it.
-fn placeholder_geometry(host: &Host) -> Option<Retained<MTLAccelerationStructureGeometryDescriptor>> {
+fn placeholder_geometry(
+    host: &Host,
+) -> Option<Retained<MTLAccelerationStructureGeometryDescriptor>> {
     let tri = dummy_buffer(host)?;
     let geom = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
     geom.setVertexBuffer(Some(&tri));
@@ -1589,9 +1736,13 @@ fn plan_triangle_geometry(
     // LoadTriangles (f6e47efa 0xd4..0x2b0, 0xa44..0xb88) swaps (i0, i2) only for cluster-packed index format 53.
     let swap_winding = g.index_format == 53 && (g.vertex_stride & 0x8000) != 0;
     // Scan cluster list once (previously scanned twice for tri_count and src_len).
-    let cluster_info = (g.index_format == 53 && g.index_va != 0).then(|| cluster_index_bytes(g.index_va)).flatten();
+    let cluster_info = (g.index_format == 53 && g.index_va != 0)
+        .then(|| cluster_index_bytes(g.index_va))
+        .flatten();
     let tri_count = if g.index_format == 53 && g.index_va != 0 {
-        cluster_info.map(|(p, _)| p as usize).unwrap_or((g.index_count / 3) as usize)
+        cluster_info
+            .map(|(p, _)| p as usize)
+            .unwrap_or((g.index_count / 3) as usize)
     } else if g.index_count > 0 {
         (g.index_count / 3) as usize
     } else {
@@ -1610,25 +1761,43 @@ fn plan_triangle_geometry(
 
     let pos = if direct_vertices {
         let len = (g.vertex_count as usize).saturating_mul(stride_raw as usize);
-        let v_view = wrapped(host, views, scratch, g.vertex_va as usize, len.max(12), "vertices")?;
+        let v_view = wrapped(
+            host,
+            views,
+            scratch,
+            g.vertex_va as usize,
+            len.max(12),
+            "vertices",
+        )?;
         PosSource::Direct(v_view.buffer, v_view.offset, stride_raw)
     } else {
         let is_quant = g.vertex_format == 16;
         let v_bytes = (g.vertex_count as usize).saturating_mul(stride_raw.max(8) as usize);
         let src_base = (g.vertex_va as usize) & !3;
         let byte_off = (g.vertex_va as usize) & 3;
-        let v_view = wrapped(host, views, scratch, src_base, (byte_off + v_bytes).max(16), "vertices to convert")?;
+        let v_view = wrapped(
+            host,
+            views,
+            scratch,
+            src_base,
+            (byte_off + v_bytes).max(16),
+            "vertices to convert",
+        )?;
         let out_bytes = (g.vertex_count as usize) * 12;
         let out_off = *prep_bytes;
         *prep_bytes += align256(out_bytes.max(16));
 
         let quant_hdr = if is_quant && g.vertex_va >= 32 {
-            views.of(host, (g.vertex_va - 32) as usize, 32, false).map(|q| (q.buffer, q.offset))
+            views
+                .of(host, (g.vertex_va - 32) as usize, 32, false)
+                .map(|q| (q.buffer, q.offset))
         } else {
             None
         };
         let xform = if g.transform_va != 0 {
-            views.of(host, g.transform_va as usize, 48, false).map(|t| (t.buffer, t.offset))
+            views
+                .of(host, g.transform_va as usize, 48, false)
+                .map(|t| (t.buffer, t.offset))
         } else {
             None
         };
@@ -1655,7 +1824,10 @@ fn plan_triangle_geometry(
 
     // 2) Resolve / plan index conversion (reuse cached topology if refitting)
     let (idx, new_cached_idx) = if let Some((ibuf, ioff, itype)) = cached_index {
-        (IdxSource::Direct(ibuf.clone(), *ioff, *itype), Some((ibuf.clone(), *ioff, *itype)))
+        (
+            IdxSource::Direct(ibuf.clone(), *ioff, *itype),
+            Some((ibuf.clone(), *ioff, *itype)),
+        )
     } else if g.index_format == 0 || g.index_va == 0 {
         if swap_winding {
             let out_bytes = tri_count * 12;
@@ -1666,22 +1838,37 @@ fn plan_triangle_geometry(
                 swap_winding: 1,
             };
             if keep_index {
-                let out_ibuf = Shared(host.device.newBufferWithLength_options(out_bytes, MTLResourceOptions::StorageModePrivate)?);
-                idx_jobs.push(IndexJob { src: None, dst: IdxDest::Dedicated(out_ibuf.clone()), args, tri_count });
-                (IdxSource::Direct(out_ibuf.clone(), 0, MTLIndexType::UInt32), Some((out_ibuf, 0, MTLIndexType::UInt32)))
+                let out_ibuf = Shared(host.device.newBufferWithLength_options(
+                    out_bytes,
+                    MTLResourceOptions::StorageModePrivate,
+                )?);
+                idx_jobs.push(IndexJob {
+                    src: None,
+                    dst: IdxDest::Dedicated(out_ibuf.clone()),
+                    args,
+                    tri_count,
+                });
+                (
+                    IdxSource::Direct(out_ibuf.clone(), 0, MTLIndexType::UInt32),
+                    Some((out_ibuf, 0, MTLIndexType::UInt32)),
+                )
             } else {
                 let out_off = *prep_bytes;
                 *prep_bytes += align256(out_bytes.max(16));
-                idx_jobs.push(IndexJob { src: None, dst: IdxDest::Slab(out_off), args, tri_count });
+                idx_jobs.push(IndexJob {
+                    src: None,
+                    dst: IdxDest::Slab(out_off),
+                    args,
+                    tri_count,
+                });
                 (IdxSource::Slab(out_off, MTLIndexType::UInt32), None)
             }
         } else {
             (IdxSource::None, None)
         }
     } else {
-        let direct_indices = !swap_winding
-            && matches!(g.index_format, 42 | 57)
-            && (g.index_va & 3) == 0;
+        let direct_indices =
+            !swap_winding && matches!(g.index_format, 42 | 57) && (g.index_va & 3) == 0;
         if direct_indices {
             let (elem_bytes, mtl_type) = if g.index_format == 42 {
                 (4usize, MTLIndexType::UInt32)
@@ -1689,12 +1876,24 @@ fn plan_triangle_geometry(
                 (2usize, MTLIndexType::UInt16)
             };
             let i_len = tri_count * 3 * elem_bytes;
-            let i_view = wrapped(host, views, scratch, g.index_va as usize, i_len.max(4), "indices")?;
+            let i_view = wrapped(
+                host,
+                views,
+                scratch,
+                g.index_va as usize,
+                i_len.max(4),
+                "indices",
+            )?;
             let kept = keep_index.then(|| (i_view.buffer.clone(), i_view.offset, mtl_type));
-            (IdxSource::Direct(i_view.buffer, i_view.offset, mtl_type), kept)
+            (
+                IdxSource::Direct(i_view.buffer, i_view.offset, mtl_type),
+                kept,
+            )
         } else {
             let src_len = if g.index_format == 53 {
-                cluster_info.map(|(_, b)| b).unwrap_or(tri_count * 16 + 4096)
+                cluster_info
+                    .map(|(_, b)| b)
+                    .unwrap_or(tri_count * 16 + 4096)
             } else if g.index_format == 42 {
                 tri_count * 12
             } else {
@@ -1702,7 +1901,18 @@ fn plan_triangle_geometry(
             };
             let src_base = (g.index_va as usize) & !3;
             let byte_off = (g.index_va as usize) & 3;
-            let i_view = wrapped(host, views, scratch, src_base, (byte_off + src_len).max(16), if g.index_format == 53 { "cluster list" } else { "indices to convert" })?;
+            let i_view = wrapped(
+                host,
+                views,
+                scratch,
+                src_base,
+                (byte_off + src_len).max(16),
+                if g.index_format == 53 {
+                    "cluster list"
+                } else {
+                    "indices to convert"
+                },
+            )?;
             let out_bytes = tri_count * 12;
             let args = IndexPrepArgs {
                 tri_count: tri_count as u32,
@@ -1711,13 +1921,29 @@ fn plan_triangle_geometry(
                 swap_winding: u32::from(swap_winding),
             };
             if keep_index {
-                let out_ibuf = Shared(host.device.newBufferWithLength_options(out_bytes, MTLResourceOptions::StorageModePrivate)?);
-                idx_jobs.push(IndexJob { src: Some(i_view.buffer), dst: IdxDest::Dedicated(out_ibuf.clone()), args, tri_count });
-                (IdxSource::Direct(out_ibuf.clone(), 0, MTLIndexType::UInt32), Some((out_ibuf, 0, MTLIndexType::UInt32)))
+                let out_ibuf = Shared(host.device.newBufferWithLength_options(
+                    out_bytes,
+                    MTLResourceOptions::StorageModePrivate,
+                )?);
+                idx_jobs.push(IndexJob {
+                    src: Some(i_view.buffer),
+                    dst: IdxDest::Dedicated(out_ibuf.clone()),
+                    args,
+                    tri_count,
+                });
+                (
+                    IdxSource::Direct(out_ibuf.clone(), 0, MTLIndexType::UInt32),
+                    Some((out_ibuf, 0, MTLIndexType::UInt32)),
+                )
             } else {
                 let out_off = *prep_bytes;
                 *prep_bytes += align256(out_bytes.max(16));
-                idx_jobs.push(IndexJob { src: Some(i_view.buffer), dst: IdxDest::Slab(out_off), args, tri_count });
+                idx_jobs.push(IndexJob {
+                    src: Some(i_view.buffer),
+                    dst: IdxDest::Slab(out_off),
+                    args,
+                    tri_count,
+                });
                 (IdxSource::Slab(out_off, MTLIndexType::UInt32), None)
             }
         }
@@ -1732,8 +1958,14 @@ fn plan_triangle_geometry(
     };
     let (idx_for_norm, index_bytes) = match &idx {
         IdxSource::None => (IdxSource::None, 0u32),
-        IdxSource::Direct(b, o, t) => (IdxSource::Direct(b.clone(), *o, *t), if *t == MTLIndexType::UInt16 { 2 } else { 4 }),
-        IdxSource::Slab(o, t) => (IdxSource::Slab(*o, *t), if *t == MTLIndexType::UInt16 { 2 } else { 4 }),
+        IdxSource::Direct(b, o, t) => (
+            IdxSource::Direct(b.clone(), *o, *t),
+            if *t == MTLIndexType::UInt16 { 2 } else { 4 },
+        ),
+        IdxSource::Slab(o, t) => (
+            IdxSource::Slab(*o, *t),
+            if *t == MTLIndexType::UInt16 { 2 } else { 4 },
+        ),
     };
     let vertex_stride = match &pos {
         PosSource::Direct(_, _, s) | PosSource::Slab(_, s) => *s,
@@ -1774,7 +2006,19 @@ pub(crate) fn encode_blas_batch_on(
 ) -> Option<()> {
     let wait: Vec<Retained<ProtocolObject<dyn objc2_metal::MTLFence>>> =
         fence.into_iter().map(|f| Retained::from(f)).collect();
-    encode_blas_batch_on_fenced(host, commands, views, scratch, builds, frame, &wait, &[], None, None).map(|_| ())
+    encode_blas_batch_on_fenced(
+        host,
+        commands,
+        views,
+        scratch,
+        builds,
+        frame,
+        &wait,
+        &[],
+        None,
+        None,
+    )
+    .map(|_| ())
 }
 
 fn encode_blas_batch_on_fenced(
@@ -1803,8 +2047,15 @@ fn encode_blas_batch_on_fenced(
             .map(|build| {
                 let is_refit = (build.flags & 0x20) != 0;
                 if is_refit {
-                    let src_va = if build.source_va != 0 { build.source_va } else { build.dest_va };
-                    st.blas.get(&src_va).filter(|e| e.allow_update && e.geom_topo.len() == build.geometries.len()).cloned()
+                    let src_va = if build.source_va != 0 {
+                        build.source_va
+                    } else {
+                        build.dest_va
+                    };
+                    st.blas
+                        .get(&src_va)
+                        .filter(|e| e.allow_update && e.geom_topo.len() == build.geometries.len())
+                        .cloned()
                 } else {
                     None
                 }
@@ -1827,7 +2078,9 @@ fn encode_blas_batch_on_fenced(
         let mut new_topo = Vec::with_capacity(build.geometries.len());
 
         for (gi, g) in build.geometries.iter().enumerate() {
-            let cached = existing_src.as_ref().and_then(|e| e.geom_topo[gi].index_buf.as_ref());
+            let cached = existing_src
+                .as_ref()
+                .and_then(|e| e.geom_topo[gi].index_buf.as_ref());
             let prepared = plan_triangle_geometry(
                 host,
                 views,
@@ -1849,11 +2102,22 @@ fn encode_blas_batch_on_fenced(
                 });
                 geoms.push(Some(pg));
             } else {
-                new_topo.push(RtGeomTopo { index_buf: None, tri_count: 0, flags: g.flags });
+                new_topo.push(RtGeomTopo {
+                    index_buf: None,
+                    tri_count: 0,
+                    flags: g.flags,
+                });
                 geoms.push(None);
             }
         }
-        planned.push(PlannedBlas { build, is_refit, allow_update, existing_src, geoms, new_topo });
+        planned.push(PlannedBlas {
+            build,
+            is_refit,
+            allow_update,
+            existing_src,
+            geoms,
+            new_topo,
+        });
     }
 
     // 2) Run ALL vertex/index conversions + face normals in ONE concurrent compute encoder!
@@ -1888,7 +2152,11 @@ fn encode_blas_batch_on_fenced(
                     None => enc.setBuffer_offset_atIndex(Some(&dummy), 0, 2),
                 }
                 enc.setBuffer_offset_atIndex(Some(slab), job.out_slab_off, 3);
-                enc.setBytes_length_atIndex(NonNull::from(&job.args).cast(), size_of::<VertexPrepArgs>(), 4);
+                enc.setBytes_length_atIndex(
+                    NonNull::from(&job.args).cast(),
+                    size_of::<VertexPrepArgs>(),
+                    4,
+                );
             }
             dispatch_1d(&enc, &pipes.convert_vertices, job.count);
         }
@@ -1902,7 +2170,11 @@ fn encode_blas_batch_on_fenced(
                     IdxDest::Dedicated(buf) => enc.setBuffer_offset_atIndex(Some(buf), 0, 1),
                     IdxDest::Slab(off) => enc.setBuffer_offset_atIndex(Some(slab_ref?), *off, 1),
                 }
-                enc.setBytes_length_atIndex(NonNull::from(&job.args).cast(), size_of::<IndexPrepArgs>(), 2);
+                enc.setBytes_length_atIndex(
+                    NonNull::from(&job.args).cast(),
+                    size_of::<IndexPrepArgs>(),
+                    2,
+                );
             }
             dispatch_1d(&enc, &pipes.convert_indices, job.tri_count);
         }
@@ -1920,12 +2192,20 @@ fn encode_blas_batch_on_fenced(
                     IdxSource::Direct(b, off, _) => enc.setBuffer_offset_atIndex(Some(b), *off, 1),
                     IdxSource::Slab(off, _) => enc.setBuffer_offset_atIndex(Some(slab), *off, 1),
                     IdxSource::None => match &job.pos {
-                        PosSource::Direct(b, off, _) => enc.setBuffer_offset_atIndex(Some(b), *off, 1),
-                        PosSource::Slab(off, _) => enc.setBuffer_offset_atIndex(Some(slab), *off, 1),
+                        PosSource::Direct(b, off, _) => {
+                            enc.setBuffer_offset_atIndex(Some(b), *off, 1)
+                        }
+                        PosSource::Slab(off, _) => {
+                            enc.setBuffer_offset_atIndex(Some(slab), *off, 1)
+                        }
                     },
                 }
                 enc.setBuffer_offset_atIndex(Some(slab), job.out_slab_off, 2);
-                enc.setBytes_length_atIndex(NonNull::from(&job.args).cast(), size_of::<NormalPrepArgs>(), 3);
+                enc.setBytes_length_atIndex(
+                    NonNull::from(&job.args).cast(),
+                    size_of::<NormalPrepArgs>(),
+                    3,
+                );
             }
             dispatch_1d(&enc, &pipes.face_normals, job.tri_count);
         }
@@ -1950,14 +2230,16 @@ fn encode_blas_batch_on_fenced(
     let mut accel_ops: Vec<AccelOp> = Vec::with_capacity(planned.len());
     let mut accel_scratch_bytes = 0usize;
     let mut entries: Vec<(u64, Arc<RtBlasEntry>)> = Vec::with_capacity(planned.len());
-    let mut writes: Vec<(u64, [u8; STUB_HEADER_BYTES], usize)> = Vec::with_capacity(planned.len() * 2);
+    let mut writes: Vec<(u64, [u8; STUB_HEADER_BYTES], usize)> =
+        Vec::with_capacity(planned.len() * 2);
     let mut any_build = false;
     let mut any_refit = false;
     let stub = stub_header_bytes(false);
     let mut compact_asks: Vec<compact::Ask> = Vec::new();
 
     for pb in planned {
-        let mut geom_descs: Vec<Retained<MTLAccelerationStructureGeometryDescriptor>> = Vec::with_capacity(pb.geoms.len());
+        let mut geom_descs: Vec<Retained<MTLAccelerationStructureGeometryDescriptor>> =
+            Vec::with_capacity(pb.geoms.len());
         for g_opt in pb.geoms {
             if let Some(pg) = g_opt {
                 let desc = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
@@ -2029,14 +2311,18 @@ fn encode_blas_batch_on_fenced(
             }
             prim_desc.setUsage(usage);
 
-            let sizes = host.device.accelerationStructureSizesWithDescriptor(&prim_desc);
+            let sizes = host
+                .device
+                .accelerationStructureSizesWithDescriptor(&prim_desc);
             if let Some(ref src_entry) = pb.existing_src {
                 let scratch_off = accel_scratch_bytes;
                 accel_scratch_bytes += align256(sizes.refitScratchBufferSize.max(256));
                 let dst_accel = if pb.build.dest_va == src_entry.va {
                     src_entry.accel.clone()
                 } else {
-                    Shared(host.device.newAccelerationStructureWithSize(sizes.accelerationStructureSize.max(256))?)
+                    Shared(host.device.newAccelerationStructureWithSize(
+                        sizes.accelerationStructureSize.max(256),
+                    )?)
                 };
                 accel_ops.push(AccelOp::Refit {
                     src: src_entry.accel.clone(),
@@ -2058,7 +2344,10 @@ fn encode_blas_batch_on_fenced(
             } else {
                 let scratch_off = accel_scratch_bytes;
                 accel_scratch_bytes += align256(sizes.buildScratchBufferSize.max(256));
-                let accel = Shared(host.device.newAccelerationStructureWithSize(sizes.accelerationStructureSize.max(256))?);
+                let accel =
+                    Shared(host.device.newAccelerationStructureWithSize(
+                        sizes.accelerationStructureSize.max(256),
+                    )?);
                 accel_ops.push(AccelOp::Build {
                     dst: accel.clone(),
                     desc: prim_desc,
@@ -2087,12 +2376,18 @@ fn encode_blas_batch_on_fenced(
             b[..8].copy_from_slice(&entry.byte_span.to_le_bytes());
             writes.push((post.dest_va, b, 8));
         }
-        compact::ask(&mut compact_asks, pb.build, pb.existing_src.is_some(), &entry);
+        compact::ask(
+            &mut compact_asks,
+            pb.build,
+            pb.existing_src.is_some(),
+            &entry,
+        );
     }
 
     let mut signaled_accel = false;
     if !accel_ops.is_empty() {
-        let accel_scratch = private_pool().acquire(&host.device, commands, accel_scratch_bytes.max(256))?;
+        let accel_scratch =
+            private_pool().acquire(&host.device, commands, accel_scratch_bytes.max(256))?;
         let label = match (any_build, any_refit) {
             (true, true) => "blas batch",
             (false, true) => "blas refit",
@@ -2106,7 +2401,12 @@ fn encode_blas_batch_on_fenced(
         }
         for op in &accel_ops {
             match op {
-                AccelOp::Refit { src, dst, desc, scratch_off } => unsafe {
+                AccelOp::Refit {
+                    src,
+                    dst,
+                    desc,
+                    scratch_off,
+                } => unsafe {
                     enc.refitAccelerationStructure_descriptor_destination_scratchBuffer_scratchBufferOffset(
                         src,
                         desc,
@@ -2115,7 +2415,11 @@ fn encode_blas_batch_on_fenced(
                         *scratch_off,
                     );
                 },
-                AccelOp::Build { dst, desc, scratch_off } => {
+                AccelOp::Build {
+                    dst,
+                    desc,
+                    scratch_off,
+                } => {
                     enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(
                         dst,
                         desc,
@@ -2150,7 +2454,15 @@ fn encode_blas_batch_on_fenced(
     }
 
     // 4) Coalesce ALL stub headers + postbuild writes into ONE blit encoder!
-    let signaled_blit = stage_writes_batch_fenced(host, commands, views, scratch, &writes, blit_wait_fences, blit_out_fence);
+    let signaled_blit = stage_writes_batch_fenced(
+        host,
+        commands,
+        views,
+        scratch,
+        &writes,
+        blit_wait_fences,
+        blit_out_fence,
+    );
     Some((signaled_accel, signaled_blit))
 }
 
@@ -2237,7 +2549,11 @@ fn encode_tlas_build(
             centres.push([xform_rm[3], xform_rm[7], xform_rm[11]]);
             (accel_idx, d3d_mask)
         } else {
-            if blas_va == 0 { null += 1 } else { unresolved += 1 }
+            if blas_va == 0 {
+                null += 1
+            } else {
+                unresolved += 1
+            }
             // Reference placeholder slot with mask = 0 so instance is safely inactive.
             let accel_idx = *blas_to_idx.entry(0).or_insert_with(|| {
                 let i = blas_table.len() as u32;
@@ -2252,7 +2568,8 @@ fn encode_tlas_build(
             opt |= MTLAccelerationStructureInstanceOptions::DisableTriangleCulling;
         }
         if (d3d_flags & 2) != 0 {
-            opt |= MTLAccelerationStructureInstanceOptions::TriangleFrontFacingWindingCounterClockwise;
+            opt |=
+                MTLAccelerationStructureInstanceOptions::TriangleFrontFacingWindingCounterClockwise;
         }
         if (d3d_flags & 4) != 0 {
             opt |= MTLAccelerationStructureInstanceOptions::Opaque;
@@ -2272,12 +2589,7 @@ fn encode_tlas_build(
             user_id: id_mask & 0x00ff_ffff,
         });
         let _ = idx;
-        meta_words.push([
-            id_mask,
-            sbt_flags,
-            blas_va as u32,
-            (blas_va >> 32) as u32,
-        ]);
+        meta_words.push([id_mask, sbt_flags, blas_va as u32, (blas_va >> 32) as u32]);
     }
 
     if blas_table.is_empty() {
@@ -2298,7 +2610,10 @@ fn encode_tlas_build(
     }
 
     let meta_bytes = (meta_words.len().max(1)) * 16;
-    let meta_buf = Shared(host.device.newBufferWithLength_options(meta_bytes, MTLResourceOptions::StorageModeShared)?);
+    let meta_buf = Shared(
+        host.device
+            .newBufferWithLength_options(meta_bytes, MTLResourceOptions::StorageModeShared)?,
+    );
     if !meta_words.is_empty() {
         unsafe {
             std::ptr::copy_nonoverlapping(
@@ -2320,11 +2635,21 @@ fn encode_tlas_build(
         tlas_desc.setInstanceDescriptorStride(inst_stride);
         tlas_desc.setInstanceCount(metal_descs.len());
     }
-    tlas_desc.setInstancedAccelerationStructures(Some(&NSArray::from_retained_slice(&retained_blases)));
+    tlas_desc
+        .setInstancedAccelerationStructures(Some(&NSArray::from_retained_slice(&retained_blases)));
 
-    let sizes = host.device.accelerationStructureSizesWithDescriptor(&tlas_desc);
-    let accel = Shared(host.device.newAccelerationStructureWithSize(sizes.accelerationStructureSize.max(256))?);
-    let build_scratch = private_pool().acquire(&host.device, commands, sizes.buildScratchBufferSize.max(256))?;
+    let sizes = host
+        .device
+        .accelerationStructureSizesWithDescriptor(&tlas_desc);
+    let accel = Shared(
+        host.device
+            .newAccelerationStructureWithSize(sizes.accelerationStructureSize.max(256))?,
+    );
+    let build_scratch = private_pool().acquire(
+        &host.device,
+        commands,
+        sizes.buildScratchBufferSize.max(256),
+    )?;
 
     let enc = super::gputime::accel_encoder(commands, "tlas build")?;
     for f in wait_fences {
@@ -2347,11 +2672,22 @@ fn encode_tlas_build(
     scratch.push(build_scratch);
     STAT_TLAS_BUILDS.fetch_add(1, Ordering::Relaxed);
     report::top_level(build.dest_va, resolved, unresolved, null);
-    report::scene_map(host, commands, scratch, &accel, &blas_table, &centres, build.dest_va, frame);
+    report::scene_map(
+        host,
+        commands,
+        scratch,
+        &accel,
+        &blas_table,
+        &centres,
+        build.dest_va,
+        frame,
+    );
 
-    let mut writes: Vec<(u64, [u8; STUB_HEADER_BYTES], usize)> = Vec::with_capacity(1 + build.postbuild.len());
+    let mut writes: Vec<(u64, [u8; STUB_HEADER_BYTES], usize)> =
+        Vec::with_capacity(1 + build.postbuild.len());
     if build.dest_va != 0 {
-        let referenced_blas_vas: Vec<u64> = blas_to_idx.keys().copied().filter(|&va| va != 0).collect();
+        let referenced_blas_vas: Vec<u64> =
+            blas_to_idx.keys().copied().filter(|&va| va != 0).collect();
         let blas_ptrs = RtTlasEntry::make_blas_ptrs(&blas_table);
         let entry = Arc::new(RtTlasEntry {
             va: build.dest_va,
@@ -2364,7 +2700,11 @@ fn encode_tlas_build(
             instance_count: metal_descs.len() as u32,
             built_frame: frame,
         });
-        let old = scenes().lock().unwrap_or_else(|e| e.into_inner()).tlas.insert(build.dest_va, entry);
+        let old = scenes()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .tlas
+            .insert(build.dest_va, entry);
         if let Some(old) = old {
             bury_rt(vec![RetiredRt::Tlas(old)], frame_u64);
         }
@@ -2376,7 +2716,15 @@ fn encode_tlas_build(
         b[..8].copy_from_slice(&DEFAULT_COMPACTED_BYTES.to_le_bytes());
         writes.push((post.dest_va, b, 8));
     }
-    let signaled_blit = stage_writes_batch_fenced(host, commands, views, scratch, &writes, blit_wait_fences, blit_out_fence);
+    let signaled_blit = stage_writes_batch_fenced(
+        host,
+        commands,
+        views,
+        scratch,
+        &writes,
+        blit_wait_fences,
+        blit_out_fence,
+    );
     Some((signaled_accel, signaled_blit))
 }
 
@@ -2403,9 +2751,33 @@ pub(crate) fn encode_build_on_fenced(
     let wait: Vec<Retained<ProtocolObject<dyn objc2_metal::MTLFence>>> =
         fence.into_iter().map(|f| Retained::from(f)).collect();
     if build.kind == 0 {
-        encode_tlas_build(host, commands, views, scratch, build, frame, &wait, &[], None, None).map(|_| ())
+        encode_tlas_build(
+            host,
+            commands,
+            views,
+            scratch,
+            build,
+            frame,
+            &wait,
+            &[],
+            None,
+            None,
+        )
+        .map(|_| ())
     } else {
-        encode_blas_batch_on_fenced(host, commands, views, scratch, &[build], frame, &wait, &[], None, None).map(|_| ())
+        encode_blas_batch_on_fenced(
+            host,
+            commands,
+            views,
+            scratch,
+            &[build],
+            frame,
+            &wait,
+            &[],
+            None,
+            None,
+        )
+        .map(|_| ())
     }
 }
 
@@ -2428,8 +2800,12 @@ pub(super) fn encode_blas_batch(run: &mut super::exec::Run<'_>, builds: &[&RtBui
     } else {
         Vec::new()
     };
-    let accel_out = super::untracked_buffers().then(|| run.ensure_engine_fence(super::exec::ENG_ACCEL)).flatten();
-    let blit_out = super::untracked_buffers().then(|| run.ensure_engine_fence(super::exec::ENG_BLIT)).flatten();
+    let accel_out = super::untracked_buffers()
+        .then(|| run.ensure_engine_fence(super::exec::ENG_ACCEL))
+        .flatten();
+    let blit_out = super::untracked_buffers()
+        .then(|| run.ensure_engine_fence(super::exec::ENG_BLIT))
+        .flatten();
     let mut views = std::mem::take(&mut run.views);
     let mut scratch = std::mem::take(&mut run.scratch);
     if let Some(commands) = run.commands_raw().cloned() {
@@ -2485,8 +2861,12 @@ pub(super) fn encode_build(run: &mut super::exec::Run<'_>, build: &RtBuild) {
     } else {
         Vec::new()
     };
-    let accel_out = super::untracked_buffers().then(|| run.ensure_engine_fence(super::exec::ENG_ACCEL)).flatten();
-    let blit_out = super::untracked_buffers().then(|| run.ensure_engine_fence(super::exec::ENG_BLIT)).flatten();
+    let accel_out = super::untracked_buffers()
+        .then(|| run.ensure_engine_fence(super::exec::ENG_ACCEL))
+        .flatten();
+    let blit_out = super::untracked_buffers()
+        .then(|| run.ensure_engine_fence(super::exec::ENG_BLIT))
+        .flatten();
     let mut views = std::mem::take(&mut run.views);
     let mut scratch = std::mem::take(&mut run.scratch);
     if let Some(commands) = run.commands_raw().cloned() {
@@ -2558,7 +2938,8 @@ pub(super) fn encode_copy(run: &mut super::exec::Run<'_>, dst: u64, src: u64, mo
                 built_frame: run.frame,
                 last_tlas_frame: AtomicU64::new(u64::from(run.frame)),
             });
-            compact_now = compact::on_copy(mode, src, &entry, dst, &cloned, run.frame).map(|bytes| (cloned.clone(), bytes));
+            compact_now = compact::on_copy(mode, src, &entry, dst, &cloned, run.frame)
+                .map(|bytes| (cloned.clone(), bytes));
             replaced = st.blas.insert(dst, cloned).map(RetiredRt::Blas);
             Some(false)
         } else if let Some(entry) = st.tlas.get(&src).cloned() {
@@ -2594,13 +2975,23 @@ pub(super) fn encode_copy(run: &mut super::exec::Run<'_>, dst: u64, src: u64, mo
         } else {
             Vec::new()
         };
-        let blit_out = super::untracked_buffers().then(|| run.ensure_engine_fence(super::exec::ENG_BLIT)).flatten();
+        let blit_out = super::untracked_buffers()
+            .then(|| run.ensure_engine_fence(super::exec::ENG_BLIT))
+            .flatten();
         let mut views = std::mem::take(&mut run.views);
         let mut scratch = std::mem::take(&mut run.scratch);
         let mut sig_blit = false;
         if let Some(commands) = run.commands_raw().cloned() {
             let stub = stub_header_bytes(is_tlas);
-            sig_blit = stage_writes_batch_fenced(host, &commands, &mut views, &mut scratch, &[(dst, stub, STUB_HEADER_BYTES)], &blit_wait, blit_out.as_deref());
+            sig_blit = stage_writes_batch_fenced(
+                host,
+                &commands,
+                &mut views,
+                &mut scratch,
+                &[(dst, stub, STUB_HEADER_BYTES)],
+                &blit_wait,
+                blit_out.as_deref(),
+            );
         }
         if sig_blit {
             run.fence_pending[super::exec::ENG_BLIT] = super::exec::FENCE_ALL;
@@ -2634,7 +3025,8 @@ pub(crate) mod report {
     static NEXT_LINE: AtomicU64 = AtomicU64::new(0);
 
     /// (vertex format, stride word, index format, has a transform) -> (geometries, triangles).
-    static FORMATS: Mutex<BTreeMap<(u32, u32, u32, bool), (u64, u64)>> = Mutex::new(BTreeMap::new());
+    static FORMATS: Mutex<BTreeMap<(u32, u32, u32, bool), (u64, u64)>> =
+        Mutex::new(BTreeMap::new());
     /// Top level address -> (builds, instances at the last build: with a bottom level, naming one
     /// the host has not built, naming none).
     static TOPS: Mutex<BTreeMap<u64, (u64, u64, u64, u64)>> = Mutex::new(BTreeMap::new());
@@ -2644,12 +3036,22 @@ pub(crate) mod report {
             Some(n) => {
                 GEOMETRIES.fetch_add(1, Ordering::Relaxed);
                 let mut f = FORMATS.lock().unwrap_or_else(|e| e.into_inner());
-                let e = f.entry((g.vertex_format, g.vertex_stride, g.index_format, g.transform_va != 0)).or_default();
+                let e = f
+                    .entry((
+                        g.vertex_format,
+                        g.vertex_stride,
+                        g.index_format,
+                        g.transform_va != 0,
+                    ))
+                    .or_default();
                 e.0 += 1;
                 e.1 += n as u64;
             }
             None if g.kind != 0 => drop(SKIPPED_AABBS.fetch_add(1, Ordering::Relaxed)),
-            None if g.vertex_count == 0 || g.vertex_va == 0 || (g.index_count < 3 && g.vertex_count < 3) => {
+            None if g.vertex_count == 0
+                || g.vertex_va == 0
+                || (g.index_count < 3 && g.vertex_count < 3) =>
+            {
                 let _ = SKIPPED_EMPTY.fetch_add(1, Ordering::Relaxed);
             }
             None => drop(SKIPPED_NO_MEMORY.fetch_add(1, Ordering::Relaxed)),
@@ -2658,7 +3060,8 @@ pub(crate) mod report {
 
     /// What could not be wrapped for a geometry: by kind, how often, and the first address and
     /// length of each kind (for the line).
-    static NO_MEMORY: Mutex<BTreeMap<&'static str, (u64, u64, usize)>> = Mutex::new(BTreeMap::new());
+    static NO_MEMORY: Mutex<BTreeMap<&'static str, (u64, u64, usize)>> =
+        Mutex::new(BTreeMap::new());
 
     static COPIED: AtomicU64 = AtomicU64::new(0);
 
@@ -2685,7 +3088,12 @@ pub(crate) mod report {
 
     fn every() -> u64 {
         static N: OnceLock<u64> = OnceLock::new();
-        *N.get_or_init(|| std::env::var("XH_GPU_RT_LOG").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(300))
+        *N.get_or_init(|| {
+            std::env::var("XH_GPU_RT_LOG")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(300)
+        })
     }
 
     /// One line every `XH_GPU_RT_LOG` frames (300; 0: none): totals since the start.
@@ -2696,7 +3104,11 @@ pub(crate) mod report {
         }
         let frame = u64::from(frame);
         let next = NEXT_LINE.load(Ordering::Relaxed);
-        if frame < next || NEXT_LINE.compare_exchange(next, frame + every, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        if frame < next
+            || NEXT_LINE
+                .compare_exchange(next, frame + every, Ordering::Relaxed, Ordering::Relaxed)
+                .is_err()
+        {
             return;
         }
         let l = |a: &AtomicU64| a.load(Ordering::Relaxed);
@@ -2717,20 +3129,27 @@ pub(crate) mod report {
         let formats = {
             let f = FORMATS.lock().unwrap_or_else(|e| e.into_inner());
             f.iter()
-                .map(|(&(v, s, i, x), &(n, t))| format!("v{v}/s{:#x}/i{i}{}:{n}({t})", s, if x { "/x" } else { "" }))
+                .map(|(&(v, s, i, x), &(n, t))| {
+                    format!("v{v}/s{:#x}/i{i}{}:{n}({t})", s, if x { "/x" } else { "" })
+                })
                 .collect::<Vec<_>>()
                 .join(" ")
         };
         let tops = {
             let t = TOPS.lock().unwrap_or_else(|e| e.into_inner());
             t.iter()
-                .map(|(va, &(b, r, u, n))| format!("{va:#x}:builds={b},last={r}+{u}unbuilt+{n}null"))
+                .map(|(va, &(b, r, u, n))| {
+                    format!("{va:#x}:builds={b},last={r}+{u}unbuilt+{n}null")
+                })
                 .collect::<Vec<_>>()
                 .join(" ")
         };
         let unwrapped = {
             let m = NO_MEMORY.lock().unwrap_or_else(|e| e.into_inner());
-            m.iter().map(|(what, &(n, va, len))| format!("{what}:{n} (first {va:#x}+{len:#x})")).collect::<Vec<_>>().join(", ")
+            m.iter()
+                .map(|(what, &(n, va, len))| format!("{what}:{n} (first {va:#x}+{len:#x})"))
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         let pool_mb = (private_pool().live_bytes() + shared_pool().live_bytes()) >> 20;
         eprintln!(
@@ -2829,10 +3248,15 @@ kernel void rt_scene_map(
             .get_or_init(|| {
                 let opts = MTLCompileOptions::new();
                 opts.setLanguageVersion(MTLLanguageVersion::Version3_1);
-                let lib: Retained<ProtocolObject<dyn MTLLibrary>> =
-                    host.device.newLibraryWithSource_options_error(&NSString::from_str(MAP_MSL), Some(&opts)).ok()?;
+                let lib: Retained<ProtocolObject<dyn MTLLibrary>> = host
+                    .device
+                    .newLibraryWithSource_options_error(&NSString::from_str(MAP_MSL), Some(&opts))
+                    .ok()?;
                 let func = lib.newFunctionWithName(&NSString::from_str("rt_scene_map"))?;
-                host.device.newComputePipelineStateWithFunction_error(&func).ok().map(MapPipeline)
+                host.device
+                    .newComputePipelineStateWithFunction_error(&func)
+                    .ok()
+                    .map(MapPipeline)
             })
             .as_ref()
     }
@@ -2840,7 +3264,12 @@ kernel void rt_scene_map(
     /// `XH_GPU_RT_MAP=<n>`: every n frames each top level is pictured (0 or unset: never).
     fn map_every() -> u32 {
         static N: OnceLock<u32> = OnceLock::new();
-        *N.get_or_init(|| std::env::var("XH_GPU_RT_MAP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+        *N.get_or_init(|| {
+            std::env::var("XH_GPU_RT_MAP")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0)
+        })
     }
 
     const MAP_SIDE: usize = 512;
@@ -2889,7 +3318,11 @@ kernel void rt_scene_map(
         let Some(pipe) = map_pipeline(host) else {
             return;
         };
-        let finite: Vec<[f32; 3]> = centres.iter().copied().filter(|c| c.iter().all(|f| f.is_finite())).collect();
+        let finite: Vec<[f32; 3]> = centres
+            .iter()
+            .copied()
+            .filter(|c| c.iter().all(|f| f.is_finite()))
+            .collect();
         if finite.len() < 4 {
             return;
         }
@@ -2908,7 +3341,16 @@ kernel void rt_scene_map(
             ("slice", 12.0, cz + 2.0, 60.0, 8.0),
         ];
         for (name, half_extent, z_start, t_max, shade_range) in views {
-            let args = MapArgs { cx, cy, half_extent, z_start, t_max, shade_range, width: MAP_SIDE as u32, height: MAP_SIDE as u32 };
+            let args = MapArgs {
+                cx,
+                cy,
+                half_extent,
+                z_start,
+                t_max,
+                shade_range,
+                width: MAP_SIDE as u32,
+                height: MAP_SIDE as u32,
+            };
             let Some(pixels) = encode_map(host, commands, pipe, accel, blases, args) else {
                 return;
             };
@@ -2917,11 +3359,14 @@ kernel void rt_scene_map(
                 "[xhost] rt-metal map f={frame} top {va:#x} {name}: centre ({cx:.1}, {cy:.1}) half {half_extent:.1} from z {z_start:.1}; {} instances, x {x0:.1}..{x1:.1} y {y0:.1}..{y1:.1} z median {cz:.1}",
                 finite.len()
             );
-            PENDING.lock().unwrap_or_else(|e| e.into_inner()).push(Pending {
-                frame,
-                path: dir.join(format!("rtmap-{frame:06}-{va:x}-{name}.bmp")),
-                pixels,
-            });
+            PENDING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(Pending {
+                    frame,
+                    path: dir.join(format!("rtmap-{frame:06}-{va:x}-{name}.bmp")),
+                    pixels,
+                });
         }
     }
 
@@ -2934,7 +3379,10 @@ kernel void rt_scene_map(
         blases: &[Shared<ProtocolObject<dyn MTLAccelerationStructure>>],
         args: MapArgs,
     ) -> Option<Buffer> {
-        let pixels = Shared(host.device.newBufferWithLength_options(MAP_SIDE * MAP_SIDE * 4, MTLResourceOptions::StorageModeShared)?);
+        let pixels = Shared(host.device.newBufferWithLength_options(
+            MAP_SIDE * MAP_SIDE * 4,
+            MTLResourceOptions::StorageModeShared,
+        )?);
         let enc = commands.computeCommandEncoder()?;
         enc.setComputePipelineState(&pipe.0);
         unsafe {
@@ -2943,11 +3391,22 @@ kernel void rt_scene_map(
             enc.setBytes_length_atIndex(NonNull::from(&args).cast(), size_of::<MapArgs>(), 2);
         }
         for b in blases {
-            enc.useResource_usage(ProtocolObject::from_ref(&**b), objc2_metal::MTLResourceUsage::Read);
+            enc.useResource_usage(
+                ProtocolObject::from_ref(&**b),
+                objc2_metal::MTLResourceUsage::Read,
+            );
         }
         enc.dispatchThreads_threadsPerThreadgroup(
-            MTLSize { width: MAP_SIDE, height: MAP_SIDE, depth: 1 },
-            MTLSize { width: 16, height: 16, depth: 1 },
+            MTLSize {
+                width: MAP_SIDE,
+                height: MAP_SIDE,
+                depth: 1,
+            },
+            MTLSize {
+                width: 16,
+                height: 16,
+                depth: 1,
+            },
         );
         enc.endEncoding();
         Some(pixels)
@@ -2960,13 +3419,23 @@ kernel void rt_scene_map(
             if !p.iter().any(|m| frame >= m.frame.saturating_add(30)) {
                 return;
             }
-            let (due, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut *p).into_iter().partition(|m| frame >= m.frame.saturating_add(30));
+            let (due, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut *p)
+                .into_iter()
+                .partition(|m| frame >= m.frame.saturating_add(30));
             *p = keep;
             due
         };
         for m in due {
-            let bytes = unsafe { std::slice::from_raw_parts(m.pixels.contents().as_ptr().cast::<u8>(), MAP_SIDE * MAP_SIDE * 4) };
-            let _ = std::fs::write(&m.path, super::super::present::bmp(bytes, MAP_SIDE as u32, MAP_SIDE as u32));
+            let bytes = unsafe {
+                std::slice::from_raw_parts(
+                    m.pixels.contents().as_ptr().cast::<u8>(),
+                    MAP_SIDE * MAP_SIDE * 4,
+                )
+            };
+            let _ = std::fs::write(
+                &m.path,
+                super::super::present::bmp(bytes, MAP_SIDE as u32, MAP_SIDE as u32),
+            );
         }
     }
 
@@ -2979,31 +3448,63 @@ kernel void rt_scene_map(
         /// (0, 0) only is lit in the middle of the picture and dark 10 m away.
         #[test]
         fn rt_scene_map_shows_a_floor_where_it_is_and_nothing_beside_it() {
-            let Some(host) = crate::metal::test_host() else { return };
+            let Some(host) = crate::metal::test_host() else {
+                return;
+            };
             let pipe = map_pipeline(host).expect("the map kernel compiles");
-            let verts: [[f32; 3]; 4] = [[-1.0, -1.0, 1.0], [1.0, -1.0, 1.0], [1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]];
+            let verts: [[f32; 3]; 4] = [
+                [-1.0, -1.0, 1.0],
+                [1.0, -1.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [-1.0, 1.0, 1.0],
+            ];
             let indices: [u32; 6] = [0, 1, 2, 0, 2, 3];
             let mut blas_mem = vec![0u8; 65536];
             let mut tlas_mem = vec![0u8; 65536];
             let (blas_va, tlas_va) = (blas_mem.as_mut_ptr() as u64, tlas_mem.as_mut_ptr() as u64);
             let blas = RtBuild {
-                dest_va: blas_va, source_va: 0, kind: 1, flags: 0, num_descs: 1, descs_layout: 0,
-                instance_descs_va: 0, instance_ptrs: Vec::new(),
+                dest_va: blas_va,
+                source_va: 0,
+                kind: 1,
+                flags: 0,
+                num_descs: 1,
+                descs_layout: 0,
+                instance_descs_va: 0,
+                instance_ptrs: Vec::new(),
                 geometries: vec![RtGeometrySpec {
-                    kind: 0, flags: 1, transform_va: 0, index_format: 42, vertex_format: 6, index_count: 6,
-                    vertex_count: 4, index_va: indices.as_ptr() as u64, vertex_va: verts.as_ptr() as u64, vertex_stride: 12,
+                    kind: 0,
+                    flags: 1,
+                    transform_va: 0,
+                    index_format: 42,
+                    vertex_format: 6,
+                    index_count: 6,
+                    vertex_count: 4,
+                    index_va: indices.as_ptr() as u64,
+                    vertex_va: verts.as_ptr() as u64,
+                    vertex_stride: 12,
                 }],
                 postbuild: Vec::new(),
             };
             let mut inst = [0u8; 64];
-            for (i, f) in [1.0f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.].iter().enumerate() {
+            for (i, f) in [1.0f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.]
+                .iter()
+                .enumerate()
+            {
                 inst[i * 4..i * 4 + 4].copy_from_slice(&f.to_le_bytes());
             }
             inst[48..52].copy_from_slice(&0xff00_0001u32.to_le_bytes());
             inst[56..64].copy_from_slice(&blas_va.to_le_bytes());
             let tlas = RtBuild {
-                dest_va: tlas_va, source_va: 0, kind: 0, flags: 0, num_descs: 1, descs_layout: 0,
-                instance_descs_va: inst.as_ptr() as u64, instance_ptrs: Vec::new(), geometries: Vec::new(), postbuild: Vec::new(),
+                dest_va: tlas_va,
+                source_va: 0,
+                kind: 0,
+                flags: 0,
+                num_descs: 1,
+                descs_layout: 0,
+                instance_descs_va: inst.as_ptr() as u64,
+                instance_ptrs: Vec::new(),
+                geometries: Vec::new(),
+                postbuild: Vec::new(),
             };
             let cmd = host.queue.commandBuffer().unwrap();
             let mut views = Views::default();
@@ -3011,19 +3512,49 @@ kernel void rt_scene_map(
             assert!(encode_build_on(host, &cmd, &mut views, &mut scratch, &blas, 1).is_some());
             assert!(encode_build_on(host, &cmd, &mut views, &mut scratch, &tlas, 1).is_some());
             let entry = get_tlas(tlas_va).unwrap();
-            let args = MapArgs { cx: 0.0, cy: 0.0, half_extent: 12.0, z_start: 3.0, t_max: 60.0, shade_range: 8.0, width: MAP_SIDE as u32, height: MAP_SIDE as u32 };
-            let pixels = encode_map(host, &cmd, pipe, &entry.accel, &entry.referenced_blases, args).unwrap();
+            let args = MapArgs {
+                cx: 0.0,
+                cy: 0.0,
+                half_extent: 12.0,
+                z_start: 3.0,
+                t_max: 60.0,
+                shade_range: 8.0,
+                width: MAP_SIDE as u32,
+                height: MAP_SIDE as u32,
+            };
+            let pixels = encode_map(
+                host,
+                &cmd,
+                pipe,
+                &entry.accel,
+                &entry.referenced_blases,
+                args,
+            )
+            .unwrap();
             cmd.commit();
             cmd.waitUntilCompleted();
             assert_eq!(cmd.status(), objc2_metal::MTLCommandBufferStatus::Completed);
-            let px = unsafe { std::slice::from_raw_parts(pixels.contents().as_ptr().cast::<u32>(), MAP_SIDE * MAP_SIDE) };
+            let px = unsafe {
+                std::slice::from_raw_parts(
+                    pixels.contents().as_ptr().cast::<u32>(),
+                    MAP_SIDE * MAP_SIDE,
+                )
+            };
             let at = |x: f32, y: f32| {
                 let col = ((x / 12.0 + 1.0) * 0.5 * MAP_SIDE as f32) as usize;
                 let row = ((1.0 - y / 12.0) * 0.5 * MAP_SIDE as f32) as usize;
                 px[row * MAP_SIDE + col]
             };
-            assert_ne!(at(0.0, 0.0), 0xff30_1008, "the floor under the middle is not in the picture");
-            assert_ne!(at(0.8, -0.8), 0xff30_1008, "the floor's corner is not in the picture");
+            assert_ne!(
+                at(0.0, 0.0),
+                0xff30_1008,
+                "the floor under the middle is not in the picture"
+            );
+            assert_ne!(
+                at(0.8, -0.8),
+                0xff30_1008,
+                "the floor's corner is not in the picture"
+            );
             assert_eq!(at(10.0, 0.0), 0xff30_1008, "something where nothing is");
             assert_eq!(at(0.0, -5.0), 0xff30_1008, "something where nothing is");
             mapping_replaced(tlas_va as usize, 64);
@@ -3095,9 +3626,19 @@ pub(crate) mod tests {
         let page = 16384usize;
         // SAFETY: two fresh pages, the second made unreadable; unmapped below.
         unsafe {
-            let base = libc::mmap(std::ptr::null_mut(), 2 * page, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0);
+            let base = libc::mmap(
+                std::ptr::null_mut(),
+                2 * page,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+                -1,
+                0,
+            );
             assert_ne!(base, libc::MAP_FAILED);
-            assert_eq!(libc::mprotect(base.cast::<u8>().add(page).cast(), page, libc::PROT_NONE), 0);
+            assert_eq!(
+                libc::mprotect(base.cast::<u8>().add(page).cast(), page, libc::PROT_NONE),
+                0
+            );
             let len = 12 + 16 + 4 + 6;
             let at = base.cast::<u8>().add(page - len);
             let list = std::slice::from_raw_parts_mut(at, len);
@@ -3120,7 +3661,9 @@ pub(crate) mod tests {
 
     #[test]
     fn rt_accel_builds_all_formats_refits_copies_and_evicts() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
 
         // Page-backed buffers aligned for Views::of
         let mut blas_mem1 = vec![0u8; 65536];
@@ -3200,7 +3743,10 @@ pub(crate) mod tests {
                     vertex_stride: 8,
                 },
             ],
-            postbuild: vec![RtPostbuild { dest_va: post_va, info_type: 0 }],
+            postbuild: vec![RtPostbuild {
+                dest_va: post_va,
+                info_type: 0,
+            }],
         };
 
         let build2 = RtBuild {
@@ -3238,12 +3784,22 @@ pub(crate) mod tests {
 
         // Verify postbuild size write & stub header write
         assert_eq!(u64::from_le_bytes(post_mem[0..8].try_into().unwrap()), 256);
-        assert_eq!(u32::from_le_bytes(blas_mem1[0..4].try_into().unwrap()), 0x8000_0006);
-        assert_eq!(u32::from_le_bytes(blas_mem1[48..52].try_into().unwrap()), 0xffff_ffff);
+        assert_eq!(
+            u32::from_le_bytes(blas_mem1[0..4].try_into().unwrap()),
+            0x8000_0006
+        );
+        assert_eq!(
+            u32::from_le_bytes(blas_mem1[48..52].try_into().unwrap()),
+            0xffff_ffff
+        );
 
         // Copy blas1 -> blas_copy, refit blas2 with shifted Z=3.0, and build TLAS!
         m2_verts = [[0.0, 0.0, 3.0], [2.0, 0.0, 3.0], [0.0, 2.0, 3.0]];
-        let refit2 = RtBuild { flags: 0x20, source_va: blas2_va, ..build2.clone() };
+        let refit2 = RtBuild {
+            flags: 0x20,
+            source_va: blas2_va,
+            ..build2.clone()
+        };
 
         // 2 instances: inst 0 = identity over blas_copy (mask 0x01), inst 1 = shifted -10 on X over refitted blas2 (mask 0x80, CULL_DISABLE)
         let mut inst_buf = [0u8; 128];
@@ -3255,22 +3811,37 @@ pub(crate) mod tests {
             dst[52..56].copy_from_slice(&sbt_flags.to_le_bytes());
             dst[56..64].copy_from_slice(&va.to_le_bytes());
         };
-        write_inst(&mut inst_buf[0..64], [1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.], 0x0100_0007, 0x0400_0000, blas_copy_va);
-        write_inst(&mut inst_buf[64..128], [1.,0.,0.,-10., 0.,1.,0.,0., 0.,0.,1.,0.], 0x8000_0009, 0x0500_0000, blas2_va);
+        write_inst(
+            &mut inst_buf[0..64],
+            [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.],
+            0x0100_0007,
+            0x0400_0000,
+            blas_copy_va,
+        );
+        write_inst(
+            &mut inst_buf[64..128],
+            [1., 0., 0., -10., 0., 1., 0., 0., 0., 0., 1., 0.],
+            0x8000_0009,
+            0x0500_0000,
+            blas2_va,
+        );
 
         // Manually insert copied BLAS into registry just like encode_copy does.
         {
             let mut st = scenes().lock().unwrap();
             let b1 = st.blas.get(&blas1_va).unwrap().clone();
-            st.blas.insert(blas_copy_va, Arc::new(RtBlasEntry {
-                va: blas_copy_va,
-                byte_span: b1.byte_span,
-                accel: b1.accel.clone(),
-                allow_update: false,
-                geom_topo: Vec::new(),
-                built_frame: 2,
-                last_tlas_frame: AtomicU64::new(2),
-            }));
+            st.blas.insert(
+                blas_copy_va,
+                Arc::new(RtBlasEntry {
+                    va: blas_copy_va,
+                    byte_span: b1.byte_span,
+                    accel: b1.accel.clone(),
+                    allow_update: false,
+                    geom_topo: Vec::new(),
+                    built_frame: 2,
+                    last_tlas_frame: AtomicU64::new(2),
+                }),
+            );
         }
 
         let tlas_build = RtBuild {
@@ -3329,12 +3900,26 @@ pub(crate) mod tests {
         "#;
         let opts = MTLCompileOptions::new();
         opts.setLanguageVersion(MTLLanguageVersion::Version3_1);
-        let lib = host.device.newLibraryWithSource_options_error(&NSString::from_str(trace_src), Some(&opts)).unwrap();
-        let func = lib.newFunctionWithName(&NSString::from_str("verify_rays")).unwrap();
-        let pso = host.device.newComputePipelineStateWithFunction_error(&func).unwrap();
+        let lib = host
+            .device
+            .newLibraryWithSource_options_error(&NSString::from_str(trace_src), Some(&opts))
+            .unwrap();
+        let func = lib
+            .newFunctionWithName(&NSString::from_str("verify_rays"))
+            .unwrap();
+        let pso = host
+            .device
+            .newComputePipelineStateWithFunction_error(&func)
+            .unwrap();
         let tlas = get_tlas(tlas_va).unwrap();
-        let out_buf = host.device.newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared).unwrap();
-        let normals_buf = host.device.newBufferWithLength_options(48, MTLResourceOptions::StorageModeShared).unwrap();
+        let out_buf = host
+            .device
+            .newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared)
+            .unwrap();
+        let normals_buf = host
+            .device
+            .newBufferWithLength_options(48, MTLResourceOptions::StorageModeShared)
+            .unwrap();
         let enc = cmd2.computeCommandEncoder().unwrap();
         enc.setComputePipelineState(&pso);
         unsafe {
@@ -3343,28 +3928,59 @@ pub(crate) mod tests {
             enc.setBuffer_offset_atIndex(Some(&normals_buf), 0, 2);
         }
         for blas in &tlas.referenced_blases {
-            enc.useResource_usage(ProtocolObject::from_ref(&**blas), objc2_metal::MTLResourceUsage::Read);
+            enc.useResource_usage(
+                ProtocolObject::from_ref(&**blas),
+                objc2_metal::MTLResourceUsage::Read,
+            );
         }
-        enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 4, height: 1, depth: 1 }, MTLSize { width: 4, height: 1, depth: 1 });
+        enc.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: 4,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 4,
+                height: 1,
+                depth: 1,
+            },
+        );
         enc.endEncoding();
         cmd2.commit();
         cmd2.waitUntilCompleted();
-        assert_eq!(cmd2.status(), objc2_metal::MTLCommandBufferStatus::Completed);
+        assert_eq!(
+            cmd2.status(),
+            objc2_metal::MTLCommandBufferStatus::Completed
+        );
 
-        let res = unsafe { std::slice::from_raw_parts(out_buf.contents().as_ptr().cast::<f32>(), 4) };
+        let res =
+            unsafe { std::slice::from_raw_parts(out_buf.contents().as_ptr().cast::<f32>(), 4) };
         assert!((res[0] - 2.0).abs() < 1e-3, "q0 swizzle 0 hit = {}", res[0]);
-        assert!((res[1] - 4.0).abs() < 1e-3, "q1 swizzle 1 + fmt53 + xform hit = {}", res[1]);
-        assert!((res[2] - 3.0).abs() < 1e-3, "refit m2 transformed hit = {}", res[2]);
+        assert!(
+            (res[1] - 4.0).abs() < 1e-3,
+            "q1 swizzle 1 + fmt53 + xform hit = {}",
+            res[1]
+        );
+        assert!(
+            (res[2] - 3.0).abs() < 1e-3,
+            "refit m2 transformed hit = {}",
+            res[2]
+        );
         assert_eq!(res[3], -1.0, "backface ray should cull, got {}", res[3]);
 
         // Each hit triangle carries its object-space normal, cross(P0 - P2, P1 - P2) of its index
         // order. A front face is clockwise seen from the ray's origin, so the normal of a front
         // face points back at the origin: -Z for these rays along +Z (the refit mesh's winding bit
         // is part of its index order). The ray that hits nothing leaves the marker.
-        let n = unsafe { std::slice::from_raw_parts(normals_buf.contents().as_ptr().cast::<f32>(), 12) };
+        let n = unsafe {
+            std::slice::from_raw_parts(normals_buf.contents().as_ptr().cast::<f32>(), 12)
+        };
         for hit in 0..3 {
             let got = &n[3 * hit..3 * hit + 3];
-            assert!(got[0].abs() < 1e-3 && got[1].abs() < 1e-3 && (got[2] + 1.0).abs() < 1e-3, "normal of hit {hit} = {got:?}");
+            assert!(
+                got[0].abs() < 1e-3 && got[1].abs() < 1e-3 && (got[2] + 1.0).abs() < 1e-3,
+                "normal of hit {hit} = {got:?}"
+            );
         }
         eprintln!("normals of the three hits: {:?}", &n[..9]);
         assert_eq!(&n[9..12], &[9.0, 9.0, 9.0]);
@@ -3379,7 +3995,9 @@ pub(crate) mod tests {
 
     #[test]
     fn rt_accel_winding_bit_only_swaps_cluster_format_53() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
 
         let mut blas53_mem = vec![0u8; 65536];
         let mut blas42_mem = vec![0u8; 65536];
@@ -3504,11 +4122,22 @@ pub(crate) mod tests {
         "#;
         let opts = MTLCompileOptions::new();
         opts.setLanguageVersion(MTLLanguageVersion::Version3_1);
-        let lib = host.device.newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts)).unwrap();
-        let func = lib.newFunctionWithName(&NSString::from_str("check_normals")).unwrap();
-        let pso = host.device.newComputePipelineStateWithFunction_error(&func).unwrap();
+        let lib = host
+            .device
+            .newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
+            .unwrap();
+        let func = lib
+            .newFunctionWithName(&NSString::from_str("check_normals"))
+            .unwrap();
+        let pso = host
+            .device
+            .newComputePipelineStateWithFunction_error(&func)
+            .unwrap();
         let tlas = get_tlas(tlas_va).unwrap();
-        let out_buf = host.device.newBufferWithLength_options(32, MTLResourceOptions::StorageModeShared).unwrap();
+        let out_buf = host
+            .device
+            .newBufferWithLength_options(32, MTLResourceOptions::StorageModeShared)
+            .unwrap();
         let cmd2 = host.queue.commandBuffer().unwrap();
         let enc = cmd2.computeCommandEncoder().unwrap();
         enc.setComputePipelineState(&pso);
@@ -3517,15 +4146,38 @@ pub(crate) mod tests {
             enc.setBuffer_offset_atIndex(Some(&out_buf), 0, 1);
         }
         for blas in &tlas.referenced_blases {
-            enc.useResource_usage(ProtocolObject::from_ref(&**blas), objc2_metal::MTLResourceUsage::Read);
+            enc.useResource_usage(
+                ProtocolObject::from_ref(&**blas),
+                objc2_metal::MTLResourceUsage::Read,
+            );
         }
-        enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 2, height: 1, depth: 1 }, MTLSize { width: 2, height: 1, depth: 1 });
+        enc.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: 2,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 2,
+                height: 1,
+                depth: 1,
+            },
+        );
         enc.endEncoding();
         cmd2.commit();
         cmd2.waitUntilCompleted();
-        let out = unsafe { std::slice::from_raw_parts(out_buf.contents().as_ptr().cast::<f32>(), 8) };
-        assert!((out[2] - 1.0).abs() < 1e-3, "fmt53 + 0x8000 must swap (0,2,1)->(1,2,0) => +Z, got {:?}", &out[0..4]);
-        assert!((out[6] - 1.0).abs() < 1e-3, "fmt42 + 0x8000 must NOT swap [0,1,2] => +Z, got {:?}", &out[4..8]);
+        let out =
+            unsafe { std::slice::from_raw_parts(out_buf.contents().as_ptr().cast::<f32>(), 8) };
+        assert!(
+            (out[2] - 1.0).abs() < 1e-3,
+            "fmt53 + 0x8000 must swap (0,2,1)->(1,2,0) => +Z, got {:?}",
+            &out[0..4]
+        );
+        assert!(
+            (out[6] - 1.0).abs() < 1e-3,
+            "fmt42 + 0x8000 must NOT swap [0,1,2] => +Z, got {:?}",
+            &out[4..8]
+        );
         for va in [blas53_va, blas42_va, tlas_va] {
             mapping_replaced(va as usize, 64);
         }
@@ -3533,7 +4185,9 @@ pub(crate) mod tests {
 
     #[test]
     fn rt_accel_batched_blas_builds_and_pool_reuse() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
 
         // 1) Verify BufferPool reuses buffers once the previous command buffer completes.
         let cmd_a = host.queue.commandBuffer().unwrap();
@@ -3546,7 +4200,10 @@ pub(crate) mod tests {
         let ptr_b = Retained::as_ptr(&buf_b.0) as usize;
         cmd_b.commit();
         cmd_b.waitUntilCompleted();
-        assert_eq!(ptr_a, ptr_b, "completed private pool buffer should be reused");
+        assert_eq!(
+            ptr_a, ptr_b,
+            "completed private pool buffer should be reused"
+        );
 
         // 2) Verify encode_blas_batch_on builds two BLASes in one prep+accel+blit batch and traces accurately.
         let mut blas_a_mem = vec![0u8; 4096];
@@ -3636,7 +4293,18 @@ pub(crate) mod tests {
         let cmd = host.queue.commandBuffer().unwrap();
         let mut views = Views::default();
         let mut scratch = Vec::new();
-        assert!(encode_blas_batch_on(host, &cmd, &mut views, &mut scratch, &[&blas_a, &blas_b], 1, None).is_some());
+        assert!(
+            encode_blas_batch_on(
+                host,
+                &cmd,
+                &mut views,
+                &mut scratch,
+                &[&blas_a, &blas_b],
+                1,
+                None
+            )
+            .is_some()
+        );
         assert!(encode_build_on(host, &cmd, &mut views, &mut scratch, &tlas_build, 1).is_some());
         cmd.commit();
         cmd.waitUntilCompleted();
@@ -3666,11 +4334,22 @@ pub(crate) mod tests {
         "#;
         let opts = MTLCompileOptions::new();
         opts.setLanguageVersion(MTLLanguageVersion::Version3_1);
-        let lib = host.device.newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts)).unwrap();
-        let func = lib.newFunctionWithName(&NSString::from_str("check_batch")).unwrap();
-        let pso = host.device.newComputePipelineStateWithFunction_error(&func).unwrap();
+        let lib = host
+            .device
+            .newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
+            .unwrap();
+        let func = lib
+            .newFunctionWithName(&NSString::from_str("check_batch"))
+            .unwrap();
+        let pso = host
+            .device
+            .newComputePipelineStateWithFunction_error(&func)
+            .unwrap();
         let tlas = get_tlas(tlas_va).unwrap();
-        let out_buf = host.device.newBufferWithLength_options(32, MTLResourceOptions::StorageModeShared).unwrap();
+        let out_buf = host
+            .device
+            .newBufferWithLength_options(32, MTLResourceOptions::StorageModeShared)
+            .unwrap();
         let cmd2 = host.queue.commandBuffer().unwrap();
         let enc = cmd2.computeCommandEncoder().unwrap();
         enc.setComputePipelineState(&pso);
@@ -3679,15 +4358,38 @@ pub(crate) mod tests {
             enc.setBuffer_offset_atIndex(Some(&out_buf), 0, 1);
         }
         for blas in &tlas.referenced_blases {
-            enc.useResource_usage(ProtocolObject::from_ref(&**blas), objc2_metal::MTLResourceUsage::Read);
+            enc.useResource_usage(
+                ProtocolObject::from_ref(&**blas),
+                objc2_metal::MTLResourceUsage::Read,
+            );
         }
-        enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 2, height: 1, depth: 1 }, MTLSize { width: 2, height: 1, depth: 1 });
+        enc.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: 2,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 2,
+                height: 1,
+                depth: 1,
+            },
+        );
         enc.endEncoding();
         cmd2.commit();
         cmd2.waitUntilCompleted();
-        let out = unsafe { std::slice::from_raw_parts(out_buf.contents().as_ptr().cast::<f32>(), 8) };
-        assert!((out[3] - 2.0).abs() < 1e-3 && (out[2] - 1.0).abs() < 1e-3, "blas_a mismatch: {:?}", &out[0..4]);
-        assert!((out[7] - 5.0).abs() < 1e-3 && (out[6] - 1.0).abs() < 1e-3, "blas_b mismatch: {:?}", &out[4..8]);
+        let out =
+            unsafe { std::slice::from_raw_parts(out_buf.contents().as_ptr().cast::<f32>(), 8) };
+        assert!(
+            (out[3] - 2.0).abs() < 1e-3 && (out[2] - 1.0).abs() < 1e-3,
+            "blas_a mismatch: {:?}",
+            &out[0..4]
+        );
+        assert!(
+            (out[7] - 5.0).abs() < 1e-3 && (out[6] - 1.0).abs() < 1e-3,
+            "blas_b mismatch: {:?}",
+            &out[4..8]
+        );
         for va in [blas_a_va, blas_b_va, tlas_va] {
             mapping_replaced(va as usize, 64);
         }
@@ -3695,7 +4397,9 @@ pub(crate) mod tests {
 
     #[test]
     fn rt_accel_blas_lru_eviction_protects_live_tlas_and_evicts_stale() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
 
         let mut active_mem = vec![0u8; 4096];
         let mut stale_mem = vec![0u8; 4096];
@@ -3733,7 +4437,10 @@ pub(crate) mod tests {
         };
 
         let mut inst_buf = [0u8; 64];
-        for (i, f) in [1.0f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.].iter().enumerate() {
+        for (i, f) in [1.0f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.]
+            .iter()
+            .enumerate()
+        {
             inst_buf[i * 4..i * 4 + 4].copy_from_slice(&f.to_le_bytes());
         }
         inst_buf[48..52].copy_from_slice(&0xff00_0001u32.to_le_bytes());
@@ -3757,9 +4464,39 @@ pub(crate) mod tests {
         let mut views = Views::default();
         let mut scratch = Vec::new();
         // Build at frame=1 so we never trigger global periodic_maintenance while other tests run in parallel.
-        assert!(encode_build_on(host, &cmd, &mut views, &mut scratch, &make_blas(active_va), 1).is_some());
-        assert!(encode_build_on(host, &cmd, &mut views, &mut scratch, &make_blas(stale_va), 1).is_some());
-        assert!(encode_build_on(host, &cmd, &mut views, &mut scratch, &make_blas(recent_va), 1).is_some());
+        assert!(
+            encode_build_on(
+                host,
+                &cmd,
+                &mut views,
+                &mut scratch,
+                &make_blas(active_va),
+                1
+            )
+            .is_some()
+        );
+        assert!(
+            encode_build_on(
+                host,
+                &cmd,
+                &mut views,
+                &mut scratch,
+                &make_blas(stale_va),
+                1
+            )
+            .is_some()
+        );
+        assert!(
+            encode_build_on(
+                host,
+                &cmd,
+                &mut views,
+                &mut scratch,
+                &make_blas(recent_va),
+                1
+            )
+            .is_some()
+        );
         assert!(encode_build_on(host, &cmd, &mut views, &mut scratch, &tlas_build, 1).is_some());
         cmd.commit();
         cmd.waitUntilCompleted();
@@ -3775,9 +4512,15 @@ pub(crate) mod tests {
         for va in [active_va, stale_va, recent_va, tlas_va] {
             mapping_replaced(va as usize, 64);
         }
-        local.blas[&active_va].last_tlas_frame.store(100, Ordering::Relaxed);
-        local.blas[&stale_va].last_tlas_frame.store(100, Ordering::Relaxed);
-        local.blas[&recent_va].last_tlas_frame.store(320, Ordering::Relaxed);
+        local.blas[&active_va]
+            .last_tlas_frame
+            .store(100, Ordering::Relaxed);
+        local.blas[&stale_va]
+            .last_tlas_frame
+            .store(100, Ordering::Relaxed);
+        local.blas[&recent_va]
+            .last_tlas_frame
+            .store(320, Ordering::Relaxed);
 
         // At frame 340 with idle_frames=240:
         // - active_va is referenced by live TLAS -> MUST survive.
@@ -3785,9 +4528,18 @@ pub(crate) mod tests {
         // - stale_va was touched at 100, not in any TLAS (age 240 >= 240) -> MUST be evicted.
         let retired = local.evict_stale_blases(340, 240, 3000, 30);
         assert_eq!(retired.len(), 1);
-        assert!(local.blas.contains_key(&active_va), "active TLAS BLAS must be protected from LRU eviction");
-        assert!(local.blas.contains_key(&recent_va), "recently built BLAS must survive until idle_frames");
-        assert!(!local.blas.contains_key(&stale_va), "stale unreferenced BLAS must be evicted");
+        assert!(
+            local.blas.contains_key(&active_va),
+            "active TLAS BLAS must be protected from LRU eviction"
+        );
+        assert!(
+            local.blas.contains_key(&recent_va),
+            "recently built BLAS must survive until idle_frames"
+        );
+        assert!(
+            !local.blas.contains_key(&stale_va),
+            "stale unreferenced BLAS must be evicted"
+        );
         bury_rt(retired, 340);
 
         // At frame 360 with soft_cap=1 and soft_min_idle=30:
@@ -3795,14 +4547,22 @@ pub(crate) mod tests {
         // - active_va (in live TLAS) -> MUST STILL survive.
         let retired2 = local.evict_stale_blases(360, 1000, 1, 30);
         assert_eq!(retired2.len(), 1);
-        assert!(local.blas.contains_key(&active_va), "live TLAS BLAS must survive even under soft cap");
-        assert!(!local.blas.contains_key(&recent_va), "unreferenced BLAS older than soft_min_idle should evict under soft cap");
+        assert!(
+            local.blas.contains_key(&active_va),
+            "live TLAS BLAS must survive even under soft cap"
+        );
+        assert!(
+            !local.blas.contains_key(&recent_va),
+            "unreferenced BLAS older than soft_min_idle should evict under soft cap"
+        );
         bury_rt(retired2, 360);
     }
 
     #[test]
     fn rt_accel_buffer_pool_trims_stale_and_oversized_buffers() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         let pool = BufferPool::new(MTLResourceOptions::StorageModePrivate);
 
         let cmd1 = host.queue.commandBuffer().unwrap();

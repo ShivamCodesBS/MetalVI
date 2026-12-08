@@ -5,10 +5,10 @@ use std::ffi::CString;
 use std::sync::{LazyLock, Mutex, OnceLock};
 
 use super::{ERROR_INVALID_PARAMETER, log_once};
+use crate::cpu;
 use crate::registry::Registry;
 use crate::teb::{self, set_last_error};
 use crate::util::{cstr, wstr};
-use crate::cpu;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -235,7 +235,12 @@ unsafe fn add_notif(routine: usize, context: usize, out: *mut usize, constrained
         return ERROR_INVALID_PARAMETER;
     }
     let reg = libc::calloc(1, 16) as usize;
-    NOTIFS.lock().unwrap().push(Reg { reg, routine, context, constrained });
+    NOTIFS.lock().unwrap().push(Reg {
+        reg,
+        routine,
+        context,
+        constrained,
+    });
     out.write_unaligned(reg);
     0
 }
@@ -249,8 +254,13 @@ fn remove_notif(reg: usize) {
 }
 
 fn fire(constrained: bool, flag: bool) {
-    let list: Vec<(usize, usize)> =
-        NOTIFS.lock().unwrap().iter().filter(|r| r.constrained == constrained).map(|r| (r.routine, r.context)).collect();
+    let list: Vec<(usize, usize)> = NOTIFS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.constrained == constrained)
+        .map(|r| (r.routine, r.context))
+        .collect();
     for (routine, ctx) in list {
         unsafe { cpu::call2(routine, flag as u64, ctx as u64) };
     }
@@ -274,11 +284,27 @@ guest_fn! { fn UnregisterAppConstrainedChangeNotification(reg: usize) { remove_n
 
 pub fn register(r: &mut Registry) {
     reg!(
-        r, GetLocalTime, GetSystemTime, GetTickCount64, GetNativeSystemInfo, GlobalMemoryStatusEx, EncodePointer,
-        DecodePointer, IsDebuggerPresent, GetLastError, SetLastError, OutputDebugStringA, OutputDebugStringW,
-        GetCommandLineA, BCryptOpenAlgorithmProvider, BCryptGenRandom, BCryptCloseAlgorithmProvider,
-        RegisterAppStateChangeNotification, RegisterAppConstrainedChangeNotification,
-        UnregisterAppStateChangeNotification, UnregisterAppConstrainedChangeNotification
+        r,
+        GetLocalTime,
+        GetSystemTime,
+        GetTickCount64,
+        GetNativeSystemInfo,
+        GlobalMemoryStatusEx,
+        EncodePointer,
+        DecodePointer,
+        IsDebuggerPresent,
+        GetLastError,
+        SetLastError,
+        OutputDebugStringA,
+        OutputDebugStringW,
+        GetCommandLineA,
+        BCryptOpenAlgorithmProvider,
+        BCryptGenRandom,
+        BCryptCloseAlgorithmProvider,
+        RegisterAppStateChangeNotification,
+        RegisterAppConstrainedChangeNotification,
+        UnregisterAppStateChangeNotification,
+        UnregisterAppConstrainedChangeNotification
     );
 }
 
@@ -313,16 +339,29 @@ mod tests {
         unsafe {
             let mut si: SystemInfo = std::mem::zeroed();
             GetNativeSystemInfo(&mut si);
-            assert_eq!((si.processor_architecture, si.page_size, si.allocation_granularity), (9, 4096, 65536));
+            assert_eq!(
+                (
+                    si.processor_architecture,
+                    si.page_size,
+                    si.allocation_granularity
+                ),
+                (9, 4096, 65536)
+            );
             assert_eq!(si.number_of_processors, teb::LOGICAL_PROCESSORS);
-            assert_eq!(si.active_processor_mask.count_ones(), teb::LOGICAL_PROCESSORS);
+            assert_eq!(
+                si.active_processor_mask.count_ones(),
+                teb::LOGICAL_PROCESSORS
+            );
             let mut ms: MemoryStatusEx = std::mem::zeroed();
             teb::setup_thread();
             assert_eq!(GlobalMemoryStatusEx(&mut ms), 0);
             assert_eq!(teb::last_error(), 87);
             ms.length = 64;
             assert_eq!(GlobalMemoryStatusEx(&mut ms), 1);
-            assert_eq!((ms.total_phys >> 30, ms.avail_phys >> 30, ms.memory_load), (8, 6, 25));
+            assert_eq!(
+                (ms.total_phys >> 30, ms.avail_phys >> 30, ms.memory_load),
+                (8, 6, 25)
+            );
         }
     }
 
@@ -350,7 +389,10 @@ mod tests {
         unsafe {
             let mut h = 0usize;
             let rng: Vec<u16> = "rng\0".encode_utf16().collect();
-            assert_eq!(BCryptOpenAlgorithmProvider(&mut h, rng.as_ptr(), std::ptr::null(), 0), 0);
+            assert_eq!(
+                BCryptOpenAlgorithmProvider(&mut h, rng.as_ptr(), std::ptr::null(), 0),
+                0
+            );
             assert_ne!(h, 0);
             let mut b = [0u8; 64];
             assert_eq!(BCryptGenRandom(h, b.as_mut_ptr(), 64, 0), 0);
@@ -358,11 +400,20 @@ mod tests {
             let mut c = [0u8; 64];
             assert_eq!(BCryptGenRandom(0, c.as_mut_ptr(), 64, 2), 0);
             assert_ne!(b, c);
-            assert_eq!(BCryptGenRandom(0, c.as_mut_ptr(), 64, 0), STATUS_INVALID_HANDLE);
+            assert_eq!(
+                BCryptGenRandom(0, c.as_mut_ptr(), 64, 0),
+                STATUS_INVALID_HANDLE
+            );
             assert_eq!(BCryptCloseAlgorithmProvider(h, 0), 0);
-            assert_eq!(BCryptGenRandom(h, c.as_mut_ptr(), 64, 0), STATUS_INVALID_HANDLE);
+            assert_eq!(
+                BCryptGenRandom(h, c.as_mut_ptr(), 64, 0),
+                STATUS_INVALID_HANDLE
+            );
             let aes: Vec<u16> = "AES\0".encode_utf16().collect();
-            assert_eq!(BCryptOpenAlgorithmProvider(&mut h, aes.as_ptr(), std::ptr::null(), 0), STATUS_NOT_FOUND);
+            assert_eq!(
+                BCryptOpenAlgorithmProvider(&mut h, aes.as_ptr(), std::ptr::null(), 0),
+                STATUS_NOT_FOUND
+            );
         }
     }
 
@@ -373,11 +424,20 @@ mod tests {
             assert_eq!(RegisterAppStateChangeNotification(0x1000, 5, &mut reg), 0);
             assert_ne!(reg, 0);
             assert_eq!(RegisterAppStateChangeNotification(0, 5, &mut reg), 87);
-            assert!(NOTIFS.lock().unwrap().iter().any(|r| r.reg == reg && !r.constrained));
+            assert!(
+                NOTIFS
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.reg == reg && !r.constrained)
+            );
             UnregisterAppStateChangeNotification(reg);
             assert!(!NOTIFS.lock().unwrap().iter().any(|r| r.reg == reg));
             let mut r2 = 0usize;
-            assert_eq!(RegisterAppConstrainedChangeNotification(0x1000, 5, &mut r2), 0);
+            assert_eq!(
+                RegisterAppConstrainedChangeNotification(0x1000, 5, &mut r2),
+                0
+            );
             UnregisterAppConstrainedChangeNotification(r2);
         }
     }

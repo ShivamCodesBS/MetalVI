@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use super::{
-    cpath, deny_if_pristine, err, errno_to_win32, fail, guest_wpath, io_code, is_dir, is_drive_root, is_readonly, last_errno, log_once,
-    lstat_path, not_found, path_errno, pristine, stat_path,
+    cpath, deny_if_pristine, err, errno_to_win32, fail, guest_wpath, io_code, is_dir,
+    is_drive_root, is_readonly, last_errno, log_once, lstat_path, not_found, path_errno, pristine,
+    stat_path,
 };
 use crate::registry::Registry;
 use crate::{module, paths, teb, util};
@@ -182,7 +183,11 @@ pub struct CopyFile2Params {
 const COPY_FILE_FAIL_IF_EXISTS: u32 = 0x1;
 
 fn hresult_from_win32(e: u32) -> i32 {
-    if e == 0 { 0 } else { (0x8007_0000 | (e & 0xFFFF)) as i32 }
+    if e == 0 {
+        0
+    } else {
+        (0x8007_0000 | (e & 0xFFFF)) as i32
+    }
 }
 
 static PROGRESS_LOGGED: AtomicBool = AtomicBool::new(false);
@@ -199,7 +204,9 @@ fn copy_file2(gs: &str, gd: &str, params: *const CopyFile2Params) -> u32 {
             return err::REQUEST_ABORTED;
         }
         if p.progress != 0 {
-            log_once(&PROGRESS_LOGGED, || "file: CopyFile2 progress routines are not called (partial)".into());
+            log_once(&PROGRESS_LOGGED, || {
+                "file: CopyFile2 progress routines are not called (partial)".into()
+            });
         }
     }
     if gs.is_empty() || gd.is_empty() {
@@ -333,9 +340,14 @@ guest_fn! {
 
 /// Guest path of a loaded module (`hmod` 0 = the executable).
 fn module_path(hmod: u64) -> Option<String> {
-    let m = if hmod == 0 { module::main_module() } else { module::all().into_iter().find(|m| m.base as u64 == hmod) }?;
+    let m = if hmod == 0 {
+        module::main_module()
+    } else {
+        module::all().into_iter().find(|m| m.base as u64 == hmod)
+    }?;
     let p = std::path::absolute(&m.path).unwrap_or_else(|_| m.path.clone());
-    let game = std::path::absolute(module::game_dir()).unwrap_or_else(|_| module::game_dir().to_path_buf());
+    let game = std::path::absolute(module::game_dir())
+        .unwrap_or_else(|_| module::game_dir().to_path_buf());
     Some(match p.strip_prefix(&game) {
         Ok(rel) => format!("G:\\{}", rel.to_string_lossy().replace('/', "\\")),
         Err(_) => paths::to_guest(&p),
@@ -344,8 +356,15 @@ fn module_path(hmod: u64) -> Option<String> {
 
 /// Shared truncation rule: copy what fits (NUL-terminated); if truncated, return `size`
 /// with ERROR_INSUFFICIENT_BUFFER, else the length without the terminator.
-fn module_file_name(hmod: u64, size: u32, put: impl FnOnce(&str, usize) -> usize, units: impl Fn(&str) -> usize) -> u32 {
-    let Some(p) = module_path(hmod) else { return fail(err::MOD_NOT_FOUND, 0) };
+fn module_file_name(
+    hmod: u64,
+    size: u32,
+    put: impl FnOnce(&str, usize) -> usize,
+    units: impl Fn(&str) -> usize,
+) -> u32 {
+    let Some(p) = module_path(hmod) else {
+        return fail(err::MOD_NOT_FOUND, 0);
+    };
     if size == 0 {
         return fail(err::INSUFFICIENT_BUFFER, 0);
     }

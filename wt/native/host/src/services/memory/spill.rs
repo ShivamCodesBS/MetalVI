@@ -36,7 +36,11 @@ fn open() -> Option<Store> {
     let c = std::ffi::CString::new(path.to_string_lossy().as_bytes()).ok()?;
     // SAFETY: plain file calls on a path of ours; the mapping is read-only and shared.
     unsafe {
-        let fd = libc::open(c.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC, 0o600);
+        let fd = libc::open(
+            c.as_ptr(),
+            libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC,
+            0o600,
+        );
         if fd < 0 {
             return None;
         }
@@ -45,12 +49,23 @@ fn open() -> Option<Store> {
             libc::close(fd);
             return None;
         }
-        let p = libc::mmap(std::ptr::null_mut(), CAP, libc::PROT_READ, libc::MAP_SHARED, fd, 0);
+        let p = libc::mmap(
+            std::ptr::null_mut(),
+            CAP,
+            libc::PROT_READ,
+            libc::MAP_SHARED,
+            fd,
+            0,
+        );
         if p == libc::MAP_FAILED {
             libc::close(fd);
             return None;
         }
-        Some(Store { fd, base: p as usize, used: 0 })
+        Some(Store {
+            fd,
+            base: p as usize,
+            used: 0,
+        })
     }
 }
 
@@ -72,7 +87,14 @@ pub fn keep(bytes: &[u8]) -> Option<&'static [u8]> {
     let mut done = 0;
     while done < bytes.len() {
         // SAFETY: writes from a slice of ours into our file.
-        let n = unsafe { libc::pwrite(s.fd, bytes[done..].as_ptr().cast(), bytes.len() - done, (at + done) as libc::off_t) };
+        let n = unsafe {
+            libc::pwrite(
+                s.fd,
+                bytes[done..].as_ptr().cast(),
+                bytes.len() - done,
+                (at + done) as libc::off_t,
+            )
+        };
         if n <= 0 {
             return None;
         }
@@ -89,5 +111,8 @@ pub fn summary() -> String {
     if !on() {
         return "spill: off".into();
     }
-    format!("spill: {} MB in the file", BYTES.load(std::sync::atomic::Ordering::Relaxed) >> 20)
+    format!(
+        "spill: {} MB in the file",
+        BYTES.load(std::sync::atomic::Ordering::Relaxed) >> 20
+    )
 }

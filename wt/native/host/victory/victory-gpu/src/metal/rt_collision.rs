@@ -19,8 +19,8 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLanguageVersion, MTLLibrary,
-    MTLMathMode, MTLResourceUsage, MTLTexture,
+    MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice,
+    MTLLanguageVersion, MTLLibrary, MTLMathMode, MTLResourceUsage, MTLTexture,
 };
 
 use super::draw::table;
@@ -33,7 +33,10 @@ use super::{Buffer, Host, Texture};
 
 pub(super) const HASH: &str = "caf96a3229145fa6";
 
-const SOURCE: &str = concat!(include_str!("rt_common.metal"), include_str!("rt_collision.metal"));
+const SOURCE: &str = concat!(
+    include_str!("rt_common.metal"),
+    include_str!("rt_collision.metal")
+);
 
 /// The kernel's group: the console's wave of 64 along x (part 1, 1.1: `gid = group * 64 + v0`).
 const GROUP: [u32; 3] = [64, 1, 1];
@@ -58,18 +61,28 @@ fn compile(host: &Host) -> Option<Retained<ProtocolObject<dyn MTLComputePipeline
     // (`XH_GPU_RT_FASTMATH=1`: fast math and the text `rt_common::fast_source` makes; off: as here.)
     let (mode, source) = super::rt_common::prepare(SOURCE);
     opts.setMathMode(mode);
-    let lib: Retained<ProtocolObject<dyn MTLLibrary>> = match host.device.newLibraryWithSource_options_error(&NSString::from_str(&super::direct::kernel_source(&source)), Some(&opts)) {
-        Ok(lib) => lib,
-        Err(e) => {
-            eprintln!("[xhost] rt-metal: the collision kernel does not compile: {}", e.localizedDescription());
-            return None;
-        }
-    };
+    let lib: Retained<ProtocolObject<dyn MTLLibrary>> =
+        match host.device.newLibraryWithSource_options_error(
+            &NSString::from_str(&super::direct::kernel_source(&source)),
+            Some(&opts),
+        ) {
+            Ok(lib) => lib,
+            Err(e) => {
+                eprintln!(
+                    "[xhost] rt-metal: the collision kernel does not compile: {}",
+                    e.localizedDescription()
+                );
+                return None;
+            }
+        };
     let func = lib.newFunctionWithName(&NSString::from_str("cs_collision_raytraced"))?;
     match host.device.newComputePipelineStateWithFunction_error(&func) {
         Ok(p) => Some(p),
         Err(e) => {
-            eprintln!("[xhost] rt-metal: no pipeline of the collision kernel: {}", e.localizedDescription());
+            eprintln!(
+                "[xhost] rt-metal: no pipeline of the collision kernel: {}",
+                e.localizedDescription()
+            );
             None
         }
     }
@@ -79,8 +92,14 @@ fn kernels(host: &Host) -> Option<&'static Kernels> {
     static CACHE: OnceLock<Option<Kernels>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let stats = super::Shared(host.device.newBufferWithLength_options(STATS * 4, objc2_metal::MTLResourceOptions::StorageModeShared)?);
-            Some(Kernels { pipeline: compile(host)?, stats })
+            let stats = super::Shared(host.device.newBufferWithLength_options(
+                STATS * 4,
+                objc2_metal::MTLResourceOptions::StorageModeShared,
+            )?);
+            Some(Kernels {
+                pipeline: compile(host)?,
+                stats,
+            })
         })
         .as_ref()
 }
@@ -162,7 +181,10 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
 
     let va = rt_accel::tlas_va_from_handle(h1(24)).ok_or("collision: no address of t383")?;
     let t383 = rt_accel::get_tlas(va).ok_or("collision: t383 is not built yet")?;
-    let meta = t383.instance_meta.clone().ok_or("collision: t383 has no instance records")?;
+    let meta = t383
+        .instance_meta
+        .clone()
+        .ok_or("collision: t383 has no instance records")?;
 
     // The views the program reads with indexed loads of whole dwords: structured views (their
     // strides are the `used` list's); u32 takes a 32-bit atomic add; t259 a format load.
@@ -179,7 +201,8 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
     if !matches!(view_format(h1(88)), Some(0 | 39 | 41 | 42 | 43)) {
         return Err("collision: u32 is not a buffer of 32-bit words");
     }
-    let f259 = typed(h1(16)).ok_or("collision: t259 is a typed view of a format the kernel has no load for")?;
+    let f259 = typed(h1(16))
+        .ok_or("collision: t259 is a typed view of a format the kernel has no load for")?;
 
     macro_rules! tex {
         ($handle:expr, $what:literal) => {
@@ -194,7 +217,9 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
         !(is_uint(f) || is_sint(f) || is_depth(f))
     };
     if ![&t270, &t271, &t265].into_iter().all(float) {
-        return Err("collision: a texture the program samples (t270, t271, t265) that is no float color texture");
+        return Err(
+            "collision: a texture the program samples (t270, t271, t265) that is no float color texture",
+        );
     }
 
     macro_rules! buf {
@@ -250,7 +275,10 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
     let bound = Bound {
         tlas: &t383,
         meta: &meta,
-        buffers: [&b_t259, &b_t260, &b_t269, &b_u31, &b_t389, &b_t368, &b_t13, &b_t369, &b_t12, &b_u32, &b_b0, &b_b34],
+        buffers: [
+            &b_t259, &b_t260, &b_t269, &b_u31, &b_t389, &b_t368, &b_t13, &b_t369, &b_t12, &b_u32,
+            &b_b0, &b_b34,
+        ],
         heap: &mirror.buffer,
         textures: [&t270, &t271, &t265],
         args,
@@ -268,8 +296,12 @@ static LAST_CALL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new()
 fn note_call(call: &super::draw::NativeCall) {
     use super::draw::NativeCall;
     let text = match call {
-        NativeCall::Groups(list, threads) => format!("{:?}{}", list, if *threads { " (threads)" } else { "" }),
-        NativeCall::Indirect { commands, .. } => format!("indirect, bounded on the GPU: {commands} record(s)"),
+        NativeCall::Groups(list, threads) => {
+            format!("{:?}{}", list, if *threads { " (threads)" } else { "" })
+        }
+        NativeCall::Indirect { commands, .. } => {
+            format!("indirect, bounded on the GPU: {commands} record(s)")
+        }
     };
     *LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()) = text;
 }
@@ -277,15 +309,36 @@ fn note_call(call: &super::draw::NativeCall) {
 /// For the `[xhost] rt-metal` line: the kernel's own counters since the start.
 pub(super) fn stats_line() -> String {
     use objc2_metal::MTLBuffer as _;
-    let Some(host) = super::host() else { return String::new() };
-    let Some(k) = kernels(host) else { return "no kernel".to_owned() };
+    let Some(host) = super::host() else {
+        return String::new();
+    };
+    let Some(k) = kernels(host) else {
+        return "no kernel".to_owned();
+    };
     // SAFETY: the buffer holds STATS words; the GPU may be adding to them (a count read a little early).
-    let w: [u32; STATS] = unsafe { k.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
+    let w: [u32; STATS] = unsafe {
+        k.stats
+            .contents()
+            .as_ptr()
+            .cast::<[u32; STATS]>()
+            .read_volatile()
+    };
     let last = LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()).clone();
     format!(
         "last call {last}; dispatches={} particles={} dropped={} not_finite={} rays={} hits={} non_opaque={} non_opaque_ignored={} alpha_accepted={} responses={} at_rest={} killed={} ground_samples={}",
         DISPATCHES.load(Ordering::Relaxed),
-        w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11]
+        w[0],
+        w[1],
+        w[2],
+        w[3],
+        w[4],
+        w[5],
+        w[6],
+        w[7],
+        w[8],
+        w[9],
+        w[10],
+        w[11]
     )
 }
 
@@ -304,7 +357,11 @@ struct Bound<'a> {
 
 /// Sets the kernel and everything it reads and writes on `encoder` (the heap's resources are
 /// named by `Run::native_heap`).
-fn encode(encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, kernels: &Kernels, bound: &Bound<'_>) {
+fn encode(
+    encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
+    kernels: &Kernels,
+    bound: &Bound<'_>,
+) {
     encoder.setComputePipelineState(&kernels.pipeline);
     // SAFETY: every buffer is bound at an offset inside it; the arguments are copied.
     unsafe {
@@ -330,19 +387,25 @@ mod tests {
     use crate::metal::buffers::Views;
     use crate::metal::rt_accel::{RtBuild, RtGeometrySpec};
     use objc2_metal::{
-        MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLOrigin, MTLPixelFormat, MTLRegion, MTLResourceOptions,
-        MTLSize, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage,
+        MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLOrigin, MTLPixelFormat,
+        MTLRegion, MTLResourceOptions, MTLSize, MTLStorageMode, MTLTextureDescriptor,
+        MTLTextureUsage,
     };
 
     /// The kernel is Metal: it compiles and makes a pipeline on this machine's GPU.
     #[test]
     fn rt_collision_kernel_compiles() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         assert!(compile(host).is_some(), "the kernel does not compile");
     }
 
     fn buf(host: &Host, bytes: usize, set: &[(usize, u32)]) -> (Buffer, usize) {
-        let b = host.device.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared).expect("a buffer");
+        let b = host
+            .device
+            .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
+            .expect("a buffer");
         // SAFETY: inside the buffer (whole words; the callers' offsets are below its length).
         unsafe {
             let p = b.contents().as_ptr().cast::<u8>();
@@ -356,13 +419,30 @@ mod tests {
 
     fn dword(b: &(Buffer, usize), index: usize) -> u32 {
         // SAFETY: inside the buffer.
-        unsafe { b.0.contents().as_ptr().cast::<u32>().add(index).read_unaligned() }
+        unsafe {
+            b.0.contents()
+                .as_ptr()
+                .cast::<u32>()
+                .add(index)
+                .read_unaligned()
+        }
     }
 
     /// A 2D texture of `w` x `h` texels of `size` bytes each, texel (x, y) = `texel(x, y)`.
-    fn tex(host: &Host, format: MTLPixelFormat, w: usize, h: usize, size: usize, texel: impl Fn(usize, usize) -> Vec<u8>) -> Texture {
+    fn tex(
+        host: &Host,
+        format: MTLPixelFormat,
+        w: usize,
+        h: usize,
+        size: usize,
+        texel: impl Fn(usize, usize) -> Vec<u8>,
+    ) -> Texture {
         // SAFETY: a plain 2D texture.
-        let d = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, false) };
+        let d = unsafe {
+            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                format, w, h, false,
+            )
+        };
         d.setUsage(MTLTextureUsage::ShaderRead);
         d.setStorageMode(MTLStorageMode::Shared);
         let t = host.device.newTextureWithDescriptor(&d).expect("a texture");
@@ -374,9 +454,23 @@ mod tests {
                 bytes.extend(b);
             }
         }
-        let all = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+        let all = MTLRegion {
+            origin: MTLOrigin { x: 0, y: 0, z: 0 },
+            size: MTLSize {
+                width: w,
+                height: h,
+                depth: 1,
+            },
+        };
         // SAFETY: whole rows of the texel's size.
-        unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(all, 0, NonNull::new(bytes.as_ptr().cast_mut().cast()).unwrap(), size * w) };
+        unsafe {
+            t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                all,
+                0,
+                NonNull::new(bytes.as_ptr().cast_mut().cast()).unwrap(),
+                size * w,
+            )
+        };
         Shared(t)
     }
 
@@ -410,13 +504,20 @@ mod tests {
     /// The square x0..x1, y0..y1 in the plane z: vertices BL, TL, TR, BR; triangle 0 = (BL, TL,
     /// TR) (where y - y0 > x - x0), triangle 1 = (BL, TR, BR).
     fn square(x0: f32, x1: f32, y0: f32, y1: f32, z: f32, opaque: bool) -> Mesh {
-        Mesh { verts: vec![[x0, y0, z], [x0, y1, z], [x1, y1, z], [x1, y0, z]], indices: vec![0, 1, 2, 0, 2, 3], opaque }
+        Mesh {
+            verts: vec![[x0, y0, z], [x0, y1, z], [x1, y1, z], [x1, y0, z]],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            opaque,
+        }
     }
 
     /// An identity instance: mask `mask`, contribution `contrib`, flags 0.
     fn instance(mask: u32, contrib: u32, blas: u64) -> [u8; 64] {
         let mut inst = [0u8; 64];
-        for (i, f) in [1.0f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.].iter().enumerate() {
+        for (i, f) in [1.0f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.]
+            .iter()
+            .enumerate()
+        {
             inst[i * 4..i * 4 + 4].copy_from_slice(&f.to_le_bytes());
         }
         inst[48..52].copy_from_slice(&(mask << 24).to_le_bytes());
@@ -427,15 +528,31 @@ mod tests {
 
     fn blas_build(va: u64, meshes: &[Mesh]) -> RtBuild {
         RtBuild {
-            dest_va: va, source_va: 0, kind: 1, flags: 0, num_descs: meshes.len() as u32, descs_layout: 0, instance_descs_va: 0,
-            instance_ptrs: Vec::new(), geometries: meshes.iter().map(spec).collect(), postbuild: Vec::new(),
+            dest_va: va,
+            source_va: 0,
+            kind: 1,
+            flags: 0,
+            num_descs: meshes.len() as u32,
+            descs_layout: 0,
+            instance_descs_va: 0,
+            instance_ptrs: Vec::new(),
+            geometries: meshes.iter().map(spec).collect(),
+            postbuild: Vec::new(),
         }
     }
 
     fn tlas_build(va: u64, instances: &[[u8; 64]]) -> RtBuild {
         RtBuild {
-            dest_va: va, source_va: 0, kind: 0, flags: 0, num_descs: instances.len() as u32, descs_layout: 0,
-            instance_descs_va: instances.as_ptr() as u64, instance_ptrs: Vec::new(), geometries: Vec::new(), postbuild: Vec::new(),
+            dest_va: va,
+            source_va: 0,
+            kind: 0,
+            flags: 0,
+            num_descs: instances.len() as u32,
+            descs_layout: 0,
+            instance_descs_va: instances.as_ptr() as u64,
+            instance_ptrs: Vec::new(),
+            geometries: Vec::new(),
+            postbuild: Vec::new(),
         }
     }
 
@@ -533,52 +650,159 @@ mod tests {
     /// u32[1] = 100 - 2 (gids 4, 6) = 98; u32[0] = 55.
     #[test]
     fn rt_collision_bounce_miss_drop_rest_alpha_and_mask() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         let kernels = kernels(host).expect("the kernel");
 
         let blas_f = [square(0.0, 32.0, 0.0, 32.0, 0.0, true)];
         let blas_n = [
-            Mesh { verts: vec![[100.0, 100.0, 1.0], [101.0, 100.0, 1.0], [100.0, 101.0, 1.0]], indices: vec![0, 1, 2], opaque: false },
+            Mesh {
+                verts: vec![
+                    [100.0, 100.0, 1.0],
+                    [101.0, 100.0, 1.0],
+                    [100.0, 101.0, 1.0],
+                ],
+                indices: vec![0, 1, 2],
+                opaque: false,
+            },
             square(16.0, 32.0, 16.0, 32.0, 1.0, false),
         ];
         let blas_x = [square(0.0, 16.0, 24.0, 32.0, 2.0, true)];
         let mut mem: Vec<Vec<u8>> = (0..4).map(|_| vec![0u8; 65536]).collect();
         let va: Vec<u64> = mem.iter_mut().map(|m| m.as_mut_ptr() as u64).collect();
         let (va_f, va_n, va_x, va_t) = (va[0], va[1], va[2], va[3]);
-        let insts = [instance(0x40, 0, va_f), instance(0x40, 2, va_n), instance(0x80, 0, va_x)];
+        let insts = [
+            instance(0x40, 0, va_f),
+            instance(0x40, 2, va_n),
+            instance(0x80, 0, va_x),
+        ];
         let cmd = host.queue.commandBuffer().unwrap();
         let mut views = Views::default();
         let mut scratch = Vec::new();
-        for b in [blas_build(va_f, &blas_f), blas_build(va_n, &blas_n), blas_build(va_x, &blas_x)] {
-            assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some());
+        for b in [
+            blas_build(va_f, &blas_f),
+            blas_build(va_n, &blas_n),
+            blas_build(va_x, &blas_x),
+        ] {
+            assert!(
+                rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some()
+            );
         }
-        assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &tlas_build(va_t, &insts), 1).is_some());
+        assert!(
+            rt_accel::encode_build_on(
+                host,
+                &cmd,
+                &mut views,
+                &mut scratch,
+                &tlas_build(va_t, &insts),
+                1
+            )
+            .is_some()
+        );
         let t383 = rt_accel::get_tlas(va_t).unwrap();
         let meta = t383.instance_meta.clone().unwrap();
 
         let f = |x: f32| x.to_bits();
         // Emitter 1's record at 1420 (emitter 0's is zero: mask 0, every particle would miss).
         let e = 1420usize;
-        let t269 = buf(host, 2 * 1420, &[
-            (e + 0x258, 4), (e + 0x264, f(1.0)), (e + 0x26c, f(1.0)), (e + 0x270, f(1.0)),
-            (e + 0x36c, f(0.25)), (e + 0x370, f(0.1)), (e + 0x374, f(1.0)), (e + 0x378, f(0.5)),
-            (e + 0x37c, f(0.25)), (e + 0x380, f(1.0)), (e + 0x384, 0x11),
-            (e + 0x4d8, 0xff00), (e + 0x4e4, 1), (e + 0x4e8, 2), (e + 0x518, 0), (e + 0x548, 0), (e + 0x578, 5),
-        ]);
+        let t269 = buf(
+            host,
+            2 * 1420,
+            &[
+                (e + 0x258, 4),
+                (e + 0x264, f(1.0)),
+                (e + 0x26c, f(1.0)),
+                (e + 0x270, f(1.0)),
+                (e + 0x36c, f(0.25)),
+                (e + 0x370, f(0.1)),
+                (e + 0x374, f(1.0)),
+                (e + 0x378, f(0.5)),
+                (e + 0x37c, f(0.25)),
+                (e + 0x380, f(1.0)),
+                (e + 0x384, 0x11),
+                (e + 0x4d8, 0xff00),
+                (e + 0x4e4, 1),
+                (e + 0x4e8, 2),
+                (e + 0x518, 0),
+                (e + 0x548, 0),
+                (e + 0x578, 5),
+            ],
+        );
         let t259 = buf(host, 8, &[(0, 999), (4, 7)]);
         let t260 = buf(host, 24, &[(8, 500), (20, 2)]);
-        let b34 = buf(host, 96, &[(9 * 4, 3), (10 * 4, 4), (11 * 4, 5), (12 * 4, 6), (22 * 4, 1), (23 * 4, 2)]);
+        let b34 = buf(
+            host,
+            96,
+            &[
+                (9 * 4, 3),
+                (10 * 4, 4),
+                (11 * 4, 5),
+                (12 * 4, 6),
+                (22 * 4, 1),
+                (23 * 4, 2),
+            ],
+        );
         let b0 = buf(host, 256, &[]);
         // Particles: (P0, pos, dir, dw12, seed, flags).
         type P = ([f32; 3], [f32; 3], [f32; 3], f32, u32, u32);
         let parts: [P; 7] = [
-            ([8.0, 4.0, 3.0], [8.0, 4.0, -1.0], [0.6, 0.0, -0.8], 10.0, 1, 0),
-            ([20.0, 4.0, 5.0], [20.0, 4.0, 3.0], [0.0, 0.0, -1.0], 10.0, 11, 0),
-            ([10.0, 2.0, 1.0], [10.0, 2.0, -1.0], [0.0, 0.0, -1.0], 10.0, 5, 4),
-            ([12.0, 20.0, 1.0], [12.0, 20.0, -0.5], [0.0, 0.0, -1.0], 1.0, 3, 0),
-            ([20.0, 24.0, 3.0], [20.0, 24.0, -1.0], [0.6, 0.0, -0.8], 10.0, 2, 0),
-            ([28.0, 20.0, 3.0], [28.0, 20.0, -1.0], [0.6, 0.0, -0.8], 10.0, 10, 0),
-            ([6.0, 28.0, 3.0], [6.0, 28.0, 0.2], [0.0, 0.6, -0.8], 10.0, 4, 0),
+            (
+                [8.0, 4.0, 3.0],
+                [8.0, 4.0, -1.0],
+                [0.6, 0.0, -0.8],
+                10.0,
+                1,
+                0,
+            ),
+            (
+                [20.0, 4.0, 5.0],
+                [20.0, 4.0, 3.0],
+                [0.0, 0.0, -1.0],
+                10.0,
+                11,
+                0,
+            ),
+            (
+                [10.0, 2.0, 1.0],
+                [10.0, 2.0, -1.0],
+                [0.0, 0.0, -1.0],
+                10.0,
+                5,
+                4,
+            ),
+            (
+                [12.0, 20.0, 1.0],
+                [12.0, 20.0, -0.5],
+                [0.0, 0.0, -1.0],
+                1.0,
+                3,
+                0,
+            ),
+            (
+                [20.0, 24.0, 3.0],
+                [20.0, 24.0, -1.0],
+                [0.6, 0.0, -0.8],
+                10.0,
+                2,
+                0,
+            ),
+            (
+                [28.0, 20.0, 3.0],
+                [28.0, 20.0, -1.0],
+                [0.6, 0.0, -0.8],
+                10.0,
+                10,
+                0,
+            ),
+            (
+                [6.0, 28.0, 3.0],
+                [6.0, 28.0, 0.2],
+                [0.0, 0.6, -0.8],
+                10.0,
+                4,
+                0,
+            ),
         ];
         let record = |pt: &P| -> [u32; 24] {
             let mut r = [0u32; 24];
@@ -610,23 +834,69 @@ mod tests {
         let u31 = buf(host, 10 * 96, &u31_words);
         let t389 = buf(host, 10 * 12, &t389_words);
         let m = |r: usize, dw: usize| r * 116 + dw * 4;
-        let t368 = buf(host, 4 * 116, &[
-            (m(0, 0), 0), (m(0, 2), 0x77), (m(0, 3), 1), (m(0, 4), 2), (m(0, 9), 64), (m(0, 10), 8), (m(0, 11), 2),
-            (m(2, 0), 0x4000), (m(2, 2), 0x55),
-            (m(3, 0), 64), (m(3, 2), 0x77), (m(3, 3), 3), (m(3, 4), 4), (m(3, 9), 64), (m(3, 10), 8), (m(3, 11), 2), (m(3, 13), 5),
-            (m(3, 17), f(0.0625)), (m(3, 18), f(0.0625)), (m(3, 19), f(-1.0)), (m(3, 20), f(-1.0)), (m(3, 21), f(0.5)),
-        ]);
+        let t368 = buf(
+            host,
+            4 * 116,
+            &[
+                (m(0, 0), 0),
+                (m(0, 2), 0x77),
+                (m(0, 3), 1),
+                (m(0, 4), 2),
+                (m(0, 9), 64),
+                (m(0, 10), 8),
+                (m(0, 11), 2),
+                (m(2, 0), 0x4000),
+                (m(2, 2), 0x55),
+                (m(3, 0), 64),
+                (m(3, 2), 0x77),
+                (m(3, 3), 3),
+                (m(3, 4), 4),
+                (m(3, 9), 64),
+                (m(3, 10), 8),
+                (m(3, 11), 2),
+                (m(3, 13), 5),
+                (m(3, 17), f(0.0625)),
+                (m(3, 18), f(0.0625)),
+                (m(3, 19), f(-1.0)),
+                (m(3, 20), f(-1.0)),
+                (m(3, 21), f(0.5)),
+            ],
+        );
         let t13 = buf(host, 2048, &[(0x710, 0x77)]);
-        let t369 = buf(host, 3 * 64, &[
-            (0, f(1.0)), (20, f(1.0)), (40, f(1.0)),
-            (64 + 8, f(1.0)), (64 + 20, f(1.0)), (64 + 32, f(1.0)),
-        ]);
-        let t12 = buf(host, 2048, &[(158 * 4, f(0.5)), (159 * 4, f(0.5)), (160 * 4, f(0.0)), (161 * 4, f(1.0)), (162 * 4, f(0.0)), (163 * 4, f(0.0))]);
+        let t369 = buf(
+            host,
+            3 * 64,
+            &[
+                (0, f(1.0)),
+                (20, f(1.0)),
+                (40, f(1.0)),
+                (64 + 8, f(1.0)),
+                (64 + 20, f(1.0)),
+                (64 + 32, f(1.0)),
+            ],
+        );
+        let t12 = buf(
+            host,
+            2048,
+            &[
+                (158 * 4, f(0.5)),
+                (159 * 4, f(0.5)),
+                (160 * 4, f(0.0)),
+                (161 * 4, f(1.0)),
+                (162 * 4, f(0.0)),
+                (163 * 4, f(0.0)),
+            ],
+        );
         let u32b = buf(host, 8, &[(0, 55), (4, 100)]);
 
         // The heap's buffers: A (both squares' index data), B of the floor (normals), B of the
         // non-opaque square (H, normals, UVs).
-        let words = |v: &[u32]| v.iter().enumerate().map(|(i, w)| (i * 4, *w)).collect::<Vec<_>>();
+        let words = |v: &[u32]| {
+            v.iter()
+                .enumerate()
+                .map(|(i, w)| (i * 4, *w))
+                .collect::<Vec<_>>()
+        };
         let a_f = buf(host, 48, &words(&mesh_a()));
         let mut bf = vec![0u32; 32];
         for i in 0..4 {
@@ -639,7 +909,10 @@ mod tests {
         let a_n = buf(host, 48, &words(&mesh_a()));
         let mut bn = vec![0u32; 40];
         bn[3] = 0x4042;
-        for (i, (x, y)) in [(16.0f32, 16.0f32), (16.0, 32.0), (32.0, 32.0), (32.0, 16.0)].into_iter().enumerate() {
+        for (i, (x, y)) in [(16.0f32, 16.0f32), (16.0, 32.0), (32.0, 32.0), (32.0, 16.0)]
+            .into_iter()
+            .enumerate()
+        {
             bn[32 + 2 * i] = f(x);
             bn[32 + 2 * i + 1] = f(y);
         }
@@ -647,62 +920,119 @@ mod tests {
             bn[16 + 2 * i] = 0x3fff_ffff;
         }
         let b_n = buf(host, 160, &words(&bn));
-        let alpha = tex(host, MTLPixelFormat::RGBA8Unorm, 2, 1, 4, |x, _| vec![0, 0, 0, if x == 1 { 255 } else { 0 }]);
+        let alpha = tex(host, MTLPixelFormat::RGBA8Unorm, 2, 1, 4, |x, _| {
+            vec![0, 0, 0, if x == 1 { 255 } else { 0 }]
+        });
         let heap_bufs = [&a_f, &b_f, &a_n, &b_n];
-        let heap = host.device.newBufferWithLength_options(6 * 24, MTLResourceOptions::StorageModeShared).expect("a buffer");
+        let heap = host
+            .device
+            .newBufferWithLength_options(6 * 24, MTLResourceOptions::StorageModeShared)
+            .expect("a buffer");
         let mut entries = [[0u64; 3]; 6];
         for (i, b) in heap_bufs.iter().enumerate() {
             entries[1 + i] = [b.0.gpuAddress(), 0, b.0.length() as u64];
         }
         entries[5] = [0, alpha.gpuResourceID().to_raw(), 0];
         // SAFETY: six entries of three words.
-        unsafe { heap.contents().as_ptr().cast::<[[u64; 3]; 6]>().write(entries) };
+        unsafe {
+            heap.contents()
+                .as_ptr()
+                .cast::<[[u64; 3]; 6]>()
+                .write(entries)
+        };
         let heap = Shared(heap);
 
         // t270: (1, 0) C1 (50, 50), (2, 0) C2 (NaN, 0, 0, 0.75), (3, 0), (4, 0) (2, 2), (5, 0)
         // (1, 1, 1, 1), (6, 0) (9, 9, 9, 9); row 1 zero. t271: (4, 0) .x 0.25; (7, 0), (8, 0) (70, 70).
-        let t270 = tex(host, MTLPixelFormat::RGBA16Float, 16, 2, 8, |x, y| match (x, y) {
-            (1, 0) => h4([0x5240, 0x5240, 0, 0]),
-            (2, 0) => h4([0x7e00, 0, 0, 0x3a00]),
-            (3, 0) | (4, 0) => h4([0x4000, 0x4000, 0, 0]),
-            (5, 0) => h4([0x3c00; 4]),
-            (6, 0) => h4([0x4880; 4]),
-            _ => h4([0; 4]),
+        let t270 = tex(host, MTLPixelFormat::RGBA16Float, 16, 2, 8, |x, y| {
+            match (x, y) {
+                (1, 0) => h4([0x5240, 0x5240, 0, 0]),
+                (2, 0) => h4([0x7e00, 0, 0, 0x3a00]),
+                (3, 0) | (4, 0) => h4([0x4000, 0x4000, 0, 0]),
+                (5, 0) => h4([0x3c00; 4]),
+                (6, 0) => h4([0x4880; 4]),
+                _ => h4([0; 4]),
+            }
         });
-        let t271 = tex(host, MTLPixelFormat::RGBA16Float, 16, 2, 8, |x, y| match (x, y) {
-            (4, 0) => h4([0x3400, 0, 0, 0]),
-            (7, 0) | (8, 0) => h4([0x5460, 0x5460, 0, 0]),
-            _ => h4([0; 4]),
+        let t271 = tex(host, MTLPixelFormat::RGBA16Float, 16, 2, 8, |x, y| {
+            match (x, y) {
+                (4, 0) => h4([0x3400, 0, 0, 0]),
+                (7, 0) | (8, 0) => h4([0x5460, 0x5460, 0, 0]),
+                _ => h4([0; 4]),
+            }
         });
-        let t265 = tex(host, MTLPixelFormat::R16Float, 1, 1, 2, |_, _| 0x3c00u16.to_le_bytes().to_vec());
+        let t265 = tex(host, MTLPixelFormat::R16Float, 1, 1, 2, |_, _| {
+            0x3c00u16.to_le_bytes().to_vec()
+        });
 
         let args = Args {
-            dw0: 1, b259: 8, f259: 0, b260: 24, b269: 2 * 1420, n31: 10, n389: 10, n368: 4, b13: 2048, n369: 3, b12: 2048,
-            n32: 2, b0: 256, b34: 96, nheap: 6, nmeta: 3,
+            dw0: 1,
+            b259: 8,
+            f259: 0,
+            b260: 24,
+            b269: 2 * 1420,
+            n31: 10,
+            n389: 10,
+            n368: 4,
+            b13: 2048,
+            n369: 3,
+            b12: 2048,
+            n32: 2,
+            b0: 256,
+            b34: 96,
+            nheap: 6,
+            nmeta: 3,
         };
         let bound = Bound {
             tlas: &t383,
             meta: &meta,
-            buffers: [&t259, &t260, &t269, &u31, &t389, &t368, &t13, &t369, &t12, &u32b, &b0, &b34],
+            buffers: [
+                &t259, &t260, &t269, &u31, &t389, &t368, &t13, &t369, &t12, &u32b, &b0, &b34,
+            ],
             heap: &heap,
             textures: [&t270, &t271, &t265],
             args,
         };
         // SAFETY: the counters' buffer holds STATS words.
-        let before: [u32; STATS] = unsafe { kernels.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
+        let before: [u32; STATS] = unsafe {
+            kernels
+                .stats
+                .contents()
+                .as_ptr()
+                .cast::<[u32; STATS]>()
+                .read_volatile()
+        };
         let encoder = cmd.computeCommandEncoder().unwrap();
         encode(&encoder, kernels, &bound);
         for b in heap_bufs {
-            encoder.useResource_usage(ProtocolObject::from_ref(&*b.0 .0), MTLResourceUsage::Read);
+            encoder.useResource_usage(ProtocolObject::from_ref(&*b.0.0), MTLResourceUsage::Read);
         }
         encoder.useResource_usage(ProtocolObject::from_ref(&*alpha.0), MTLResourceUsage::Read);
-        encoder.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 64, height: 1, depth: 1 });
+        encoder.dispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize {
+                width: 1,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 64,
+                height: 1,
+                depth: 1,
+            },
+        );
         encoder.endEncoding();
         cmd.commit();
         cmd.waitUntilCompleted();
         assert_eq!(cmd.status(), objc2_metal::MTLCommandBufferStatus::Completed);
         // SAFETY: as above.
-        let after: [u32; STATS] = unsafe { kernels.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
+        let after: [u32; STATS] = unsafe {
+            kernels
+                .stats
+                .contents()
+                .as_ptr()
+                .cast::<[u32; STATS]>()
+                .read_volatile()
+        };
         let counted: Vec<u32> = (0..STATS).map(|i| after[i] - before[i]).collect();
 
         // Expected records: (pos, dir, dw12, flags, ground byte), from the comment above.
@@ -716,7 +1046,8 @@ mod tests {
             ([28.0, 20.0, -1.0], [-0.6, 0.0, -0.8], 7.0, 2, 127),
             ([6.0, 28.0, 0.01], [0.0, 0.6, 0.8], 7.0, 10, 127),
         ];
-        let close = |got: u32, want: f32| (f32::from_bits(got) - want).abs() <= 1e-5 * want.abs().max(1.0);
+        let close =
+            |got: u32, want: f32| (f32::from_bits(got) - want).abs() <= 1e-5 * want.abs().max(1.0);
         let mut failures = Vec::new();
         for (gid, (w, pt)) in want.iter().zip(parts.iter()).enumerate() {
             let p = 2 + gid;
@@ -732,12 +1063,17 @@ mod tests {
                     _ => got[i] == exact[i],
                 };
                 if !ok {
-                    failures.push(format!("gid {gid} (record {p}) dword {i}: got {:#010x} ({}), want {}", got[i], f32::from_bits(got[i]), match i {
-                        0..=2 => format!("{}", w.0[i]),
-                        9..=11 => format!("{}", w.1[i - 9]),
-                        12 => format!("{}", w.2),
-                        _ => format!("{:#010x}", exact[i]),
-                    }));
+                    failures.push(format!(
+                        "gid {gid} (record {p}) dword {i}: got {:#010x} ({}), want {}",
+                        got[i],
+                        f32::from_bits(got[i]),
+                        match i {
+                            0..=2 => format!("{}", w.0[i]),
+                            9..=11 => format!("{}", w.1[i - 9]),
+                            12 => format!("{}", w.2),
+                            _ => format!("{:#010x}", exact[i]),
+                        }
+                    ));
                 }
             }
         }
@@ -747,7 +1083,11 @@ mod tests {
             }
         }
         if (dword(&u32b, 0), dword(&u32b, 1)) != (55, 98) {
-            failures.push(format!("u32 = ({}, {}), want (55, 98)", dword(&u32b, 0), dword(&u32b, 1)));
+            failures.push(format!(
+                "u32 = ({}, {}), want (55, 98)",
+                dword(&u32b, 0),
+                dword(&u32b, 1)
+            ));
         }
         // Counters: 7 particles, 1 dropped, 0 not finite, 6 rays, 5 hits, 2 non-opaque candidates
         // (gids 4, 5), 0 ignored by the material word, 1 accepted (gid 5), 5 responses, 1 at

@@ -53,10 +53,7 @@ struct CachedBlock {
 
 impl CachedBlock {
     fn is_current(&self, memory: &GuestMemory) -> bool {
-        self.source.iter().enumerate().all(|(offset, &byte)| {
-            let address = self.start.wrapping_add(offset as u64);
-            matches!(memory.fetch_instruction_byte(address), Ok(current) if current == byte)
-        })
+        memory.instruction_bytes_match(self.start, &self.source)
     }
 }
 

@@ -21,7 +21,10 @@ impl C {
     }
 
     pub fn mul(self, o: C) -> C {
-        C::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
+        C::new(
+            self.re * o.re - self.im * o.im,
+            self.re * o.im + self.im * o.re,
+        )
     }
 }
 
@@ -43,7 +46,9 @@ impl Fft {
                 C::new(a.cos() as f32, a.sin() as f32)
             })
             .collect();
-        let reversed = (0..n as u32).map(|i| i.reverse_bits() >> (32 - bits)).collect();
+        let reversed = (0..n as u32)
+            .map(|i| i.reverse_bits() >> (32 - bits))
+            .collect();
         Fft {
             n,
             twiddles,
@@ -116,17 +121,27 @@ mod tests {
     fn matches_a_plain_dft_both_ways() {
         for n in [2usize, 8, 64, 512] {
             let x: Vec<C> = (0..n)
-                .map(|i| C::new(((i * 37 % 11) as f32 - 5.0) / 7.0, ((i * 13 % 5) as f32 - 2.0) / 3.0))
+                .map(|i| {
+                    C::new(
+                        ((i * 37 % 11) as f32 - 5.0) / 7.0,
+                        ((i * 13 % 5) as f32 - 2.0) / 3.0,
+                    )
+                })
                 .collect();
             let fft = Fft::new(n);
             let mut f = x.clone();
             fft.forward(&mut f);
             for (a, b) in f.iter().zip(dft(&x, -1.0)) {
-                assert!((a.re - b.re).abs() < 1e-3 && (a.im - b.im).abs() < 1e-3, "n {n}: {a:?} {b:?}");
+                assert!(
+                    (a.re - b.re).abs() < 1e-3 && (a.im - b.im).abs() < 1e-3,
+                    "n {n}: {a:?} {b:?}"
+                );
             }
             fft.inverse(&mut f);
             for (a, b) in f.iter().zip(&x) {
-                assert!((a.re / n as f32 - b.re).abs() < 1e-5 && (a.im / n as f32 - b.im).abs() < 1e-5);
+                assert!(
+                    (a.re / n as f32 - b.re).abs() < 1e-5 && (a.im / n as f32 - b.im).abs() < 1e-5
+                );
             }
         }
     }

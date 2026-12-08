@@ -20,8 +20,8 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLanguageVersion, MTLLibrary,
-    MTLMathMode, MTLResourceUsage,
+    MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice,
+    MTLLanguageVersion, MTLLibrary, MTLMathMode, MTLResourceUsage,
 };
 
 use super::draw::table;
@@ -33,7 +33,10 @@ use super::{Buffer, Host};
 
 pub(super) const HASH: &str = "f22a76fcb967ee59";
 
-const SOURCE: &str = concat!(include_str!("rt_common.metal"), include_str!("rt_screen_probes.metal"));
+const SOURCE: &str = concat!(
+    include_str!("rt_common.metal"),
+    include_str!("rt_screen_probes.metal")
+);
 
 /// The kernel's group: the console's wave of 32, one dimension (v0 is the thread index).
 const GROUP: [u32; 3] = [32, 1, 1];
@@ -58,10 +61,16 @@ fn compile(host: &Host) -> Option<Retained<ProtocolObject<dyn MTLComputePipeline
     // (`XH_GPU_RT_FASTMATH=1`: fast math and the text `rt_common::fast_source` makes; off: as here.)
     let (mode, source) = super::rt_common::prepare(SOURCE);
     opts.setMathMode(mode);
-    let lib: Retained<ProtocolObject<dyn MTLLibrary>> = match host.device.newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&opts)) {
+    let lib: Retained<ProtocolObject<dyn MTLLibrary>> = match host
+        .device
+        .newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&opts))
+    {
         Ok(lib) => lib,
         Err(e) => {
-            eprintln!("[xhost] rt-metal: the screen probe kernel does not compile: {}", e.localizedDescription());
+            eprintln!(
+                "[xhost] rt-metal: the screen probe kernel does not compile: {}",
+                e.localizedDescription()
+            );
             return None;
         }
     };
@@ -69,7 +78,10 @@ fn compile(host: &Host) -> Option<Retained<ProtocolObject<dyn MTLComputePipeline
     match host.device.newComputePipelineStateWithFunction_error(&func) {
         Ok(p) => Some(p),
         Err(e) => {
-            eprintln!("[xhost] rt-metal: no pipeline of the screen probe kernel: {}", e.localizedDescription());
+            eprintln!(
+                "[xhost] rt-metal: no pipeline of the screen probe kernel: {}",
+                e.localizedDescription()
+            );
             None
         }
     }
@@ -79,8 +91,14 @@ fn kernels(host: &Host) -> Option<&'static Kernels> {
     static CACHE: OnceLock<Option<Kernels>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let stats = super::Shared(host.device.newBufferWithLength_options((STATS * 4) as usize, objc2_metal::MTLResourceOptions::StorageModeShared)?);
-            Some(Kernels { pipeline: compile(host)?, stats })
+            let stats = super::Shared(host.device.newBufferWithLength_options(
+                (STATS * 4) as usize,
+                objc2_metal::MTLResourceOptions::StorageModeShared,
+            )?);
+            Some(Kernels {
+                pipeline: compile(host)?,
+                stats,
+            })
         })
         .as_ref()
 }
@@ -153,7 +171,8 @@ fn element(format: u32) -> u64 {
 
 /// The elements of `size` bytes the view at `handle` holds.
 fn count(handle: u64, size: u64) -> u32 {
-    super::heaps::buffer_range(handle).map_or(0, |(_, len)| (len / size).min(u64::from(u32::MAX)) as u32)
+    super::heaps::buffer_range(handle)
+        .map_or(0, |(_, len)| (len / size).min(u64::from(u32::MAX)) as u32)
 }
 
 /// The title's dispatch of the program, run as the kernel.
@@ -167,21 +186,44 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
     let h4 = |dword: u64| t4 + dword * 4;
     let h5 = |dword: u64| t5 + dword * 4;
 
-    let tlas = |handle: u64, none: &'static str, unbuilt: &'static str| -> Result<std::sync::Arc<rt_accel::RtTlasEntry>, &'static str> {
+    let tlas = |handle: u64,
+                none: &'static str,
+                unbuilt: &'static str|
+     -> Result<std::sync::Arc<rt_accel::RtTlasEntry>, &'static str> {
         let va = rt_accel::tlas_va_from_handle(handle).ok_or(none)?;
         rt_accel::get_tlas(va).ok_or(unbuilt)
     };
-    let near = tlas(h5(24), "screen probes: no address of t355 (near)", "screen probes: t355 (near) is not built yet")?;
-    let far = tlas(h5(8), "screen probes: no address of t356 (far)", "screen probes: t356 (far) is not built yet")?;
-    let t357 = tlas(h5(48), "screen probes: no address of t357", "screen probes: t357 is not built yet")?;
-    let meta_near = near.instance_meta.clone().ok_or("screen probes: t355 has no instance records")?;
-    let meta_far = far.instance_meta.clone().ok_or("screen probes: t356 has no instance records")?;
+    let near = tlas(
+        h5(24),
+        "screen probes: no address of t355 (near)",
+        "screen probes: t355 (near) is not built yet",
+    )?;
+    let far = tlas(
+        h5(8),
+        "screen probes: no address of t356 (far)",
+        "screen probes: t356 (far) is not built yet",
+    )?;
+    let t357 = tlas(
+        h5(48),
+        "screen probes: no address of t357",
+        "screen probes: t357 is not built yet",
+    )?;
+    let meta_near = near
+        .instance_meta
+        .clone()
+        .ok_or("screen probes: t355 has no instance records")?;
+    let meta_far = far
+        .instance_meta
+        .clone()
+        .ok_or("screen probes: t356 has no instance records")?;
 
     // The views the program reads with format loads / writes with format stores: one 32-bit
     // channel each (part 2, UNSURE 2), else refused.
-    for (dword, table4, what) in [
-        (64, false, "screen probes: u45 is not a buffer of 32-bit words"),
-    ] {
+    for (dword, table4, what) in [(
+        64,
+        false,
+        "screen probes: u45 is not a buffer of 32-bit words",
+    )] {
         if !one_word(if table4 { h4(dword) } else { h5(dword) }) {
             return Err(what);
         }
@@ -189,7 +231,8 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
 
     macro_rules! buf {
         ($handle:expr, $least:expr, $writes:expr, $what:literal) => {
-            buffer(run, $handle, $least, $writes).ok_or(concat!("screen probes: no buffer ", $what))?
+            buffer(run, $handle, $least, $writes)
+                .ok_or(concat!("screen probes: no buffer ", $what))?
         };
     }
     let t391 = buf!(h5(16), 4, false, "t391 (group headers)");
@@ -208,23 +251,74 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
     let u42 = buf!(h5(80), 4, true, "u42 (bins)");
     let u45 = buf!(h5(64), 4, true, "u45 (bin histogram)");
     let args = Args {
-        n391: count(h5(16), element(typed(h5(16)).ok_or("screen probes: a typed view of a format the kernel has no load or store for")?)),
-        n392: count(h5(0), element(typed(h5(0)).ok_or("screen probes: a typed view of a format the kernel has no load or store for")?)),
-        n346: count(h4(56), element(typed(h4(56)).ok_or("screen probes: a typed view of a format the kernel has no load or store for")?)),
+        n391: count(
+            h5(16),
+            element(typed(h5(16)).ok_or(
+                "screen probes: a typed view of a format the kernel has no load or store for",
+            )?),
+        ),
+        n392: count(
+            h5(0),
+            element(typed(h5(0)).ok_or(
+                "screen probes: a typed view of a format the kernel has no load or store for",
+            )?),
+        ),
+        n346: count(
+            h4(56),
+            element(typed(h4(56)).ok_or(
+                "screen probes: a typed view of a format the kernel has no load or store for",
+            )?),
+        ),
         n380: count(h5(56), 12),
         b16: count(h5(40), 1),
         bb3: count(h5(112), 1),
         n386: count(h5(32), 1),
         b12: count(h4(224), 1),
         n340: count(h4(152), 116),
-        n10: count(h5(72), element(typed(h5(72)).ok_or("screen probes: a typed view of a format the kernel has no load or store for")?)),
-        n9: count(h4(944), element(typed(h4(944)).ok_or("screen probes: a typed view of a format the kernel has no load or store for")?)),
-        n44: count(h5(88), element(typed(h5(88)).ok_or("screen probes: a typed view of a format the kernel has no load or store for")?)),
-        n46: count(h5(96), element(typed(h5(96)).ok_or("screen probes: a typed view of a format the kernel has no load or store for")?)),
-        n42: count(h5(80), element(typed(h5(80)).ok_or("screen probes: a typed view of a format the kernel has no load or store for")?)),
+        n10: count(
+            h5(72),
+            element(typed(h5(72)).ok_or(
+                "screen probes: a typed view of a format the kernel has no load or store for",
+            )?),
+        ),
+        n9: count(
+            h4(944),
+            element(typed(h4(944)).ok_or(
+                "screen probes: a typed view of a format the kernel has no load or store for",
+            )?),
+        ),
+        n44: count(
+            h5(88),
+            element(typed(h5(88)).ok_or(
+                "screen probes: a typed view of a format the kernel has no load or store for",
+            )?),
+        ),
+        n46: count(
+            h5(96),
+            element(typed(h5(96)).ok_or(
+                "screen probes: a typed view of a format the kernel has no load or store for",
+            )?),
+        ),
+        n42: count(
+            h5(80),
+            element(typed(h5(80)).ok_or(
+                "screen probes: a typed view of a format the kernel has no load or store for",
+            )?),
+        ),
         n45: count(h5(64), 4),
-        f386: typed(h5(32)).ok_or("screen probes: t386 is a typed view of a format the kernel has no load for")?,
-        formats: [h5(16), h5(0), h4(56), h5(72), h4(944), h5(88), h5(96), h5(80)].map(|h| typed(h).unwrap_or(0)),
+        f386: typed(h5(32))
+            .ok_or("screen probes: t386 is a typed view of a format the kernel has no load for")?,
+        formats: [
+            h5(16),
+            h5(0),
+            h4(56),
+            h5(72),
+            h4(944),
+            h5(88),
+            h5(96),
+            h5(80),
+        ]
+        .map(|h| typed(h).unwrap_or(0)),
     };
 
     let (encoder, call) = run.native_pass_shared(record)?;
@@ -236,7 +330,10 @@ pub(super) fn dispatch(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &
     let bound = Bound {
         tlases: [&near, &far, &t357],
         metas: [&meta_near, &meta_far],
-        buffers: [&t391, &t392, &t346, &t380, &t16, &b3, &t386, &t12, &t340, &u10, &u9, &u44, &u46, &u42, &u45],
+        buffers: [
+            &t391, &t392, &t346, &t380, &t16, &b3, &t386, &t12, &t340, &u10, &u9, &u44, &u46, &u42,
+            &u45,
+        ],
         args,
     };
     encode(&encoder, kernels, &bound);
@@ -252,8 +349,12 @@ static LAST_CALL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new()
 fn note_call(call: &super::draw::NativeCall) {
     use super::draw::NativeCall;
     let text = match call {
-        NativeCall::Groups(list, threads) => format!("{:?}{}", list, if *threads { " (threads)" } else { "" }),
-        NativeCall::Indirect { commands, .. } => format!("indirect, bounded on the GPU: {commands} record(s)"),
+        NativeCall::Groups(list, threads) => {
+            format!("{:?}{}", list, if *threads { " (threads)" } else { "" })
+        }
+        NativeCall::Indirect { commands, .. } => {
+            format!("indirect, bounded on the GPU: {commands} record(s)")
+        }
     };
     *LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()) = text;
 }
@@ -261,15 +362,40 @@ fn note_call(call: &super::draw::NativeCall) {
 /// For the `[xhost] rt-metal` line: the kernel's own counters since the start.
 pub(super) fn stats_line() -> String {
     use objc2_metal::MTLBuffer as _;
-    let Some(host) = super::host() else { return String::new() };
-    let Some(k) = kernels(host) else { return "no kernel".to_owned() };
+    let Some(host) = super::host() else {
+        return String::new();
+    };
+    let Some(k) = kernels(host) else {
+        return "no kernel".to_owned();
+    };
     // SAFETY: the buffer holds STATS words; the GPU may be adding to them (a count read a little early).
-    let w: [u32; STATS] = unsafe { k.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
+    let w: [u32; STATS] = unsafe {
+        k.stats
+            .contents()
+            .as_ptr()
+            .cast::<[u32; STATS]>()
+            .read_volatile()
+    };
     let last = LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()).clone();
     format!(
         "last call {last}; dispatches={} lanes={} rays={} far={} far_hits={} near={} near_hits={} retries={} retry_hits={} t357_missed={} t357_missed_flags={} t357_near={} t357_near_flags={} non_opaque={} non_opaque_committed={} grid_a_marks={} grid_b_marks={}",
         DISPATCHES.load(Ordering::Relaxed),
-        w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15],
+        w[0],
+        w[1],
+        w[2],
+        w[3],
+        w[4],
+        w[5],
+        w[6],
+        w[7],
+        w[8],
+        w[9],
+        w[10],
+        w[11],
+        w[12],
+        w[13],
+        w[14],
+        w[15],
     )
 }
 
@@ -285,7 +411,11 @@ struct Bound<'a> {
 }
 
 /// Sets the kernel and everything it reads and writes on `encoder`.
-fn encode(encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, kernels: &Kernels, bound: &Bound<'_>) {
+fn encode(
+    encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>,
+    kernels: &Kernels,
+    bound: &Bound<'_>,
+) {
     encoder.setComputePipelineState(&kernels.pipeline);
     // SAFETY: every buffer is bound at an offset inside it; the arguments are copied.
     unsafe {
@@ -312,17 +442,25 @@ mod tests {
     use crate::metal::Shared;
     use crate::metal::buffers::Views;
     use crate::metal::rt_accel::{RtBuild, RtGeometrySpec};
-    use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLResourceOptions, MTLSize};
+    use objc2_metal::{
+        MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLResourceOptions,
+        MTLSize,
+    };
 
     /// The kernel is Metal: it compiles and makes a pipeline on this machine's GPU.
     #[test]
     fn rt_screen_probes_kernel_compiles() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         assert!(compile(host).is_some(), "the kernel does not compile");
     }
 
     fn buf(host: &Host, bytes: usize, set: &[(usize, u32)], fill: u32) -> (Buffer, usize) {
-        let b = host.device.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared).expect("a buffer");
+        let b = host
+            .device
+            .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
+            .expect("a buffer");
         // SAFETY: inside the buffer (whole words; the callers' offsets are below its length).
         unsafe {
             let p = b.contents().as_ptr().cast::<u32>();
@@ -330,7 +468,12 @@ mod tests {
                 p.add(i).write(fill);
             }
             for &(at, word) in set {
-                b.contents().as_ptr().cast::<u8>().add(at).cast::<u32>().write_unaligned(word);
+                b.contents()
+                    .as_ptr()
+                    .cast::<u8>()
+                    .add(at)
+                    .cast::<u32>()
+                    .write_unaligned(word);
             }
         }
         (Shared(b), 0)
@@ -338,7 +481,13 @@ mod tests {
 
     fn dword(b: &(Buffer, usize), index: usize) -> u32 {
         // SAFETY: inside the buffer.
-        unsafe { b.0.contents().as_ptr().cast::<u32>().add(index).read_unaligned() }
+        unsafe {
+            b.0.contents()
+                .as_ptr()
+                .cast::<u32>()
+                .add(index)
+                .read_unaligned()
+        }
     }
 
     /// A triangle geometry from title-like memory: float3 vertices, u32 indices.
@@ -371,13 +520,20 @@ mod tests {
     /// triangle 1 = (BL, TR, TL) above.
     fn square(x0: f32, x1: f32, y0: f32, y1: f32, z: f32, up: bool) -> (Vec<[f32; 3]>, Vec<u32>) {
         let v = vec![[x0, y0, z], [x0, y1, z], [x1, y1, z], [x1, y0, z]]; // BL, TL, TR, BR
-        let i = if up { vec![0, 1, 2, 0, 2, 3] } else { vec![0, 3, 2, 0, 2, 1] };
+        let i = if up {
+            vec![0, 1, 2, 0, 2, 3]
+        } else {
+            vec![0, 3, 2, 0, 2, 1]
+        };
         (v, i)
     }
 
     fn instance(tz: f32, id: u32, mask: u32, contrib: u32, flags: u32, blas: u64) -> [u8; 64] {
         let mut inst = [0u8; 64];
-        for (i, f) in [1.0f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., tz].iter().enumerate() {
+        for (i, f) in [1.0f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., tz]
+            .iter()
+            .enumerate()
+        {
             inst[i * 4..i * 4 + 4].copy_from_slice(&f.to_le_bytes());
         }
         inst[48..52].copy_from_slice(&(id | mask << 24).to_le_bytes());
@@ -388,20 +544,40 @@ mod tests {
 
     fn blas_build(va: u64, meshes: &[Mesh]) -> RtBuild {
         RtBuild {
-            dest_va: va, source_va: 0, kind: 1, flags: 0, num_descs: meshes.len() as u32, descs_layout: 0, instance_descs_va: 0,
-            instance_ptrs: Vec::new(), geometries: meshes.iter().map(spec).collect(), postbuild: Vec::new(),
+            dest_va: va,
+            source_va: 0,
+            kind: 1,
+            flags: 0,
+            num_descs: meshes.len() as u32,
+            descs_layout: 0,
+            instance_descs_va: 0,
+            instance_ptrs: Vec::new(),
+            geometries: meshes.iter().map(spec).collect(),
+            postbuild: Vec::new(),
         }
     }
 
     fn tlas_build(va: u64, instances: &[[u8; 64]]) -> RtBuild {
         RtBuild {
-            dest_va: va, source_va: 0, kind: 0, flags: 0, num_descs: instances.len() as u32, descs_layout: 0,
-            instance_descs_va: instances.as_ptr() as u64, instance_ptrs: Vec::new(), geometries: Vec::new(), postbuild: Vec::new(),
+            dest_va: va,
+            source_va: 0,
+            kind: 0,
+            flags: 0,
+            num_descs: instances.len() as u32,
+            descs_layout: 0,
+            instance_descs_va: instances.as_ptr() as u64,
+            instance_ptrs: Vec::new(),
+            geometries: Vec::new(),
+            postbuild: Vec::new(),
         }
     }
 
     fn mesh((verts, indices): (Vec<[f32; 3]>, Vec<u32>), opaque: bool) -> Mesh {
-        Mesh { verts, indices, opaque }
+        Mesh {
+            verts,
+            indices,
+            opaque,
+        }
     }
 
     /// Five rays of one group (slots 2..6 of t392: the header names base 2, count 5) and the
@@ -475,12 +651,20 @@ mod tests {
     /// lanes 5..31: beyond the count: nothing (t392[7] names probe 0 ray 7: never read).
     #[test]
     fn rt_screen_probes_far_near_retry_and_miss_rays() {
-        let Some(host) = crate::metal::test_host() else { return };
+        let Some(host) = crate::metal::test_host() else {
+            return;
+        };
         let kernels = kernels(host).expect("the kernel");
 
         // BLAS A: geometry 0 a triangle far away, geometry 1 the square kept for -z rays.
         let blas_a = [
-            mesh((vec![[100.0, 0.0, 0.0], [101.0, 0.0, 0.0], [100.0, 1.0, 0.0]], vec![0, 1, 2]), true),
+            mesh(
+                (
+                    vec![[100.0, 0.0, 0.0], [101.0, 0.0, 0.0], [100.0, 1.0, 0.0]],
+                    vec![0, 1, 2],
+                ),
+                true,
+            ),
             mesh(square(-1.0, 3.0, -3.0, 1.0, 0.0, false), true),
         ];
         // BLAS B: the square kept for +z rays.
@@ -490,15 +674,25 @@ mod tests {
         let tri = |z: f32| vec![[-1.0, -2.0, z], [2.0, 1.0, z], [-1.0, 1.0, z]];
         let mut g1 = vec![[50.0, 0.0, 3.0], [50.0, 1.0, 3.0], [51.0, 0.0, 3.0]];
         g1.extend(tri(3.0));
-        let blas_n = [mesh((tri(2.5), vec![0, 1, 2]), false), mesh((g1, vec![0, 1, 2, 3, 4, 5]), false)];
+        let blas_n = [
+            mesh((tri(2.5), vec![0, 1, 2]), false),
+            mesh((g1, vec![0, 1, 2, 3, 4, 5]), false),
+        ];
         // BLAS T (t357): geometry 0 at z = 1 kept for +z (a back face for -z rays), geometry 1
         // at z = 0.5 kept for -z (a front face).
-        let blas_t = [mesh(square(-2.0, 6.0, -2.0, 2.0, 1.0, true), true), mesh(square(-2.0, 6.0, -2.0, 2.0, 0.5, false), true)];
+        let blas_t = [
+            mesh(square(-2.0, 6.0, -2.0, 2.0, 1.0, true), true),
+            mesh(square(-2.0, 6.0, -2.0, 2.0, 0.5, false), true),
+        ];
 
         let mut mem: Vec<Vec<u8>> = (0..7).map(|_| vec![0u8; 65536]).collect();
         let va: Vec<u64> = mem.iter_mut().map(|m| m.as_mut_ptr() as u64).collect();
-        let (va_a, va_b, va_n, va_t, va_near, va_far, va_357) = (va[0], va[1], va[2], va[3], va[4], va[5], va[6]);
-        let near_inst = [instance(1.0, 0x7, 0xff, 0, 0, va_a), instance(0.0, 0x123, 0xff, 10, 0, va_n)];
+        let (va_a, va_b, va_n, va_t, va_near, va_far, va_357) =
+            (va[0], va[1], va[2], va[3], va[4], va[5], va[6]);
+        let near_inst = [
+            instance(1.0, 0x7, 0xff, 0, 0, va_a),
+            instance(0.0, 0x123, 0xff, 10, 0, va_n),
+        ];
         let far_inst = [
             instance(30.0, 0x55, 0x02, 20, 0, va_b),
             instance(20.0, 0x66, 0x80, 5, 0, va_a),
@@ -509,11 +703,24 @@ mod tests {
         let cmd = host.queue.commandBuffer().unwrap();
         let mut views = Views::default();
         let mut scratch = Vec::new();
-        for b in [blas_build(va_a, &blas_a), blas_build(va_b, &blas_b), blas_build(va_n, &blas_n), blas_build(va_t, &blas_t)] {
-            assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some());
+        for b in [
+            blas_build(va_a, &blas_a),
+            blas_build(va_b, &blas_b),
+            blas_build(va_n, &blas_n),
+            blas_build(va_t, &blas_t),
+        ] {
+            assert!(
+                rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some()
+            );
         }
-        for b in [tlas_build(va_near, &near_inst), tlas_build(va_far, &far_inst), tlas_build(va_357, &t357_inst)] {
-            assert!(rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some());
+        for b in [
+            tlas_build(va_near, &near_inst),
+            tlas_build(va_far, &far_inst),
+            tlas_build(va_357, &t357_inst),
+        ] {
+            assert!(
+                rt_accel::encode_build_on(host, &cmd, &mut views, &mut scratch, &b, 1).is_some()
+            );
         }
         let near = rt_accel::get_tlas(va_near).unwrap();
         let far = rt_accel::get_tlas(va_far).unwrap();
@@ -523,32 +730,113 @@ mod tests {
         let slot = |probe: u32, ray: u32| probe | ray << 16;
         let up = 4095u32 | 4095 << 13;
         let t391 = buf(host, 16, &[(0, 5 << 27 | 2)], 0);
-        let t392 = buf(host, 64, &[(0, slot(3, 9)), (4, slot(3, 9)), (8, slot(0, 0)), (12, slot(1, 120)), (16, slot(2, 2)), (20, slot(3, 3)), (24, slot(4, 4)), (28, slot(0, 7))], 0);
-        let t346 = buf(host, 4 * 640, &[(4 * 248, 0), (4 * 258, up), (4 * 387, up), (4 * 516, 0)], 0);
-        let t380 = buf(host, 12 * 8, &[
-            (0, 0), (4, f(32.0)), (8, 0),
-            (12, 1 << 26), (16, f(4.0)), (20, 0),
-            (24, 0), (28, f(2.0)), (32, 0),
-            (36, 0), (40, f(64.0)), (44, 0),
-            (48, 4), (52, f(2.0)), (56, 0),
-        ], 0);
+        let t392 = buf(
+            host,
+            64,
+            &[
+                (0, slot(3, 9)),
+                (4, slot(3, 9)),
+                (8, slot(0, 0)),
+                (12, slot(1, 120)),
+                (16, slot(2, 2)),
+                (20, slot(3, 3)),
+                (24, slot(4, 4)),
+                (28, slot(0, 7)),
+            ],
+            0,
+        );
+        let t346 = buf(
+            host,
+            4 * 640,
+            &[(4 * 248, 0), (4 * 258, up), (4 * 387, up), (4 * 516, 0)],
+            0,
+        );
+        let t380 = buf(
+            host,
+            12 * 8,
+            &[
+                (0, 0),
+                (4, f(32.0)),
+                (8, 0),
+                (12, 1 << 26),
+                (16, f(4.0)),
+                (20, 0),
+                (24, 0),
+                (28, f(2.0)),
+                (32, 0),
+                (36, 0),
+                (40, f(64.0)),
+                (44, 0),
+                (48, 4),
+                (52, f(2.0)),
+                (56, 0),
+            ],
+            0,
+        );
         // The view: 1 / width = 1 / height = 0.125; X = 2 ndc x + 1.75, Y = 0, Z = 1.
-        let t16 = buf(host, 288, &[(0x4c, f(0.125)), (0x50, f(0.125)), (0x10, f(2.0)), (0x18, f(1.75)), (0x30, f(1.0))], 0);
+        let t16 = buf(
+            host,
+            288,
+            &[
+                (0x4c, f(0.125)),
+                (0x50, f(0.125)),
+                (0x10, f(2.0)),
+                (0x18, f(1.75)),
+                (0x30, f(1.0)),
+            ],
+            0,
+        );
         // b3: miss bin 77 (dw19), no pull-back (dw25), grid A mark 0xabc (dw29), cap 1000 (dw30, unused),
         // dmax 64 (dw40), t-max 100 (dw41), tolerances 0.1 / 0.2 (dw115, dw123).
-        let b3 = buf(host, 512, &[(0x4c, 77), (0x64, 0), (0x74, 0xabc), (0x78, 1000), (0xa0, f(64.0)), (0xa4, f(100.0)), (0x1cc, f(0.1)), (0x1ec, f(0.2))], 0);
+        let b3 = buf(
+            host,
+            512,
+            &[
+                (0x4c, 77),
+                (0x64, 0),
+                (0x74, 0xabc),
+                (0x78, 1000),
+                (0xa0, f(64.0)),
+                (0xa4, f(100.0)),
+                (0x1cc, f(0.1)),
+                (0x1ec, f(0.2)),
+            ],
+            0,
+        );
         let t386 = buf(host, 4 * 640, &[], 0);
         // t12: grid A / cascade level 0 (0, 0, 0, 0.1), z 0.02, one level, 2 x 2 x 8 cells;
         // grid B level 0 (0, 0, -10, 0.25), z 0.5; level 1 (0.3, 0.3, -1, 0.05), z 0.05; two
         // levels, 2 x 2 x 2 cells; R = 10.
-        let t12 = buf(host, 2048, &[
-            (0x408, 2), (0x40c, 8), (0x4bc, f(0.1)), (0x50c, f(0.02)), (0x72c, 1),
-            (0x58c, 2), (0x590, 2),
-            (0x63c, f(-10.0)), (0x640, f(0.25)), (0x690, f(0.5)),
-            (0x644, f(0.3)), (0x648, f(0.3)), (0x64c, f(-1.0)), (0x650, f(0.05)), (0x6a0, f(0.05)),
-            (0x730, 2), (0x7c8, f(10.0)),
-        ], 0);
-        let t340 = buf(host, 116 * 32, &[(116, 0xffc0_0000), (116 * 10, 0x800), (116 * 11, 0x4000)], 0);
+        let t12 = buf(
+            host,
+            2048,
+            &[
+                (0x408, 2),
+                (0x40c, 8),
+                (0x4bc, f(0.1)),
+                (0x50c, f(0.02)),
+                (0x72c, 1),
+                (0x58c, 2),
+                (0x590, 2),
+                (0x63c, f(-10.0)),
+                (0x640, f(0.25)),
+                (0x690, f(0.5)),
+                (0x644, f(0.3)),
+                (0x648, f(0.3)),
+                (0x64c, f(-1.0)),
+                (0x650, f(0.05)),
+                (0x6a0, f(0.05)),
+                (0x730, 2),
+                (0x7c8, f(10.0)),
+            ],
+            0,
+        );
+        let t340 = buf(
+            host,
+            116 * 32,
+            &[(116, 0xffc0_0000), (116 * 10, 0x800), (116 * 11, 0x4000)],
+            0,
+        );
         let u10 = buf(host, 4 * 16, &[], 0);
         let u9 = buf(host, 4 * 64, &[], 0);
         const SENTINEL: u32 = 0xdead_beef;
@@ -557,27 +845,73 @@ mod tests {
         let u42 = buf(host, 4 * 640, &[], SENTINEL);
         let u45 = buf(host, 4 * 128, &[], 0);
         let args = Args {
-            n391: 4, n392: 16, n346: 640, n380: 8, b16: 288, bb3: 512, n386: 4 * 640, b12: 2048, n340: 32,
-            n10: 16, n9: 64, n44: 3 * 640, n46: 640, n42: 640, n45: 128, f386: 0, formats: [0; 8],
+            n391: 4,
+            n392: 16,
+            n346: 640,
+            n380: 8,
+            b16: 288,
+            bb3: 512,
+            n386: 4 * 640,
+            b12: 2048,
+            n340: 32,
+            n10: 16,
+            n9: 64,
+            n44: 3 * 640,
+            n46: 640,
+            n42: 640,
+            n45: 128,
+            f386: 0,
+            formats: [0; 8],
         };
-        let (meta_near, meta_far) = (near.instance_meta.clone().unwrap(), far.instance_meta.clone().unwrap());
+        let (meta_near, meta_far) = (
+            near.instance_meta.clone().unwrap(),
+            far.instance_meta.clone().unwrap(),
+        );
         let bound = Bound {
             tlases: [&near, &far, &t357],
             metas: [&meta_near, &meta_far],
-            buffers: [&t391, &t392, &t346, &t380, &t16, &b3, &t386, &t12, &t340, &u10, &u9, &u44, &u46, &u42, &u45],
+            buffers: [
+                &t391, &t392, &t346, &t380, &t16, &b3, &t386, &t12, &t340, &u10, &u9, &u44, &u46,
+                &u42, &u45,
+            ],
             args,
         };
         // SAFETY: the counters' buffer holds STATS words.
-        let before: [u32; STATS] = unsafe { kernels.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
+        let before: [u32; STATS] = unsafe {
+            kernels
+                .stats
+                .contents()
+                .as_ptr()
+                .cast::<[u32; STATS]>()
+                .read_volatile()
+        };
         let encoder = cmd.computeCommandEncoder().unwrap();
         encode(&encoder, kernels, &bound);
-        encoder.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 32, height: 1, depth: 1 });
+        encoder.dispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize {
+                width: 1,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 32,
+                height: 1,
+                depth: 1,
+            },
+        );
         encoder.endEncoding();
         cmd.commit();
         cmd.waitUntilCompleted();
         assert_eq!(cmd.status(), objc2_metal::MTLCommandBufferStatus::Completed);
         // SAFETY: as above.
-        let after: [u32; STATS] = unsafe { kernels.stats.contents().as_ptr().cast::<[u32; STATS]>().read_volatile() };
+        let after: [u32; STATS] = unsafe {
+            kernels
+                .stats
+                .contents()
+                .as_ptr()
+                .cast::<[u32; STATS]>()
+                .read_volatile()
+        };
         let counted: Vec<u32> = (0..STATS).map(|i| after[i] - before[i]).collect();
 
         // (v0, A, B, C, u46) per lane, worked out above.
@@ -590,7 +924,12 @@ mod tests {
         ];
         let mut failures = Vec::new();
         for (lane, &(v0, a, b, c, d)) in want.iter().enumerate() {
-            let got = (dword(&u44, 3 * v0), dword(&u44, 3 * v0 + 1), dword(&u44, 3 * v0 + 2), dword(&u46, v0));
+            let got = (
+                dword(&u44, 3 * v0),
+                dword(&u44, 3 * v0 + 1),
+                dword(&u44, 3 * v0 + 2),
+                dword(&u46, v0),
+            );
             if got != (a, b, c, d) {
                 failures.push(format!("lane {lane} (ray {v0}): got A {:#010x} B {:#010x} C {:#010x} u46 {:#x}, want A {a:#010x} B {b:#010x} C {c:#010x} u46 {d:#x}", got.0, got.1, got.2, got.3));
             }
@@ -606,13 +945,25 @@ mod tests {
         }
         // Bins: lane 0 -> 6, lane 2 -> 20, lanes 3, 4 -> 77; lane 1's bin is 0xffff (no store).
         for i in 0..640usize {
-            let want_bin = match i { 0 => 6, 258 => 20, 387 | 516 => 77, _ => SENTINEL };
+            let want_bin = match i {
+                0 => 6,
+                258 => 20,
+                387 | 516 => 77,
+                _ => SENTINEL,
+            };
             if dword(&u42, i) != want_bin {
-                failures.push(format!("u42[{i}] = {:#x}, want {want_bin:#x}", dword(&u42, i)));
+                failures.push(format!(
+                    "u42[{i}] = {:#x}, want {want_bin:#x}",
+                    dword(&u42, i)
+                ));
             }
         }
         for i in 0..128usize {
-            let want_n = match i { 6 | 20 => 1, 77 => 2, _ => 0 };
+            let want_n = match i {
+                6 | 20 => 1,
+                77 => 2,
+                _ => 0,
+            };
             if dword(&u45, i) != want_n {
                 failures.push(format!("u45[{i}] = {}, want {want_n}", dword(&u45, i)));
             }
@@ -624,7 +975,11 @@ mod tests {
             }
         }
         for i in 0..64usize {
-            let want_m = if [4, 12, 20, 28, 5, 13, 21, 29].contains(&i) { 0xabc } else { 0 };
+            let want_m = if [4, 12, 20, 28, 5, 13, 21, 29].contains(&i) {
+                0xabc
+            } else {
+                0
+            };
             if dword(&u9, i) != want_m {
                 failures.push(format!("u9[{i}] = {:#x}, want {want_m:#x}", dword(&u9, i)));
             }

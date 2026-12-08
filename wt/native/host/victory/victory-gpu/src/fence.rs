@@ -73,7 +73,12 @@ fn set_event(event: usize) {
     #[cfg(not(windows))]
     if !crate::null::set_event(event) {
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| tracing::error!(event, "a fence event cannot be set: the runtime named no event setter"));
+        ONCE.call_once(|| {
+            tracing::error!(
+                event,
+                "a fence event cannot be set: the runtime named no event setter"
+            )
+        });
     }
 }
 

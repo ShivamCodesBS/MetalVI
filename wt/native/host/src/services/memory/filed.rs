@@ -43,7 +43,9 @@ use super::{freed, owners, phys, vm};
 /// 1: pages are given back.
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !cfg!(test) && std::env::var("XH_MEM_FILE_BACKED").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| {
+        !cfg!(test) && std::env::var("XH_MEM_FILE_BACKED").is_ok_and(|v| v.trim() == "1")
+    })
 }
 
 /// Whether requests are recorded (the switch, or the owner census).
@@ -71,7 +73,12 @@ fn keep_refilled() -> bool {
 
 fn age() -> u32 {
     static SECS: OnceLock<u32> = OnceLock::new();
-    *SECS.get_or_init(|| std::env::var("XH_MEM_FILE_BACKED_SECS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(10))
+    *SECS.get_or_init(|| {
+        std::env::var("XH_MEM_FILE_BACKED_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(10)
+    })
 }
 
 /// A read request that can be run again: the file (an id of [`file`]), the
@@ -127,7 +134,10 @@ struct State {
     files: Vec<String>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { frames: BTreeMap::new(), files: Vec::new() });
+static STATE: Mutex<State> = Mutex::new(State {
+    frames: BTreeMap::new(),
+    files: Vec::new(),
+});
 static CHANGED: Condvar = Condvar::new();
 /// The pool's base (0 until a request was recorded).
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -155,7 +165,11 @@ fn index(base: usize, q: usize) -> u32 {
 
 fn now() -> u32 {
     static START: OnceLock<std::time::Instant> = OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_secs() as u32 + 1
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs() as u32
+        + 1
 }
 
 /// A file the storage layer opened: its id for [`Req::file`].
@@ -169,7 +183,8 @@ pub fn file(name: &str) -> u32 {
 // The title's GPU windows: the allocations the queue's page-mapping copy maps into,
 // when they were reserved without CPU access.
 const WINDOWS: usize = 8;
-static WINDOW: [(AtomicUsize, AtomicUsize); WINDOWS] = [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; WINDOWS];
+static WINDOW: [(AtomicUsize, AtomicUsize); WINDOWS] =
+    [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; WINDOWS];
 static WINDOW_COUNT: AtomicUsize = AtomicUsize::new(0);
 static WINDOW_ODD: AtomicU64 = AtomicU64::new(0);
 
@@ -182,7 +197,9 @@ pub fn gpu_window(lo: usize, hi: usize, protect: u32) {
     if protect & 0xff != vm::PAGE_NOACCESS {
         // (An allocation the CPU may read: never taken for a GPU window.)
         if WINDOW_ODD.fetch_add(1, Relaxed) < 4 {
-            eprintln!("[xhost] file-backed memory: page mappings copied into {lo:#x}..{hi:#x}, reserved with protection {protect:#x}: not a GPU-only window");
+            eprintln!(
+                "[xhost] file-backed memory: page mappings copied into {lo:#x}..{hi:#x}, reserved with protection {protect:#x}: not a GPU-only window"
+            );
         }
         return;
     }
@@ -191,19 +208,27 @@ pub fn gpu_window(lo: usize, hi: usize, protect: u32) {
         WINDOW[n].0.store(lo, Relaxed);
         WINDOW[n].1.store(hi, Relaxed);
         WINDOW_COUNT.store(n + 1, Relaxed);
-        eprintln!("[xhost] file-backed memory: GPU window {lo:#x}..{hi:#x} ({} MB of addresses, protection {protect:#x})", (hi - lo) >> 20);
+        eprintln!(
+            "[xhost] file-backed memory: GPU window {lo:#x}..{hi:#x} ({} MB of addresses, protection {protect:#x})",
+            (hi - lo) >> 20
+        );
     }
 }
 
 /// Whether `[at, at + len)` touches a GPU window.
 pub fn in_gpu_window(at: usize, len: usize) -> bool {
     let n = WINDOW_COUNT.load(Relaxed);
-    WINDOW[..n].iter().any(|w| at < w.1.load(Relaxed) && w.0.load(Relaxed) < at.saturating_add(len))
+    WINDOW[..n]
+        .iter()
+        .any(|w| at < w.1.load(Relaxed) && w.0.load(Relaxed) < at.saturating_add(len))
 }
 
 fn windows() -> Vec<(usize, usize)> {
     let n = WINDOW_COUNT.load(Relaxed);
-    WINDOW[..n].iter().map(|w| (w.0.load(Relaxed), w.1.load(Relaxed) - w.0.load(Relaxed))).collect()
+    WINDOW[..n]
+        .iter()
+        .map(|w| (w.0.load(Relaxed), w.1.load(Relaxed) - w.0.load(Relaxed)))
+        .collect()
 }
 
 /// Takes `[lo, hi)` out of the pieces (a new write covers it).
@@ -214,7 +239,13 @@ fn cut(pieces: &mut Vec<Piece>, lo: u32, hi: u32) {
             return true;
         }
         if p.lo < lo && p.hi > hi {
-            tails.push(Piece { lo: hi, hi: p.hi, at: p.at + (hi - p.lo), req: p.req.clone(), gone: p.gone });
+            tails.push(Piece {
+                lo: hi,
+                hi: p.hi,
+                at: p.at + (hi - p.lo),
+                req: p.req.clone(),
+                gone: p.gone,
+            });
             p.hi = lo;
             return true;
         }
@@ -255,9 +286,16 @@ pub fn begin_write(pages: &[usize]) -> Option<Writing> {
         return None;
     }
     let b = base()?;
-    let idx: Vec<u32> = pages.iter().filter(|&&q| q >= b).map(|&q| index(b, q)).collect();
+    let idx: Vec<u32> = pages
+        .iter()
+        .filter(|&&q| q >= b)
+        .map(|&q| index(b, q))
+        .collect();
     let mut s = state();
-    while idx.iter().any(|i| s.frames.get(i).is_some_and(|f| f.refilling)) {
+    while idx
+        .iter()
+        .any(|i| s.frames.get(i).is_some_and(|f| f.refilling))
+    {
         s = CHANGED.wait(s).unwrap_or_else(|e| e.into_inner());
     }
     for &i in &idx {
@@ -289,9 +327,19 @@ pub fn written(pages: &[usize], offset: usize, len: usize, req: Option<Req>) {
         cut(&mut f.pieces, lo as u32, hi as u32);
         match &req {
             Some(r) => {
-                f.pieces.push(Piece { lo: lo as u32, hi: hi as u32, at: done as u32, req: r.clone(), gone: false });
+                f.pieces.push(Piece {
+                    lo: lo as u32,
+                    hi: hi as u32,
+                    at: done as u32,
+                    req: r.clone(),
+                    gone: false,
+                });
                 f.file = (r.file.min(254) + 1) as u8;
-                f.flags |= if r.options & BCPACK != 0 { F_BC } else { F_PLAIN };
+                f.flags |= if r.options & BCPACK != 0 {
+                    F_BC
+                } else {
+                    F_PLAIN
+                };
             }
             None => f.opaque = true,
         }
@@ -379,14 +427,19 @@ pub fn mapped(q: usize, len: usize) {
     }
     let keys: Vec<u32> = s.frames.range(first..end).map(|(&k, _)| k).collect();
     for k in keys {
-        let Some(f) = s.frames.get_mut(&k) else { continue };
+        let Some(f) = s.frames.get_mut(&k) else {
+            continue;
+        };
         if f.pieces.iter().any(|p| p.gone) {
             GONE.fetch_sub(1, Relaxed);
         }
         if f.writers == 0 {
             s.frames.remove(&k);
         } else {
-            *f = Frame { writers: f.writers, ..Frame::default() };
+            *f = Frame {
+                writers: f.writers,
+                ..Frame::default()
+            };
         }
     }
 }
@@ -402,7 +455,13 @@ static ENSURES: AtomicU64 = AtomicU64::new(0);
 
 /// Who asks [`ensure`]: the arena's wrap, a kept no-copy wrap, the memory
 /// directory's, a kernel read, the in-place fingerprint.
-pub const SITES: [&str; 5] = ["arena slab", "kept buffer", "directory", "kernel read", "fingerprint in place"];
+pub const SITES: [&str; 5] = [
+    "arena slab",
+    "kept buffer",
+    "directory",
+    "kernel read",
+    "fingerprint in place",
+];
 static SITE_ASKED: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 static SITE_PAGES: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 /// Since the last [`refill_times`]: by site, the calls of [`ensure`] that read pages
@@ -439,17 +498,27 @@ pub fn refill_times() -> String {
     if !on() {
         return "file-backed pages: off".to_owned();
     }
-    let mut out = String::from("reads again from files on the asking threads (calls of ensure that read some; pages; ms):");
+    let mut out = String::from(
+        "reads again from files on the asking threads (calls of ensure that read some; pages; ms):",
+    );
     for (i, name) in SITES.iter().enumerate() {
         let n = SITE_REFILL_CALLS[i].swap(0, Relaxed);
         let p = SITE_REFILL_PAGES[i].swap(0, Relaxed);
         let us = SITE_REFILL_US[i].swap(0, Relaxed);
         if n > 0 {
-            let _ = write!(out, " [{name}: {n}, {p} pages, {:.1} ms]", us as f64 / 1000.0);
+            let _ = write!(
+                out,
+                " [{name}: {n}, {p} pages, {:.1} ms]",
+                us as f64 / 1000.0
+            );
         }
     }
     if keep_refilled() {
-        let _ = write!(out, "; kept as read again: {} pages in the last pass", PASS_KEPT.load(Relaxed));
+        let _ = write!(
+            out,
+            "; kept as read again: {} pages in the last pass",
+            PASS_KEPT.load(Relaxed)
+        );
     }
     out
 }
@@ -459,7 +528,11 @@ pub fn refill_times() -> String {
 /// beside the view that are given back (and those beyond them), so that making
 /// the buffer does not read back what nobody asked for.
 pub fn trim(win_lo: usize, page_lo: usize, page_hi: usize, win_hi: usize) -> (usize, usize) {
-    if !on() || GONE.load(Relaxed) == 0 || win_hi <= win_lo || !in_gpu_window(win_lo, win_hi - win_lo) {
+    if !on()
+        || GONE.load(Relaxed) == 0
+        || win_hi <= win_lo
+        || !in_gpu_window(win_lo, win_hi - win_lo)
+    {
         return (win_lo, win_hi);
     }
     let mut lo = (page_lo & !(PAGE64K - 1)).max(win_lo);
@@ -490,7 +563,12 @@ pub fn any_gone(at: usize, len: usize) -> bool {
     let Some(b) = base() else { return false };
     let frames = vm::pool_frames(at, len);
     let s = state();
-    frames.iter().any(|&q| q >= b && s.frames.get(&index(b, q)).is_some_and(|f| f.pieces.iter().any(|p| p.gone)))
+    frames.iter().any(|&q| {
+        q >= b
+            && s.frames
+                .get(&index(b, q))
+                .is_some_and(|f| f.pieces.iter().any(|p| p.gone))
+    })
 }
 
 type Wanted = (u32, usize, Vec<(u32, u32, u32, Arc<Req>)>);
@@ -507,7 +585,9 @@ fn refill(b: usize, pages: &[usize]) -> u64 {
                 continue;
             }
             let i = index(b, q);
-            let Some(f) = s.frames.get_mut(&i) else { continue };
+            let Some(f) = s.frames.get_mut(&i) else {
+                continue;
+            };
             f.touched = t;
             if !f.pieces.iter().any(|p| p.gone) {
                 continue;
@@ -517,7 +597,15 @@ fn refill(b: usize, pages: &[usize]) -> u64 {
                 continue;
             }
             f.refilling = true;
-            mine.push((i, q, f.pieces.iter().filter(|p| p.gone).map(|p| (p.lo, p.hi, p.at, p.req.clone())).collect()));
+            mine.push((
+                i,
+                q,
+                f.pieces
+                    .iter()
+                    .filter(|p| p.gone)
+                    .map(|p| (p.lo, p.hi, p.at, p.req.clone()))
+                    .collect(),
+            ));
         }
         if mine.is_empty() {
             if !busy {
@@ -548,7 +636,13 @@ fn refill(b: usize, pages: &[usize]) -> u64 {
                     Some(out) if out.len() >= *at as usize + n => {
                         // SAFETY: `n` bytes inside the 64 KiB pool page at `q`, which is the
                         // pool's own memory; `refilling` keeps requests and the give-back off it.
-                        unsafe { std::ptr::copy_nonoverlapping(out.as_ptr().add(*at as usize), (q + *lo as usize) as *mut u8, n) };
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                out.as_ptr().add(*at as usize),
+                                (q + *lo as usize) as *mut u8,
+                                n,
+                            )
+                        };
                         bytes += n as u64;
                     }
                     _ => ok = false,
@@ -563,17 +657,26 @@ fn refill(b: usize, pages: &[usize]) -> u64 {
         REFILL_US.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
         s = state();
         for ((i, q, pieces), ok) in mine.iter().zip(good) {
-            let Some(f) = s.frames.get_mut(i) else { continue };
+            let Some(f) = s.frames.get_mut(i) else {
+                continue;
+            };
             f.refilling = false;
             f.refilled |= ok;
             if !ok {
                 // (Said, and not tried again: the bytes stay zero.)
                 if REFILL_FAILED.fetch_add(1, Relaxed) < 8 {
-                    eprintln!("[xhost] file-backed memory: a pool page at {q:#x} could not be read again from its file ({} pieces)", pieces.len());
+                    eprintln!(
+                        "[xhost] file-backed memory: a pool page at {q:#x} could not be read again from its file ({} pieces)",
+                        pieces.len()
+                    );
                 }
             }
             for p in f.pieces.iter_mut() {
-                if p.gone && pieces.iter().any(|x| x.0 == p.lo && x.1 == p.hi && Arc::ptr_eq(&x.3, &p.req)) {
+                if p.gone
+                    && pieces
+                        .iter()
+                        .any(|x| x.0 == p.lo && x.1 == p.hi && Arc::ptr_eq(&x.3, &p.req))
+                {
                     p.gone = false;
                 }
             }
@@ -606,11 +709,29 @@ struct Pass {
 static PASSES: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static DROPPED_RESIDENT: AtomicU64 = AtomicU64::new(0);
-static LAST: Mutex<Pass> = Mutex::new(Pass { shown: 0, no_pieces: 0, opaque: 0, busy: 0, young: 0, blocked: 0, not_texture: 0, untouched: 0, gone_already: 0, dropped: 0, dropped_resident: 0, kept: 0, ms: 0 });
+static LAST: Mutex<Pass> = Mutex::new(Pass {
+    shown: 0,
+    no_pieces: 0,
+    opaque: 0,
+    busy: 0,
+    young: 0,
+    blocked: 0,
+    not_texture: 0,
+    untouched: 0,
+    gone_already: 0,
+    dropped: 0,
+    dropped_resident: 0,
+    kept: 0,
+    ms: 0,
+});
 
 /// Sorted, joined ranges of the backend's names with these codes.
 fn names(all: &[(u8, usize, usize)], pick: impl Fn(u8) -> bool) -> Vec<(usize, usize)> {
-    let mut v: Vec<(usize, usize)> = all.iter().filter(|r| pick(r.0) && r.1 < r.2).map(|r| (r.1, r.2)).collect();
+    let mut v: Vec<(usize, usize)> = all
+        .iter()
+        .filter(|r| pick(r.0) && r.1 < r.2)
+        .map(|r| (r.1, r.2))
+        .collect();
     v.sort_unstable();
     let mut out: Vec<(usize, usize)> = Vec::with_capacity(v.len());
     for (s, e) in v {
@@ -641,12 +762,25 @@ fn in_core(q: usize) -> (usize, usize) {
     if unsafe { libc::mincore(q as *const libc::c_void, PAGE64K, vec.as_mut_ptr().cast()) } != 0 {
         return (0, 0);
     }
-    (vec[..n].iter().filter(|&&v| v & 0x1 != 0).count(), vec[..n].iter().filter(|&&v| v & 0x1 == 0 && v & 0x20 != 0).count())
+    (
+        vec[..n].iter().filter(|&&v| v & 0x1 != 0).count(),
+        vec[..n]
+            .iter()
+            .filter(|&&v| v & 0x1 == 0 && v & 0x20 != 0)
+            .count(),
+    )
 }
 
 /// Why the page at `view` (its GPU-window address) is not to be given back, or
 /// `None` if it may be.
-fn refusal(f: &Frame, view: usize, t: u32, blockers: &[(usize, usize)], textures: &[(usize, usize)], out: &mut Pass) -> bool {
+fn refusal(
+    f: &Frame,
+    view: usize,
+    t: u32,
+    blockers: &[(usize, usize)],
+    textures: &[(usize, usize)],
+    out: &mut Pass,
+) -> bool {
     if f.pieces.is_empty() {
         out.no_pieces += 1;
     } else if f.opaque {
@@ -661,7 +795,9 @@ fn refusal(f: &Frame, view: usize, t: u32, blockers: &[(usize, usize)], textures
         out.kept += 1;
     } else if touches(blockers, view, view + PAGE64K) {
         out.blocked += 1;
-    } else if !f.pieces.iter().filter(|p| !p.gone).all(|p| p.req.options & BCPACK != 0 || holds(textures, view + p.lo as usize, view + p.hi as usize)) {
+    } else if !f.pieces.iter().filter(|p| !p.gone).all(|p| {
+        p.req.options & BCPACK != 0 || holds(textures, view + p.lo as usize, view + p.hi as usize)
+    }) {
         out.not_texture += 1;
     } else {
         return false;
@@ -678,7 +814,9 @@ pub fn pass() {
         return;
     }
     let began = std::time::Instant::now();
-    let all = owners::GPU_OWNERS.get().map_or(Vec::new(), |ranges| ranges());
+    let all = owners::GPU_OWNERS
+        .get()
+        .map_or(Vec::new(), |ranges| ranges());
     let blockers = names(&all, |c| (3..=6).contains(&c) || c >= 13);
     let textures = names(&all, |c| c <= 2);
     let mut out = Pass::default();
@@ -735,7 +873,9 @@ pub fn pass() {
                 if !still.contains(&(q, pool_view, view)) {
                     continue;
                 }
-                let Some(f) = s.frames.get_mut(&index(b, q)) else { continue };
+                let Some(f) = s.frames.get_mut(&index(b, q)) else {
+                    continue;
+                };
                 if refusal(f, view, t, &blockers, &textures, &mut scratch) {
                     continue;
                 }
@@ -780,17 +920,29 @@ pub fn start() {
     }
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
-        let _ = std::thread::Builder::new().name("xhost-filed".into()).spawn(|| {
-            loop {
-                std::thread::sleep(std::time::Duration::from_secs(3));
-                pass();
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("xhost-filed".into())
+            .spawn(|| {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    pass();
+                }
+            });
     });
 }
 
-const VIEWS: [&str; 3] = ["pool view only (free list)", "GPU window only", "shown to the CPU"];
-const KINDS: [&str; 5] = ["no request", "BCPack requests", "other requests", "both", "not recorded"];
+const VIEWS: [&str; 3] = [
+    "pool view only (free list)",
+    "GPU window only",
+    "shown to the CPU",
+];
+const KINDS: [&str; 5] = [
+    "no request",
+    "BCPack requests",
+    "other requests",
+    "both",
+    "not recorded",
+];
 
 /// For the census line: the counters, and (with the owner census) every allocated
 /// pool page by where it is shown, who the backend says owns it, what lies over
@@ -809,7 +961,11 @@ pub fn summary() -> String {
         let _ = write!(
             out,
             "file-backed pages ({}): {} pool pages with records, {} pieces, {} files; {} pages gone now",
-            if on() { "XH_MEM_FILE_BACKED=1" } else { "recording only" },
+            if on() {
+                "XH_MEM_FILE_BACKED=1"
+            } else {
+                "recording only"
+            },
             s.frames.len(),
             pieces,
             s.files.len(),
@@ -846,7 +1002,12 @@ pub fn summary() -> String {
     );
     out.push_str("; reads asked and pages read again by who asked:");
     for (i, name) in SITES.iter().enumerate() {
-        let _ = write!(out, " [{name}: {} asked, {} pages]", SITE_ASKED[i].load(Relaxed), SITE_PAGES[i].load(Relaxed));
+        let _ = write!(
+            out,
+            " [{name}: {} asked, {} pages]",
+            SITE_ASKED[i].load(Relaxed),
+            SITE_PAGES[i].load(Relaxed)
+        );
     }
     if owners::on() {
         out.push_str(&cube());
@@ -856,11 +1017,15 @@ pub fn summary() -> String {
 
 /// The pool's allocated pages by (view, owner, what lies over, file, kind).
 fn cube() -> String {
-    let Some(b) = base() else { return String::new() };
+    let Some(b) = base() else {
+        return String::new();
+    };
     let pools = freed::pools();
     let wins = windows();
     let (physical, _) = vm::owner_maps();
-    let all = owners::GPU_OWNERS.get().map_or(Vec::new(), |ranges| ranges());
+    let all = owners::GPU_OWNERS
+        .get()
+        .map_or(Vec::new(), |ranges| ranges());
     let by_owner: Vec<Vec<(usize, usize)>> = (0..7u8).map(|c| names(&all, |x| x == c)).collect();
     let resident_slabs = names(&all, |c| c == owners::SLAB_RESIDENT);
     let other_slabs = names(&all, |c| c == owners::SLAB_OTHER || c == owners::KEPT);
@@ -877,23 +1042,41 @@ fn cube() -> String {
     }
     views.sort_unstable();
     views.dedup();
-    let in_ranges = |ranges: &[(usize, usize)], a: usize| ranges.iter().any(|r| a >= r.0 && a < r.0 + r.1);
+    let in_ranges =
+        |ranges: &[(usize, usize)], a: usize| ranges.iter().any(|r| a >= r.0 && a < r.0 + r.1);
     // 1. (no lock) every allocated pool page: where it is shown, whose it is, what lies over it.
     let mut pages: Vec<(usize, u8, u8, u8, usize)> = Vec::new();
     for run in phys::allocated_runs() {
         let mut q = run.0;
         while q < run.0 + run.1 {
             let lo = views.partition_point(|v| v.0 < q);
-            let outside: Vec<usize> = views[lo..].iter().take_while(|v| v.0 == q).map(|v| v.1).filter(|&a| !in_ranges(&pools, a)).collect();
+            let outside: Vec<usize> = views[lo..]
+                .iter()
+                .take_while(|v| v.0 == q)
+                .map(|v| v.1)
+                .filter(|&a| !in_ranges(&pools, a))
+                .collect();
             let view = match outside.len() {
                 0 => 0u8,
                 1 if in_ranges(&wins, outside[0]) => 1,
                 _ => 2,
             };
-            let owner = (0..7u8).find(|&c| outside.iter().any(|&a| touches(&by_owner[c as usize], a, a + PAGE64K))).unwrap_or(owners::NONE);
-            let over = if outside.iter().any(|&a| touches(&resident_slabs, a, a + PAGE64K)) {
+            let owner = (0..7u8)
+                .find(|&c| {
+                    outside
+                        .iter()
+                        .any(|&a| touches(&by_owner[c as usize], a, a + PAGE64K))
+                })
+                .unwrap_or(owners::NONE);
+            let over = if outside
+                .iter()
+                .any(|&a| touches(&resident_slabs, a, a + PAGE64K))
+            {
                 1u8
-            } else if outside.iter().any(|&a| touches(&other_slabs, a, a + PAGE64K)) {
+            } else if outside
+                .iter()
+                .any(|&a| touches(&other_slabs, a, a + PAGE64K))
+            {
                 2
             } else {
                 0
@@ -909,23 +1092,39 @@ fn cube() -> String {
         let s = state();
         let noted = pages
             .iter()
-            .map(|&(q, view, _, _, outside)| match s.frames.get(&index(b, q)) {
-                None => (0u8, 0u8, 0u8),
-                Some(f) => {
-                    let kind = if f.flags & F_ADDRESS != 0 || f.opaque { 4 } else { f.flags & 3 };
-                    // What the switch would take (the age left out), and every recorded
-                    // page that only a GPU window shows.
-                    let mut take = 0u8;
-                    if view == 1 && !f.pieces.is_empty() && !f.opaque {
-                        take = 1;
-                        let old = Frame { pieces: f.pieces.clone(), ..Frame::default() };
-                        if !refusal(&old, outside, t.max(age() + 1), &blockers, &textures, &mut scratch) {
-                            take = 2;
+            .map(
+                |&(q, view, _, _, outside)| match s.frames.get(&index(b, q)) {
+                    None => (0u8, 0u8, 0u8),
+                    Some(f) => {
+                        let kind = if f.flags & F_ADDRESS != 0 || f.opaque {
+                            4
+                        } else {
+                            f.flags & 3
+                        };
+                        // What the switch would take (the age left out), and every recorded
+                        // page that only a GPU window shows.
+                        let mut take = 0u8;
+                        if view == 1 && !f.pieces.is_empty() && !f.opaque {
+                            take = 1;
+                            let old = Frame {
+                                pieces: f.pieces.clone(),
+                                ..Frame::default()
+                            };
+                            if !refusal(
+                                &old,
+                                outside,
+                                t.max(age() + 1),
+                                &blockers,
+                                &textures,
+                                &mut scratch,
+                            ) {
+                                take = 2;
+                            }
                         }
+                        (f.file, kind, take)
                     }
-                    (f.file, kind, take)
-                }
-            })
+                },
+            )
             .collect();
         (noted, s.files.clone())
     };
@@ -935,7 +1134,11 @@ fn cube() -> String {
     let n = PAGE64K / 16384;
     for (&(q, view, owner, over, _), &(file, kind, taken)) in pages.iter().zip(&noted) {
         let (resident, packed) = in_core(q);
-        let add = [resident as u64 * 16, packed as u64 * 16, (n - resident - packed) as u64 * 16];
+        let add = [
+            resident as u64 * 16,
+            packed as u64 * 16,
+            (n - resident - packed) as u64 * 16,
+        ];
         let row = rows.entry((view, owner, over, file, kind)).or_default();
         for k in 0..3 {
             row[k] += add[k];
@@ -958,7 +1161,11 @@ fn cube() -> String {
             }
             continue;
         }
-        let name = if file == 0 { "-" } else { files.get(file as usize - 1).map_or("?", |f| f.as_str()) };
+        let name = if file == 0 {
+            "-"
+        } else {
+            files.get(file as usize - 1).map_or("?", |f| f.as_str())
+        };
         let _ = write!(
             out,
             " [{} | {} | {} | {} | {}: {} MB = res {} cmp {} untouched {}]",
@@ -973,7 +1180,14 @@ fn cube() -> String {
             v[2] >> 10
         );
     }
-    let _ = write!(out, " [rows under 4 MB: {} MB = res {} cmp {} untouched {}]", small.iter().sum::<u64>() >> 10, small[0] >> 10, small[1] >> 10, small[2] >> 10);
+    let _ = write!(
+        out,
+        " [rows under 4 MB: {} MB = res {} cmp {} untouched {}]",
+        small.iter().sum::<u64>() >> 10,
+        small[0] >> 10,
+        small[1] >> 10,
+        small[2] >> 10
+    );
     let _ = write!(
         out,
         "; the switch would take (age left out): {} MB = res {} cmp {} untouched {}; every recorded page only a GPU window shows: {} MB = res {} cmp {} untouched {}",
@@ -994,22 +1208,45 @@ mod tests {
     use super::*;
 
     fn piece(lo: u32, hi: u32, at: u32, req: &Arc<Req>) -> Piece {
-        Piece { lo, hi, at, req: req.clone(), gone: false }
+        Piece {
+            lo,
+            hi,
+            at,
+            req: req.clone(),
+            gone: false,
+        }
     }
 
     #[test]
     fn a_new_write_cuts_what_it_covers_out_of_the_older_pieces() {
-        let r = Arc::new(Req { file: 0, options: 0, offset: 0, source_size: 0, intermediate_size: 0, len: 0x10000 });
+        let r = Arc::new(Req {
+            file: 0,
+            options: 0,
+            offset: 0,
+            source_size: 0,
+            intermediate_size: 0,
+            len: 0x10000,
+        });
         // Inside one piece: it is split, the tail's bytes of the request move on.
         let mut p = vec![piece(0x1000, 0x9000, 0x40, &r)];
         cut(&mut p, 0x3000, 0x5000);
         p.sort_by_key(|x| x.lo);
-        assert_eq!(p.iter().map(|x| (x.lo, x.hi, x.at)).collect::<Vec<_>>(), [(0x1000, 0x3000, 0x40), (0x5000, 0x9000, 0x4040)]);
+        assert_eq!(
+            p.iter().map(|x| (x.lo, x.hi, x.at)).collect::<Vec<_>>(),
+            [(0x1000, 0x3000, 0x40), (0x5000, 0x9000, 0x4040)]
+        );
         // Over a piece's end, over one's start, and one covered whole.
-        let mut p = vec![piece(0, 0x2000, 0, &r), piece(0x2000, 0x3000, 0x2000, &r), piece(0x3000, 0x8000, 0x3000, &r)];
+        let mut p = vec![
+            piece(0, 0x2000, 0, &r),
+            piece(0x2000, 0x3000, 0x2000, &r),
+            piece(0x3000, 0x8000, 0x3000, &r),
+        ];
         cut(&mut p, 0x1000, 0x4000);
         p.sort_by_key(|x| x.lo);
-        assert_eq!(p.iter().map(|x| (x.lo, x.hi, x.at)).collect::<Vec<_>>(), [(0, 0x1000, 0), (0x4000, 0x8000, 0x4000)]);
+        assert_eq!(
+            p.iter().map(|x| (x.lo, x.hi, x.at)).collect::<Vec<_>>(),
+            [(0, 0x1000, 0), (0x4000, 0x8000, 0x4000)]
+        );
         // Beside: untouched.
         let mut p = vec![piece(0, 0x1000, 0, &r)];
         cut(&mut p, 0x1000, 0x2000);
@@ -1018,7 +1255,9 @@ mod tests {
 
     #[test]
     fn joined_names_answer_touch_and_hold() {
-        let n = names(&[(0, 10, 20), (1, 20, 30), (5, 0, 100), (0, 50, 60)], |c| c <= 1);
+        let n = names(&[(0, 10, 20), (1, 20, 30), (5, 0, 100), (0, 50, 60)], |c| {
+            c <= 1
+        });
         assert_eq!(n, [(10, 30), (50, 60)]);
         assert!(touches(&n, 29, 40) && !touches(&n, 30, 50) && touches(&n, 0, 11));
         assert!(holds(&n, 12, 28) && !holds(&n, 12, 31) && !holds(&n, 40, 45));

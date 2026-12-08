@@ -45,7 +45,9 @@ fn translated(hash: &str) -> Option<(Result<super::HostShader, crate::ShaderErro
 }
 
 fn runs_in_waves_of_32(hash: &str, what: &str) {
-    let Some((r, wave)) = translated(hash) else { return };
+    let Some((r, wave)) = translated(hash) else {
+        return;
+    };
     if let Err(e) = &r {
         panic!("{what} ({hash}): {e}");
     }
@@ -88,7 +90,10 @@ fn tiled_volumetrics_run_in_waves_of_32() {
 
 #[test]
 fn tiled_volumetrics_of_local_lights_run_in_waves_of_32() {
-    runs_in_waves_of_32("6f225b641c5b0708", "CS_TransmissionVolumetrics_Tiled_LocalLights");
+    runs_in_waves_of_32(
+        "6f225b641c5b0708",
+        "CS_TransmissionVolumetrics_Tiled_LocalLights",
+    );
 }
 
 // Refused before by the converter (waves of 64): the early-out left out, a sampler built

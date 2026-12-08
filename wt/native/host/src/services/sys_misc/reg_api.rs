@@ -26,7 +26,13 @@ pub fn console_mode() -> u32 {
     *V.get_or_init(|| {
         std::env::var("XH_CONSOLE_MODE")
             .ok()
-            .and_then(|s| u32::from_str_radix(s.trim().trim_start_matches("0x").trim_start_matches("0X"), 16).ok())
+            .and_then(|s| {
+                u32::from_str_radix(
+                    s.trim().trim_start_matches("0x").trim_start_matches("0X"),
+                    16,
+                )
+                .ok()
+            })
             .unwrap_or(0x60)
     })
 }
@@ -52,19 +58,28 @@ fn key_exists(path: &str) -> bool {
     if matches!(path, "hkcr" | "hkcu" | "hklm" | "hku") {
         return true;
     }
-    KEYS.iter().any(|k| *k == path || k.starts_with(&format!("{path}\\")))
+    KEYS.iter()
+        .any(|k| *k == path || k.starts_with(&format!("{path}\\")))
 }
 
 fn open_key(hkey: u64, sub: Option<String>, out: *mut u64) -> u32 {
     if out.is_null() {
         return ERROR_INVALID_PARAMETER;
     }
-    let Some(base) = key_path(hkey) else { return ERROR_INVALID_HANDLE };
+    let Some(base) = key_path(hkey) else {
+        return ERROR_INVALID_HANDLE;
+    };
     let sub = sub.unwrap_or_default().to_lowercase();
     let sub = sub.trim_matches('\\');
-    let full = if sub.is_empty() { base } else { format!("{base}\\{sub}") };
+    let full = if sub.is_empty() {
+        base
+    } else {
+        format!("{base}\\{sub}")
+    };
     if !key_exists(&full) {
-        log_once(&format!("reg:{full}"), || format!("[xhost] registry key not found: {full}"));
+        log_once(&format!("reg:{full}"), || {
+            format!("[xhost] registry key not found: {full}")
+        });
         unsafe { out.write_unaligned(0) };
         return ERROR_FILE_NOT_FOUND;
     }
@@ -154,18 +169,58 @@ mod tests {
             let name = w("ConsoleMode");
             let (mut ty, mut sz) = (0u32, 0u32);
             // size query
-            assert_eq!(RegQueryValueExW(k, name.as_ptr(), std::ptr::null_mut(), &mut ty, std::ptr::null_mut(), &mut sz), 0);
+            assert_eq!(
+                RegQueryValueExW(
+                    k,
+                    name.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut ty,
+                    std::ptr::null_mut(),
+                    &mut sz
+                ),
+                0
+            );
             assert_eq!((ty, sz), (4, 4));
             // too small
             let mut buf = [0u8; 4];
             sz = 2;
-            assert_eq!(RegQueryValueExW(k, name.as_ptr(), std::ptr::null_mut(), &mut ty, buf.as_mut_ptr(), &mut sz), 234);
+            assert_eq!(
+                RegQueryValueExW(
+                    k,
+                    name.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut ty,
+                    buf.as_mut_ptr(),
+                    &mut sz
+                ),
+                234
+            );
             assert_eq!(sz, 4);
             sz = 4;
-            assert_eq!(RegQueryValueExW(k, name.as_ptr(), std::ptr::null_mut(), &mut ty, buf.as_mut_ptr(), &mut sz), 0);
+            assert_eq!(
+                RegQueryValueExW(
+                    k,
+                    name.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut ty,
+                    buf.as_mut_ptr(),
+                    &mut sz
+                ),
+                0
+            );
             assert_eq!(u32::from_le_bytes(buf), console_mode());
             // unknown value
-            assert_eq!(RegQueryValueExW(k, w("Nope").as_ptr(), std::ptr::null_mut(), &mut ty, buf.as_mut_ptr(), &mut sz), 2);
+            assert_eq!(
+                RegQueryValueExW(
+                    k,
+                    w("Nope").as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut ty,
+                    buf.as_mut_ptr(),
+                    &mut sz
+                ),
+                2
+            );
             assert_eq!(RegCloseKey(k), 0);
             assert_eq!(RegCloseKey(k), 6);
         }
@@ -175,10 +230,16 @@ mod tests {
     fn unknown_keys() {
         unsafe {
             let mut k = 5u64;
-            assert_eq!(RegOpenKeyExW(HKLM, w(r"Software\Nothing").as_ptr(), 0, 0x20019, &mut k), 2);
+            assert_eq!(
+                RegOpenKeyExW(HKLM, w(r"Software\Nothing").as_ptr(), 0, 0x20019, &mut k),
+                2
+            );
             assert_eq!(k, 0);
             // intermediate key exists, leaf subkey of OEM does not
-            assert_eq!(RegOpenKeyExW(HKLM, w(r"Software\Microsoft").as_ptr(), 0, 0x20019, &mut k), 0);
+            assert_eq!(
+                RegOpenKeyExW(HKLM, w(r"Software\Microsoft").as_ptr(), 0, 0x20019, &mut k),
+                0
+            );
             assert_eq!(RegCloseKey(k), 0);
             assert_eq!(RegOpenKeyW(0x1234, w("x").as_ptr(), &mut k), 6);
         }

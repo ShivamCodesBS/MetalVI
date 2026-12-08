@@ -108,7 +108,18 @@ pub(crate) fn census(words: &[u32], flags: u32) -> [u32; 23] {
 
 /// The census as text: `list:count` for the lists that have tiles.
 pub(crate) fn census_text(n: &[u32; 23]) -> String {
-    let v: Vec<String> = n.iter().enumerate().filter(|(_, c)| **c != 0).map(|(l, c)| if l == 22 { format!("none:{c}") } else { format!("{l}:{c}") }).collect();
+    let v: Vec<String> = n
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| **c != 0)
+        .map(|(l, c)| {
+            if l == 22 {
+                format!("none:{c}")
+            } else {
+                format!("{l}:{c}")
+            }
+        })
+        .collect();
     v.join(" ")
 }
 
@@ -116,9 +127,24 @@ pub(crate) fn census_text(n: &[u32; 23]) -> String {
 /// gets a white corner.
 fn colour(list: Option<u8>) -> [u8; 3] {
     const P: [[u8; 3]; 18] = [
-        [128, 128, 128], [230, 25, 75], [60, 180, 75], [255, 225, 25], [0, 130, 200], [245, 130, 48], [145, 30, 180],
-        [70, 240, 240], [240, 50, 230], [210, 245, 60], [250, 190, 212], [0, 128, 128], [220, 190, 255], [170, 110, 40],
-        [255, 250, 200], [128, 0, 0], [170, 255, 195], [128, 128, 0],
+        [128, 128, 128],
+        [230, 25, 75],
+        [60, 180, 75],
+        [255, 225, 25],
+        [0, 130, 200],
+        [245, 130, 48],
+        [145, 30, 180],
+        [70, 240, 240],
+        [240, 50, 230],
+        [210, 245, 60],
+        [250, 190, 212],
+        [0, 128, 128],
+        [220, 190, 255],
+        [170, 110, 40],
+        [255, 250, 200],
+        [128, 0, 0],
+        [170, 255, 195],
+        [128, 128, 0],
     ];
     list.map_or([0, 0, 0], |l| P[l as usize % 18])
 }
@@ -126,7 +152,12 @@ fn colour(list: Option<u8>) -> [u8; 3] {
 /// A picture of the tiles' raster lists, 16 pixels a tile, as a 24-bit BMP
 /// (list colours above; a white 4-pixel corner on tiles also on a ray list;
 /// grid lines dark). The legend goes to the log with the census.
-pub(crate) fn picture(words: &[u32], across: usize, flags: u32, path: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn picture(
+    words: &[u32],
+    across: usize,
+    flags: u32,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
     if across == 0 {
         return Ok(());
     }
@@ -167,12 +198,24 @@ pub(crate) fn picture(words: &[u32], across: usize, flags: u32, path: &std::path
 /// takes the list named by b27 dword 0 & 31 (240cb516 0xc0); the collector in
 /// `draw.rs` `shadow_no_rays` logs which.
 pub(crate) const RASTER_KERNELS: [(&str, &str); 18] = [
-    ("191ecaed66eea3b1", "Cascades"), ("65de113e23fa4fdd", "Misc"), ("be6ce5d849d51127", "CascadesCB"),
-    ("804b342cb4b9d1e9", "MiscCB"), ("ab5455fc6abb804f", "CascadesAlpha"), ("922e1d0ee1e19a85", "CascadesAlphaCB"),
-    ("31d703207b51549a", "MiscAlpha"), ("240cb516c1af0bc3", "MiscHair"), ("1d44a723bdebbf27", "MiscHairAlpha"),
-    ("ce79e9eba7ae0348", "CascadesPPPC"), ("466ec41d3f9d24c0", "MiscPPPC"), ("20b78ee12ecdb57d", "CascadesCBPPPC"),
-    ("56f3bf2d9388e5a7", "MiscCBPPPC"), ("d7db57731ada919b", "CascadesAlphaPPPC"), ("f133e35efed2a48a", "CascadesAlphaCBPPPC"),
-    ("fa0bd10a35bfef3c", "MiscAlphaPPPC"), ("b4b0427232707598", "MiscHairPPPC"), ("abd7a22106898c66", "MiscHairAlphaPPPC"),
+    ("191ecaed66eea3b1", "Cascades"),
+    ("65de113e23fa4fdd", "Misc"),
+    ("be6ce5d849d51127", "CascadesCB"),
+    ("804b342cb4b9d1e9", "MiscCB"),
+    ("ab5455fc6abb804f", "CascadesAlpha"),
+    ("922e1d0ee1e19a85", "CascadesAlphaCB"),
+    ("31d703207b51549a", "MiscAlpha"),
+    ("240cb516c1af0bc3", "MiscHair"),
+    ("1d44a723bdebbf27", "MiscHairAlpha"),
+    ("ce79e9eba7ae0348", "CascadesPPPC"),
+    ("466ec41d3f9d24c0", "MiscPPPC"),
+    ("20b78ee12ecdb57d", "CascadesCBPPPC"),
+    ("56f3bf2d9388e5a7", "MiscCBPPPC"),
+    ("d7db57731ada919b", "CascadesAlphaPPPC"),
+    ("f133e35efed2a48a", "CascadesAlphaCBPPPC"),
+    ("fa0bd10a35bfef3c", "MiscAlphaPPPC"),
+    ("b4b0427232707598", "MiscHairPPPC"),
+    ("abd7a22106898c66", "MiscHairAlphaPPPC"),
 ];
 
 /// The last frame (`Run::frame`) in which the tiled sun shadow chain ran.

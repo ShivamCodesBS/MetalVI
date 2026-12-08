@@ -34,9 +34,13 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
-use super::bitcode::{Bin, Cast, Const, Module, Op, Rmw, Term, Ty, TypeDef, V, for_each_operand, pred, successors};
+use super::bitcode::{
+    Bin, Cast, Const, Module, Op, Rmw, Term, Ty, TypeDef, V, for_each_operand, pred, successors,
+};
 use super::container::SigElement;
-use super::shader::{ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES, Shader, USER_DATA_SPACE};
+use super::shader::{
+    ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES, Shader, USER_DATA_SPACE,
+};
 use super::{HostShader, ShaderError};
 
 /// What the emitted source depends on besides the program.
@@ -230,7 +234,8 @@ fn unblob(b: &[u8]) -> Result<MslOutput, &'static str> {
     const BAD: &str = "the program has no Metal Shading Language form (not a compute, vertex, pixel or mesh program of the usual path)";
     if let Some(what) = b.strip_prefix(b"XMSE") {
         // (a `ShaderError` carries a static text: the few distinct refusals are kept)
-        static KEPT: std::sync::Mutex<BTreeSet<&'static str>> = std::sync::Mutex::new(BTreeSet::new());
+        static KEPT: std::sync::Mutex<BTreeSet<&'static str>> =
+            std::sync::Mutex::new(BTreeSet::new());
         let what = String::from_utf8_lossy(what);
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         return Err(match kept.get(what.as_ref()) {
@@ -251,7 +256,12 @@ fn unblob(b: &[u8]) -> Result<MslOutput, &'static str> {
     let n = u32_(&mut rest)?;
     let mut root_locations = Vec::new();
     for _ in 0..n {
-        let (a, b_, c, d) = (u32_(&mut rest)?, u32_(&mut rest)?, u32_(&mut rest)?, u32_(&mut rest)?);
+        let (a, b_, c, d) = (
+            u32_(&mut rest)?,
+            u32_(&mut rest)?,
+            u32_(&mut rest)?,
+            u32_(&mut rest)?,
+        );
         let (lo, hi) = (u32_(&mut rest)?, u32_(&mut rest)?);
         root_locations.push((a, b_, c, d, u64::from(lo) | u64::from(hi) << 32));
     }
@@ -267,7 +277,10 @@ fn unblob(b: &[u8]) -> Result<MslOutput, &'static str> {
 /// Translates the vertex, pixel, compute or mesh program of a console shader container to
 /// Metal Shading Language: [`super::translate`] with the source in place of the DXIL (the
 /// returned `HostShader` has none).
-pub fn translate_msl(container: &[u8], config: &MslConfig) -> Result<(HostShader, MslOutput), ShaderError> {
+pub fn translate_msl(
+    container: &[u8],
+    config: &MslConfig,
+) -> Result<(HostShader, MslOutput), ShaderError> {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -527,7 +540,9 @@ fn flow(m: &Module) -> R<Flow> {
         for &v in succs(u).iter() {
             if number[v] <= number[u] {
                 if !dominates(&tree.idom, &number, v, u) {
-                    return Err("control flow that is not reducible, which the MSL emitter does not print");
+                    return Err(
+                        "control flow that is not reducible, which the MSL emitter does not print",
+                    );
                 }
                 header[v] = true;
                 latches.entry(v).or_default().push(u);
@@ -656,7 +671,11 @@ fn flow(m: &Module) -> R<Flow> {
     let mut kids_in = vec![Vec::new(); n];
     let mut kids_out = vec![Vec::new(); n];
     for &x in &tree.order {
-        let mut kids: Vec<usize> = tree.children[x].iter().copied().filter(|&c| merge[c]).collect();
+        let mut kids: Vec<usize> = tree.children[x]
+            .iter()
+            .copied()
+            .filter(|&c| merge[c])
+            .collect();
         kids.sort_by_key(|&c| pos[c]);
         for c in kids {
             if header[x] && !bodies[index_of_header[x]].1[c] {
@@ -695,10 +714,20 @@ fn flow(m: &Module) -> R<Flow> {
     let mut real = vec![false; n];
     for &v in &tree.order {
         if merge[v] {
-            real[v] = tree.preds[v].iter().any(|&p| number[v] > number[p] && fall[p] != Some(v));
+            real[v] = tree.preds[v]
+                .iter()
+                .any(|&p| number[v] > number[p] && fall[p] != Some(v));
         }
     }
-    Ok(Flow { pos, merge, header, kids_in, kids_out, fall, real })
+    Ok(Flow {
+        pos,
+        merge,
+        header,
+        kids_in,
+        kids_out,
+        fall,
+        real,
+    })
 }
 
 const XYZW: [&str; 4] = ["x", "y", "z", "w"];
@@ -727,7 +756,11 @@ pub(super) fn user_name(e: &SigElement) -> String {
 /// The field of a signature element in a stage structure; a one-column element has no
 /// component.
 fn field(prefix: &str, id: usize, e: &SigElement, col: usize) -> String {
-    if e.cols <= 1 { format!("{prefix}{id}") } else { format!("{prefix}{id}.{}", XYZW[col.min(3)]) }
+    if e.cols <= 1 {
+        format!("{prefix}{id}")
+    } else {
+        format!("{prefix}{id}.{}", XYZW[col.min(3)])
+    }
 }
 
 /// A fragment input's interpolation (DXIL's mode) as MSL attributes after its name.
@@ -790,7 +823,11 @@ impl<'a> Em<'a> {
             (Const::Int(x), _) => format!("{}u", *x as u32),
             (Const::Float(bits), _) => {
                 let f = f32::from_bits(*bits);
-                if f.is_finite() { format!("{f:?}f") } else { format!("as_type<float>({bits:#x}u)") }
+                if f.is_finite() {
+                    format!("{f:?}f")
+                } else {
+                    format!("as_type<float>({bits:#x}u)")
+                }
             }
             (_, TypeDef::Float) => "0.0f".to_owned(),
             (_, TypeDef::Int(1)) => "false".to_owned(),
@@ -845,29 +882,49 @@ impl<'a> Em<'a> {
 
     /// A handle value's source and annotation.
     fn handle(&mut self, v: V) -> R<Handle> {
-        let V::Inst(i) = v else { return Err("a resource handle that is not made by the program") };
+        let V::Inst(i) = v else {
+            return Err("a resource handle that is not made by the program");
+        };
         if let Some(h) = self.handles.get(&i) {
             return Ok(*h);
         }
         let Op::Call(f, args) = &self.m.insts[i as usize].op else {
-            return Err("a resource handle chosen at run time, which the MSL emitter does not print");
+            return Err(
+                "a resource handle chosen at run time, which the MSL emitter does not print",
+            );
         };
         let h = match self.m.funcs[*f as usize].name.as_str() {
             "dx.op.annotateHandle" => {
                 let base = self.handle(args[1])?;
-                let props = self.aggregate(args[2]).ok_or("resource properties that are not constant")?;
-                Handle { source: base.source, props0: props.first().copied().unwrap_or(0) as u32, props1: props.get(1).copied().unwrap_or(0) as u32 }
+                let props = self
+                    .aggregate(args[2])
+                    .ok_or("resource properties that are not constant")?;
+                Handle {
+                    source: base.source,
+                    props0: props.first().copied().unwrap_or(0) as u32,
+                    props1: props.get(1).copied().unwrap_or(0) as u32,
+                }
             }
             "dx.op.createHandleFromHeap" => {
                 let sampler = self.m.int_value(args[2]).unwrap_or(0) != 0;
-                Handle { source: Source::Heap { index: args[1], sampler }, props0: 0, props1: 0 }
+                Handle {
+                    source: Source::Heap {
+                        index: args[1],
+                        sampler,
+                    },
+                    props0: 0,
+                    props1: 0,
+                }
             }
             "dx.op.createHandleFromBinding" => {
-                let bind = self.aggregate(args[1]).ok_or("a resource binding that is not constant")?;
+                let bind = self
+                    .aggregate(args[1])
+                    .ok_or("a resource binding that is not constant")?;
                 if bind.len() < 4 {
                     return Err("a resource binding of an unknown shape");
                 }
-                let (register, space, class) = (bind[0] as u32, bind[2] as u32, bind[3] as u32 & 0xff);
+                let (register, space, class) =
+                    (bind[0] as u32, bind[2] as u32, bind[3] as u32 & 0xff);
                 let source = match (class, space) {
                     (2, USER_DATA_SPACE) if register == 0 => Source::UserData,
                     (2, ROOT_CBV_SPACE) => Source::RootCbv(register as u8),
@@ -876,9 +933,17 @@ impl<'a> Em<'a> {
                     (3, SAMPLER_SPACE) => Source::StaticSampler(register),
                     _ => return Err("a resource binding the MSL emitter does not know"),
                 };
-                Handle { source, props0: 0, props1: 0 }
+                Handle {
+                    source,
+                    props0: 0,
+                    props1: 0,
+                }
             }
-            _ => return Err("a resource handle chosen at run time, which the MSL emitter does not print"),
+            _ => {
+                return Err(
+                    "a resource handle chosen at run time, which the MSL emitter does not print",
+                );
+            }
         };
         self.handles.insert(i, h);
         Ok(h)
@@ -886,13 +951,22 @@ impl<'a> Em<'a> {
 
     fn aggregate(&self, v: V) -> Option<Vec<i64>> {
         let V::Const(c) = v else { return None };
-        let Const::Aggregate(elems) = &self.m.consts[c as usize].1 else { return None };
-        elems.iter().map(|&id| self.m.int_value(V::Const(id))).collect()
+        let Const::Aggregate(elems) = &self.m.consts[c as usize].1 else {
+            return None;
+        };
+        elems
+            .iter()
+            .map(|&id| self.m.int_value(V::Const(id)))
+            .collect()
     }
 
     /// Whether a root view is bound as a one-entry table.
     fn as_table(&self, uav: bool, slot: u8) -> bool {
-        let ours = if uav { slot == SLOT_FAULTS } else { slot == SLOT_STRIDES || slot == SLOT_MEMORY };
+        let ours = if uav {
+            slot == SLOT_FAULTS
+        } else {
+            slot == SLOT_STRIDES || slot == SLOT_MEMORY
+        };
         self.cfg.root_views_tables && !ours
     }
 
@@ -903,7 +977,15 @@ impl<'a> Em<'a> {
         let mut offset = 0u32;
         let dwords = s.user_data.next_multiple_of(4);
         if dwords > 0 {
-            self.top.push(Top { decl: format!("uint ud[{dwords}];"), kind: 1, space: USER_DATA_SPACE, slot: 0, offset, size: dwords * 4, type_name: "Constant" });
+            self.top.push(Top {
+                decl: format!("uint ud[{dwords}];"),
+                kind: 1,
+                space: USER_DATA_SPACE,
+                slot: 0,
+                offset,
+                size: dwords * 4,
+                type_name: "Constant",
+            });
             offset += dwords * 4;
         }
         for (kind, slots) in [(2u32, &s.root_cbvs), (3, &s.root_srvs), (4, &s.root_uavs)] {
@@ -916,12 +998,28 @@ impl<'a> Em<'a> {
                     (_, false) => (format!("device uchar *uv{slot};"), "UAV"),
                     (_, true) => (format!("constant _Buf *ut{slot};"), "Table"),
                 };
-                self.top.push(Top { decl, kind: if table { 0 } else { kind }, space: ROOT_CBV_SPACE, slot: u32::from(slot), offset, size: 8, type_name });
+                self.top.push(Top {
+                    decl,
+                    kind: if table { 0 } else { kind },
+                    space: ROOT_CBV_SPACE,
+                    slot: u32::from(slot),
+                    offset,
+                    size: 8,
+                    type_name,
+                });
                 offset += 8;
             }
         }
         if s.samplers > 0 {
-            self.top.push(Top { decl: "constant _Smp *ss;".to_owned(), kind: 0, space: u32::MAX, slot: u32::MAX, offset, size: 8, type_name: "Table" });
+            self.top.push(Top {
+                decl: "constant _Smp *ss;".to_owned(),
+                kind: 0,
+                space: u32::MAX,
+                slot: u32::MAX,
+                offset,
+                size: 8,
+                type_name: "Table",
+            });
         }
     }
 
@@ -936,7 +1034,14 @@ impl<'a> Em<'a> {
                     self.reads(x, f);
                 }
             }
-            Op::Call(func, args) if matches!(self.m.funcs[*func as usize].name.as_str(), "dx.op.annotateHandle" | "dx.op.createHandleFromHeap" | "dx.op.createHandleFromBinding") => {
+            Op::Call(func, args)
+                if matches!(
+                    self.m.funcs[*func as usize].name.as_str(),
+                    "dx.op.annotateHandle"
+                        | "dx.op.createHandleFromHeap"
+                        | "dx.op.createHandleFromBinding"
+                ) =>
+            {
                 for &x in &args[1..] {
                     self.reads(x, f);
                 }
@@ -974,7 +1079,9 @@ impl<'a> Em<'a> {
                 if !self.live[i as usize] {
                     continue;
                 }
-                for_each_operand(&m.insts[i as usize].op, |v| self.reads(v, &mut |j| hoisted[j as usize] |= home[j as usize] != b));
+                for_each_operand(&m.insts[i as usize].op, |v| {
+                    self.reads(v, &mut |j| hoisted[j as usize] |= home[j as usize] != b)
+                });
             }
             if let Some(Term::CondBr(c, _, _)) = block.term {
                 self.reads(c, &mut |j| hoisted[j as usize] |= home[j as usize] != b);
@@ -999,8 +1106,15 @@ impl<'a> Em<'a> {
                         "waveGetLaneIndex" => uses.lane = true,
                         "primitiveID" => uses.prim = true,
                         "loadInput" => {
-                            let id = m.int_value(args[1]).ok_or("an input chosen at run time")? as usize;
-                            match self.s.inputs.get(id).ok_or("an input the signature does not have")?.kind {
+                            let id =
+                                m.int_value(args[1]).ok_or("an input chosen at run time")? as usize;
+                            match self
+                                .s
+                                .inputs
+                                .get(id)
+                                .ok_or("an input the signature does not have")?
+                                .kind
+                            {
                                 1 => uses.vid = true,
                                 2 => uses.iid = true,
                                 10 => uses.prim = true,
@@ -1061,7 +1175,11 @@ impl<'a> Em<'a> {
                         Brk::Loop(_) => self.line("while (true) {"),
                     }
                     self.indent += 1;
-                    self.ctx.push(Ctx { kind, crossing: BTreeSet::new(), targeted: false });
+                    self.ctx.push(Ctx {
+                        kind,
+                        crossing: BTreeSet::new(),
+                        targeted: false,
+                    });
                 }
                 Act::Close(kind) => {
                     match kind {
@@ -1076,13 +1194,20 @@ impl<'a> Em<'a> {
                             self.line("}");
                         }
                     }
-                    let closed = self.ctx.pop().ok_or("a construct closed that was not open")?;
+                    let closed = self
+                        .ctx
+                        .pop()
+                        .ok_or("a construct closed that was not open")?;
                     debug_assert!(closed.kind == kind);
                     let mut leave = Vec::new();
                     for id in closed.crossing {
                         match self.ctx.last() {
-                            Some(outer) if matches!(outer.kind, Brk::Loop(_)) && outer.kind.id() == id => {
-                                self.line(&format!("if (_jmp == {id}u) {{ _jmp = 0u; continue; }}"));
+                            Some(outer)
+                                if matches!(outer.kind, Brk::Loop(_)) && outer.kind.id() == id =>
+                            {
+                                self.line(&format!(
+                                    "if (_jmp == {id}u) {{ _jmp = 0u; continue; }}"
+                                ));
                             }
                             Some(_) => leave.push(format!("_jmp == {id}u")),
                             None => return Err("a jump out of the function's outermost construct"),
@@ -1151,7 +1276,11 @@ impl<'a> Em<'a> {
             Stage::Compute | Stage::Mesh => "return;",
             Stage::Vertex => "return _out;",
             Stage::Fragment => {
-                if self.fragment_outputs() { "return _out;" } else { "return;" }
+                if self.fragment_outputs() {
+                    "return _out;"
+                } else {
+                    "return;"
+                }
             }
         }
     }
@@ -1163,7 +1292,11 @@ impl<'a> Em<'a> {
         };
         let top = self.ctx.len() - 1;
         if at == top {
-            self.line(if matches!(target, Brk::Loop(_)) { "continue;" } else { "break;" });
+            self.line(if matches!(target, Brk::Loop(_)) {
+                "continue;"
+            } else {
+                "break;"
+            });
             return Ok(());
         }
         let id = target.id();
@@ -1185,7 +1318,9 @@ impl<'a> Em<'a> {
             if !self.live[p as usize] {
                 continue;
             }
-            let Op::Phi(incoming) = &self.m.insts[p as usize].op else { continue };
+            let Op::Phi(incoming) = &self.m.insts[p as usize].op else {
+                continue;
+            };
             // (two edges from one block bring the same value)
             if let Some(&(v, _)) = incoming.iter().find(|x| x.1 == from)
                 && v != V::Inst(p)
@@ -1196,7 +1331,9 @@ impl<'a> Em<'a> {
         }
         // A phi that another copy of this edge reads keeps its old value until all are read.
         let targets: BTreeSet<u32> = copies.iter().map(|c| c.0).collect();
-        let staged = copies.iter().any(|&(p, v)| matches!(v, V::Inst(i) if i != p && targets.contains(&i)));
+        let staged = copies
+            .iter()
+            .any(|&(p, v)| matches!(v, V::Inst(i) if i != p && targets.contains(&i)));
         if staged {
             let mut names = Vec::new();
             for &(p, v) in &copies {
@@ -1264,10 +1401,20 @@ impl<'a> Em<'a> {
                             // (the console's division by zero gives all ones)
                             Bin::UDiv => format!("({y} == 0 ? {t}(~0) : {t}({x} / {y}))"),
                             Bin::URem => format!("({y} == 0 ? {t}(~0) : {t}({x} % {y}))"),
-                            Bin::SDiv if constant && m.int_value(*b) != Some(-1) => format!("({} / {})", self.signed(*a), self.signed(*b)),
-                            Bin::SDiv => return Err("a signed division by a number not known, which the MSL emitter does not print"),
+                            Bin::SDiv if constant && m.int_value(*b) != Some(-1) => {
+                                format!("({} / {})", self.signed(*a), self.signed(*b))
+                            }
+                            Bin::SDiv => {
+                                return Err(
+                                    "a signed division by a number not known, which the MSL emitter does not print",
+                                );
+                            }
                         };
-                        if bits == 32 || bits == 64 { format!("{t}{wide}") } else { format!("{t}({wide})") }
+                        if bits == 32 || bits == 64 {
+                            format!("{t}{wide}")
+                        } else {
+                            format!("{t}({wide})")
+                        }
                     }
                     _ => return Err("an operation on a type the MSL emitter does not print"),
                 };
@@ -1346,7 +1493,11 @@ impl<'a> Em<'a> {
             }
             Op::Load(p) => {
                 let (place, shared) = self.place(*p)?;
-                let expr = if shared && self.uses.lds_atomic { format!("atomic_load_explicit(&{place}, memory_order_relaxed)") } else { place };
+                let expr = if shared && self.uses.lds_atomic {
+                    format!("atomic_load_explicit(&{place}, memory_order_relaxed)")
+                } else {
+                    place
+                };
                 self.set(i, &expr)
             }
             Op::Store(p, v) => {
@@ -1356,7 +1507,9 @@ impl<'a> Em<'a> {
                 }
                 let v = self.val(*v);
                 if self.uses.lds_atomic {
-                    self.line(&format!("atomic_store_explicit(&{place}, {v}, memory_order_relaxed);"));
+                    self.line(&format!(
+                        "atomic_store_explicit(&{place}, {v}, memory_order_relaxed);"
+                    ));
                 } else {
                     self.line(&format!("{place} = {v};"));
                 }
@@ -1381,7 +1534,9 @@ impl<'a> Em<'a> {
                     Rmw::UMin => ("atomic_fetch_min_explicit", false),
                 };
                 let expr = if signed {
-                    format!("uint({name}(reinterpret_cast<threadgroup atomic_int *>(&{place}), int({v}), memory_order_relaxed))")
+                    format!(
+                        "uint({name}(reinterpret_cast<threadgroup atomic_int *>(&{place}), int({v}), memory_order_relaxed))"
+                    )
                 } else {
                     format!("{name}(&{place}, {v}, memory_order_relaxed)")
                 };
@@ -1410,24 +1565,39 @@ impl<'a> Em<'a> {
         let (g, index) = match p {
             V::Global(g) => (g, "0u".to_owned()),
             V::Inst(i) => match &self.m.insts[i as usize].op {
-                Op::Gep(_, V::Global(g), idx) => (*g, self.val(*idx.last().ok_or("an address without an index")?)),
+                Op::Gep(_, V::Global(g), idx) => (
+                    *g,
+                    self.val(*idx.last().ok_or("an address without an index")?),
+                ),
                 _ => return Err("an address that is not an element of a table"),
             },
             _ => return Err("an address that is not an element of a table"),
         };
         let shared = self.m.globals[g as usize].init.is_none();
-        Ok((format!("{}{g}[{index}]", if shared { "_l" } else { "_g" }), shared))
+        Ok((
+            format!("{}{g}[{index}]", if shared { "_l" } else { "_g" }),
+            shared,
+        ))
     }
 
     /// A buffer a handle names: its address and, where the binding has one, its length.
     fn buffer(&mut self, h: &Handle) -> R<(String, Option<String>)> {
         Ok(match h.source {
             Source::RootCbv(slot) => (format!("_ab.cb{slot}"), None),
-            Source::RootSrv(slot) if self.as_table(false, slot) => (format!("_ab.st{slot}->p"), Some(format!("_ab.st{slot}->meta"))),
+            Source::RootSrv(slot) if self.as_table(false, slot) => (
+                format!("_ab.st{slot}->p"),
+                Some(format!("_ab.st{slot}->meta")),
+            ),
             Source::RootSrv(slot) => (format!("_ab.sv{slot}"), None),
-            Source::RootUav(slot) if self.as_table(true, slot) => (format!("_ab.ut{slot}->p"), Some(format!("_ab.ut{slot}->meta"))),
+            Source::RootUav(slot) if self.as_table(true, slot) => (
+                format!("_ab.ut{slot}->p"),
+                Some(format!("_ab.ut{slot}->meta")),
+            ),
             Source::RootUav(slot) => (format!("_ab.uv{slot}"), None),
-            Source::Heap { index, sampler: false } => {
+            Source::Heap {
+                index,
+                sampler: false,
+            } => {
                 let b = self.fresh("b");
                 let index = self.val(index);
                 self.line(&format!("constant _Buf *{b} = _BUF({index});"));
@@ -1439,7 +1609,11 @@ impl<'a> Em<'a> {
 
     /// One dword at byte `offset` + 4 `k` of a buffer.
     fn load(&self, buffer: &(String, Option<String>), offset: &str, k: u32) -> String {
-        let at = if k == 0 { offset.to_owned() } else { format!("{offset} + {}u", 4 * k) };
+        let at = if k == 0 {
+            offset.to_owned()
+        } else {
+            format!("{offset} + {}u", 4 * k)
+        };
         match (&buffer.1, self.cfg.bounds_check) {
             (Some(len), true) => format!("_ldc({}, {len}, {at})", buffer.0),
             _ => format!("_ld({}, {at})", buffer.0),
@@ -1449,7 +1623,11 @@ impl<'a> Em<'a> {
     /// The byte offset of an access by (index, offset) through `h`.
     fn offset(&self, h: &Handle, a: V, b: V) -> String {
         if h.kind() == 12 && h.props1 != 0 {
-            let within = if self.is_undef(b) { "0u".to_owned() } else { self.val(b) };
+            let within = if self.is_undef(b) {
+                "0u".to_owned()
+            } else {
+                self.val(b)
+            };
             format!("({} * {}u + {within})", self.val(a), h.props1)
         } else {
             self.val(a)
@@ -1458,7 +1636,11 @@ impl<'a> Em<'a> {
 
     /// A texture a handle names, as an expression of the type the access needs.
     fn texture(&mut self, h: &Handle, depth: bool) -> R<String> {
-        let Source::Heap { index, sampler: false } = h.source else {
+        let Source::Heap {
+            index,
+            sampler: false,
+        } = h.source
+        else {
             return Err("a texture that is not in the view heap");
         };
         let kind = h.kind();
@@ -1486,16 +1668,29 @@ impl<'a> Em<'a> {
             (false, 3 | 8 | 10) => "read",
             (false, _) => "sample",
         };
-        let alias = format!("_T{name}{}{}", if elem == "ulong" { "l" } else { &elem[..1] }, if access == "read_write" { "w" } else { &access[..1] });
+        let alias = format!(
+            "_T{name}{}{}",
+            if elem == "ulong" { "l" } else { &elem[..1] },
+            if access == "read_write" {
+                "w"
+            } else {
+                &access[..1]
+            }
+        );
         let elem = if depth { "float" } else { elem };
-        self.aliases.entry(alias.clone()).or_insert_with(|| format!("{base}<{elem}, access::{access}>"));
+        self.aliases
+            .entry(alias.clone())
+            .or_insert_with(|| format!("{base}<{elem}, access::{access}>"));
         Ok(format!("_TEX({alias}, {})", self.val(index)))
     }
 
     fn sampler(&self, h: &Handle) -> R<String> {
         Ok(match h.source {
             Source::StaticSampler(n) => format!("_ab.ss[{n}].s"),
-            Source::Heap { index, sampler: true } => format!("_SMP({})", self.val(index)),
+            Source::Heap {
+                index,
+                sampler: true,
+            } => format!("_SMP({})", self.val(index)),
             _ => return Err("a sampler that is neither immediate nor in the sampler heap"),
         })
     }
@@ -1505,7 +1700,15 @@ impl<'a> Em<'a> {
         let parts: Vec<String> = vs
             .iter()
             .map(|&v| {
-                let x = if self.is_undef(v) { if self.is_float(v) { "0.0f".to_owned() } else { "0u".to_owned() } } else { self.val(v) };
+                let x = if self.is_undef(v) {
+                    if self.is_float(v) {
+                        "0.0f".to_owned()
+                    } else {
+                        "0u".to_owned()
+                    }
+                } else {
+                    self.val(v)
+                };
                 match (self.is_float(v), elem) {
                     (true, "float") | (false, "uint") => x,
                     (true, _) => format!("as_type<{elem}>({x})"),
@@ -1528,7 +1731,10 @@ impl<'a> Em<'a> {
 
     /// Texel offsets as an argument, if any is not zero.
     fn offsets(&self, vs: &[V]) -> Option<String> {
-        if vs.iter().all(|&v| self.is_undef(v) || self.m.int_value(v) == Some(0)) {
+        if vs
+            .iter()
+            .all(|&v| self.is_undef(v) || self.m.int_value(v) == Some(0))
+        {
             return None;
         }
         let parts: Vec<String> = vs
@@ -1544,7 +1750,8 @@ impl<'a> Em<'a> {
 
     /// A value given: not undefined, and not the constant 0.
     fn given(&self, v: V) -> bool {
-        !self.is_undef(v) && !matches!(v, V::Const(c) if matches!(self.m.consts[c as usize].1, Const::Float(0)))
+        !self.is_undef(v)
+            && !matches!(v, V::Const(c) if matches!(self.m.consts[c as usize].1, Const::Float(0)))
     }
 
     fn sample(&mut self, i: usize, base: &str, args: &[V]) -> R<()> {
@@ -1569,7 +1776,11 @@ impl<'a> Em<'a> {
         };
         if base == "calculateLOD" {
             let clamped = self.m.int_value(args[6]).unwrap_or(1) != 0;
-            let f = if clamped { "calculate_clamped_lod" } else { "calculate_unclamped_lod" };
+            let f = if clamped {
+                "calculate_clamped_lod"
+            } else {
+                "calculate_unclamped_lod"
+            };
             return self.set(i, &format!("{t}.{f}({s}, {coord})"));
         }
         let offset_args = match kind {
@@ -1577,41 +1788,92 @@ impl<'a> Em<'a> {
             4 => 3,
             _ => 0,
         };
-        let offset = if offset_args > 0 { self.offsets(&args[7..7 + offset_args]) } else { None };
-        let with_offset = offset.as_ref().map(|o| format!(", {o}")).unwrap_or_default();
+        let offset = if offset_args > 0 {
+            self.offsets(&args[7..7 + offset_args])
+        } else {
+            None
+        };
+        let with_offset = offset
+            .as_ref()
+            .map(|o| format!(", {o}"))
+            .unwrap_or_default();
         // (1D textures have one level)
         let levels = !matches!(kind, 1 | 6);
-        let clamp = |e: &Self, at: usize| if levels && e.given(args[at]) { format!(", min_lod_clamp({})", e.val(args[at])) } else { String::new() };
+        let clamp = |e: &Self, at: usize| {
+            if levels && e.given(args[at]) {
+                format!(", min_lod_clamp({})", e.val(args[at]))
+            } else {
+                String::new()
+            }
+        };
         let call = match base {
-            "sample" => format!("{t}.sample({s}, {coord}{array}{}{with_offset})", clamp(self, 10)),
+            "sample" => format!(
+                "{t}.sample({s}, {coord}{array}{}{with_offset})",
+                clamp(self, 10)
+            ),
             "sampleBias" => {
-                let bias = if levels { format!(", bias({})", self.val(args[10])) } else { String::new() };
-                format!("{t}.sample({s}, {coord}{array}{bias}{}{with_offset})", clamp(self, 11))
+                let bias = if levels {
+                    format!(", bias({})", self.val(args[10]))
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{t}.sample({s}, {coord}{array}{bias}{}{with_offset})",
+                    clamp(self, 11)
+                )
             }
             "sampleLevel" => {
-                let level = if levels { format!(", level({})", self.val(args[10])) } else { String::new() };
+                let level = if levels {
+                    format!(", level({})", self.val(args[10]))
+                } else {
+                    String::new()
+                };
                 format!("{t}.sample({s}, {coord}{array}{level}{with_offset})")
             }
             "sampleGrad" => {
                 let g: Vec<String> = args[10..16].iter().map(|&v| self.val(v)).collect();
                 let gradient = match kind {
-                    2 | 7 => format!("gradient2d(float2({}, {}), float2({}, {}))", g[0], g[1], g[3], g[4]),
-                    4 => format!("gradient3d(float3({}, {}, {}), float3({}, {}, {}))", g[0], g[1], g[2], g[3], g[4], g[5]),
-                    5 | 9 => format!("gradientcube(float3({}, {}, {}), float3({}, {}, {}))", g[0], g[1], g[2], g[3], g[4], g[5]),
-                    _ => return Err("a sample with gradients of a texture shape the MSL emitter does not know"),
+                    2 | 7 => format!(
+                        "gradient2d(float2({}, {}), float2({}, {}))",
+                        g[0], g[1], g[3], g[4]
+                    ),
+                    4 => format!(
+                        "gradient3d(float3({}, {}, {}), float3({}, {}, {}))",
+                        g[0], g[1], g[2], g[3], g[4], g[5]
+                    ),
+                    5 | 9 => format!(
+                        "gradientcube(float3({}, {}, {}), float3({}, {}, {}))",
+                        g[0], g[1], g[2], g[3], g[4], g[5]
+                    ),
+                    _ => {
+                        return Err(
+                            "a sample with gradients of a texture shape the MSL emitter does not know",
+                        );
+                    }
                 };
-                format!("{t}.sample({s}, {coord}{array}, {gradient}{}{with_offset})", clamp(self, 16))
+                format!(
+                    "{t}.sample({s}, {coord}{array}, {gradient}{}{with_offset})",
+                    clamp(self, 16)
+                )
             }
             "sampleCmp" | "sampleCmpLevelZero" => {
                 let reference = self.val(args[10]);
-                let level = if base == "sampleCmpLevelZero" { ", level(0)" } else { "" };
-                format!("float4({t}.sample_compare({s}, {coord}{array}, {reference}{level}{with_offset}))")
+                let level = if base == "sampleCmpLevelZero" {
+                    ", level(0)"
+                } else {
+                    ""
+                };
+                format!(
+                    "float4({t}.sample_compare({s}, {coord}{array}, {reference}{level}{with_offset}))"
+                )
             }
             "textureGather" => {
                 let component = XYZW[(self.m.int_value(args[9]).unwrap_or(0) as usize).min(3)];
                 match kind {
                     2 | 7 => {
-                        let offset = self.offsets(&args[7..9]).unwrap_or_else(|| "int2(0)".to_owned());
+                        let offset = self
+                            .offsets(&args[7..9])
+                            .unwrap_or_else(|| "int2(0)".to_owned());
                         format!("{t}.gather({s}, {coord}{array}, {offset}, component::{component})")
                     }
                     5 | 9 => format!("{t}.gather({s}, {coord}{array}, component::{component})"),
@@ -1635,12 +1897,19 @@ impl<'a> Em<'a> {
         match base {
             "createHandleFromBinding" | "createHandleFromHeap" | "annotateHandle" => Ok(()),
             "threadIdInGroup" | "groupId" | "threadId" => {
-                let c = XYZW[(m.int_value(args[1]).ok_or("a thread id's component chosen at run time")? as usize).min(2)];
+                let c = XYZW[(m
+                    .int_value(args[1])
+                    .ok_or("a thread id's component chosen at run time")?
+                    as usize)
+                    .min(2)];
                 let expr = match base {
                     "threadIdInGroup" => format!("_lid.{c}"),
                     "groupId" => format!("_gid.{c}"),
                     _ => {
-                        let size = self.s.threads.ok_or("a thread id outside a compute program")?;
+                        let size = self
+                            .s
+                            .threads
+                            .ok_or("a thread id outside a compute program")?;
                         let k = XYZW.iter().position(|x| *x == c).unwrap_or(0);
                         format!("(_gid.{c} * {}u + _lid.{c})", size[k])
                     }
@@ -1653,9 +1922,24 @@ impl<'a> Em<'a> {
             "primitiveID" => self.set(i, "_prim"),
             "waveAnyTrue" => self.set(i, &format!("simd_any({})", self.val(args[1]))),
             "waveAllTrue" => self.set(i, &format!("simd_all({})", self.val(args[1]))),
-            "waveActiveBallot" => self.set(i, &format!("_U4{{uint(ulong(simd_ballot({}))), 0u, 0u, 0u}}", self.val(args[1]))),
-            "waveReadLaneFirst" => self.set(i, &format!("simd_broadcast_first({})", self.val(args[1]))),
-            "waveReadLaneAt" => self.set(i, &format!("simd_shuffle({}, ushort({}))", self.val(args[1]), self.val(args[2]))),
+            "waveActiveBallot" => self.set(
+                i,
+                &format!(
+                    "_U4{{uint(ulong(simd_ballot({}))), 0u, 0u, 0u}}",
+                    self.val(args[1])
+                ),
+            ),
+            "waveReadLaneFirst" => {
+                self.set(i, &format!("simd_broadcast_first({})", self.val(args[1])))
+            }
+            "waveReadLaneAt" => self.set(
+                i,
+                &format!(
+                    "simd_shuffle({}, ushort({}))",
+                    self.val(args[1]),
+                    self.val(args[2])
+                ),
+            ),
             "waveActiveBit" => {
                 let f = match m.int_value(args[2]) {
                     Some(0) => "simd_and",
@@ -1678,13 +1962,30 @@ impl<'a> Em<'a> {
                     _ => return Err("a wave operation the MSL emitter does not know"),
                 };
                 let ordered = matches!(f, "simd_min" | "simd_max");
-                let expr = if signed && ordered { format!("uint({f}(int({x})))") } else { format!("{f}({x})") };
+                let expr = if signed && ordered {
+                    format!("uint({f}(int({x})))")
+                } else {
+                    format!("{f}({x})")
+                };
                 self.set(i, &expr)
             }
-            "quadReadLaneAt" => self.set(i, &format!("quad_shuffle({}, ushort({}))", self.val(args[1]), self.val(args[2]))),
+            "quadReadLaneAt" => self.set(
+                i,
+                &format!(
+                    "quad_shuffle({}, ushort({}))",
+                    self.val(args[1]),
+                    self.val(args[2])
+                ),
+            ),
             "quadOp" => {
-                let k = m.int_value(args[2]).ok_or("a quad operation chosen at run time")? + 1;
-                self.set(i, &format!("quad_shuffle_xor({}, ushort({k}))", self.val(args[1])))
+                let k = m
+                    .int_value(args[2])
+                    .ok_or("a quad operation chosen at run time")?
+                    + 1;
+                self.set(
+                    i,
+                    &format!("quad_shuffle_xor({}, ushort({k}))", self.val(args[1])),
+                )
             }
             "barrier" => {
                 // 1: the group's threads meet; 2, 4: buffer writes are seen; 8: shared
@@ -1761,21 +2062,50 @@ impl<'a> Em<'a> {
                 };
                 self.set(i, &expr)
             }
-            "legacyF16ToF32" => self.set(i, &format!("float(as_type<half>(ushort({})))", self.val(args[1]))),
-            "legacyF32ToF16" => self.set(i, &format!("uint(as_type<ushort>(half({})))", self.val(args[1]))),
+            "legacyF16ToF32" => self.set(
+                i,
+                &format!("float(as_type<half>(ushort({})))", self.val(args[1])),
+            ),
+            "legacyF32ToF16" => self.set(
+                i,
+                &format!("uint(as_type<ushort>(half({})))", self.val(args[1])),
+            ),
             "dot4AddPacked" => {
                 let f = if code == 163 { "_dot4s" } else { "_dot4u" };
-                self.set(i, &format!("{f}({}, {}, {})", self.val(args[1]), self.val(args[2]), self.val(args[3])))
+                self.set(
+                    i,
+                    &format!(
+                        "{f}({}, {}, {})",
+                        self.val(args[1]),
+                        self.val(args[2]),
+                        self.val(args[3])
+                    ),
+                )
             }
             "cbufferLoadLegacy" => {
                 let h = self.handle(args[1])?;
                 if h.source == Source::UserData {
                     let dwords = self.s.user_data.next_multiple_of(4);
                     let parts: Vec<String> = match m.int_value(args[2]) {
-                        Some(row) => (0..4).map(|k| if (row as u32) * 4 + k < dwords { format!("_ab.ud[{}]", row as u32 * 4 + k) } else { "0u".to_owned() }).collect(),
+                        Some(row) => (0..4)
+                            .map(|k| {
+                                if (row as u32) * 4 + k < dwords {
+                                    format!("_ab.ud[{}]", row as u32 * 4 + k)
+                                } else {
+                                    "0u".to_owned()
+                                }
+                            })
+                            .collect(),
                         None => {
                             let row = self.val(args[2]);
-                            (0..4).map(|k| format!("_ab.ud[min({row} * 4u + {k}u, {}u)]", dwords.saturating_sub(1))).collect()
+                            (0..4)
+                                .map(|k| {
+                                    format!(
+                                        "_ab.ud[min({row} * 4u + {k}u, {}u)]",
+                                        dwords.saturating_sub(1)
+                                    )
+                                })
+                                .collect()
                         }
                     };
                     return self.set(i, &format!("_U4{{{}}}", parts.join(", ")));
@@ -1791,7 +2121,15 @@ impl<'a> Em<'a> {
                 let at = self.offset(&h, args[2], args[3]);
                 let mask = m.int_value(args[4]).unwrap_or(15) as u32;
                 let buffer = self.buffer(&h)?;
-                let parts: Vec<String> = (0..4).map(|k| if mask >> k & 1 != 0 { self.load(&buffer, &at, k) } else { "0u".to_owned() }).collect();
+                let parts: Vec<String> = (0..4)
+                    .map(|k| {
+                        if mask >> k & 1 != 0 {
+                            self.load(&buffer, &at, k)
+                        } else {
+                            "0u".to_owned()
+                        }
+                    })
+                    .collect();
                 self.set(i, &format!("_U4{{{}}}", parts.join(", ")))
             }
             "rawBufferStore" => {
@@ -1804,10 +2142,20 @@ impl<'a> Em<'a> {
                         continue;
                     }
                     let v = args[4 + k as usize];
-                    let x = if self.is_float(v) { format!("as_type<uint>({})", self.val(v)) } else { self.val(v) };
-                    let to = if k == 0 { at.clone() } else { format!("{at} + {}u", 4 * k) };
+                    let x = if self.is_float(v) {
+                        format!("as_type<uint>({})", self.val(v))
+                    } else {
+                        self.val(v)
+                    };
+                    let to = if k == 0 {
+                        at.clone()
+                    } else {
+                        format!("{at} + {}u", 4 * k)
+                    };
                     match (&buffer.1, self.cfg.bounds_check) {
-                        (Some(len), true) => self.line(&format!("_stc({}, {len}, {to}, {x});", buffer.0)),
+                        (Some(len), true) => {
+                            self.line(&format!("_stc({}, {len}, {to}, {x});", buffer.0))
+                        }
                         _ => self.line(&format!("_st({}, {to}, {x});", buffer.0)),
                     }
                 }
@@ -1821,7 +2169,11 @@ impl<'a> Em<'a> {
                     let f = match (base, m.int_value(args[2])) {
                         ("atomicBinOp", Some(7)) => "atomic_max",
                         ("atomicBinOp", Some(6)) => "atomic_min",
-                        _ => return Err("a 64-bit atomic other than the unsigned maximum and minimum, which Metal does not have"),
+                        _ => {
+                            return Err(
+                                "a 64-bit atomic other than the unsigned maximum and minimum, which Metal does not have",
+                            );
+                        }
                     };
                     if matches!(h.kind(), 11 | 12) {
                         return Err("a 64-bit atomic on a buffer, which Metal does not have");
@@ -1834,12 +2186,20 @@ impl<'a> Em<'a> {
                     let at = match h.kind() {
                         2 => format!("uint2({}, {})", c[0], c[1]),
                         7 => format!("uint2({}, {}), uint({})", c[0], c[1], c[2]),
-                        _ => return Err("a 64-bit atomic on a texture shape the MSL emitter does not know"),
+                        _ => {
+                            return Err(
+                                "a 64-bit atomic on a texture shape the MSL emitter does not know",
+                            );
+                        }
                     };
                     let v = self.val(args[6]);
                     self.line(&format!("{t}.{f}({at}, ulong4({v}));"));
                     // (what the program gets back: nothing reads it where the title uses these)
-                    return if matches!(self.tdef(m.insts[i].ty), TypeDef::Void) { Ok(()) } else { self.set(i, "0ul") };
+                    return if matches!(self.tdef(m.insts[i].ty), TypeDef::Void) {
+                        Ok(())
+                    } else {
+                        self.set(i, "0ul")
+                    };
                 }
                 let exchange = base == "atomicCompareExchange";
                 let coords = if exchange { 2 } else { 3 };
@@ -1850,7 +2210,11 @@ impl<'a> Em<'a> {
                 let buffer = self.buffer(&h)?;
                 let place = format!("({} + ({at} & ~3u))", buffer.0);
                 let expr = if exchange {
-                    format!("_cas(reinterpret_cast<device atomic_uint *>{place}, {}, {})", self.val(args[5]), self.val(args[6]))
+                    format!(
+                        "_cas(reinterpret_cast<device atomic_uint *>{place}, {}, {})",
+                        self.val(args[5]),
+                        self.val(args[6])
+                    )
                 } else {
                     let v = self.val(args[6]);
                     let (f, signed) = match m.int_value(args[2]) {
@@ -1866,13 +2230,19 @@ impl<'a> Em<'a> {
                         _ => return Err("an atomic operation the MSL emitter does not know"),
                     };
                     if signed {
-                        format!("uint({f}(reinterpret_cast<device atomic_int *>{place}, int({v}), memory_order_relaxed))")
+                        format!(
+                            "uint({f}(reinterpret_cast<device atomic_int *>{place}, int({v}), memory_order_relaxed))"
+                        )
                     } else {
-                        format!("{f}(reinterpret_cast<device atomic_uint *>{place}, {v}, memory_order_relaxed)")
+                        format!(
+                            "{f}(reinterpret_cast<device atomic_uint *>{place}, {v}, memory_order_relaxed)"
+                        )
                     }
                 };
                 let expr = match (&buffer.1, self.cfg.bounds_check) {
-                    (Some(len), true) => format!("((ulong({at}) + 4ul <= ({len} & 0xfffffffful)) ? {expr} : 0u)"),
+                    (Some(len), true) => {
+                        format!("((ulong({at}) + 4ul <= ({len} & 0xfffffffful)) ? {expr} : 0u)")
+                    }
                     _ => expr,
                 };
                 if matches!(self.tdef(m.insts[i].ty), TypeDef::Void) {
@@ -1889,7 +2259,10 @@ impl<'a> Em<'a> {
                 if h.uav() {
                     self.line(&format!("{t}.fence();"));
                 }
-                self.set(i, &Self::bits4(h.elem(), &format!("{t}.read(uint({index}))")))
+                self.set(
+                    i,
+                    &Self::bits4(h.elem(), &format!("{t}.read(uint({index}))")),
+                )
             }
             "bufferStore" => {
                 // (a view the program stores to is writable, whatever its handle says)
@@ -1905,7 +2278,11 @@ impl<'a> Em<'a> {
                 let h = self.handle(args[1])?;
                 let t = self.texture(&h, false)?;
                 let c: Vec<String> = args[3..6].iter().map(|&v| self.val(v)).collect();
-                let level = if self.is_undef(args[2]) { "0u".to_owned() } else { self.val(args[2]) };
+                let level = if self.is_undef(args[2]) {
+                    "0u".to_owned()
+                } else {
+                    self.val(args[2])
+                };
                 let read = match h.kind() {
                     1 => format!("read(uint({}))", c[0]),
                     2 => format!("read(uint2({}, {}), {level})", c[0], c[1]),
@@ -1914,7 +2291,11 @@ impl<'a> Em<'a> {
                     6 => format!("read(uint({}), uint({}))", c[0], c[1]),
                     7 => format!("read(uint2({}, {}), uint({}), {level})", c[0], c[1], c[2]),
                     8 => format!("read(uint2({}, {}), uint({}), {level})", c[0], c[1], c[2]),
-                    _ => return Err("a texel read of a texture shape the MSL emitter does not know"),
+                    _ => {
+                        return Err(
+                            "a texel read of a texture shape the MSL emitter does not know",
+                        );
+                    }
                 };
                 if h.uav() {
                     self.line(&format!("{t}.fence();"));
@@ -1933,7 +2314,11 @@ impl<'a> Em<'a> {
                     4 => format!("write({texel}, uint3({}, {}, {}))", c[0], c[1], c[2]),
                     6 => format!("write({texel}, uint({}), uint({}))", c[0], c[1]),
                     7 => format!("write({texel}, uint2({}, {}), uint({}))", c[0], c[1], c[2]),
-                    _ => return Err("a texel store to a texture shape the MSL emitter does not know"),
+                    _ => {
+                        return Err(
+                            "a texel store to a texture shape the MSL emitter does not know",
+                        );
+                    }
                 };
                 self.line(&format!("{t}.{write};"));
                 Ok(())
@@ -1944,33 +2329,60 @@ impl<'a> Em<'a> {
                 if matches!(kind, 11 | 12 | 13) {
                     let buffer = self.buffer(&h)?;
                     let len = buffer.1.ok_or("the size of a root view, which has none")?;
-                    let size = if kind == 12 && h.props1 != 0 { format!("uint({len}) / {}u", h.props1) } else { format!("uint({len})") };
+                    let size = if kind == 12 && h.props1 != 0 {
+                        format!("uint({len}) / {}u", h.props1)
+                    } else {
+                        format!("uint({len})")
+                    };
                     return self.set(i, &format!("_U4{{{size}, 0u, 0u, 0u}}"));
                 }
                 let t = self.texture(&h, false)?;
-                let level = if self.is_undef(args[2]) { "0u".to_owned() } else { self.val(args[2]) };
+                let level = if self.is_undef(args[2]) {
+                    "0u".to_owned()
+                } else {
+                    self.val(args[2])
+                };
                 let x = self.fresh("t");
                 let alias = t[5..].split(',').next().unwrap_or("").to_owned();
                 let sizes = match kind {
                     1 => format!("{x}.get_width(), 0u, 0u, 1u"),
-                    2 | 5 => format!("{x}.get_width({level}), {x}.get_height({level}), 0u, {x}.get_num_mip_levels()"),
+                    2 | 5 => format!(
+                        "{x}.get_width({level}), {x}.get_height({level}), 0u, {x}.get_num_mip_levels()"
+                    ),
                     3 => format!("{x}.get_width(), {x}.get_height(), 0u, {x}.get_num_samples()"),
-                    4 => format!("{x}.get_width({level}), {x}.get_height({level}), {x}.get_depth({level}), {x}.get_num_mip_levels()"),
+                    4 => format!(
+                        "{x}.get_width({level}), {x}.get_height({level}), {x}.get_depth({level}), {x}.get_num_mip_levels()"
+                    ),
                     6 => format!("{x}.get_width(), {x}.get_array_size(), 0u, 1u"),
-                    7 | 9 => format!("{x}.get_width({level}), {x}.get_height({level}), {x}.get_array_size(), {x}.get_num_mip_levels()"),
-                    8 => format!("{x}.get_width(), {x}.get_height(), {x}.get_array_size(), {x}.get_num_samples()"),
+                    7 | 9 => format!(
+                        "{x}.get_width({level}), {x}.get_height({level}), {x}.get_array_size(), {x}.get_num_mip_levels()"
+                    ),
+                    8 => format!(
+                        "{x}.get_width(), {x}.get_height(), {x}.get_array_size(), {x}.get_num_samples()"
+                    ),
                     10 => format!("{x}.get_width(), 0u, 0u, 0u"),
                     _ => return Err("the size of a texture shape the MSL emitter does not know"),
                 };
                 self.line(&format!("{alias} {x} = {t};"));
                 // (no texture there: every size 0, as the converter has it)
-                self.set(i, &format!("(is_null_texture({x}) ? _U4{{0u, 0u, 0u, 0u}} : _U4{{{sizes}}})"))
+                self.set(
+                    i,
+                    &format!("(is_null_texture({x}) ? _U4{{0u, 0u, 0u, 0u}} : _U4{{{sizes}}})"),
+                )
             }
-            "sample" | "sampleBias" | "sampleLevel" | "sampleGrad" | "sampleCmp" | "sampleCmpLevelZero" | "textureGather" | "calculateLOD" => self.sample(i, base, args),
+            "sample" | "sampleBias" | "sampleLevel" | "sampleGrad" | "sampleCmp"
+            | "sampleCmpLevelZero" | "textureGather" | "calculateLOD" => self.sample(i, base, args),
             "loadInput" => {
                 let id = m.int_value(args[1]).ok_or("an input chosen at run time")? as usize;
-                let col = m.int_value(args[3]).ok_or("an input's column chosen at run time")? as usize;
-                let e = self.s.inputs.get(id).ok_or("an input the signature does not have")?;
+                let col = m
+                    .int_value(args[3])
+                    .ok_or("an input's column chosen at run time")?
+                    as usize;
+                let e = self
+                    .s
+                    .inputs
+                    .get(id)
+                    .ok_or("an input the signature does not have")?;
                 let c = XYZW[col.min(3)];
                 // The expression and its type.
                 let (expr, have) = match (self.stage, e.kind) {
@@ -1991,7 +2403,9 @@ impl<'a> Em<'a> {
                 let want = self.tname(m.insts[i].ty)?;
                 let expr = match (have, want) {
                     (a, b) if a == b => expr,
-                    ("int", "uint") | ("bool", "uint") | ("uint", "bool") => format!("{want}({expr})"),
+                    ("int", "uint") | ("bool", "uint") | ("uint", "bool") => {
+                        format!("{want}({expr})")
+                    }
                     ("int", "float") => format!("as_type<float>({expr})"),
                     ("float", "uint") | ("uint", "float") => format!("as_type<{want}>({expr})"),
                     ("float", "bool") => format!("({expr} != 0.0f)"),
@@ -1999,12 +2413,22 @@ impl<'a> Em<'a> {
                 };
                 self.set(i, &expr)
             }
-            "attributeAtVertex" => Err("an input read at a named vertex, which Metal does not have"),
+            "attributeAtVertex" => {
+                Err("an input read at a named vertex, which Metal does not have")
+            }
             "storeOutput" | "storeVertexOutput" | "storePrimitiveOutput" => {
                 let id = m.int_value(args[1]).ok_or("an output chosen at run time")? as usize;
-                let col = m.int_value(args[3]).ok_or("an output's column chosen at run time")? as usize;
+                let col = m
+                    .int_value(args[3])
+                    .ok_or("an output's column chosen at run time")?
+                    as usize;
                 let primitive = base == "storePrimitiveOutput";
-                let e = if primitive { self.s.prims.get(id) } else { self.s.outputs.get(id) }.ok_or("an output the signature does not have")?;
+                let e = if primitive {
+                    self.s.prims.get(id)
+                } else {
+                    self.s.outputs.get(id)
+                }
+                .ok_or("an output the signature does not have")?;
                 let c = XYZW[col.min(3)];
                 let s = match self.stage {
                     Stage::Mesh if primitive => "_mp",
@@ -2013,12 +2437,18 @@ impl<'a> Em<'a> {
                 };
                 let (place, want) = match (self.stage, e.kind) {
                     (Stage::Vertex | Stage::Mesh, 3) => (format!("{s}.pos.{c}"), "float"),
-                    (Stage::Vertex | Stage::Mesh, 0) => (field(&format!("{s}.o"), id, e, col), comp_type(e)),
+                    (Stage::Vertex | Stage::Mesh, 0) => {
+                        (field(&format!("{s}.o"), id, e, col), comp_type(e))
+                    }
                     (Stage::Vertex | Stage::Mesh, 4) => (format!("{s}.rt"), "uint"),
                     (Stage::Vertex | Stage::Mesh, 5) => (format!("{s}.vp"), "uint"),
                     (Stage::Vertex | Stage::Mesh, 6) => {
                         // (clip distances are one array over the signature's elements)
-                        let before: usize = self.s.outputs[..id].iter().filter(|o| o.kind == 6).map(|o| usize::from(o.cols)).sum();
+                        let before: usize = self.s.outputs[..id]
+                            .iter()
+                            .filter(|o| o.kind == 6)
+                            .map(|o| usize::from(o.cols))
+                            .sum();
                         (format!("{s}.clip[{}]", before + col), "float")
                     }
                     // (Metal has no cull distances: such a store is left out)
@@ -2041,7 +2471,11 @@ impl<'a> Em<'a> {
                 };
                 if self.stage == Stage::Mesh {
                     let index = self.val(args[5]);
-                    let pending = if primitive { &self.mesh_primitive } else { &self.mesh_vertex };
+                    let pending = if primitive {
+                        &self.mesh_primitive
+                    } else {
+                        &self.mesh_vertex
+                    };
                     if pending.as_ref().is_some_and(|p| *p != index) {
                         self.mesh_flush();
                     }
@@ -2061,7 +2495,11 @@ impl<'a> Em<'a> {
             }
             "emitIndices" => {
                 let p = self.val(args[1]);
-                let per = if self.s.mesh.is_some_and(|ms| ms.topology == 1) { 2 } else { 3 };
+                let per = if self.s.mesh.is_some_and(|ms| ms.topology == 1) {
+                    2
+                } else {
+                    3
+                };
                 for k in 0..per {
                     let v = self.val(args[2 + k]);
                     self.line(&format!("_mesh.set_index({p} * {per}u + {k}u, {v});"));
@@ -2098,7 +2536,10 @@ impl<'a> Em<'a> {
         h.props0 |= 0x1000;
         h.props1 = (h.props1 & !0xff) | if signed { 4 } else { 5 };
         let t = self.texture(&h, false)?;
-        let c: Vec<String> = args[coords..coords + 3].iter().map(|&v| self.val(v)).collect();
+        let c: Vec<String> = args[coords..coords + 3]
+            .iter()
+            .map(|&v| self.val(v))
+            .collect();
         let at = match h.kind() {
             1 => format!("uint({})", c[0]),
             2 => format!("uint2({}, {})", c[0], c[1]),
@@ -2145,7 +2586,11 @@ impl<'a> Em<'a> {
         if !per_primitive {
             // (a vertex stage's position is invariant in every conversion of the converter's
             // that was read; a mesh stage's when asked for)
-            let invariant = if self.stage == Stage::Vertex || self.cfg.position_invariant { ", invariant" } else { "" };
+            let invariant = if self.stage == Stage::Vertex || self.cfg.position_invariant {
+                ", invariant"
+            } else {
+                ""
+            };
             let _ = writeln!(out, "    float4 pos [[position{invariant}]];");
         }
         let mut clip = 0;
@@ -2169,7 +2614,12 @@ impl<'a> Em<'a> {
             plain.sort_by(|(_, a), (_, b)| key(b).cmp(&key(a)));
         }
         for (id, e) in plain {
-            let _ = writeln!(out, "    {} o{id} [[user({})]];", vec_type(comp_type(e), e.cols), user_name(e));
+            let _ = writeln!(
+                out,
+                "    {} o{id} [[user({})]];",
+                vec_type(comp_type(e), e.cols),
+                user_name(e)
+            );
         }
         if clip > 0 {
             let _ = writeln!(out, "    float clip [[clip_distance]] [{clip}];");
@@ -2186,7 +2636,10 @@ impl<'a> Em<'a> {
 
     /// Whether a pixel stage writes anything a structure returns.
     fn fragment_outputs(&self) -> bool {
-        self.s.outputs.iter().any(|e| matches!(e.kind, 14 | 16..=20))
+        self.s
+            .outputs
+            .iter()
+            .any(|e| matches!(e.kind, 14 | 16..=20))
     }
 
     fn assemble(self) -> R<MslOutput> {
@@ -2214,7 +2667,12 @@ impl<'a> Em<'a> {
                 return Err("a constant table without its values");
             };
             let values: Vec<String> = elems.iter().map(|&c| self.constant(c)).collect();
-            let _ = writeln!(out, "constant {} _g{g}[{len}] = {{{}}};", self.tname(*elem)?, values.join(", "));
+            let _ = writeln!(
+                out,
+                "constant {} _g{g}[{len}] = {{{}}};",
+                self.tname(*elem)?,
+                values.join(", ")
+            );
         }
         let mut params: Vec<String> = Vec::new();
         let mut locals: Vec<String> = Vec::new();
@@ -2246,11 +2704,21 @@ impl<'a> Em<'a> {
                 format!("[[kernel]] void {MSL_ENTRY}")
             }
             Stage::Vertex => {
-                let inputs: Vec<(usize, &SigElement)> = s.inputs.iter().enumerate().filter(|(_, e)| e.kind == 0).collect();
+                let inputs: Vec<(usize, &SigElement)> = s
+                    .inputs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.kind == 0)
+                    .collect();
                 if !inputs.is_empty() {
                     out.push_str("struct _VIn {\n");
                     for (n, (id, e)) in inputs.iter().enumerate() {
-                        let _ = writeln!(out, "    {} a{id} [[attribute({})]];", vec_type(comp_type(e), e.cols), 11 + n);
+                        let _ = writeln!(
+                            out,
+                            "    {} a{id} [[attribute({})]];",
+                            vec_type(comp_type(e), e.cols),
+                            11 + n
+                        );
                     }
                     out.push_str("};\n");
                     params.push("_VIn _in [[stage_in]]".to_owned());
@@ -2274,11 +2742,21 @@ impl<'a> Em<'a> {
                 for (id, e) in s.inputs.iter().enumerate() {
                     match e.kind {
                         0 if e.usage != 0 => {
-                            let _ = writeln!(fields, "    {} i{id} [[user({}){}]];", vec_type(comp_type(e), e.cols), user_name(e), interpolation(e));
+                            let _ = writeln!(
+                                fields,
+                                "    {} i{id} [[user({}){}]];",
+                                vec_type(comp_type(e), e.cols),
+                                user_name(e),
+                                interpolation(e)
+                            );
                         }
                         3 if e.usage != 0 => fields.push_str("    float4 pos [[position]];\n"),
-                        4 if e.usage != 0 => fields.push_str("    uint rt [[render_target_array_index]];\n"),
-                        5 if e.usage != 0 => fields.push_str("    uint vp [[viewport_array_index]];\n"),
+                        4 if e.usage != 0 => {
+                            fields.push_str("    uint rt [[render_target_array_index]];\n")
+                        }
+                        5 if e.usage != 0 => {
+                            fields.push_str("    uint vp [[viewport_array_index]];\n")
+                        }
                         _ => {}
                     }
                 }
@@ -2307,15 +2785,26 @@ impl<'a> Em<'a> {
                 heaps(&mut params);
                 if self.fragment_outputs() {
                     out.push_str("struct _FOut {\n");
-                    let two = self.cfg.dual_source && s.outputs.iter().filter(|e| e.kind == 16).count() > 1;
+                    let two = self.cfg.dual_source
+                        && s.outputs.iter().filter(|e| e.kind == 16).count() > 1;
                     let mut depth = false;
                     for (id, e) in s.outputs.iter().enumerate() {
                         match e.kind {
                             16 if two && e.index < 2 => {
-                                let _ = writeln!(out, "    {}4 c{id} [[color(0), index({})]];", comp_type(e), e.index);
+                                let _ = writeln!(
+                                    out,
+                                    "    {}4 c{id} [[color(0), index({})]];",
+                                    comp_type(e),
+                                    e.index
+                                );
                             }
                             16 => {
-                                let _ = writeln!(out, "    {}4 c{id} [[color({})]];", comp_type(e), e.index);
+                                let _ = writeln!(
+                                    out,
+                                    "    {}4 c{id} [[color({})]];",
+                                    comp_type(e),
+                                    e.index
+                                );
                             }
                             17..=19 if !depth => {
                                 depth = true;
@@ -2342,8 +2831,18 @@ impl<'a> Em<'a> {
                     out.push_str(&self.outputs_struct("_MP", &s.prims, true));
                     locals.push("_MP _mp = {};".to_owned());
                 }
-                let topology = if mesh.topology == 1 { "line" } else { "triangle" };
-                let _ = writeln!(out, "typedef mesh<_MV, {}, {}, {}, topology::{topology}> _Mesh;", if per_primitive { "_MP" } else { "void" }, mesh.max_vertices.max(1), mesh.max_primitives.max(1));
+                let topology = if mesh.topology == 1 {
+                    "line"
+                } else {
+                    "triangle"
+                };
+                let _ = writeln!(
+                    out,
+                    "typedef mesh<_MV, {}, {}, {}, topology::{topology}> _Mesh;",
+                    if per_primitive { "_MP" } else { "void" },
+                    mesh.max_vertices.max(1),
+                    mesh.max_primitives.max(1)
+                );
                 params.push("_Mesh _mesh".to_owned());
                 threads(&mut params);
                 heaps(&mut params);
@@ -2366,15 +2865,29 @@ impl<'a> Em<'a> {
             if self.stage == Stage::Vertex || self.stage == Stage::Fragment {
                 return Err("shared memory outside a compute or mesh program");
             }
-            let _ = writeln!(out, "    threadgroup {} _l{g}[{}];", if self.uses.lds_atomic { "atomic_uint" } else { "uint" }, (*len).max(1));
+            let _ = writeln!(
+                out,
+                "    threadgroup {} _l{g}[{}];",
+                if self.uses.lds_atomic {
+                    "atomic_uint"
+                } else {
+                    "uint"
+                },
+                (*len).max(1)
+            );
         }
         if self.jumps {
             out.push_str("    uint _jmp = 0u;\n");
         }
         for (i, inst) in m.insts.iter().enumerate() {
-            if self.hoisted[i] && self.live[i] && !matches!(inst.op, Op::Gep(..)) && !matches!(self.tdef(inst.ty), TypeDef::Void) {
+            if self.hoisted[i]
+                && self.live[i]
+                && !matches!(inst.op, Op::Gep(..))
+                && !matches!(self.tdef(inst.ty), TypeDef::Void)
+            {
                 // (a handle is never a variable: only what is read of it is)
-                if matches!(&inst.op, Op::Call(f, _) if matches!(m.funcs[*f as usize].name.as_str(), "dx.op.annotateHandle" | "dx.op.createHandleFromHeap" | "dx.op.createHandleFromBinding")) {
+                if matches!(&inst.op, Op::Call(f, _) if matches!(m.funcs[*f as usize].name.as_str(), "dx.op.annotateHandle" | "dx.op.createHandleFromHeap" | "dx.op.createHandleFromBinding"))
+                {
                     continue;
                 }
                 let _ = writeln!(out, "    {} v{i};", self.tname(inst.ty)?);
@@ -2387,11 +2900,22 @@ impl<'a> Em<'a> {
         let entries: Vec<String> = self
             .top
             .iter()
-            .map(|f| format!(r#"{{"EltOffset":{},"Name":"","Size":{},"Slot":{},"Space":{},"Type":"{}"}}"#, f.offset, f.size, f.slot, f.space, f.type_name))
+            .map(|f| {
+                format!(
+                    r#"{{"EltOffset":{},"Name":"","Size":{},"Slot":{},"Space":{},"Type":"{}"}}"#,
+                    f.offset, f.size, f.slot, f.space, f.type_name
+                )
+            })
             .collect();
         let threads = s.threads.unwrap_or([1, 1, 1]);
         let (shader_type, state) = match self.stage {
-            Stage::Compute => ("Compute", format!(r#"{{"tg_size":[{},{},{}]}}"#, threads[0], threads[1], threads[2])),
+            Stage::Compute => (
+                "Compute",
+                format!(
+                    r#"{{"tg_size":[{},{},{}]}}"#,
+                    threads[0], threads[1], threads[2]
+                ),
+            ),
             Stage::Vertex => {
                 let inputs: Vec<String> = s
                     .inputs
@@ -2404,22 +2928,51 @@ impl<'a> Em<'a> {
                             1 | 5 => "Uint",
                             _ => "Float",
                         };
-                        format!(r#"{{"columnCount":{},"elementType":"{t}","index":{n},"name":"{}"}}"#, e.cols, user_name(e))
+                        format!(
+                            r#"{{"columnCount":{},"elementType":"{t}","index":{n},"name":"{}"}}"#,
+                            e.cols,
+                            user_name(e)
+                        )
                     })
                     .collect();
-                ("Vertex", format!(r#"{{"instance_id_index":-1,"needs_draw_params":false,"vertex_id_index":-1,"vertex_inputs":[{}],"vertex_output_size_in_bytes":0,"vertex_outputs":[]}}"#, inputs.join(",")))
+                (
+                    "Vertex",
+                    format!(
+                        r#"{{"instance_id_index":-1,"needs_draw_params":false,"vertex_id_index":-1,"vertex_inputs":[{}],"vertex_output_size_in_bytes":0,"vertex_outputs":[]}}"#,
+                        inputs.join(",")
+                    ),
+                )
             }
             Stage::Fragment => {
-                let targets = s.outputs.iter().filter(|e| e.kind == 16).map(|e| e.index + 1).max().unwrap_or(0);
+                let targets = s
+                    .outputs
+                    .iter()
+                    .filter(|e| e.kind == 16)
+                    .map(|e| e.index + 1)
+                    .max()
+                    .unwrap_or(0);
                 let discards = self.body.contains("discard_fragment()");
                 // (the targets whose output is declared an integer: the renderer lets only
                 // those draw into an integer target, the bits passed as they are)
-                let integers = s.outputs.iter().filter(|e| e.kind == 16 && e.comp != 9 && e.index < 8).fold(0u32, |mask, e| mask | 1 << e.index);
-                ("Fragment", format!(r#"{{"discards":{discards},"num_render_targets":{targets},"rt_index_int":{integers}}}"#))
+                let integers = s
+                    .outputs
+                    .iter()
+                    .filter(|e| e.kind == 16 && e.comp != 9 && e.index < 8)
+                    .fold(0u32, |mask, e| mask | 1 << e.index);
+                (
+                    "Fragment",
+                    format!(
+                        r#"{{"discards":{discards},"num_render_targets":{targets},"rt_index_int":{integers}}}"#
+                    ),
+                )
             }
             Stage::Mesh => {
                 let mesh = s.mesh.ok_or("a mesh stage without its sizes")?;
-                let topology = if mesh.topology == 1 { "Line" } else { "Triangle" };
+                let topology = if mesh.topology == 1 {
+                    "Line"
+                } else {
+                    "Triangle"
+                };
                 (
                     "Mesh",
                     format!(
@@ -2433,8 +2986,16 @@ impl<'a> Em<'a> {
             r#"{{"EntryPoint":"{MSL_ENTRY}","FunctionConstants":[],"NeedsFunctionConstants":false,"ShaderType":"{shader_type}","TopLevelArgumentBuffer":[{}],"state":{state}}}"#,
             entries.join(",")
         );
-        let root_locations = self.top.iter().map(|f| (f.kind, f.space, f.slot, f.offset, u64::from(f.size))).collect();
-        Ok(MslOutput { source: out, reflection_json, root_locations })
+        let root_locations = self
+            .top
+            .iter()
+            .map(|f| (f.kind, f.space, f.slot, f.offset, u64::from(f.size)))
+            .collect();
+        Ok(MslOutput {
+            source: out,
+            reflection_json,
+            root_locations,
+        })
     }
 }
 

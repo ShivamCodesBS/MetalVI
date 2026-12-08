@@ -78,7 +78,9 @@ pub(crate) fn win_errno(host: i32) -> i32 {
         libc::ENOENT | libc::ENOTDIR => ENOENT,
         libc::EBADF => EBADF,
         libc::ENOMEM => ENOMEM,
-        libc::EACCES | libc::EPERM | libc::EISDIR | libc::EROFS | libc::EBUSY | libc::ETXTBSY => EACCES,
+        libc::EACCES | libc::EPERM | libc::EISDIR | libc::EROFS | libc::EBUSY | libc::ETXTBSY => {
+            EACCES
+        }
         libc::EEXIST => EEXIST,
         libc::EMFILE | libc::ENFILE => EMFILE,
         libc::ENOSPC | libc::EFBIG => ENOSPC,
@@ -90,7 +92,11 @@ pub(crate) fn win_errno(host: i32) -> i32 {
 }
 
 fn host_errno() -> i32 {
-    win_errno(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EINVAL))
+    win_errno(
+        std::io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or(libc::EINVAL),
+    )
 }
 
 /// Code unit abstraction so the printf buffer paths are shared between narrow and wide.
@@ -125,7 +131,11 @@ static CWD: Mutex<String> = Mutex::new(String::new());
 
 pub(crate) fn guest_cwd() -> String {
     let c = CWD.lock().unwrap();
-    if c.is_empty() { "G:\\".to_string() } else { c.clone() }
+    if c.is_empty() {
+        "G:\\".to_string()
+    } else {
+        c.clone()
+    }
 }
 
 pub(crate) fn set_guest_cwd(s: String) {
@@ -193,7 +203,10 @@ pub(crate) fn is_protected(p: &Path) -> bool {
 pub(crate) fn deny_write(p: &Path) {
     static LOGGED: AtomicBool = AtomicBool::new(false);
     if !LOGGED.swap(true, Ordering::Relaxed) {
-        eprintln!("[xhost] crt_stdio: refusing write access inside the game folder ({}); only xhost-state is writable (logged once)", p.display());
+        eprintln!(
+            "[xhost] crt_stdio: refusing write access inside the game folder ({}); only xhost-state is writable (logged once)",
+            p.display()
+        );
     }
     set_errno(EACCES);
 }
@@ -219,7 +232,13 @@ const MAX_FDS: usize = 8192;
 static FDS: LazyLock<Mutex<Vec<Option<FdEntry>>>> = LazyLock::new(|| {
     let mut v = Vec::new();
     for h in 0..3 {
-        v.push(Some(FdEntry { host: h, text: true, unicode: 0, eof: false, temp: None }));
+        v.push(Some(FdEntry {
+            host: h,
+            text: true,
+            unicode: 0,
+            eof: false,
+            temp: None,
+        }));
     }
     Mutex::new(v)
 });
@@ -229,7 +248,9 @@ static COMMODE: AtomicI32 = AtomicI32::new(0);
 
 fn lookup(fd: i32) -> Option<(i32, bool)> {
     let t = FDS.lock().unwrap();
-    t.get(usize::try_from(fd).ok()?)?.as_ref().map(|e| (e.host, e.text))
+    t.get(usize::try_from(fd).ok()?)?
+        .as_ref()
+        .map(|e| (e.host, e.text))
 }
 
 fn alloc_fd(e: FdEntry) -> Result<i32, i32> {
@@ -256,7 +277,11 @@ fn alloc_fd(e: FdEntry) -> Result<i32, i32> {
 fn fd_close(fd: i32) -> bool {
     let e = {
         let mut t = FDS.lock().unwrap();
-        match usize::try_from(fd).ok().and_then(|i| t.get_mut(i)).and_then(|s| s.take()) {
+        match usize::try_from(fd)
+            .ok()
+            .and_then(|i| t.get_mut(i))
+            .and_then(|s| s.take())
+        {
             Some(e) => e,
             None => return false,
         }
@@ -274,7 +299,11 @@ fn open_fd(path: &str, oflag: i32, _pmode: i32) -> Result<i32, i32> {
     let acc = oflag & 3;
     let write_intent = acc != O_RDONLY || oflag & (O_CREAT | O_TRUNC | O_APPEND) != 0;
     let upper = path.to_ascii_uppercase();
-    let hp = if upper == "NUL" { PathBuf::from("/dev/null") } else { resolve(path) };
+    let hp = if upper == "NUL" {
+        PathBuf::from("/dev/null")
+    } else {
+        resolve(path)
+    };
     if write_intent && hp != Path::new("/dev/null") && is_protected(&hp) {
         deny_write(&hp);
         return Err(EACCES);
@@ -321,7 +350,14 @@ fn open_fd(path: &str, oflag: i32, _pmode: i32) -> Result<i32, i32> {
         FMODE.load(Ordering::Relaxed) != O_BINARY
     };
     let temp = (oflag & O_TEMPORARY != 0).then(|| hp.clone());
-    alloc_fd(FdEntry { host: h, text, unicode, eof: false, temp }).inspect_err(|_| {})
+    alloc_fd(FdEntry {
+        host: h,
+        text,
+        unicode,
+        eof: false,
+        temp,
+    })
+    .inspect_err(|_| {})
 }
 
 static CONSOLE_STATE: Mutex<[bool; 3]> = Mutex::new([true; 3]);
@@ -588,7 +624,17 @@ impl Stream {
     const fn new(fd: i32, rd: bool, wr: bool, text: bool, unicode: u8) -> Stream {
         Stream {
             magic: MAGIC,
-            inner: Mutex::new(SInner { fd, rbuf: Vec::new(), rpos: 0, eof: false, err: false, rd, wr, text, unicode }),
+            inner: Mutex::new(SInner {
+                fd,
+                rbuf: Vec::new(),
+                rpos: 0,
+                eof: false,
+                err: false,
+                rd,
+                wr,
+                text,
+                unicode,
+            }),
             glock: Mutex::new((0, 0)),
             gcv: Condvar::new(),
             base: std::ptr::null_mut(),
@@ -598,7 +644,11 @@ impl Stream {
     }
 }
 
-static STD_STREAMS: [Stream; 3] = [Stream::new(0, true, false, true, 0), Stream::new(1, false, true, false, 0), Stream::new(2, false, true, false, 0)];
+static STD_STREAMS: [Stream; 3] = [
+    Stream::new(0, true, false, true, 0),
+    Stream::new(1, false, true, false, 0),
+    Stream::new(2, false, true, false, 0),
+];
 
 fn stream<'a>(p: *const Stream) -> Option<&'a Stream> {
     if p.is_null() {
@@ -742,7 +792,11 @@ impl SInner {
             set_errno(EBADF);
             return false;
         };
-        let off = if whence == 1 { off - self.unread() as i64 } else { off };
+        let off = if whence == 1 {
+            off - self.unread() as i64
+        } else {
+            off
+        };
         self.rbuf.clear();
         self.rpos = 0;
         self.eof = false;
@@ -800,7 +854,11 @@ fn parse_mode(m: &str) -> Option<i32> {
 /// `ccs=` streams: write a BOM to a new file, skip one when reading from the start.
 fn unicode_bom(fd: i32, wr: bool, rd: bool, unicode: u8) {
     let Some((h, _)) = lookup(fd) else { return };
-    let bom: &[u8] = if unicode == 1 { &[0xFF, 0xFE] } else { &[0xEF, 0xBB, 0xBF] };
+    let bom: &[u8] = if unicode == 1 {
+        &[0xFF, 0xFE]
+    } else {
+        &[0xEF, 0xBB, 0xBF]
+    };
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(h, &mut st) } != 0 {
         return;
@@ -837,7 +895,13 @@ fn open_stream(path: &str, mode: &str) -> *mut Stream {
     if unicode != 0 {
         unicode_bom(fd, acc != O_RDONLY, acc != O_WRONLY, unicode);
     }
-    Box::into_raw(Box::new(Stream::new(fd, acc != O_WRONLY, acc != O_RDONLY, text, unicode)))
+    Box::into_raw(Box::new(Stream::new(
+        fd,
+        acc != O_WRONLY,
+        acc != O_RDONLY,
+        text,
+        unicode,
+    )))
 }
 
 guest_fn! { fn __acrt_iob_func(idx: u32) -> *const Stream {

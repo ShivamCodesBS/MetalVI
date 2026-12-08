@@ -110,7 +110,9 @@ fn split() -> bool {
 #[cfg(windows)]
 pub(crate) fn cuts() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    waits() && split() && *ON.get_or_init(|| std::env::var_os("VICTORY_CUT_WAITS").is_none_or(|v| v != "0"))
+    waits()
+        && split()
+        && *ON.get_or_init(|| std::env::var_os("VICTORY_CUT_WAITS").is_none_or(|v| v != "0"))
 }
 
 /// Whether a present runs what queues still hold (on by default: a wait
@@ -370,10 +372,15 @@ pub(crate) fn release_held(all: bool) {
                         // each range shaders write compared once).
                         #[cfg(feature = "diagnostics")]
                         {
-                            let waits = held.iter().take_while(|h| matches!(h, Held::Value(_))).count();
+                            let waits = held
+                                .iter()
+                                .take_while(|h| matches!(h, Held::Value(_)))
+                                .count();
                             if waits > 0
                                 && matches!(held.get(waits), Some(Held::Run(..)))
-                                && held[..waits].iter().all(|h| matches!(h, Held::Value(w) if w.met()))
+                                && held[..waits]
+                                    .iter()
+                                    .all(|h| matches!(h, Held::Value(w) if w.met()))
                             {
                                 crate::copystat::add(crate::copystat::C::PartsTogether, 1);
                             }
@@ -600,7 +607,11 @@ extern "win64" fn execute(this: This, count: u32, lists: *const This) {
             if !unmet.is_empty() {
                 static SEEN: AtomicU64 = AtomicU64::new(0);
                 if SEEN.fetch_add(1, Ordering::Relaxed) < 8 {
-                    tracing::info!(kind = queue(this).kind, ?unmet, "a submission is held for a memory value");
+                    tracing::info!(
+                        kind = queue(this).kind,
+                        ?unmet,
+                        "a submission is held for a memory value"
+                    );
                 }
                 lock(&queue(this).held).extend(unmet.into_iter().map(Held::Value));
                 let mut waiting = lock(&WAITING);
@@ -648,7 +659,9 @@ extern "win64" fn execute(this: This, count: u32, lists: *const This) {
     if let Some(host) = crate::metal::host() {
         metal_waits(this);
         // SAFETY: the title passes `count` lists.
-        crate::metal::exec::execute(host, this as usize, unsafe { std::slice::from_raw_parts(lists, count as usize) });
+        crate::metal::exec::execute(host, this as usize, unsafe {
+            std::slice::from_raw_parts(lists, count as usize)
+        });
         return;
     }
     let _ = this;
@@ -662,18 +675,30 @@ extern "win64" fn execute(this: This, count: u32, lists: *const This) {
     // on the render thread's speed from what depends on a backend's results.
     #[cfg(not(windows))]
     {
-        static DELAY: std::sync::OnceLock<(u64, u32, u64, std::time::Instant)> = std::sync::OnceLock::new();
+        static DELAY: std::sync::OnceLock<(u64, u32, u64, std::time::Instant)> =
+            std::sync::OnceLock::new();
         let (ms, least, after, start) = *DELAY.get_or_init(|| {
             let v = std::env::var("XH_GPU_NULL_DELAY_MS").unwrap_or_default();
             let mut parts = v.split(',').map(|p| p.trim().parse::<u64>().ok());
             let ms = parts.next().flatten().unwrap_or(0);
             let least = parts.next().flatten().unwrap_or(1) as u32;
-            (ms, least, parts.next().flatten().unwrap_or(0), std::time::Instant::now())
+            (
+                ms,
+                least,
+                parts.next().flatten().unwrap_or(0),
+                std::time::Instant::now(),
+            )
         });
         if ms != 0 && count >= least && start.elapsed().as_secs() >= after {
             static FIRST: AtomicBool = AtomicBool::new(false);
             if !FIRST.swap(true, Ordering::Relaxed) {
-                tracing::warn!(ms, least, after, count, "XH_GPU_NULL_DELAY_MS: the first delayed submission");
+                tracing::warn!(
+                    ms,
+                    least,
+                    after,
+                    count,
+                    "XH_GPU_NULL_DELAY_MS: the first delayed submission"
+                );
             }
             std::thread::sleep(std::time::Duration::from_millis(ms * u64::from(count)));
         }
@@ -766,11 +791,21 @@ extern "win64" fn wait(this: This, fence: This, value: u64) -> HRESULT {
         {
             static CALLS: AtomicU64 = AtomicU64::new(0);
             if CALLS.fetch_add(1, Ordering::Relaxed) < 8 {
-                tracing::info!(kind = queue(this).kind, now, value, "a queue is told to wait for a fence");
+                tracing::info!(
+                    kind = queue(this).kind,
+                    now,
+                    value,
+                    "a queue is told to wait for a fence"
+                );
             }
         }
         #[cfg(feature = "diagnostics")]
-        crate::capture::op(this as usize, || format!("WAIT queue kind {} for fence {fence:?} value {value} (now {now})", queue(this).kind));
+        crate::capture::op(this as usize, || {
+            format!(
+                "WAIT queue kind {} for fence {fence:?} value {value} (now {now})",
+                queue(this).kind
+            )
+        });
         if behind::on() && waits() {
             behind::wait(this, fence, value);
             return S_OK;
@@ -810,7 +845,11 @@ extern "win64" fn wait(this: This, fence: This, value: u64) -> HRESULT {
     // that submits it (`metal_waits`).
     #[cfg(target_os = "macos")]
     if crate::metal::host().is_some() && crate::fence::completed(fence) < value {
-        METAL_WAITS.lock().unwrap_or_else(|e| e.into_inner()).push((this as usize, fence as usize, value));
+        METAL_WAITS.lock().unwrap_or_else(|e| e.into_inner()).push((
+            this as usize,
+            fence as usize,
+            value,
+        ));
     }
     let _ = (this, value);
     S_OK
@@ -844,7 +883,11 @@ fn metal_waits(this: This) {
     }
     add(&C.queue_waits, mine.len() as u64);
     let started = std::time::Instant::now();
-    let unmet = || mine.iter().filter(|&&(fence, value)| crate::fence::completed(fence as This) < value).count() as u64;
+    let unmet = || {
+        mine.iter()
+            .filter(|&&(fence, value)| crate::fence::completed(fence as This) < value)
+            .count() as u64
+    };
     while unmet() != 0 && started.elapsed() < std::time::Duration::from_millis(250) {
         std::thread::sleep(std::time::Duration::from_micros(200));
     }
@@ -882,7 +925,8 @@ impl Written {
             Written::GpuTimestamp => {
                 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
                 let elapsed = START.get_or_init(std::time::Instant::now).elapsed();
-                let now = (elapsed.as_nanos() / (1_000_000_000 / u128::from(TIMESTAMP_FREQUENCY))) as u64;
+                let now =
+                    (elapsed.as_nanos() / (1_000_000_000 / u128::from(TIMESTAMP_FREQUENCY))) as u64;
                 #[cfg(all(windows, feature = "diagnostics"))]
                 crate::host::spans::stamped(at as usize, now);
                 as_loaded(now, at as usize, gpu_load())
@@ -912,7 +956,10 @@ impl Written {
 fn gpu_load() -> u64 {
     static LOAD: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *LOAD.get_or_init(|| {
-        let ms = std::env::var("VICTORY_GPU_LOAD_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+        let ms = std::env::var("VICTORY_GPU_LOAD_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(0);
         ms * (TIMESTAMP_FREQUENCY / 1000)
     })
 }
@@ -1041,18 +1088,27 @@ extern "win64" fn present(
             // The state the lists recorded so far leave it in (the next
             // frame's, recorded before this is shown, go on from there).
             crate::resource::host_copy(resource).map(|copy| {
-                let state = crate::resource::host_transition(resource, COPY_SOURCE).map_or(COPY_SOURCE, |(_, before)| before);
+                let state = crate::resource::host_transition(resource, COPY_SOURCE)
+                    .map_or(COPY_SOURCE, |(_, before)| before);
                 crate::resource::host_transition(resource, state);
                 // (Lists not translated yet leave it in no state yet: the
                 // one it is in when its turn in the line comes.)
-                let state = if crate::list::thin::wanted() { u32::MAX } else { state };
+                let state = if crate::list::thin::wanted() {
+                    u32::MAX
+                } else {
+                    state
+                };
                 (resource as usize, copy, state)
             })
         } else {
             None
         };
         let resource = texture.as_ref().map_or(0, |t| t.0);
-        behind::present(this, texture.map(|(_, copy, state)| (copy, state)), Shown { frame, resource });
+        behind::present(
+            this,
+            texture.map(|(_, copy, state)| (copy, state)),
+            Shown { frame, resource },
+        );
         called.end();
         #[cfg(feature = "diagnostics")]
         frame_ends();
@@ -1072,7 +1128,14 @@ extern "win64" fn present(
         const COPY_SOURCE: u32 = 0x800;
         let state = crate::resource::host_transition(resource, COPY_SOURCE)
             .map_or(COPY_SOURCE, |(_, before)| before);
-        show(texture, state, Shown { frame, resource: resource as usize });
+        show(
+            texture,
+            state,
+            Shown {
+                frame,
+                resource: resource as usize,
+            },
+        );
         crate::resource::host_transition(resource, state);
         let _ = host;
     }
@@ -1238,7 +1301,10 @@ extern "win64" fn copy_page_mappings(
     // xhost: behind the lists the queue holds back (they were recorded
     // against the pages shown before this call).
     #[cfg(target_os = "macos")]
-    if many.is_some() && crate::metal::host().is_some() && crate::metal::exec::pages_held(this as usize, &gathered) {
+    if many.is_some()
+        && crate::metal::host().is_some()
+        && crate::metal::exec::pages_held(this as usize, &gathered)
+    {
         return S_OK;
     }
     let _ = this;
@@ -1247,7 +1313,9 @@ extern "win64" fn copy_page_mappings(
     }
     if !ok {
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| tracing::warn!(pool = format_args!("{pool:#x}"), "a page mapping failed"));
+        ONCE.call_once(|| {
+            tracing::warn!(pool = format_args!("{pool:#x}"), "a page mapping failed")
+        });
     }
     S_OK
 }
@@ -1347,10 +1415,7 @@ mod tests {
         );
         let signal = slot::<test_fn!(fn(This, This, u64) -> HRESULT)>(q, signal_slot(q));
         assert_eq!(signal(q, fence, 7), S_OK);
-        assert_eq!(
-            slot::<test_fn!(fn(This) -> u64)>(fence, 0x40)(fence),
-            7
-        );
+        assert_eq!(slot::<test_fn!(fn(This) -> u64)>(fence, 0x40)(fence), 7);
         assert_eq!(slot::<test_fn!(fn(This) -> u32)>(q, 0x10)(q), 0);
     }
 
@@ -1383,7 +1448,10 @@ mod tests {
     #[test]
     fn a_pair_of_timestamps_shows_the_load_it_is_given() {
         let (start, end) = (0xd0419_6698, 0xd0419_6690);
-        assert_eq!(as_loaded(5_000_000, end, 4_000_000) - as_loaded(5_000_000, start, 4_000_000), 4_000_000);
+        assert_eq!(
+            as_loaded(5_000_000, end, 4_000_000) - as_loaded(5_000_000, start, 4_000_000),
+            4_000_000
+        );
         assert_eq!(as_loaded(5_000_000, start, 0), 5_000_000);
         assert_eq!(as_loaded(5, start, 100), 1);
     }

@@ -1,6 +1,9 @@
 //! Code-page conversion, string comparison, case mapping, character types, CPINFO.
 
-use super::{ERROR_INVALID_FLAGS, ERROR_INVALID_PARAMETER, ERROR_NO_UNICODE_TRANSLATION, clen, emit, log_once, wlen};
+use super::{
+    ERROR_INVALID_FLAGS, ERROR_INVALID_PARAMETER, ERROR_NO_UNICODE_TRANSLATION, clen, emit,
+    log_once, wlen,
+};
 use crate::registry::Registry;
 use crate::teb::set_last_error;
 
@@ -23,19 +26,26 @@ fn classify(cp: u32) -> Option<Cp> {
 }
 
 const CP1252_HI: [u16; 32] = [
-    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D,
-    0x008F, 0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D,
-    0x017E, 0x0178,
+    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039,
+    0x0152, 0x008D, 0x017D, 0x008F, 0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+    0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
 ];
 
 fn cp1252_decode(b: u8) -> u16 {
-    if (0x80..0xA0).contains(&b) { CP1252_HI[(b - 0x80) as usize] } else { b as u16 }
+    if (0x80..0xA0).contains(&b) {
+        CP1252_HI[(b - 0x80) as usize]
+    } else {
+        b as u16
+    }
 }
 
 fn cp1252_encode(c: u32) -> Option<u8> {
     match c {
         0..0x80 | 0xA0..0x100 => Some(c as u8),
-        _ => CP1252_HI.iter().position(|&u| u as u32 == c).map(|i| 0x80 + i as u8),
+        _ => CP1252_HI
+            .iter()
+            .position(|&u| u as u32 == c)
+            .map(|i| 0x80 + i as u8),
     }
 }
 
@@ -170,7 +180,11 @@ guest_fn! {
 
 fn fold(u: u16) -> u16 {
     if u < 0x80 {
-        return if u.wrapping_sub(b'a' as u16) < 26 { u - 32 } else { u };
+        return if u.wrapping_sub(b'a' as u16) < 26 {
+            u - 32
+        } else {
+            u
+        };
     }
     if let Some(c) = char::from_u32(u as u32) {
         let mut it = c.to_uppercase();
@@ -185,7 +199,11 @@ fn fold(u: u16) -> u16 {
 
 fn lower(u: u16) -> u16 {
     if u < 0x80 {
-        return if u.wrapping_sub(b'A' as u16) < 26 { u + 32 } else { u };
+        return if u.wrapping_sub(b'A' as u16) < 26 {
+            u + 32
+        } else {
+            u
+        };
     }
     if let Some(c) = char::from_u32(u as u32) {
         let mut it = c.to_lowercase();
@@ -202,7 +220,11 @@ fn lower(u: u16) -> u16 {
 pub fn compare_units(a: &[u16], b: &[u16], ignore_case: bool) -> i32 {
     let n = a.len().min(b.len());
     for i in 0..n {
-        let (x, y) = if ignore_case { (fold(a[i]), fold(b[i])) } else { (a[i], b[i]) };
+        let (x, y) = if ignore_case {
+            (fold(a[i]), fold(b[i]))
+        } else {
+            (a[i], b[i])
+        };
         if x != y {
             return if x < y { -1 } else { 1 };
         }
@@ -265,7 +287,9 @@ guest_fn! {
 }
 
 fn ctype1(u: u16) -> u16 {
-    let Some(c) = char::from_u32(u as u32) else { return 0 };
+    let Some(c) = char::from_u32(u as u32) else {
+        return 0;
+    };
     let mut r = 0u16;
     if c.is_uppercase() {
         r |= 0x1 | 0x100;
@@ -337,7 +361,16 @@ guest_fn! {
 }
 
 pub fn register(r: &mut Registry) {
-    reg!(r, MultiByteToWideChar, WideCharToMultiByte, CompareStringEx, lstrcmpW, LCMapStringEx, GetStringTypeW, GetCPInfo);
+    reg!(
+        r,
+        MultiByteToWideChar,
+        WideCharToMultiByte,
+        CompareStringEx,
+        lstrcmpW,
+        LCMapStringEx,
+        GetStringTypeW,
+        GetCPInfo
+    );
 }
 
 #[cfg(test)]
@@ -353,26 +386,50 @@ mod tests {
         unsafe {
             teb_init();
             let src = b"h\xC3\xA9llo\0";
-            assert_eq!(MultiByteToWideChar(65001, 0, src.as_ptr(), -1, std::ptr::null_mut(), 0), 6);
-            assert_eq!(MultiByteToWideChar(65001, 0, src.as_ptr(), 6, std::ptr::null_mut(), 0), 5);
+            assert_eq!(
+                MultiByteToWideChar(65001, 0, src.as_ptr(), -1, std::ptr::null_mut(), 0),
+                6
+            );
+            assert_eq!(
+                MultiByteToWideChar(65001, 0, src.as_ptr(), 6, std::ptr::null_mut(), 0),
+                5
+            );
             let mut buf = [0u16; 8];
-            assert_eq!(MultiByteToWideChar(65001, 0, src.as_ptr(), -1, buf.as_mut_ptr(), 8), 6);
+            assert_eq!(
+                MultiByteToWideChar(65001, 0, src.as_ptr(), -1, buf.as_mut_ptr(), 8),
+                6
+            );
             assert_eq!(&buf[..6], &w("héllo")[..]);
             let mut small = [0u16; 3];
-            assert_eq!(MultiByteToWideChar(65001, 0, src.as_ptr(), -1, small.as_mut_ptr(), 3), 0);
+            assert_eq!(
+                MultiByteToWideChar(65001, 0, src.as_ptr(), -1, small.as_mut_ptr(), 3),
+                0
+            );
             assert_eq!(crate::teb::last_error(), 122);
             assert_eq!(small[0], b'h' as u16);
-            assert_eq!(MultiByteToWideChar(65001, 0, std::ptr::null(), 3, buf.as_mut_ptr(), 8), 0);
+            assert_eq!(
+                MultiByteToWideChar(65001, 0, std::ptr::null(), 3, buf.as_mut_ptr(), 8),
+                0
+            );
             assert_eq!(crate::teb::last_error(), 87);
-            assert_eq!(MultiByteToWideChar(1234, 0, src.as_ptr(), 3, buf.as_mut_ptr(), 8), 0);
-            assert_eq!(MultiByteToWideChar(65001, 0x4, src.as_ptr(), 3, buf.as_mut_ptr(), 8), 0);
+            assert_eq!(
+                MultiByteToWideChar(1234, 0, src.as_ptr(), 3, buf.as_mut_ptr(), 8),
+                0
+            );
+            assert_eq!(
+                MultiByteToWideChar(65001, 0x4, src.as_ptr(), 3, buf.as_mut_ptr(), 8),
+                0
+            );
             assert_eq!(crate::teb::last_error(), 1004);
         }
     }
 
     #[test]
     fn invalid_utf8() {
-        assert_eq!(mb_to_wide(65001, 0, b"a\xFFb"), Ok(vec![0x61, 0xFFFD, 0x62]));
+        assert_eq!(
+            mb_to_wide(65001, 0, b"a\xFFb"),
+            Ok(vec![0x61, 0xFFFD, 0x62])
+        );
         assert_eq!(mb_to_wide(65001, 8, b"a\xFFb"), Err(1113));
         assert_eq!(mb_to_wide(65001, 0, b"\xE2\x82"), Ok(vec![0xFFFD]));
     }
@@ -381,7 +438,10 @@ mod tests {
     fn cp1252() {
         assert_eq!(mb_to_wide(1252, 0, b"\x80\xE9"), Ok(vec![0x20AC, 0xE9]));
         assert_eq!(mb_to_wide(0, 0, b"A"), Ok(vec![0x41]));
-        assert_eq!(wide_to_mb(1252, 0, &[0x20AC, 0xE9, 0x4E2D], b'?'), Ok((vec![0x80, 0xE9, b'?'], true)));
+        assert_eq!(
+            wide_to_mb(1252, 0, &[0x20AC, 0xE9, 0x4E2D], b'?'),
+            Ok((vec![0x80, 0xE9, b'?'], true))
+        );
         assert_eq!(wide_to_mb(1252, 0, &[0x41], b'?'), Ok((vec![0x41], false)));
     }
 
@@ -390,20 +450,80 @@ mod tests {
         unsafe {
             teb_init();
             let s = w("h\u{e9}\u{20ac}");
-            assert_eq!(WideCharToMultiByte(65001, 0, s.as_ptr(), -1, std::ptr::null_mut(), 0, std::ptr::null(), std::ptr::null_mut()), 7);
+            assert_eq!(
+                WideCharToMultiByte(
+                    65001,
+                    0,
+                    s.as_ptr(),
+                    -1,
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null(),
+                    std::ptr::null_mut()
+                ),
+                7
+            );
             let mut buf = [0u8; 16];
-            assert_eq!(WideCharToMultiByte(65001, 0, s.as_ptr(), -1, buf.as_mut_ptr(), 16, std::ptr::null(), std::ptr::null_mut()), 7);
+            assert_eq!(
+                WideCharToMultiByte(
+                    65001,
+                    0,
+                    s.as_ptr(),
+                    -1,
+                    buf.as_mut_ptr(),
+                    16,
+                    std::ptr::null(),
+                    std::ptr::null_mut()
+                ),
+                7
+            );
             assert_eq!(&buf[..7], b"h\xC3\xA9\xE2\x82\xAC\0");
-            assert_eq!(WideCharToMultiByte(65001, 0, s.as_ptr(), -1, buf.as_mut_ptr(), 4, std::ptr::null(), std::ptr::null_mut()), 0);
+            assert_eq!(
+                WideCharToMultiByte(
+                    65001,
+                    0,
+                    s.as_ptr(),
+                    -1,
+                    buf.as_mut_ptr(),
+                    4,
+                    std::ptr::null(),
+                    std::ptr::null_mut()
+                ),
+                0
+            );
             assert_eq!(crate::teb::last_error(), 122);
             let mut used = 0i32;
-            assert_eq!(WideCharToMultiByte(1252, 0, s.as_ptr(), 3, buf.as_mut_ptr(), 16, std::ptr::null(), &mut used), 3);
+            assert_eq!(
+                WideCharToMultiByte(
+                    1252,
+                    0,
+                    s.as_ptr(),
+                    3,
+                    buf.as_mut_ptr(),
+                    16,
+                    std::ptr::null(),
+                    &mut used
+                ),
+                3
+            );
             assert_eq!((buf[1], buf[2], used), (0xE9, 0x80, 0));
             let cjk = [0x4E2Du16];
-            WideCharToMultiByte(1252, 0, cjk.as_ptr(), 1, buf.as_mut_ptr(), 16, std::ptr::null(), &mut used);
+            WideCharToMultiByte(
+                1252,
+                0,
+                cjk.as_ptr(),
+                1,
+                buf.as_mut_ptr(),
+                16,
+                std::ptr::null(),
+                &mut used,
+            );
             assert_eq!((buf[0], used), (b'?', 1));
             // UTF-8 with lone surrogate
-            assert_eq!(wide_to_mb(65001, 0, &[0xD800], b'?'), Ok((vec![0xEF, 0xBF, 0xBD], false)));
+            assert_eq!(
+                wide_to_mb(65001, 0, &[0xD800], b'?'),
+                Ok((vec![0xEF, 0xBF, 0xBD], false))
+            );
             assert_eq!(wide_to_mb(65001, 0x80, &[0xD800], b'?'), Err(1113));
         }
     }
@@ -413,18 +533,79 @@ mod tests {
         unsafe {
             let a = w("Hello");
             let b = w("hello");
-            assert_eq!(CompareStringEx(std::ptr::null(), 0, a.as_ptr(), -1, b.as_ptr(), -1, 0, 0, 0), 1);
-            assert_eq!(CompareStringEx(std::ptr::null(), 1, a.as_ptr(), -1, b.as_ptr(), -1, 0, 0, 0), 2);
-            assert_eq!(CompareStringEx(std::ptr::null(), 0x10, a.as_ptr(), 3, b.as_ptr(), 4, 0, 0, 0), 1);
+            assert_eq!(
+                CompareStringEx(std::ptr::null(), 0, a.as_ptr(), -1, b.as_ptr(), -1, 0, 0, 0),
+                1
+            );
+            assert_eq!(
+                CompareStringEx(std::ptr::null(), 1, a.as_ptr(), -1, b.as_ptr(), -1, 0, 0, 0),
+                2
+            );
+            assert_eq!(
+                CompareStringEx(
+                    std::ptr::null(),
+                    0x10,
+                    a.as_ptr(),
+                    3,
+                    b.as_ptr(),
+                    4,
+                    0,
+                    0,
+                    0
+                ),
+                1
+            );
             let c = w("hellp");
-            assert_eq!(CompareStringEx(std::ptr::null(), 1, c.as_ptr(), -1, b.as_ptr(), -1, 0, 0, 0), 3);
+            assert_eq!(
+                CompareStringEx(std::ptr::null(), 1, c.as_ptr(), -1, b.as_ptr(), -1, 0, 0, 0),
+                3
+            );
             assert_eq!(lstrcmpW(a.as_ptr(), b.as_ptr()), -1);
             assert_eq!(lstrcmpW(a.as_ptr(), a.as_ptr()), 0);
             let mut out = [0u16; 6];
-            assert_eq!(LCMapStringEx(std::ptr::null(), 0x200, b.as_ptr(), -1, std::ptr::null_mut(), 0, 0, 0, 0), 6);
-            assert_eq!(LCMapStringEx(std::ptr::null(), 0x200, b.as_ptr(), -1, out.as_mut_ptr(), 6, 0, 0, 0), 6);
+            assert_eq!(
+                LCMapStringEx(
+                    std::ptr::null(),
+                    0x200,
+                    b.as_ptr(),
+                    -1,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0
+                ),
+                6
+            );
+            assert_eq!(
+                LCMapStringEx(
+                    std::ptr::null(),
+                    0x200,
+                    b.as_ptr(),
+                    -1,
+                    out.as_mut_ptr(),
+                    6,
+                    0,
+                    0,
+                    0
+                ),
+                6
+            );
             assert_eq!(&out[..], &w("HELLO")[..]);
-            assert_eq!(LCMapStringEx(std::ptr::null(), 0x100, a.as_ptr(), -1, out.as_mut_ptr(), 6, 0, 0, 0), 6);
+            assert_eq!(
+                LCMapStringEx(
+                    std::ptr::null(),
+                    0x100,
+                    a.as_ptr(),
+                    -1,
+                    out.as_mut_ptr(),
+                    6,
+                    0,
+                    0,
+                    0
+                ),
+                6
+            );
             assert_eq!(&out[..], &w("hello")[..]);
         }
     }
@@ -440,7 +621,11 @@ mod tests {
             assert_eq!(t[2], 0x4 | 0x80);
             assert_eq!(t[3], 0x48);
             assert_eq!(t[4], 0x10);
-            let mut ci = CpInfo { max_char_size: 0, default_char: [0; 2], lead_byte: [0; 12] };
+            let mut ci = CpInfo {
+                max_char_size: 0,
+                default_char: [0; 2],
+                lead_byte: [0; 12],
+            };
             assert_eq!(GetCPInfo(65001, &mut ci), 1);
             assert_eq!(ci.max_char_size, 4);
             assert_eq!(GetCPInfo(0, &mut ci), 1);

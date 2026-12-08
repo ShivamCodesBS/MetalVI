@@ -61,18 +61,36 @@ pub(crate) struct VertexView {
     pub(crate) stride: u32,
 }
 
-const _: () = assert!(size_of::<Viewport>() == 24 && size_of::<IndexView>() == 16 && size_of::<VertexView>() == 16);
+const _: () = assert!(
+    size_of::<Viewport>() == 24 && size_of::<IndexView>() == 16 && size_of::<VertexView>() == 16
+);
 
 /// A draw or dispatch as the title called it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Call {
-    Draw { vertices: u32, instances: u32, first_vertex: u32, first_instance: u32 },
-    DrawIndexed { indices: u32, instances: u32, first_index: u32, base_vertex: i32, first_instance: u32 },
+    Draw {
+        vertices: u32,
+        instances: u32,
+        first_vertex: u32,
+        first_instance: u32,
+    },
+    DrawIndexed {
+        indices: u32,
+        instances: u32,
+        first_index: u32,
+        base_vertex: i32,
+        first_instance: u32,
+    },
     /// `DispatchMesh(x, y, z)`.
     Mesh { groups: [u32; 3] },
     /// `DispatchMeshX(x, flags, indirect arguments, payload)`: with a
     /// non-zero `arguments` the group count is in GPU memory there.
-    MeshX { groups: u32, flags: u64, arguments: u64, payload: u64 },
+    MeshX {
+        groups: u32,
+        flags: u64,
+        arguments: u64,
+        payload: u64,
+    },
     /// `Dispatch`/`DispatchX`: flags are the console's (threads, not
     /// groups, among them).
     Dispatch { groups: [u32; 3], flags: u32 },
@@ -81,7 +99,14 @@ pub(crate) enum Call {
     /// console's numbering, single-pass dispatch 105), the most commands,
     /// and where the arguments and the count are in title memory (0: no
     /// count buffer; `arguments` 0: not in a buffer).
-    Indirect { signature: usize, stride: u32, kind: u32, max: u32, arguments: u64, count: u64 },
+    Indirect {
+        signature: usize,
+        stride: u32,
+        kind: u32,
+        max: u32,
+        arguments: u64,
+        count: u64,
+    },
 }
 
 impl Call {
@@ -107,10 +132,20 @@ impl Call {
         }
     }
 
-    pub(crate) const NAMES: [&'static str; 6] = ["draw", "indexed draw", "mesh dispatch", "indirect mesh dispatch", "dispatch", "indirect execution"];
+    pub(crate) const NAMES: [&'static str; 6] = [
+        "draw",
+        "indexed draw",
+        "mesh dispatch",
+        "indirect mesh dispatch",
+        "dispatch",
+        "indirect execution",
+    ];
 
     pub(crate) fn index(&self) -> usize {
-        Self::NAMES.iter().position(|&n| n == self.name()).unwrap_or(0)
+        Self::NAMES
+            .iter()
+            .position(|&n| n == self.name())
+            .unwrap_or(0)
     }
 }
 
@@ -118,10 +153,20 @@ impl Call {
 #[derive(Clone)]
 pub(crate) enum CopyEnd {
     /// A subresource of a texture.
-    Texture { texture: std::sync::Arc<super::textures::HostTexture>, subresource: u32 },
+    Texture {
+        texture: std::sync::Arc<super::textures::HostTexture>,
+        subresource: u32,
+    },
     /// Linear rows in title memory (a buffer resource's, with the placed
     /// footprint's offset applied): format, size in texels, row pitch.
-    Memory { address: usize, format: u32, width: u32, height: u32, depth: u32, row_pitch: u32 },
+    Memory {
+        address: usize,
+        format: u32,
+        width: u32,
+        height: u32,
+        depth: u32,
+        row_pitch: u32,
+    },
 }
 
 #[derive(Clone)]
@@ -149,35 +194,81 @@ pub(crate) enum Op {
     Heaps([usize; 2]),
     Topology(u32),
     /// A run of [`Recording::viewports`].
-    Viewports { first: u32, count: u32 },
+    Viewports {
+        first: u32,
+        count: u32,
+    },
     /// A run of [`Recording::rects`].
-    Scissors { first: u32, count: u32 },
+    Scissors {
+        first: u32,
+        count: u32,
+    },
     BlendFactor([f32; 4]),
     StencilRef(u32),
     DepthBounds(f32, f32),
-    Table { compute: bool, slot: u32, handle: u64 },
+    Table {
+        compute: bool,
+        slot: u32,
+        handle: u64,
+    },
     /// A run of [`Recording::words`] written at `offset` of the parameter.
-    Constants { compute: bool, slot: u32, offset: u32, first: u32, count: u32 },
+    Constants {
+        compute: bool,
+        slot: u32,
+        offset: u32,
+        first: u32,
+        count: u32,
+    },
     /// A root constant buffer, shader resource or unordered access view.
-    View { compute: bool, slot: u32, address: u64 },
+    View {
+        compute: bool,
+        slot: u32,
+        address: u64,
+    },
     IndexBuffer(Option<IndexView>),
     /// A run of [`Recording::vertex_views`] from slot `slot`; `views`
     /// false: the slots are unbound.
-    VertexBuffers { slot: u32, first: u32, count: u32, views: bool },
+    VertexBuffers {
+        slot: u32,
+        first: u32,
+        count: u32,
+        views: bool,
+    },
     Targets(Box<Targets>),
     /// `rects`: a run of [`Recording::rects`]; none: the whole view.
-    ClearColor { target: Box<Target>, color: [f32; 4], rects: (u32, u32) },
+    ClearColor {
+        target: Box<Target>,
+        color: [f32; 4],
+        rects: (u32, u32),
+    },
     /// Flags: 1 depth, 2 stencil.
-    ClearDepth { target: Box<Target>, flags: u32, depth: f32, stencil: u8, rects: (u32, u32) },
+    ClearDepth {
+        target: Box<Target>,
+        flags: u32,
+        depth: f32,
+        stencil: u8,
+        rects: (u32, u32),
+    },
     Call(Call),
     /// Title memory to title memory (`CopyBufferRegion`,
     /// `CopyMemoryToMemoryX`).
-    CopyMemory { dst: usize, src: usize, len: usize },
+    CopyMemory {
+        dst: usize,
+        src: usize,
+        len: usize,
+    },
     CopyTexture(Box<TextureCopy>),
     /// `ResolveSubresource`.
-    Resolve { dst: Box<Target>, src: Box<Target> },
+    Resolve {
+        dst: Box<Target>,
+        src: Box<Target>,
+    },
     /// A bottom-of-pipe write: stored when the list has run.
-    Write { address: u64, what: Written, bytes: usize },
+    Write {
+        address: u64,
+        what: Written,
+        bytes: usize,
+    },
     /// Something recorded that the backend does not run: counted by name.
     Unsupported(&'static str),
     /// The list waits here for a memory value (`crate::list::ValueWait`):
@@ -196,7 +287,11 @@ pub(crate) enum Op {
     /// `XH_GPU_RT=metal`: build/refit a BLAS or TLAS via `XboxBvhBuilder.dll`.
     RtBuild(Box<super::rt_accel::RtBuild>),
     /// `XH_GPU_RT=metal`: copy/compact an acceleration structure.
-    RtCopy { dst: u64, src: u64, mode: u32 },
+    RtCopy {
+        dst: u64,
+        src: u64,
+        mode: u32,
+    },
 }
 
 /// What an upscale dispatch names (`ffxDispatchDescUpscale`): the title's
@@ -264,13 +359,22 @@ impl Recording {
     pub(crate) fn viewports(&mut self, viewports: &[Viewport]) {
         let first = self.viewports.len() as u32;
         self.viewports.extend_from_slice(viewports);
-        self.ops.push(Op::Viewports { first, count: viewports.len() as u32 });
+        self.ops.push(Op::Viewports {
+            first,
+            count: viewports.len() as u32,
+        });
     }
 
     pub(crate) fn constants(&mut self, compute: bool, slot: u32, offset: u32, values: &[u32]) {
         let first = self.words.len() as u32;
         self.words.extend_from_slice(values);
-        self.ops.push(Op::Constants { compute, slot, offset, first, count: values.len() as u32 });
+        self.ops.push(Op::Constants {
+            compute,
+            slot,
+            offset,
+            first,
+            count: values.len() as u32,
+        });
     }
 
     pub(crate) fn vertex_buffers(&mut self, slot: u32, views: Option<&[VertexView]>, count: u32) {
@@ -278,7 +382,12 @@ impl Recording {
         if let Some(views) = views {
             self.vertex_views.extend_from_slice(views);
         }
-        self.ops.push(Op::VertexBuffers { slot, first, count, views: views.is_some() });
+        self.ops.push(Op::VertexBuffers {
+            slot,
+            first,
+            count,
+            views: views.is_some(),
+        });
     }
 }
 
@@ -345,7 +454,9 @@ impl RootArguments {
     }
 
     fn set_constants(&mut self, slot: u32, offset: u32, values: &[u32]) {
-        let Some(argument) = self.slot(slot) else { return };
+        let Some(argument) = self.slot(slot) else {
+            return;
+        };
         if !matches!(argument, RootArgument::Constants(_)) {
             *argument = RootArgument::Constants(Vec::new());
         }
@@ -387,7 +498,11 @@ pub(crate) struct DrawState {
 
 impl DrawState {
     pub(crate) fn new(pipeline: usize) -> DrawState {
-        DrawState { pipeline, blend_factor: [1.0; 4], ..Default::default() }
+        DrawState {
+            pipeline,
+            blend_factor: [1.0; 4],
+            ..Default::default()
+        }
     }
 
     /// Applies a state-setting op; false for ops that are not state (the
@@ -416,26 +531,57 @@ impl DrawState {
             Op::BlendFactor(f) => self.blend_factor = *f,
             Op::StencilRef(r) => self.stencil_ref = *r,
             Op::DepthBounds(min, max) => self.depth_bounds = Some((*min, *max)),
-            Op::Table { compute, slot, handle } => {
-                let root = if *compute { &mut self.compute } else { &mut self.graphics };
+            Op::Table {
+                compute,
+                slot,
+                handle,
+            } => {
+                let root = if *compute {
+                    &mut self.compute
+                } else {
+                    &mut self.graphics
+                };
                 if let Some(argument) = root.slot(*slot) {
                     *argument = RootArgument::Table(*handle);
                 }
             }
-            Op::View { compute, slot, address } => {
-                let root = if *compute { &mut self.compute } else { &mut self.graphics };
+            Op::View {
+                compute,
+                slot,
+                address,
+            } => {
+                let root = if *compute {
+                    &mut self.compute
+                } else {
+                    &mut self.graphics
+                };
                 if let Some(argument) = root.slot(*slot) {
                     *argument = RootArgument::View(*address);
                 }
             }
-            Op::Constants { compute, slot, offset, first, count } => {
+            Op::Constants {
+                compute,
+                slot,
+                offset,
+                first,
+                count,
+            } => {
                 if let Some(r) = run(*first, *count, recording.words.len()) {
-                    let root = if *compute { &mut self.compute } else { &mut self.graphics };
+                    let root = if *compute {
+                        &mut self.compute
+                    } else {
+                        &mut self.graphics
+                    };
                     root.set_constants(*slot, *offset, &recording.words[r]);
                 }
             }
             Op::IndexBuffer(view) => self.index = *view,
-            Op::VertexBuffers { slot, first, count, views } => {
+            Op::VertexBuffers {
+                slot,
+                first,
+                count,
+                views,
+            } => {
                 let (slot, count) = (*slot as usize, *count as usize);
                 if slot + count > 32 {
                     return true;
@@ -443,9 +589,14 @@ impl DrawState {
                 if self.vertex.len() < slot + count {
                     self.vertex.resize(slot + count, None);
                 }
-                let given = if *views { run(*first, count as u32, recording.vertex_views.len()) } else { None };
+                let given = if *views {
+                    run(*first, count as u32, recording.vertex_views.len())
+                } else {
+                    None
+                };
                 for i in 0..count {
-                    self.vertex[slot + i] = given.as_ref().map(|r| recording.vertex_views[r.start + i]);
+                    self.vertex[slot + i] =
+                        given.as_ref().map(|r| recording.vertex_views[r.start + i]);
                 }
             }
             Op::Targets(targets) => self.targets = (**targets).clone(),
@@ -465,7 +616,11 @@ pub(crate) struct DrawCall<'a> {
 impl DrawCall<'_> {
     /// The root arguments the call's shaders read.
     pub(crate) fn root(&self) -> &RootArguments {
-        if self.call.compute() { &self.state.compute } else { &self.state.graphics }
+        if self.call.compute() {
+            &self.state.compute
+        } else {
+            &self.state.graphics
+        }
     }
 }
 
@@ -479,19 +634,60 @@ mod tests {
         r.reset(0x1000 as This);
         r.push(Op::Heaps([0xaa, 0xbb]));
         r.push(Op::Topology(4));
-        r.viewports(&[Viewport { x: 0.0, y: 0.0, width: 1600.0, height: 900.0, min_depth: 0.0, max_depth: 1.0 }]);
-        let (first, count) = r.rects(&[Rect { left: 0, top: 0, right: 1600, bottom: 900 }]);
+        r.viewports(&[Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: 1600.0,
+            height: 900.0,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        }]);
+        let (first, count) = r.rects(&[Rect {
+            left: 0,
+            top: 0,
+            right: 1600,
+            bottom: 900,
+        }]);
         r.push(Op::Scissors { first, count });
-        r.push(Op::Table { compute: false, slot: 2, handle: 0x7000 });
+        r.push(Op::Table {
+            compute: false,
+            slot: 2,
+            handle: 0x7000,
+        });
         r.constants(false, 0, 1, &[7, 8]);
         r.constants(false, 0, 0, &[6]);
-        r.push(Op::View { compute: true, slot: 1, address: 0x9000 });
-        r.vertex_buffers(1, Some(&[VertexView { address: 0x5000, bytes: 64, stride: 16 }]), 1);
-        r.push(Op::IndexBuffer(Some(IndexView { address: 0x6000, bytes: 12, format: 57 })));
-        r.push(Op::Call(Call::DrawIndexed { indices: 6, instances: 1, first_index: 0, base_vertex: 0, first_instance: 0 }));
+        r.push(Op::View {
+            compute: true,
+            slot: 1,
+            address: 0x9000,
+        });
+        r.vertex_buffers(
+            1,
+            Some(&[VertexView {
+                address: 0x5000,
+                bytes: 64,
+                stride: 16,
+            }]),
+            1,
+        );
+        r.push(Op::IndexBuffer(Some(IndexView {
+            address: 0x6000,
+            bytes: 12,
+            format: 57,
+        })));
+        r.push(Op::Call(Call::DrawIndexed {
+            indices: 6,
+            instances: 1,
+            first_index: 0,
+            base_vertex: 0,
+            first_instance: 0,
+        }));
         r.push(Op::Pipeline(0x2000));
         r.vertex_buffers(1, None, 1);
-        r.push(Op::Call(Call::Dispatch { groups: [8, 8, 1], flags: 0 }));
+        r.push(Op::Call(Call::Dispatch {
+            groups: [8, 8, 1],
+            flags: 0,
+        }));
 
         let mut state = DrawState::new(r.initial_pipeline);
         let mut calls = Vec::new();
@@ -500,8 +696,16 @@ mod tests {
                 continue;
             }
             if let Op::Call(call) = op {
-                let record = DrawCall { call: *call, state: &state };
-                calls.push((record.call, record.state.pipeline, record.root().clone(), record.state.vertex.clone()));
+                let record = DrawCall {
+                    call: *call,
+                    state: &state,
+                };
+                calls.push((
+                    record.call,
+                    record.state.pipeline,
+                    record.root().clone(),
+                    record.state.vertex.clone(),
+                ));
             }
         }
         assert_eq!(calls.len(), 2);
@@ -509,15 +713,36 @@ mod tests {
         assert_eq!((call.name(), *pipeline), ("indexed draw", 0x1000));
         assert_eq!(
             root.0,
-            [RootArgument::Constants(vec![6, 7, 8]), RootArgument::Unset, RootArgument::Table(0x7000)]
+            [
+                RootArgument::Constants(vec![6, 7, 8]),
+                RootArgument::Unset,
+                RootArgument::Table(0x7000)
+            ]
         );
-        assert_eq!(vertex[1], Some(VertexView { address: 0x5000, bytes: 64, stride: 16 }));
+        assert_eq!(
+            vertex[1],
+            Some(VertexView {
+                address: 0x5000,
+                bytes: 64,
+                stride: 16
+            })
+        );
         let (call, pipeline, root, vertex) = &calls[1];
-        assert_eq!((call.name(), *pipeline, call.compute()), ("dispatch", 0x2000, true));
+        assert_eq!(
+            (call.name(), *pipeline, call.compute()),
+            ("dispatch", 0x2000, true)
+        );
         assert_eq!(root.0, [RootArgument::Unset, RootArgument::View(0x9000)]);
         assert_eq!(vertex[1], None);
         assert_eq!(state.heaps, [0xaa, 0xbb]);
-        assert_eq!((state.topology, state.viewports.len(), state.scissors[0].right), (4, 1, 1600));
+        assert_eq!(
+            (
+                state.topology,
+                state.viewports.len(),
+                state.scissors[0].right
+            ),
+            (4, 1, 1600)
+        );
         assert_eq!(state.index.unwrap().format, 57);
     }
 
@@ -535,20 +760,73 @@ mod tests {
     fn calls_are_named_and_out_of_range_slots_ignored() {
         for (i, name) in Call::NAMES.iter().enumerate() {
             let call = match i {
-                0 => Call::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 },
-                1 => Call::DrawIndexed { indices: 3, instances: 1, first_index: 0, base_vertex: 0, first_instance: 0 },
+                0 => Call::Draw {
+                    vertices: 3,
+                    instances: 1,
+                    first_vertex: 0,
+                    first_instance: 0,
+                },
+                1 => Call::DrawIndexed {
+                    indices: 3,
+                    instances: 1,
+                    first_index: 0,
+                    base_vertex: 0,
+                    first_instance: 0,
+                },
                 2 => Call::Mesh { groups: [1, 1, 1] },
-                3 => Call::MeshX { groups: 0, flags: 0, arguments: 0x10, payload: 0 },
-                4 => Call::Dispatch { groups: [1, 1, 1], flags: 0 },
-                _ => Call::Indirect { signature: 0, stride: 12, kind: 105, max: 1, arguments: 0x10, count: 0 },
+                3 => Call::MeshX {
+                    groups: 0,
+                    flags: 0,
+                    arguments: 0x10,
+                    payload: 0,
+                },
+                4 => Call::Dispatch {
+                    groups: [1, 1, 1],
+                    flags: 0,
+                },
+                _ => Call::Indirect {
+                    signature: 0,
+                    stride: 12,
+                    kind: 105,
+                    max: 1,
+                    arguments: 0x10,
+                    count: 0,
+                },
             };
             assert_eq!((call.name(), call.index()), (*name, i));
         }
-        assert!(Call::Indirect { signature: 0, stride: 12, kind: 105, max: 1, arguments: 0, count: 0 }.compute());
-        assert!(!Call::Indirect { signature: 0, stride: 20, kind: 1, max: 1, arguments: 0, count: 0 }.compute());
+        assert!(
+            Call::Indirect {
+                signature: 0,
+                stride: 12,
+                kind: 105,
+                max: 1,
+                arguments: 0,
+                count: 0
+            }
+            .compute()
+        );
+        assert!(
+            !Call::Indirect {
+                signature: 0,
+                stride: 20,
+                kind: 1,
+                max: 1,
+                arguments: 0,
+                count: 0
+            }
+            .compute()
+        );
         let mut state = DrawState::new(0);
         let r = Recording::default();
-        assert!(state.apply(&Op::Table { compute: false, slot: 4000, handle: 1 }, &r));
+        assert!(state.apply(
+            &Op::Table {
+                compute: false,
+                slot: 4000,
+                handle: 1
+            },
+            &r
+        ));
         assert!(state.graphics.0.is_empty());
         assert!(!state.apply(&Op::Unsupported("x"), &r));
     }

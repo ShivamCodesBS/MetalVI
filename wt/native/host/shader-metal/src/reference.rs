@@ -85,7 +85,9 @@ use std::path::Path;
 
 use victory_shader::gfx10::{self, Dpp, Fields, Operand, Valu};
 use victory_shader::native::StageIo;
-use victory_shader::{Container, FourCC, HwStage, NativeProgram, ResourceType, RootType, native_programs};
+use victory_shader::{
+    Container, FourCC, HwStage, NativeProgram, ResourceType, RootType, native_programs,
+};
 
 /// One test case of a program: the dispatch and what its resources hold before it.
 pub struct Case {
@@ -117,23 +119,39 @@ impl Case {
     /// `heap <slot> <file> [stride]` per slot that holds a buffer (the file beside the others).
     pub fn read(dir: &Path, used: usize) -> Result<Case, String> {
         let path = dir.join("case.txt");
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut case = Case { groups: [0; 3], resources: Vec::new(), formats: vec![0; used + 1], heap_slots: 0, heap: Vec::new() };
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut case = Case {
+            groups: [0; 3],
+            resources: Vec::new(),
+            formats: vec![0; used + 1],
+            heap_slots: 0,
+            heap: Vec::new(),
+        };
         for line in text.lines() {
             let words: Vec<&str> = line.split_whitespace().collect();
             let number = |k: usize| -> Result<u32, String> {
-                words.get(k).and_then(|w| w.parse().ok()).ok_or_else(|| format!("{}: cannot read the line `{line}`", path.display()))
+                words
+                    .get(k)
+                    .and_then(|w| w.parse().ok())
+                    .ok_or_else(|| format!("{}: cannot read the line `{line}`", path.display()))
             };
             match words.first().copied() {
                 Some("groups") => case.groups = [number(1)?, number(2)?, number(3)?],
                 Some("fmt") => {
                     let (i, format) = (number(1)? as usize, number(2)?);
-                    *case.formats.get_mut(i).ok_or_else(|| format!("{}: `{line}` names no used resource", path.display()))? = format;
+                    *case.formats.get_mut(i).ok_or_else(|| {
+                        format!("{}: `{line}` names no used resource", path.display())
+                    })? = format;
                 }
                 Some("heap_slots") => case.heap_slots = number(1)?,
                 Some("heap") => {
-                    let file = dir.join(words.get(2).ok_or_else(|| format!("{}: `{line}` names no file", path.display()))?);
-                    let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                    let file =
+                        dir.join(words.get(2).ok_or_else(|| {
+                            format!("{}: `{line}` names no file", path.display())
+                        })?);
+                    let bytes =
+                        std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
                     let stride = if words.len() > 3 { number(3)? } else { 0 };
                     case.heap.push((number(1)?, bytes, stride));
                 }
@@ -141,13 +159,22 @@ impl Case {
             }
         }
         if let Some(h) = case.heap.iter().find(|h| h.0 >= case.heap_slots) {
-            return Err(format!("{}: heap slot {} is not below `heap_slots {}`", path.display(), h.0, case.heap_slots));
+            return Err(format!(
+                "{}: heap slot {} is not below `heap_slots {}`",
+                path.display(),
+                h.0,
+                case.heap_slots
+            ));
         }
         if case.groups.contains(&0) {
-            return Err(format!("{}: no `groups X Y Z` line with three counts above 0", path.display()));
+            return Err(format!(
+                "{}: no `groups X Y Z` line with three counts above 0",
+                path.display()
+            ));
         }
         for i in 0..used {
-            case.resources.push(std::fs::read(dir.join(format!("r{i}.bin"))).unwrap_or_default());
+            case.resources
+                .push(std::fs::read(dir.join(format!("r{i}.bin"))).unwrap_or_default());
         }
         Ok(case)
     }
@@ -203,27 +230,55 @@ pub struct Report {
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        writeln!(f, "{} groups, {} waves, {} instructions executed", self.groups, self.waves, self.instructions)?;
+        writeln!(
+            f,
+            "{} groups, {} waves, {} instructions executed",
+            self.groups, self.waves, self.instructions
+        )?;
         for (i, (stored, out)) in self.stored.iter().zip(&self.out_of_range).enumerate() {
             if *stored != 0 || *out != 0 {
-                write!(f, "resource {i}: {stored} stores, {out} accesses out of range")?;
+                write!(
+                    f,
+                    "resource {i}: {stored} stores, {out} accesses out of range"
+                )?;
                 match self.first_out_of_range.get(i) {
-                    Some(Some((byte, at))) => writeln!(f, " (the first at byte {byte:#x}, by the instruction at {at:#x})")?,
+                    Some(Some((byte, at))) => writeln!(
+                        f,
+                        " (the first at byte {byte:#x}, by the instruction at {at:#x})"
+                    )?,
                     _ => writeln!(f)?,
                 }
             }
         }
         let notes = [
-            (self.unbound, "accesses through a view that names no resource"),
-            (self.lds_out_of_range, "LDS dwords accessed past the allocation"),
+            (
+                self.unbound,
+                "accesses through a view that names no resource",
+            ),
+            (
+                self.lds_out_of_range,
+                "LDS dwords accessed past the allocation",
+            ),
             (self.unaligned, "buffer accesses not on 4 bytes"),
-            (self.past_stride, "indexed accesses reaching past the stride"),
-            (self.wrapped, "accesses in range only if the address wraps at 32 bits"),
+            (
+                self.past_stride,
+                "indexed accesses reaching past the stride",
+            ),
+            (
+                self.wrapped,
+                "accesses in range only if the address wraps at 32 bits",
+            ),
             (self.denormals, "denormal float operands or results"),
             (self.halves, "instructions rounding to 16-bit floats"),
             (self.atomics, "atomics executed (lanes)"),
-            (self.racy_stores, "stores over another thread's different value"),
-            (self.cross_thread_loads, "loads of what another thread stored"),
+            (
+                self.racy_stores,
+                "stores over another thread's different value",
+            ),
+            (
+                self.cross_thread_loads,
+                "loads of what another thread stored",
+            ),
         ];
         for (count, what) in notes {
             if count != 0 {
@@ -231,12 +286,29 @@ impl fmt::Display for Report {
             }
         }
         if !self.unmapped_views.is_empty() {
-            let list: Vec<String> = self.unmapped_views.iter().map(|a| format!("{a:#x}")).collect();
-            writeln!(f, "descriptors loaded from addresses with no view (tables at (user data + 1) << 20, the heap at {:#x}, 32 bytes a slot): {}", Binding::HEAP, list.join(", "))?;
+            let list: Vec<String> = self
+                .unmapped_views
+                .iter()
+                .map(|a| format!("{a:#x}"))
+                .collect();
+            writeln!(
+                f,
+                "descriptors loaded from addresses with no view (tables at (user data + 1) << 20, the heap at {:#x}, 32 bytes a slot): {}",
+                Binding::HEAP,
+                list.join(", ")
+            )?;
         }
         if !self.float_ops.is_empty() {
-            let list: Vec<String> = self.float_ops.iter().map(|(k, n)| format!("{k} {n}")).collect();
-            writeln!(f, "float families whose last bit is not pinned down: {}", list.join(", "))?;
+            let list: Vec<String> = self
+                .float_ops
+                .iter()
+                .map(|(k, n)| format!("{k} {n}"))
+                .collect();
+            writeln!(
+                f,
+                "float families whose last bit is not pinned down: {}",
+                list.join(", ")
+            )?;
         }
         Ok(())
     }
@@ -283,7 +355,14 @@ pub const HALVES_TOWARD_ZERO: u8 = 8;
 
 impl Default for Options {
     fn default() -> Self {
-        Options { float_mode: 0xC0, max_instructions: 4_000_000_000, wrap32: false, align_dwords: false, float_forms: 0, together: false }
+        Options {
+            float_mode: 0xC0,
+            max_instructions: 4_000_000_000,
+            wrap32: false,
+            align_dwords: false,
+            float_forms: 0,
+            together: false,
+        }
     }
 }
 
@@ -339,9 +418,15 @@ const CODE_BASE: u64 = 0x6000_0000_0000;
 pub fn program(container: &[u8]) -> Result<NativeProgram, String> {
     let parsed = Container::parse(container).map_err(|e| e.to_string())?;
     // (as the translator: the program sits in the DXIL part, else in ACCC)
-    let part = parsed.part(FourCC::DXIL).or(parsed.part(FourCC::ACCC)).ok_or("the container has no DXIL or ACCC part")?;
+    let part = parsed
+        .part(FourCC::DXIL)
+        .or(parsed.part(FourCC::ACCC))
+        .ok_or("the container has no DXIL or ACCC part")?;
     let programs = native_programs(part.data).map_err(|e| e.to_string())?;
-    programs.into_iter().find(|p| p.stage == HwStage::Cs).ok_or_else(|| "the container has no compute program".to_owned())
+    programs
+        .into_iter()
+        .find(|p| p.stage == HwStage::Cs)
+        .ok_or_else(|| "the container has no compute program".to_owned())
 }
 
 /// The mnemonics of a container's compute program the executor does not implement, each
@@ -353,11 +438,18 @@ pub fn census(container: &[u8]) -> Result<Vec<(String, usize, usize)>, String> {
     let mut found: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for i in &code.insts {
         if let Op::Unimplemented(why) = &i.op {
-            let name = if why.is_empty() { i.name.to_owned() } else { format!("{} ({why})", i.name) };
+            let name = if why.is_empty() {
+                i.name.to_owned()
+            } else {
+                format!("{} ({why})", i.name)
+            };
             found.entry(name).or_insert((0, i.offset)).0 += 1;
         }
     }
-    Ok(found.into_iter().map(|(name, (count, offset))| (name, count, offset)).collect())
+    Ok(found
+        .into_iter()
+        .map(|(name, (count, offset))| (name, count, offset))
+        .collect())
 }
 
 /// The bytes of one element of a typed buffer of this MTLPixelFormat.
@@ -378,7 +470,11 @@ pub fn bind(program: &NativeProgram, case: &Case) -> Result<Binding, String> {
     };
     for p in &program.layout {
         match p.root {
-            RootType::Table => user(&mut b, usize::from(p.user_data), Binding::table(p.user_data)),
+            RootType::Table => user(
+                &mut b,
+                usize::from(p.user_data),
+                Binding::table(p.user_data),
+            ),
             // The heap's base register is the one the program record says holds the heap.
             RootType::ResourceHeap => user(&mut b, usize::from(p.user_data), Binding::HEAP),
             _ => {}
@@ -388,7 +484,9 @@ pub fn bind(program: &NativeProgram, case: &Case) -> Result<Binding, String> {
         let bytes = case.resources.get(i).cloned().unwrap_or_default();
         let format = case.formats.get(i).copied().unwrap_or(0);
         if format != 0 && format_bytes(format).is_none() {
-            return Err(format!("resource {i}: MTLPixelFormat {format} is not one the executor converts"));
+            return Err(format!(
+                "resource {i}: MTLPixelFormat {format} is not one the executor converts"
+            ));
         }
         match u.root {
             RootType::Table => {
@@ -399,15 +497,30 @@ pub fn bind(program: &NativeProgram, case: &Case) -> Result<Binding, String> {
                     (None, ResourceType::Cbv) => 16,
                     (None, _) => u.stride,
                 };
-                let at = u64::from(Binding::table(u.user_data)) + 4 * u64::from(u.table_offset_dwords);
-                b.views.insert(at, View { resource: i, stride });
+                let at =
+                    u64::from(Binding::table(u.user_data)) + 4 * u64::from(u.table_offset_dwords);
+                b.views.insert(
+                    at,
+                    View {
+                        resource: i,
+                        stride,
+                    },
+                );
             }
             RootType::Constants => {
                 // As many dwords as the root parameter has user SGPRs (one, if the layout
                 // does not list it).
-                let count = program.layout.iter().find(|p| p.root == RootType::Constants && p.user_data == u.user_data).map_or(1, |p| p.sgprs as usize);
+                let count = program
+                    .layout
+                    .iter()
+                    .find(|p| p.root == RootType::Constants && p.user_data == u.user_data)
+                    .map_or(1, |p| p.sgprs as usize);
                 for (k, dword) in bytes.chunks_exact(4).enumerate().take(count) {
-                    user(&mut b, usize::from(u.user_data) + k, u32::from_le_bytes(dword.try_into().expect("4 bytes")));
+                    user(
+                        &mut b,
+                        usize::from(u.user_data) + k,
+                        u32::from_le_bytes(dword.try_into().expect("4 bytes")),
+                    );
                 }
             }
             RootType::Descriptor => {
@@ -415,14 +528,20 @@ pub fn bind(program: &NativeProgram, case: &Case) -> Result<Binding, String> {
                 user(&mut b, usize::from(u.user_data), address as u32);
                 user(&mut b, usize::from(u.user_data) + 1, (address >> 32) as u32);
             }
-            other => return Err(format!("resource {i}: a used entry of root type {other:?}, which the executor does not bind")),
+            other => {
+                return Err(format!(
+                    "resource {i}: a used entry of root type {other:?}, which the executor does not bind"
+                ));
+            }
         }
         b.resources.push(Resource { bytes, format });
     }
     // The heap's views are resources after the `used` ones, in the case's order.
     let heap_format = case.formats.get(program.used.len()).copied().unwrap_or(0);
     if heap_format != 0 && format_bytes(heap_format).is_none() {
-        return Err(format!("the heap: MTLPixelFormat {heap_format} is not one the executor converts"));
+        return Err(format!(
+            "the heap: MTLPixelFormat {heap_format} is not one the executor converts"
+        ));
     }
     for (slot, bytes, stride) in &case.heap {
         let format = match (format_bytes(heap_format), *stride) {
@@ -431,8 +550,17 @@ pub fn bind(program: &NativeProgram, case: &Case) -> Result<Binding, String> {
             (_, 4) => 53,
             _ => 0,
         };
-        b.views.insert(u64::from(Binding::HEAP) + (u64::from(*slot) << 5), View { resource: b.resources.len(), stride: *stride });
-        b.resources.push(Resource { bytes: bytes.clone(), format });
+        b.views.insert(
+            u64::from(Binding::HEAP) + (u64::from(*slot) << 5),
+            View {
+                resource: b.resources.len(),
+                stride: *stride,
+            },
+        );
+        b.resources.push(Resource {
+            bytes: bytes.clone(),
+            format,
+        });
     }
     Ok(b)
 }
@@ -459,7 +587,12 @@ pub fn run(container: &[u8], case: &mut Case) -> Result<Report, String> {
 }
 
 /// Runs `program` over `binding` for `groups` thread groups.
-pub fn run_bound(program: &NativeProgram, binding: &mut Binding, groups: [u32; 3], options: &Options) -> Result<Report, String> {
+pub fn run_bound(
+    program: &NativeProgram,
+    binding: &mut Binding,
+    groups: [u32; 3],
+    options: &Options,
+) -> Result<Report, String> {
     let StageIo::Cs(io) = program.io else {
         return Err("not a compute program".to_owned());
     };
@@ -467,8 +600,15 @@ pub fn run_bound(program: &NativeProgram, binding: &mut Binding, groups: [u32; 3
     let lanes: u32 = if program.wave64 { 64 } else { 32 };
     let user = usize::from(io.user_sgprs());
     // (the one arrangement seen: user data from dword 16 up in a table of its own)
-    if let Some(p) = program.layout.iter().find(|p| p.user_data >= 16 && usize::from(p.user_data) >= user) {
-        return Err(format!("a spilled user-data table (root parameter {} at user-data dword {}), which the executor does not read", p.slot, p.user_data));
+    if let Some(p) = program
+        .layout
+        .iter()
+        .find(|p| p.user_data >= 16 && usize::from(p.user_data) >= user)
+    {
+        return Err(format!(
+            "a spilled user-data table (root parameter {} at user-data dword {}), which the executor does not read",
+            p.slot, p.user_data
+        ));
     }
     let threads = io.threads.map(|t| t.max(1));
     let per_group = threads[0] * threads[1] * threads[2];
@@ -478,11 +618,20 @@ pub fn run_bound(program: &NativeProgram, binding: &mut Binding, groups: [u32; 3
     let mut m = Machine {
         code: &code,
         lanes: lanes as usize,
-        all: if program.wave64 { u64::MAX } else { 0xFFFF_FFFF },
+        all: if program.wave64 {
+            u64::MAX
+        } else {
+            0xFFFF_FFFF
+        },
         binding,
         lds: Vec::new(),
         slot: 0,
-        report: Report { out_of_range: vec![0; resources], first_out_of_range: vec![None; resources], stored: vec![0; resources], ..Report::default() },
+        report: Report {
+            out_of_range: vec![0; resources],
+            first_out_of_range: vec![None; resources],
+            stored: vec![0; resources],
+            ..Report::default()
+        },
         at: 0,
         options: *options,
         families: [0; FAMILIES.len()],
@@ -516,7 +665,11 @@ pub fn run_bound(program: &NativeProgram, binding: &mut Binding, groups: [u32; 3
                         break;
                     }
                     exec |= 1 << lane;
-                    let thread = [f % threads[0], f / threads[0] % threads[1], f / (threads[0] * threads[1])];
+                    let thread = [
+                        f % threads[0],
+                        f / threads[0] % threads[1],
+                        f / (threads[0] * threads[1]),
+                    ];
                     for c in 0..usize::from(io.thread_id_vgprs()) {
                         wave.v[c][lane as usize] = thread[c];
                     }
@@ -570,8 +723,14 @@ pub fn run_bound(program: &NativeProgram, binding: &mut Binding, groups: [u32; 3
                 }
             } else {
                 for g in 0..group_index {
-                    if all.iter().filter(|w| w.group == g).all(|w| w.done || w.waiting) {
-                        all.iter_mut().filter(|w| w.group == g).for_each(|w| w.waiting = false);
+                    if all
+                        .iter()
+                        .filter(|w| w.group == g)
+                        .all(|w| w.done || w.waiting)
+                    {
+                        all.iter_mut()
+                            .filter(|w| w.group == g)
+                            .for_each(|w| w.waiting = false);
                     }
                 }
             }
@@ -766,7 +925,11 @@ impl Code {
     fn new(program: &NativeProgram, float_forms: u8) -> Result<Code, String> {
         let bytes = program.patched_code();
         let list = gfx10::decode(&bytes).map_err(|e| e.to_string())?;
-        let by_offset: HashMap<usize, usize> = list.iter().enumerate().map(|(n, i)| (i.offset, n)).collect();
+        let by_offset: HashMap<usize, usize> = list
+            .iter()
+            .enumerate()
+            .map(|(n, i)| (i.offset, n))
+            .collect();
         let mut insts = Vec::with_capacity(list.len());
         for i in &list {
             let fields = i.fields(program.wave64);
@@ -780,9 +943,19 @@ impl Code {
                     None => op = Op::Unimplemented("a branch to no instruction"),
                 }
             }
-            insts.push(Inst { offset: i.offset, name, fields, op, target });
+            insts.push(Inst {
+                offset: i.offset,
+                name,
+                fields,
+                op,
+                target,
+            });
         }
-        Ok(Code { insts, by_offset, bytes })
+        Ok(Code {
+            insts,
+            by_offset,
+            bytes,
+        })
     }
 }
 
@@ -790,11 +963,14 @@ impl Code {
 fn operation(name: &'static str, fields: &Fields, float_forms: u8) -> Op {
     match fields {
         Fields::Sopp { .. } => match name {
-            "s_nop" | "s_waitcnt" | "s_inst_prefetch" | "s_clause" | "s_waitcnt_depctr" | "s_code_end" | "s_ttracedata" | "s_icache_inv"
-            | "s_incperflevel" | "s_decperflevel" | "s_sleep" | "s_wakeup" | "s_sethalt" | "s_setkill" | "s_setprio" | "s_denorm_mode"
-            | "s_round_mode" => match name {
+            "s_nop" | "s_waitcnt" | "s_inst_prefetch" | "s_clause" | "s_waitcnt_depctr"
+            | "s_code_end" | "s_ttracedata" | "s_icache_inv" | "s_incperflevel"
+            | "s_decperflevel" | "s_sleep" | "s_wakeup" | "s_sethalt" | "s_setkill"
+            | "s_setprio" | "s_denorm_mode" | "s_round_mode" => match name {
                 // (the float mode instructions would change results: not no-ops)
-                "s_denorm_mode" | "s_round_mode" | "s_sethalt" | "s_setkill" => Op::Unimplemented(""),
+                "s_denorm_mode" | "s_round_mode" | "s_sethalt" | "s_setkill" => {
+                    Op::Unimplemented("")
+                }
                 _ => Op::Nop,
             },
             "s_endpgm" | "s_endpgm_saved" => Op::End,
@@ -836,14 +1012,18 @@ fn operation(name: &'static str, fields: &Fields, float_forms: u8) -> Op {
             Some(d) => Op::Ds(d),
             None => Op::Unimplemented(""),
         },
-        Fields::Buffer { lds: true, .. } | Fields::Buffer { tfe: true, .. } => Op::Unimplemented("to LDS or with tfe"),
+        Fields::Buffer { lds: true, .. } | Fields::Buffer { tfe: true, .. } => {
+            Op::Unimplemented("to LDS or with tfe")
+        }
         Fields::Buffer { format, .. } => match buffer_operation(name, *format) {
             Some(b) => b,
             None => Op::Unimplemented(""),
         },
         Fields::Flat { .. } => Op::Unimplemented("memory by address"),
         Fields::Image { .. } => Op::Unimplemented("an image"),
-        Fields::Vintrp { .. } | Fields::Exp { .. } => Op::Unimplemented("not a compute instruction"),
+        Fields::Vintrp { .. } | Fields::Exp { .. } => {
+            Op::Unimplemented("not a compute instruction")
+        }
     }
 }
 
@@ -858,26 +1038,42 @@ fn nz64(r: u64) -> (u64, Option<bool>) {
 /// Bits `off..off + width` of `a`, sign-extended when `signed`; a width from 32 up takes
 /// every bit there is. A signed field that runs past the top extends from the top bit.
 fn bfe32(a: u32, off: u32, width: u32, signed: bool) -> u32 {
-    let shifted = if signed { ((a as i32) >> off) as u32 } else { a >> off };
+    let shifted = if signed {
+        ((a as i32) >> off) as u32
+    } else {
+        a >> off
+    };
     if width == 0 {
         0
     } else if width >= 32 {
         shifted
     } else {
         let r = shifted & ((1u32 << width) - 1);
-        if signed { ((r << (32 - width)) as i32 >> (32 - width)) as u32 } else { r }
+        if signed {
+            ((r << (32 - width)) as i32 >> (32 - width)) as u32
+        } else {
+            r
+        }
     }
 }
 
 fn bfe64(a: u64, off: u32, width: u32, signed: bool) -> u64 {
-    let shifted = if signed { ((a as i64) >> off) as u64 } else { a >> off };
+    let shifted = if signed {
+        ((a as i64) >> off) as u64
+    } else {
+        a >> off
+    };
     if width == 0 {
         0
     } else if width >= 64 {
         shifted
     } else {
         let r = shifted & ((1u64 << width) - 1);
-        if signed { ((r << (64 - width)) as i64 >> (64 - width)) as u64 } else { r }
+        if signed {
+            ((r << (64 - width)) as i64 >> (64 - width)) as u64
+        } else {
+            r
+        }
     }
 }
 
@@ -896,16 +1092,41 @@ fn scalar_operation(name: &'static str) -> Op {
         "s_cmov_b32" | "s_cmov_b64" => Op::Cmov,
         "s_add_u32" => s32(|a, b, _| (a.wrapping_add(b), Some(a.checked_add(b).is_none()))),
         "s_sub_u32" => s32(|a, b, _| (a.wrapping_sub(b), Some(b > a))),
-        "s_add_i32" => s32(|a, b, _| (a.wrapping_add(b), Some((a as i32).checked_add(b as i32).is_none()))),
-        "s_sub_i32" => s32(|a, b, _| (a.wrapping_sub(b), Some((a as i32).checked_sub(b as i32).is_none()))),
+        "s_add_i32" => s32(|a, b, _| {
+            (
+                a.wrapping_add(b),
+                Some((a as i32).checked_add(b as i32).is_none()),
+            )
+        }),
+        "s_sub_i32" => s32(|a, b, _| {
+            (
+                a.wrapping_sub(b),
+                Some((a as i32).checked_sub(b as i32).is_none()),
+            )
+        }),
         "s_addc_u32" => s32(|a, b, c| {
             let t = u64::from(a) + u64::from(b) + u64::from(c);
             (t as u32, Some(t >> 32 != 0))
         }),
-        "s_subb_u32" => s32(|a, b, c| (a.wrapping_sub(b).wrapping_sub(u32::from(c)), Some(u64::from(b) + u64::from(c) > u64::from(a)))),
-        "s_min_i32" => s32(|a, b, _| (if (a as i32) < (b as i32) { a } else { b }, Some((a as i32) < (b as i32)))),
+        "s_subb_u32" => s32(|a, b, c| {
+            (
+                a.wrapping_sub(b).wrapping_sub(u32::from(c)),
+                Some(u64::from(b) + u64::from(c) > u64::from(a)),
+            )
+        }),
+        "s_min_i32" => s32(|a, b, _| {
+            (
+                if (a as i32) < (b as i32) { a } else { b },
+                Some((a as i32) < (b as i32)),
+            )
+        }),
         "s_min_u32" => s32(|a, b, _| (a.min(b), Some(a < b))),
-        "s_max_i32" => s32(|a, b, _| (if (a as i32) > (b as i32) { a } else { b }, Some((a as i32) > (b as i32)))),
+        "s_max_i32" => s32(|a, b, _| {
+            (
+                if (a as i32) > (b as i32) { a } else { b },
+                Some((a as i32) > (b as i32)),
+            )
+        }),
         "s_max_u32" => s32(|a, b, _| (a.max(b), Some(a > b))),
         "s_cselect_b32" => s32(|a, b, c| (if c { a } else { b }, None)),
         "s_cselect_b64" => s64(|a, b, c| (if c { a } else { b }, None)),
@@ -935,16 +1156,41 @@ fn scalar_operation(name: &'static str) -> Op {
         "s_bfm_b64" => s64(|a, b, _| (((1u64 << (a & 63)) - 1) << (b & 63), None)),
         "s_mul_i32" => s32(|a, b, _| (a.wrapping_mul(b), None)),
         "s_mul_hi_u32" => s32(|a, b, _| (((u64::from(a) * u64::from(b)) >> 32) as u32, None)),
-        "s_mul_hi_i32" => s32(|a, b, _| (((i64::from(a as i32) * i64::from(b as i32)) >> 32) as u32, None)),
+        "s_mul_hi_i32" => s32(|a, b, _| {
+            (
+                ((i64::from(a as i32) * i64::from(b as i32)) >> 32) as u32,
+                None,
+            )
+        }),
         "s_bfe_u32" => s32(|a, b, _| nz32(bfe32(a, b & 31, b >> 16 & 0x7F, false))),
         "s_bfe_i32" => s32(|a, b, _| nz32(bfe32(a, b & 31, b >> 16 & 0x7F, true))),
         "s_bfe_u64" => s64(|a, b, _| nz64(bfe64(a, b as u32 & 63, (b >> 16) as u32 & 0x7F, false))),
         "s_bfe_i64" => s64(|a, b, _| nz64(bfe64(a, b as u32 & 63, (b >> 16) as u32 & 0x7F, true))),
         "s_absdiff_i32" => s32(|a, b, _| nz32((a as i32).wrapping_sub(b as i32).unsigned_abs())),
-        "s_lshl1_add_u32" => s32(|a, b, _| ((a << 1).wrapping_add(b), Some((a << 1).checked_add(b).is_none()))),
-        "s_lshl2_add_u32" => s32(|a, b, _| ((a << 2).wrapping_add(b), Some((a << 2).checked_add(b).is_none()))),
-        "s_lshl3_add_u32" => s32(|a, b, _| ((a << 3).wrapping_add(b), Some((a << 3).checked_add(b).is_none()))),
-        "s_lshl4_add_u32" => s32(|a, b, _| ((a << 4).wrapping_add(b), Some((a << 4).checked_add(b).is_none()))),
+        "s_lshl1_add_u32" => s32(|a, b, _| {
+            (
+                (a << 1).wrapping_add(b),
+                Some((a << 1).checked_add(b).is_none()),
+            )
+        }),
+        "s_lshl2_add_u32" => s32(|a, b, _| {
+            (
+                (a << 2).wrapping_add(b),
+                Some((a << 2).checked_add(b).is_none()),
+            )
+        }),
+        "s_lshl3_add_u32" => s32(|a, b, _| {
+            (
+                (a << 3).wrapping_add(b),
+                Some((a << 3).checked_add(b).is_none()),
+            )
+        }),
+        "s_lshl4_add_u32" => s32(|a, b, _| {
+            (
+                (a << 4).wrapping_add(b),
+                Some((a << 4).checked_add(b).is_none()),
+            )
+        }),
         "s_not_b32" => s32(|a, _, _| nz32(!a)),
         "s_not_b64" => s64(|a, _, _| nz64(!a)),
         "s_wqm_b32" => s32(|a, _, _| nz32(wqm(u64::from(a)) as u32)),
@@ -956,13 +1202,53 @@ fn scalar_operation(name: &'static str) -> Op {
         "s_bcnt0_i32_b64" => s64(|a, _, _| nz64(u64::from(a.count_zeros()))),
         "s_bcnt1_i32_b64" => s64(|a, _, _| nz64(u64::from(a.count_ones()))),
         // The first bit from the bottom, -1 when there is none.
-        "s_ff0_i32_b32" => s32(|a, _, _| (if a == u32::MAX { u32::MAX } else { a.trailing_ones() }, None)),
-        "s_ff1_i32_b32" => s32(|a, _, _| (if a == 0 { u32::MAX } else { a.trailing_zeros() }, None)),
-        "s_ff0_i32_b64" => s64(|a, _, _| (if a == u64::MAX { u64::MAX } else { u64::from(a.trailing_ones()) }, None)),
-        "s_ff1_i32_b64" => s64(|a, _, _| (if a == 0 { u64::MAX } else { u64::from(a.trailing_zeros()) }, None)),
+        "s_ff0_i32_b32" => s32(|a, _, _| {
+            (
+                if a == u32::MAX {
+                    u32::MAX
+                } else {
+                    a.trailing_ones()
+                },
+                None,
+            )
+        }),
+        "s_ff1_i32_b32" => {
+            s32(|a, _, _| (if a == 0 { u32::MAX } else { a.trailing_zeros() }, None))
+        }
+        "s_ff0_i32_b64" => s64(|a, _, _| {
+            (
+                if a == u64::MAX {
+                    u64::MAX
+                } else {
+                    u64::from(a.trailing_ones())
+                },
+                None,
+            )
+        }),
+        "s_ff1_i32_b64" => s64(|a, _, _| {
+            (
+                if a == 0 {
+                    u64::MAX
+                } else {
+                    u64::from(a.trailing_zeros())
+                },
+                None,
+            )
+        }),
         // The first bit from the top (for the signed form: the first that differs from the sign).
-        "s_flbit_i32_b32" => s32(|a, _, _| (if a == 0 { u32::MAX } else { a.leading_zeros() }, None)),
-        "s_flbit_i32_b64" => s64(|a, _, _| (if a == 0 { u64::MAX } else { u64::from(a.leading_zeros()) }, None)),
+        "s_flbit_i32_b32" => {
+            s32(|a, _, _| (if a == 0 { u32::MAX } else { a.leading_zeros() }, None))
+        }
+        "s_flbit_i32_b64" => s64(|a, _, _| {
+            (
+                if a == 0 {
+                    u64::MAX
+                } else {
+                    u64::from(a.leading_zeros())
+                },
+                None,
+            )
+        }),
         "s_flbit_i32" => s32(|a, _, _| (ffbh_i32(a), None)),
         "s_sext_i32_i8" => s32(|a, _, _| (a as u8 as i8 as i32 as u32, None)),
         "s_sext_i32_i16" => s32(|a, _, _| (a as u16 as i16 as i32 as u32, None)),
@@ -1020,7 +1306,8 @@ fn scalar_operation(name: &'static str) -> Op {
         "s_setreg_imm32_b32" => Op::SetRegImm,
         "s_setreg_b32" => Op::SetReg,
         "s_getreg_b32" => Op::GetReg,
-        "s_version" | "s_waitcnt_vscnt" | "s_waitcnt_vmcnt" | "s_waitcnt_expcnt" | "s_waitcnt_lgkmcnt" => Op::Nop,
+        "s_version" | "s_waitcnt_vscnt" | "s_waitcnt_vmcnt" | "s_waitcnt_expcnt"
+        | "s_waitcnt_lgkmcnt" => Op::Nop,
         _ => Op::Unimplemented(""),
     }
 }
@@ -1046,7 +1333,11 @@ fn f16_to_f32(h: u32) -> f32 {
 /// `f` as a half, rounded to nearest, ties to even (the MODE default); too large: infinity.
 fn f32_to_f16(f: f32) -> u32 {
     let bits = f.to_bits();
-    let (sign, exp, frac) = (bits >> 16 & 0x8000, (bits >> 23 & 0xFF) as i32, bits & 0x7F_FFFF);
+    let (sign, exp, frac) = (
+        bits >> 16 & 0x8000,
+        (bits >> 23 & 0xFF) as i32,
+        bits & 0x7F_FFFF,
+    );
     if exp == 255 {
         // (a NaN keeps its top fraction bits and stays a NaN)
         return sign | 0x7C00 | if frac != 0 { 0x200 | frac >> 13 } else { 0 };
@@ -1077,7 +1368,11 @@ fn f32_to_f16(f: f32) -> u32 {
 /// (which also makes the largest finite half of an overflow).
 fn f32_to_f16_toward_zero(f: f32) -> u32 {
     let h = f32_to_f16(f);
-    if f16_to_f32(h).abs() > f.abs() { h - 1 } else { h }
+    if f16_to_f32(h).abs() > f.abs() {
+        h - 1
+    } else {
+        h
+    }
 }
 
 fn is_denormal(bits: u32) -> bool {
@@ -1123,7 +1418,11 @@ fn mul_legacy(a: f32, b: f32) -> f32 {
 /// `a - floor(a)`, which never reaches 1.0 on the hardware.
 fn fract(a: f32) -> f32 {
     let r = a - a.floor();
-    if r >= 1.0 { f32::from_bits(0x3F7F_FFFF) } else { r }
+    if r >= 1.0 {
+        f32::from_bits(0x3F7F_FFFF)
+    } else {
+        r
+    }
 }
 
 /// Sine (or cosine) of an angle in turns. Past 256 turns the hardware gives 0 (1).
@@ -1219,8 +1518,12 @@ fn vector_operation(name: &'static str, v: &Valu, float_forms: u8) -> Option<V> 
             "ashrrev_i16" => V::PkI2(|a, b| (i32::from(b as u16 as i16) >> (a & 15)) as u32),
             "max_u16" => V::PkI2(|a, b| (a & 0xFFFF).max(b & 0xFFFF)),
             "min_u16" => V::PkI2(|a, b| (a & 0xFFFF).min(b & 0xFFFF)),
-            "max_i16" => V::PkI2(|a, b| i32::from(a as u16 as i16).max(i32::from(b as u16 as i16)) as u32),
-            "min_i16" => V::PkI2(|a, b| i32::from(a as u16 as i16).min(i32::from(b as u16 as i16)) as u32),
+            "max_i16" => {
+                V::PkI2(|a, b| i32::from(a as u16 as i16).max(i32::from(b as u16 as i16)) as u32)
+            }
+            "min_i16" => {
+                V::PkI2(|a, b| i32::from(a as u16 as i16).min(i32::from(b as u16 as i16)) as u32)
+            }
             _ => return None,
         });
     }
@@ -1266,18 +1569,26 @@ fn vector_operation(name: &'static str, v: &Valu, float_forms: u8) -> Option<V> 
         "v_mul_hi_u32" => V::I2(|a, b| ((u64::from(a) * u64::from(b)) >> 32) as u32),
         "v_mul_hi_i32" => V::I2(|a, b| ((i64::from(a as i32) * i64::from(b as i32)) >> 32) as u32),
         "v_mul_u32_u24" => V::I2(|a, b| (a & 0xFF_FFFF).wrapping_mul(b & 0xFF_FFFF)),
-        "v_mul_hi_u32_u24" => V::I2(|a, b| ((u64::from(a & 0xFF_FFFF) * u64::from(b & 0xFF_FFFF)) >> 32) as u32),
+        "v_mul_hi_u32_u24" => {
+            V::I2(|a, b| ((u64::from(a & 0xFF_FFFF) * u64::from(b & 0xFF_FFFF)) >> 32) as u32)
+        }
         "v_mul_i32_i24" => V::I2(|a, b| (sext24(a) * sext24(b)) as u32),
         "v_mul_hi_i32_i24" => V::I2(|a, b| ((sext24(a) * sext24(b)) >> 32) as u32),
         "v_bfm_b32" => V::I2(|a, b| (((1u64 << (a & 31)) - 1) << (b & 31)) as u32),
         "v_bcnt_u32_b32" => V::I2(|a, b| a.count_ones().wrapping_add(b)),
-        "v_mad_u32_u24" => V::I3(|a, b, c| (a & 0xFF_FFFF).wrapping_mul(b & 0xFF_FFFF).wrapping_add(c)),
+        "v_mad_u32_u24" => {
+            V::I3(|a, b, c| (a & 0xFF_FFFF).wrapping_mul(b & 0xFF_FFFF).wrapping_add(c))
+        }
         "v_mad_i32_i24" => V::I3(|a, b, c| ((sext24(a) * sext24(b)) as u32).wrapping_add(c)),
         "v_bfe_u32" => V::I3(|a, b, c| bfe32(a, b & 31, c & 31, false)),
         "v_bfe_i32" => V::I3(|a, b, c| bfe32(a, b & 31, c & 31, true)),
         "v_bfi_b32" => V::I3(|a, b, c| a & b | !a & c),
-        "v_alignbit_b32" => V::I3(|a, b, c| ((u64::from(a) << 32 | u64::from(b)) >> (c & 31)) as u32),
-        "v_alignbyte_b32" => V::I3(|a, b, c| ((u64::from(a) << 32 | u64::from(b)) >> (8 * (c & 3))) as u32),
+        "v_alignbit_b32" => {
+            V::I3(|a, b, c| ((u64::from(a) << 32 | u64::from(b)) >> (c & 31)) as u32)
+        }
+        "v_alignbyte_b32" => {
+            V::I3(|a, b, c| ((u64::from(a) << 32 | u64::from(b)) >> (8 * (c & 3))) as u32)
+        }
         "v_min3_i32" => V::I3(|a, b, c| (a as i32).min(b as i32).min(c as i32) as u32),
         "v_max3_i32" => V::I3(|a, b, c| (a as i32).max(b as i32).max(c as i32) as u32),
         "v_med3_i32" => V::I3(|a, b, c| med3_by(a as i32, b as i32, c as i32) as u32),
@@ -1322,9 +1633,13 @@ fn vector_operation(name: &'static str, v: &Valu, float_forms: u8) -> Option<V> 
         "v_min_f32" => V::F2(fmin, ARITH),
         // (the forms a GPU chain may compute instead, when asked for)
         "v_rsq_f32" if float_forms & RSQ_AS_DIVISION != 0 => V::F1(|a| 1.0 / a.sqrt(), RSQ),
-        "v_fma_f32" | "v_fmaak_f32" | "v_fmamk_f32" if float_forms & FMA_NOT_FUSED != 0 => V::F3(|a, b, c| a * b + c, FMA),
+        "v_fma_f32" | "v_fmaak_f32" | "v_fmamk_f32" if float_forms & FMA_NOT_FUSED != 0 => {
+            V::F3(|a, b, c| a * b + c, FMA)
+        }
         "v_fmac_f32" if float_forms & FMA_NOT_FUSED != 0 => V::F2Acc(|a, b, c| a * b + c, FMA),
-        "v_mad_f32" | "v_madak_f32" | "v_madmk_f32" if float_forms & MAD_FUSED != 0 => V::F3(f32::mul_add, MAD),
+        "v_mad_f32" | "v_madak_f32" | "v_madmk_f32" if float_forms & MAD_FUSED != 0 => {
+            V::F3(f32::mul_add, MAD)
+        }
         "v_mac_f32" if float_forms & MAD_FUSED != 0 => V::F2Acc(f32::mul_add, MAD),
         "v_fma_f32" | "v_fmaak_f32" | "v_fmamk_f32" => V::F3(f32::mul_add, FMA),
         "v_mad_f32" | "v_madak_f32" | "v_madmk_f32" => V::F3(|a, b, c| a * b + c, MAD),
@@ -1392,7 +1707,16 @@ fn vector_operation(name: &'static str, v: &Valu, float_forms: u8) -> Option<V> 
         "v_ceil_f16" => V::H1(f32::ceil, ARITH),
         "v_rndne_f16" => V::H1(f32::round_ties_even, ARITH),
         // (any half in (-2^-11, 0) would round to 1.0: the largest half below it instead)
-        "v_fract_f16" => V::H1(|a| if a - a.floor() >= 1.0 - 1.0 / 4096.0 { 1.0 - 1.0 / 2048.0 } else { a - a.floor() }, ARITH),
+        "v_fract_f16" => V::H1(
+            |a| {
+                if a - a.floor() >= 1.0 - 1.0 / 4096.0 {
+                    1.0 - 1.0 / 2048.0
+                } else {
+                    a - a.floor()
+                }
+            },
+            ARITH,
+        ),
         "v_add_nc_u16" => V::W2(|a, b| a.wrapping_add(b)),
         "v_sub_nc_u16" => V::W2(|a, b| a.wrapping_sub(b)),
         "v_subrev_nc_u16" => V::W2(|a, b| b.wrapping_sub(a)),
@@ -1402,8 +1726,12 @@ fn vector_operation(name: &'static str, v: &Valu, float_forms: u8) -> Option<V> 
         "v_ashrrev_i16" => V::W2(|a, b| (i32::from(b as u16 as i16) >> (a & 15)) as u32),
         "v_max_u16" => V::W2(u32::max),
         "v_min_u16" => V::W2(u32::min),
-        "v_max_i16" => V::W2(|a, b| i32::from(a as u16 as i16).max(i32::from(b as u16 as i16)) as u32),
-        "v_min_i16" => V::W2(|a, b| i32::from(a as u16 as i16).min(i32::from(b as u16 as i16)) as u32),
+        "v_max_i16" => {
+            V::W2(|a, b| i32::from(a as u16 as i16).max(i32::from(b as u16 as i16)) as u32)
+        }
+        "v_min_i16" => {
+            V::W2(|a, b| i32::from(a as u16 as i16).min(i32::from(b as u16 as i16)) as u32)
+        }
         _ => return None,
     })
 }
@@ -1508,12 +1836,22 @@ fn lds_operation(name: &'static str) -> Option<D> {
         "ds_write_b16" => D::WriteNarrow(16, false),
         "ds_write_b8_d16_hi" => D::WriteNarrow(8, true),
         "ds_write_b16_d16_hi" => D::WriteNarrow(16, true),
-        "ds_read_b32" | "ds_read_b64" | "ds_read_b96" | "ds_read_b128" => D::Read(width(name)?, false, false),
-        "ds_read2_b32" | "ds_read2_b64" | "ds_read2st64_b32" | "ds_read2st64_b64" => D::Read(width(name)?, true, st64),
-        "ds_write_b32" | "ds_write_b64" | "ds_write_b96" | "ds_write_b128" => D::Write(width(name)?, false, false),
-        "ds_write2_b32" | "ds_write2_b64" | "ds_write2st64_b32" | "ds_write2st64_b64" => D::Write(width(name)?, true, st64),
+        "ds_read_b32" | "ds_read_b64" | "ds_read_b96" | "ds_read_b128" => {
+            D::Read(width(name)?, false, false)
+        }
+        "ds_read2_b32" | "ds_read2_b64" | "ds_read2st64_b32" | "ds_read2st64_b64" => {
+            D::Read(width(name)?, true, st64)
+        }
+        "ds_write_b32" | "ds_write_b64" | "ds_write_b96" | "ds_write_b128" => {
+            D::Write(width(name)?, false, false)
+        }
+        "ds_write2_b32" | "ds_write2_b64" | "ds_write2st64_b32" | "ds_write2st64_b64" => {
+            D::Write(width(name)?, true, st64)
+        }
         "ds_cmpst_b32" | "ds_cmpst_rtn_b32" => D::CmpStore,
-        _ => D::Atomic(atomic(name.strip_prefix("ds_")?.replace("_rtn", "").as_str())?),
+        _ => D::Atomic(atomic(
+            name.strip_prefix("ds_")?.replace("_rtn", "").as_str(),
+        )?),
     })
 }
 
@@ -1661,7 +1999,11 @@ fn pixel_format(format: u32) -> Option<PixelFormat> {
         125 => (4, 32, Float),
         _ => return None,
     };
-    Some(PixelFormat { channels, bits, numeric })
+    Some(PixelFormat {
+        channels,
+        bits,
+        numeric,
+    })
 }
 
 /// A GFX10 buffer format number (what `tbuffer_load_format_*` carries): the channel widths
@@ -1701,7 +2043,11 @@ fn gfx10_format(format: u8) -> Option<(&'static [u32], Numeric)> {
 
 /// A channel's `width` bits as the 32 bits a typed load puts in a VGPR.
 fn channel_in(field: u32, width: u32, numeric: Numeric) -> u32 {
-    let signed = if width == 32 { field as i32 } else { (field << (32 - width)) as i32 >> (32 - width) };
+    let signed = if width == 32 {
+        field as i32
+    } else {
+        (field << (32 - width)) as i32 >> (32 - width)
+    };
     match numeric {
         Numeric::Uint => field,
         Numeric::Sint => signed as u32,
@@ -1710,7 +2056,9 @@ fn channel_in(field: u32, width: u32, numeric: Numeric) -> u32 {
         // The float nearest to code / (2^width - 1): the ends are exactly 0 and 1.
         Numeric::Unorm => ((f64::from(field) / ((1u64 << width) - 1) as f64) as f32).to_bits(),
         // The two lowest codes are both -1.
-        Numeric::Snorm => ((f64::from(signed) / ((1u64 << (width - 1)) - 1) as f64).max(-1.0) as f32).to_bits(),
+        Numeric::Snorm => {
+            ((f64::from(signed) / ((1u64 << (width - 1)) - 1) as f64).max(-1.0) as f32).to_bits()
+        }
         Numeric::Float if width == 32 => field,
         // (the 11- and 10-bit floats are a half's exponent and the top of its fraction)
         Numeric::Float => f16_to_f32(field << (if width == 16 { 0 } else { 15 - width })).to_bits(),
@@ -1720,7 +2068,11 @@ fn channel_in(field: u32, width: u32, numeric: Numeric) -> u32 {
 /// The `width` bits a typed store writes for a channel's 32 bits.
 fn channel_out(value: u32, width: u32, numeric: Numeric) -> u32 {
     let f = f32::from_bits(value);
-    let top = if width == 32 { u32::MAX } else { (1 << width) - 1 };
+    let top = if width == 32 {
+        u32::MAX
+    } else {
+        (1 << width) - 1
+    };
     match numeric {
         // Integers saturate to the channel (D3D's rule for narrower integer targets).
         Numeric::Uint => value.min(top),
@@ -1730,12 +2082,20 @@ fn channel_out(value: u32, width: u32, numeric: Numeric) -> u32 {
         }
         // D3D's float to normalised integer: NaN is 0, clamped, scaled, plus a half, truncated.
         Numeric::Unorm => {
-            let c = if f.is_nan() { 0.0 } else { f64::from(f).clamp(0.0, 1.0) };
+            let c = if f.is_nan() {
+                0.0
+            } else {
+                f64::from(f).clamp(0.0, 1.0)
+            };
             (c * f64::from(top) + 0.5) as u32
         }
         Numeric::Snorm => {
             let scale = ((1u64 << (width - 1)) - 1) as f64;
-            let c = if f.is_nan() { 0.0 } else { f64::from(f).clamp(-1.0, 1.0) * scale };
+            let c = if f.is_nan() {
+                0.0
+            } else {
+                f64::from(f).clamp(-1.0, 1.0) * scale
+            };
             ((if c >= 0.0 { c + 0.5 } else { c - 0.5 }) as i64 as u32) & top
         }
         Numeric::Uscaled => (f as u32).min(top),
@@ -1768,7 +2128,17 @@ impl Wave {
     fn new(index: u32, group: u32, float_mode: u8) -> Wave {
         let mut hw = [0; 64];
         hw[1] = u32::from(float_mode);
-        Wave { s: [0; 128], v: vec![[0; 64]; SCRATCH + 1], scc: false, pc: 0, done: false, index, group, waiting: false, hw }
+        Wave {
+            s: [0; 128],
+            v: vec![[0; 64]; SCRATCH + 1],
+            scc: false,
+            pc: 0,
+            done: false,
+            index,
+            group,
+            waiting: false,
+            hw,
+        }
     }
 
     fn mask(&self, code: usize) -> u64 {
@@ -1813,7 +2183,9 @@ fn inline(code: u8) -> Option<u32> {
 
 /// The same for a 16-bit float operation: the half in the low bits.
 fn inline_f16(code: u8) -> u32 {
-    [0x3800, 0xB800, 0x3C00, 0xBC00, 0x4000, 0xC000, 0x4400, 0xC400, 0x3118][usize::from(code - 240)]
+    [
+        0x3800, 0xB800, 0x3C00, 0xBC00, 0x4000, 0xC000, 0x4400, 0xC400, 0x3118,
+    ][usize::from(code - 240)]
 }
 
 /// A vector instruction's source, resolved once per execution.
@@ -1830,9 +2202,17 @@ fn select_bits(x: u32, sel: u8, sext: bool) -> u32 {
     if sel >= 6 {
         return x;
     }
-    let (width, at) = if sel < 4 { (8, 8 * u32::from(sel)) } else { (16, 16 * u32::from(sel - 4)) };
+    let (width, at) = if sel < 4 {
+        (8, 8 * u32::from(sel))
+    } else {
+        (16, 16 * u32::from(sel - 4))
+    };
     let t = x << (32 - width - at);
-    if sext { ((t as i32) >> (32 - width)) as u32 } else { t >> (32 - width) }
+    if sext {
+        ((t as i32) >> (32 - width)) as u32
+    } else {
+        t >> (32 - width)
+    }
 }
 
 struct Machine<'a> {
@@ -1874,7 +2254,9 @@ impl Machine<'_> {
     /// (sign-extended) or the literal (zero-extended).
     fn scalar(&self, w: &Wave, op: &Operand) -> Result<u64, String> {
         Ok(match *op {
-            Operand::Scalar { code: gfx10::NULL, .. } => 0,
+            Operand::Scalar {
+                code: gfx10::NULL, ..
+            } => 0,
             Operand::Scalar { code, dwords: 1 } => u64::from(w.s[usize::from(code)]),
             Operand::Scalar { code, .. } => w.mask(usize::from(code)),
             Operand::Literal(x) => u64::from(x),
@@ -1884,9 +2266,15 @@ impl Machine<'_> {
             Operand::Const(c) => match inline(c) {
                 Some(x) if (128..=208).contains(&c) => i64::from(x as i32) as u64,
                 Some(x) => u64::from(x),
-                None => return Err(format!("operand code {c}, which the executor does not read")),
+                None => {
+                    return Err(format!(
+                        "operand code {c}, which the executor does not read"
+                    ));
+                }
             },
-            Operand::Vector { .. } | Operand::Attr { .. } => return Err("a vector operand where a scalar one belongs".to_owned()),
+            Operand::Vector { .. } | Operand::Attr { .. } => {
+                return Err("a vector operand where a scalar one belongs".to_owned());
+            }
         })
     }
 
@@ -1919,7 +2307,10 @@ impl Machine<'_> {
                 return Err("the program runs past its last instruction".to_owned());
             };
             if self.budget == 0 {
-                return Err(format!("no end within {} instructions (at {:#x})", self.options.max_instructions, inst.offset));
+                return Err(format!(
+                    "no end within {} instructions (at {:#x})",
+                    self.options.max_instructions, inst.offset
+                ));
             }
             self.budget -= 1;
             self.report.instructions += 1;
@@ -1948,11 +2339,20 @@ impl Machine<'_> {
                     }
                 }
                 Op::Unimplemented(why) => {
-                    let why = if why.is_empty() { String::new() } else { format!(" ({why})") };
-                    return Err(format!("{}{why} at {:#x} is not implemented", inst.name, inst.offset));
+                    let why = if why.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({why})")
+                    };
+                    return Err(format!(
+                        "{}{why} at {:#x} is not implemented",
+                        inst.name, inst.offset
+                    ));
                 }
                 Op::Valu(op) => {
-                    let Fields::Valu(v) = &inst.fields else { unreachable!() };
+                    let Fields::Valu(v) = &inst.fields else {
+                        unreachable!()
+                    };
                     self.valu(w, v, op).map_err(failed)?;
                 }
                 Op::Ds(op) => self.ds(w, inst, op).map_err(failed)?,
@@ -1965,7 +2365,9 @@ impl Machine<'_> {
     }
 
     fn sop(&mut self, w: &mut Wave, inst: &Inst) -> Result<(), String> {
-        let Fields::Sop { dst, src, imm } = &inst.fields else { unreachable!() };
+        let Fields::Sop { dst, src, imm } = &inst.fields else {
+            unreachable!()
+        };
         let read = |m: &Self, w: &Wave, k: usize| match src.get(k) {
             Some(op) => m.scalar(w, op),
             None => Ok(0),
@@ -1999,7 +2401,15 @@ impl Machine<'_> {
                 let d = dst.as_ref().ok_or("no destination")?;
                 let bit = read(self, w, 0)? & if *wide { 63 } else { 31 };
                 let old = self.scalar(w, d)?;
-                self.set_scalar(w, d, if *value { old | 1 << bit } else { old & !(1 << bit) });
+                self.set_scalar(
+                    w,
+                    d,
+                    if *value {
+                        old | 1 << bit
+                    } else {
+                        old & !(1 << bit)
+                    },
+                );
             }
             Op::SaveExec(f, new) => {
                 let wide = inst.name.ends_with("_b64");
@@ -2031,7 +2441,11 @@ impl Machine<'_> {
                 }
             }
             Op::Skcmp(f, signed) => {
-                let k = if *signed { i64::from(imm as i16) as u64 } else { u64::from(imm) };
+                let k = if *signed {
+                    i64::from(imm as i16) as u64
+                } else {
+                    u64::from(imm)
+                };
                 w.scc = f(read(self, w, 0)?, k);
             }
             Op::GetPc => {
@@ -2041,11 +2455,22 @@ impl Machine<'_> {
             }
             Op::SetPc => {
                 let to = read(self, w, 0)?.wrapping_sub(CODE_BASE);
-                w.pc = *usize::try_from(to).ok().and_then(|t| self.code.by_offset.get(&t)).ok_or("a jump to no instruction")?;
+                w.pc = *usize::try_from(to)
+                    .ok()
+                    .and_then(|t| self.code.by_offset.get(&t))
+                    .ok_or("a jump to no instruction")?;
             }
             Op::SetRegImm | Op::SetReg | Op::GetReg => {
-                let (id, offset, size) = (usize::from(imm & 0x3F), u32::from(imm >> 6 & 0x1F), u32::from(imm >> 11 & 0x1F) + 1);
-                let field = (if size == 32 { u32::MAX } else { (1 << size) - 1 }) << offset;
+                let (id, offset, size) = (
+                    usize::from(imm & 0x3F),
+                    u32::from(imm >> 6 & 0x1F),
+                    u32::from(imm >> 11 & 0x1F) + 1,
+                );
+                let field = (if size == 32 {
+                    u32::MAX
+                } else {
+                    (1 << size) - 1
+                }) << offset;
                 if let Op::GetReg = inst.op {
                     let d = dst.as_ref().ok_or("no destination")?;
                     self.set_scalar(w, d, u64::from((w.hw[id] & field) >> offset));
@@ -2084,7 +2509,11 @@ impl Machine<'_> {
             }
             return 0;
         };
-        let len = self.binding.resources.get(view.resource).map_or(0, |r| r.bytes.len() as u64);
+        let len = self
+            .binding
+            .resources
+            .get(view.resource)
+            .map_or(0, |r| r.bytes.len() as u64);
         let base = Binding::address(view.resource);
         match (address & 31) / 4 {
             0 => base as u32,
@@ -2099,7 +2528,14 @@ impl Machine<'_> {
     }
 
     fn smem(&mut self, w: &mut Wave, inst: &Inst, buffer: bool, count: u8) -> Result<(), String> {
-        let Fields::Smem { data: Some(Operand::Scalar { code, .. }), base, offset, soffset, .. } = &inst.fields else {
+        let Fields::Smem {
+            data: Some(Operand::Scalar { code, .. }),
+            base,
+            offset,
+            soffset,
+            ..
+        } = &inst.fields
+        else {
             return Err("operands the executor does not read".to_owned());
         };
         let extra = (*offset as i64 as u64).wrapping_add(self.scalar(w, soffset)?);
@@ -2111,11 +2547,14 @@ impl Machine<'_> {
             return Ok(());
         }
         // A constant buffer (or any view) read through its descriptor, range checked.
-        let Operand::Scalar { code: rsrc, .. } = *base else { unreachable!() };
+        let Operand::Scalar { code: rsrc, .. } = *base else {
+            unreachable!()
+        };
         let target = self.target(w, usize::from(rsrc));
         for k in 0..u32::from(count) {
             // (scalar loads read whole dwords: the low two bits of the address are not used)
-            let byte = (target.base.wrapping_add(extra & 0xFFFF_FFFF) & !3).wrapping_add(u64::from(4 * k));
+            let byte =
+                (target.base.wrapping_add(extra & 0xFFFF_FFFF) & !3).wrapping_add(u64::from(4 * k));
             w.s[usize::from(*code) + k as usize] = self.load(&target, byte, 4, u32::MAX);
         }
         Ok(())
@@ -2126,8 +2565,13 @@ impl Machine<'_> {
         let address = u64::from(w.s[code]) | u64::from(w.s[code + 1] & 0xFFFF) << 32;
         let stride = w.s[code + 1] >> 16 & 0x3FFF;
         let index = (address >> 32).wrapping_sub(1) as usize;
-        let resource = (address >> 32 != 0 && index < self.binding.resources.len()).then_some(index);
-        Target { resource, base: address & 0xFFFF_FFFF, stride }
+        let resource =
+            (address >> 32 != 0 && index < self.binding.resources.len()).then_some(index);
+        Target {
+            resource,
+            base: address & 0xFFFF_FFFF,
+            stride,
+        }
     }
 
     /// `size` bytes (1, 2 or 4) at `byte` of the target, as a number; 0 out of range.
@@ -2138,7 +2582,10 @@ impl Machine<'_> {
             return 0;
         };
         let bytes = &self.binding.resources[i].bytes;
-        let Some(b) = usize::try_from(byte).ok().and_then(|at| bytes.get(at..at.checked_add(size)?)) else {
+        let Some(b) = usize::try_from(byte)
+            .ok()
+            .and_then(|at| bytes.get(at..at.checked_add(size)?))
+        else {
             self.missed(i, byte);
             return 0;
         };
@@ -2162,7 +2609,10 @@ impl Machine<'_> {
             return;
         };
         let bytes = &mut self.binding.resources[i].bytes;
-        let Some(b) = usize::try_from(byte).ok().and_then(|at| bytes.get_mut(at..at.checked_add(size)?)) else {
+        let Some(b) = usize::try_from(byte)
+            .ok()
+            .and_then(|at| bytes.get_mut(at..at.checked_add(size)?))
+        else {
             self.missed(i, byte);
             return;
         };
@@ -2188,12 +2638,32 @@ impl Machine<'_> {
     /// Whether `size` bytes at `byte` of the target are there (for atomics, which do
     /// nothing and return 0 otherwise).
     fn in_range(&self, t: &Target, byte: u64, size: usize) -> bool {
-        t.resource.is_some_and(|i| usize::try_from(byte).ok().and_then(|at| at.checked_add(size)).is_some_and(|end| end <= self.binding.resources[i].bytes.len()))
+        t.resource.is_some_and(|i| {
+            usize::try_from(byte)
+                .ok()
+                .and_then(|at| at.checked_add(size))
+                .is_some_and(|end| end <= self.binding.resources[i].bytes.len())
+        })
     }
 
     fn buffer(&mut self, w: &mut Wave, inst: &Inst, op: &B) -> Result<(), String> {
-        let Fields::Buffer { data, addr, rsrc, soffset, offset, offen, idxen, cache, .. } = &inst.fields else { unreachable!() };
-        let (Operand::Vector { reg: areg, .. }, Operand::Scalar { code: rsrc, .. }) = (*addr, *rsrc) else {
+        let Fields::Buffer {
+            data,
+            addr,
+            rsrc,
+            soffset,
+            offset,
+            offen,
+            idxen,
+            cache,
+            ..
+        } = &inst.fields
+        else {
+            unreachable!()
+        };
+        let (Operand::Vector { reg: areg, .. }, Operand::Scalar { code: rsrc, .. }) =
+            (*addr, *rsrc)
+        else {
             return Err("operands the executor does not read".to_owned());
         };
         let Some(Operand::Vector { reg: dreg, .. }) = *data else {
@@ -2206,7 +2676,8 @@ impl Machine<'_> {
         // A typed access converts by the view's format (or the instruction's own).
         let typed = match op {
             B::LoadFormat(_, _, Some(f)) => {
-                let (bits, numeric) = gfx10_format(*f).ok_or_else(|| format!("buffer format {f}"))?;
+                let (bits, numeric) =
+                    gfx10_format(*f).ok_or_else(|| format!("buffer format {f}"))?;
                 Some((bits.to_vec(), numeric))
             }
             B::LoadFormat(..) | B::StoreFormat(..) => match target.resource {
@@ -2223,22 +2694,42 @@ impl Machine<'_> {
             if exec >> lane & 1 == 0 {
                 continue;
             }
-            let thread = self.thread_base.wrapping_add(w.index * self.lanes as u32 + lane as u32);
-            let index = if *idxen { u64::from(w.v[areg][lane]) } else { 0 };
-            let voff = if *offen { u64::from(w.v[areg + usize::from(*idxen)][lane]) } else { 0 };
+            let thread = self
+                .thread_base
+                .wrapping_add(w.index * self.lanes as u32 + lane as u32);
+            let index = if *idxen {
+                u64::from(w.v[areg][lane])
+            } else {
+                0
+            };
+            let voff = if *offen {
+                u64::from(w.v[areg + usize::from(*idxen)][lane])
+            } else {
+                0
+            };
             // The byte in the view. The hardware does not wrap: an offset or a record past
             // 4 GiB is out of range.
             let offsets = fixed + voff;
             let exact = target.base + offsets + index * u64::from(target.stride);
-            let wrapped = target.base.wrapping_add(offsets & 0xFFFF_FFFF).wrapping_add(index * u64::from(target.stride) & 0xFFFF_FFFF) & 0xFFFF_FFFF;
+            let wrapped = target
+                .base
+                .wrapping_add(offsets & 0xFFFF_FFFF)
+                .wrapping_add(index * u64::from(target.stride) & 0xFFFF_FFFF)
+                & 0xFFFF_FFFF;
             let mut byte = if self.options.wrap32 { wrapped } else { exact };
-            if self.options.align_dwords && matches!(op, B::Load(_) | B::Store(_) | B::Atomic(_) | B::CmpSwap) {
+            if self.options.align_dwords
+                && matches!(op, B::Load(_) | B::Store(_) | B::Atomic(_) | B::CmpSwap)
+            {
                 byte &= !3;
             }
             if exact != wrapped && !self.options.wrap32 && self.in_range(&target, wrapped, 1) {
                 self.report.wrapped += 1;
             }
-            if *idxen && target.stride > 1 && offsets + 4 > u64::from(target.stride) && typed.is_none() {
+            if *idxen
+                && target.stride > 1
+                && offsets + 4 > u64::from(target.stride)
+                && typed.is_none()
+            {
                 self.report.past_stride += 1;
             }
             match op {
@@ -2250,14 +2741,20 @@ impl Machine<'_> {
                 B::LoadNarrow(size, signed) => {
                     let x = self.load(&target, byte, usize::from(*size), thread);
                     let up = 32 - 8 * u32::from(*size);
-                    w.v[dreg][lane] = if *signed { ((x << up) as i32 >> up) as u32 } else { x };
+                    w.v[dreg][lane] = if *signed {
+                        ((x << up) as i32 >> up) as u32
+                    } else {
+                        x
+                    };
                 }
                 B::Store(count) => {
                     for k in 0..usize::from(*count) {
                         self.store(&target, byte + 4 * k as u64, 4, w.v[dreg + k][lane], thread);
                     }
                 }
-                B::StoreNarrow(size) => self.store(&target, byte, usize::from(*size), w.v[dreg][lane], thread),
+                B::StoreNarrow(size) => {
+                    self.store(&target, byte, usize::from(*size), w.v[dreg][lane], thread)
+                }
                 B::Atomic(_) | B::CmpSwap => {
                     self.report.atomics += 1;
                     // Lanes take their turns in lane order. Out of range: nothing, and 0 returns.
@@ -2297,13 +2794,23 @@ impl Machine<'_> {
                     let mut there = true;
                     for k in 0..(total / 8) as usize {
                         there &= self.in_range(&target, byte + k as u64, 1);
-                        element |= u128::from(self.load(&target, byte + k as u64, 1, thread)) << (8 * k);
+                        element |=
+                            u128::from(self.load(&target, byte + k as u64, 1, thread)) << (8 * k);
                     }
-                    let one = if matches!(numeric, Numeric::Uint | Numeric::Sint) { 1 } else { 1.0f32.to_bits() };
+                    let one = if matches!(numeric, Numeric::Uint | Numeric::Sint) {
+                        1
+                    } else {
+                        1.0f32.to_bits()
+                    };
                     let mut channels = [0, 0, 0, one];
                     let mut at = 0;
                     for (c, &width) in bits.iter().enumerate() {
-                        let field = (element >> at) as u32 & if width == 32 { u32::MAX } else { (1 << width) - 1 };
+                        let field = (element >> at) as u32
+                            & if width == 32 {
+                                u32::MAX
+                            } else {
+                                (1 << width) - 1
+                            };
                         channels[c] = channel_in(field, width, *numeric);
                         at += width;
                     }
@@ -2314,9 +2821,19 @@ impl Machine<'_> {
                     if *d16 {
                         // 16 bits per channel, two to a register: integers keep their low
                         // bits, the others become halves.
-                        let half = |x: u32| if matches!(numeric, Numeric::Uint | Numeric::Sint) { x & 0xFFFF } else { f32_to_f16(f32::from_bits(x)) };
+                        let half = |x: u32| {
+                            if matches!(numeric, Numeric::Uint | Numeric::Sint) {
+                                x & 0xFFFF
+                            } else {
+                                f32_to_f16(f32::from_bits(x))
+                            }
+                        };
                         for k in 0..usize::from(*count).div_ceil(2) {
-                            let high = if 2 * k + 1 < usize::from(*count) { half(channels[2 * k + 1]) } else { 0 };
+                            let high = if 2 * k + 1 < usize::from(*count) {
+                                half(channels[2 * k + 1])
+                            } else {
+                                0
+                            };
                             w.v[dreg + k][lane] = half(channels[2 * k]) | high << 16;
                         }
                     } else {
@@ -2358,7 +2875,13 @@ impl Machine<'_> {
                         continue;
                     }
                     for k in (0..size).step_by(4) {
-                        self.store(&target, byte + k as u64, (size - k).min(4), (element >> (8 * k)) as u32, thread);
+                        self.store(
+                            &target,
+                            byte + k as u64,
+                            (size - k).min(4),
+                            (element >> (8 * k)) as u32,
+                            thread,
+                        );
                     }
                 }
             }
@@ -2389,7 +2912,17 @@ impl Machine<'_> {
     }
 
     fn ds(&mut self, w: &mut Wave, inst: &Inst, op: &D) -> Result<(), String> {
-        let Fields::Ds { dst, addr, data, offset0, offset1, .. } = &inst.fields else { unreachable!() };
+        let Fields::Ds {
+            dst,
+            addr,
+            data,
+            offset0,
+            offset1,
+            ..
+        } = &inst.fields
+        else {
+            unreachable!()
+        };
         let reg = |op: Option<&Operand>| match op {
             Some(&Operand::Vector { reg, .. }) => Ok(usize::from(reg)),
             _ => Err("operands the executor does not read".to_owned()),
@@ -2407,7 +2940,9 @@ impl Machine<'_> {
                         lane & !3 | (offset as usize >> (2 * (lane & 3)) & 3)
                     } else {
                         let l = lane & 31;
-                        lane & !31 | ((l & (offset as usize & 0x1F) | (offset as usize >> 5 & 0x1F)) ^ (offset as usize >> 10 & 0x1F))
+                        lane & !31
+                            | ((l & (offset as usize & 0x1F) | (offset as usize >> 5 & 0x1F))
+                                ^ (offset as usize >> 10 & 0x1F))
                     };
                     // (a source lane that is not running reads 0)
                     w.v[dreg][lane] = if exec >> from & 1 == 1 { src[from] } else { 0 };
@@ -2416,7 +2951,11 @@ impl Machine<'_> {
             }
             D::Bpermute => {
                 // Each lane takes the data of the lane its address names; one outside EXEC gives 0.
-                let (at, src, dreg) = (w.v[reg(addr.as_ref())?], w.v[reg(data.first())?], reg(dst.as_ref())?);
+                let (at, src, dreg) = (
+                    w.v[reg(addr.as_ref())?],
+                    w.v[reg(data.first())?],
+                    reg(dst.as_ref())?,
+                );
                 for lane in (0..lanes).filter(|l| exec >> l & 1 == 1) {
                     let from = (at[lane].wrapping_add(offset) >> 2) as usize & (lanes - 1);
                     w.v[dreg][lane] = if exec >> from & 1 == 1 { src[from] } else { 0 };
@@ -2432,22 +2971,35 @@ impl Machine<'_> {
                 D::Read(width, pair, st64) => {
                     let dreg = reg(dst.as_ref())?;
                     let scale = 4 * u32::from(*width) * if *st64 { 64 } else { 1 };
-                    let offsets = if *pair { vec![u32::from(*offset0) * scale, u32::from(*offset1) * scale] } else { vec![offset] };
+                    let offsets = if *pair {
+                        vec![u32::from(*offset0) * scale, u32::from(*offset1) * scale]
+                    } else {
+                        vec![offset]
+                    };
                     let mut n = 0;
                     for o in offsets {
                         for k in 0..u32::from(*width) {
-                            w.v[dreg + n][lane] = self.lds_load(a.wrapping_add(o).wrapping_add(4 * k), 4);
+                            w.v[dreg + n][lane] =
+                                self.lds_load(a.wrapping_add(o).wrapping_add(4 * k), 4);
                             n += 1;
                         }
                     }
                 }
                 D::Write(width, pair, st64) => {
                     let scale = 4 * u32::from(*width) * if *st64 { 64 } else { 1 };
-                    let offsets = if *pair { vec![u32::from(*offset0) * scale, u32::from(*offset1) * scale] } else { vec![offset] };
+                    let offsets = if *pair {
+                        vec![u32::from(*offset0) * scale, u32::from(*offset1) * scale]
+                    } else {
+                        vec![offset]
+                    };
                     for (e, o) in offsets.into_iter().enumerate() {
                         let from = reg(data.get(e))?;
                         for k in 0..u32::from(*width) {
-                            self.lds_store(a.wrapping_add(o).wrapping_add(4 * k), 4, w.v[from + k as usize][lane]);
+                            self.lds_store(
+                                a.wrapping_add(o).wrapping_add(4 * k),
+                                4,
+                                w.v[from + k as usize][lane],
+                            );
                         }
                     }
                 }
@@ -2455,7 +3007,11 @@ impl Machine<'_> {
                     let dreg = reg(dst.as_ref())?;
                     let x = self.lds_load(a.wrapping_add(offset), usize::from(*bits) / 8);
                     let up = 32 - u32::from(*bits);
-                    let x = if *signed { ((x << up) as i32 >> up) as u32 } else { x };
+                    let x = if *signed {
+                        ((x << up) as i32 >> up) as u32
+                    } else {
+                        x
+                    };
                     let old = w.v[dreg][lane];
                     w.v[dreg][lane] = match half {
                         1 => old & 0xFFFF_0000 | x & 0xFFFF,
@@ -2465,13 +3021,19 @@ impl Machine<'_> {
                 }
                 D::WriteNarrow(bits, high) => {
                     let x = w.v[reg(data.first())?][lane];
-                    self.lds_store(a.wrapping_add(offset), usize::from(*bits) / 8, if *high { x >> 16 } else { x });
+                    self.lds_store(
+                        a.wrapping_add(offset),
+                        usize::from(*bits) / 8,
+                        if *high { x >> 16 } else { x },
+                    );
                 }
                 D::Atomic(_) | D::CmpStore => {
                     self.report.atomics += 1;
                     let at = a.wrapping_add(offset);
                     let d0 = w.v[reg(data.first())?][lane];
-                    let there = (at as usize).checked_add(4).is_some_and(|end| end <= self.lds[self.slot].len());
+                    let there = (at as usize)
+                        .checked_add(4)
+                        .is_some_and(|end| end <= self.lds[self.slot].len());
                     let old = self.lds_load(at, 4);
                     let new = match op {
                         D::Atomic(f) => f(old, d0),
@@ -2526,12 +3088,25 @@ impl Machine<'_> {
     fn valu(&mut self, w: &mut Wave, v: &Valu, op: &V) -> Result<(), String> {
         let exec = self.exec(w);
         let lanes = self.lanes;
-        let half = matches!(op, V::H1(..) | V::H2(..) | V::H3(..) | V::H2Acc(..) | V::CmpH(..) | V::CvtF32F16 | V::PackF16 | V::PkF2(..) | V::PkF3(..));
+        let half = matches!(
+            op,
+            V::H1(..)
+                | V::H2(..)
+                | V::H3(..)
+                | V::H2Acc(..)
+                | V::CmpH(..)
+                | V::CvtF32F16
+                | V::PackF16
+                | V::PkF2(..)
+                | V::PkF3(..)
+        );
         let mut src = [Src::K(0); 3];
         for k in 0..v.src.len().min(3) {
             // (a 64-bit or lane-mask operand is read where it is used)
             src[k] = match v.src[k] {
-                Operand::Scalar { dwords: 2, code } if code != gfx10::NULL => Src::K(w.s[usize::from(code)]),
+                Operand::Scalar { dwords: 2, code } if code != gfx10::NULL => {
+                    Src::K(w.s[usize::from(code)])
+                }
                 _ => self.source(w, v, k, half)?,
             };
         }
@@ -2555,7 +3130,11 @@ impl Machine<'_> {
                 Src::V(r) => w.v[r][lane],
                 Src::K(x) => x,
             };
-            if k < 2 && sel[k] < 6 { select_bits(x, sel[k], sext >> k & 1 != 0) } else { x }
+            if k < 2 && sel[k] < 6 {
+                select_bits(x, sel[k], sext >> k & 1 != 0)
+            } else {
+                x
+            }
         };
         // A float source's bits with its `abs` and `neg`.
         let fbits = |w: &Wave, k: usize, lane: usize| -> u32 {
@@ -2576,7 +3155,11 @@ impl Machine<'_> {
         // A result into the destination's lane, through SDWA's placement.
         let put = |w: &mut Wave, d: usize, lane: usize, x: u32| {
             w.v[d][lane] = if dst_sel < 6 {
-                let (width, at) = if dst_sel < 4 { (8, 8 * u32::from(dst_sel)) } else { (16, 16 * u32::from(dst_sel - 4)) };
+                let (width, at) = if dst_sel < 4 {
+                    (8, 8 * u32::from(dst_sel))
+                } else {
+                    (16, 16 * u32::from(dst_sel - 4))
+                };
                 let field = (x << (32 - width)) >> (32 - width - at);
                 match dst_unused {
                     1 => ((x << (32 - width)) as i32 >> (32 - width - at)) as u32,
@@ -2625,10 +3208,24 @@ impl Machine<'_> {
             };
             w.v[d][lane] = kept | if high { h << 16 } else { h & 0xFFFF };
         };
-        if matches!(op, V::H1(..) | V::H2(..) | V::H3(..) | V::H2Acc(..) | V::CvtF16F32 | V::FmaMix(1 | 2) | V::PkF2(..) | V::PkF3(..)) {
+        if matches!(
+            op,
+            V::H1(..)
+                | V::H2(..)
+                | V::H3(..)
+                | V::H2Acc(..)
+                | V::CvtF16F32
+                | V::FmaMix(1 | 2)
+                | V::PkF2(..)
+                | V::PkF3(..)
+        ) {
             self.report.halves += 1;
         }
-        let to_half: fn(f32) -> u32 = if self.options.float_forms & HALVES_TOWARD_ZERO != 0 { f32_to_f16_toward_zero } else { f32_to_f16 };
+        let to_half: fn(f32) -> u32 = if self.options.float_forms & HALVES_TOWARD_ZERO != 0 {
+            f32_to_f16_toward_zero
+        } else {
+            f32_to_f16
+        };
         let half_out = |mut r: f32| -> u32 {
             if v.omod != 0 {
                 r *= [1.0f32, 2.0, 4.0, 0.5][usize::from(v.omod)];
@@ -2704,7 +3301,11 @@ impl Machine<'_> {
                 family(self, *fam);
                 for lane in active(writes) {
                     let (a, b, c) = (fbits(w, 0, lane), fbits(w, 1, lane), fbits(w, 2, lane));
-                    let r = f(self.float_in(fin, a), self.float_in(fin, b), self.float_in(fin, c));
+                    let r = f(
+                        self.float_in(fin, a),
+                        self.float_in(fin, b),
+                        self.float_in(fin, c),
+                    );
                     let x = self.float_out(v, fout, r);
                     put(w, d, lane, x);
                 }
@@ -2714,7 +3315,11 @@ impl Machine<'_> {
                 family(self, *fam);
                 for lane in active(writes) {
                     let (a, b, c) = (fbits(w, 0, lane), fbits(w, 1, lane), w.v[d][lane]);
-                    let r = f(self.float_in(fin, a), self.float_in(fin, b), self.float_in(fin, c));
+                    let r = f(
+                        self.float_in(fin, a),
+                        self.float_in(fin, b),
+                        self.float_in(fin, c),
+                    );
                     let x = self.float_out(v, fout, r);
                     put(w, d, lane, x);
                 }
@@ -2775,11 +3380,35 @@ impl Machine<'_> {
                     let (x, mask) = (fbits(w, 0, lane), get(w, 1, lane));
                     let (e, m, negative) = (x >> 23 & 0xFF, x & 0x7F_FFFF, x >> 31 != 0);
                     let class = match (e, m) {
-                        (255, 0) => if negative { 2 } else { 9 },
+                        (255, 0) => {
+                            if negative {
+                                2
+                            } else {
+                                9
+                            }
+                        }
                         (255, _) => u32::from(m & 0x40_0000 != 0),
-                        (0, 0) => if negative { 5 } else { 6 },
-                        (0, _) => if negative { 4 } else { 7 },
-                        _ => if negative { 3 } else { 8 },
+                        (0, 0) => {
+                            if negative {
+                                5
+                            } else {
+                                6
+                            }
+                        }
+                        (0, _) => {
+                            if negative {
+                                4
+                            } else {
+                                7
+                            }
+                        }
+                        _ => {
+                            if negative {
+                                3
+                            } else {
+                                8
+                            }
+                        }
                     };
                     bits |= u64::from(mask >> class & 1) << lane;
                 }
@@ -2794,9 +3423,18 @@ impl Machine<'_> {
             }
             V::CmpW(f, signed) => {
                 let mut bits = 0u64;
-                let ext = |h: u32| if *signed { h as u16 as i16 as i32 as u32 } else { h };
+                let ext = |h: u32| {
+                    if *signed {
+                        h as u16 as i16 as i32 as u32
+                    } else {
+                        h
+                    }
+                };
                 for lane in active(exec) {
-                    let (a, b) = (half_bits(w, 0, lane, v.opsel & 1 != 0), half_bits(w, 1, lane, v.opsel & 2 != 0));
+                    let (a, b) = (
+                        half_bits(w, 0, lane, v.opsel & 1 != 0),
+                        half_bits(w, 1, lane, v.opsel & 2 != 0),
+                    );
                     bits |= u64::from(f(ext(a), ext(b))) << lane;
                 }
                 set_compare(self, w, bits);
@@ -2810,13 +3448,21 @@ impl Machine<'_> {
                 let float = v.abs != 0 || v.neg != 0;
                 for lane in active(writes) {
                     let k = usize::from(mask >> lane & 1 == 1);
-                    let x = if float { fbits(w, k, lane) } else { get(w, k, lane) };
+                    let x = if float {
+                        fbits(w, k, lane)
+                    } else {
+                        get(w, k, lane)
+                    };
                     put(w, d, lane, x);
                 }
             }
             V::ReadFirstLane => {
                 // The first running lane's value (lane 0's when none runs).
-                let lane = if exec == 0 { 0 } else { exec.trailing_zeros() as usize };
+                let lane = if exec == 0 {
+                    0
+                } else {
+                    exec.trailing_zeros() as usize
+                };
                 let x = get(w, 0, lane);
                 if let Some(d) = &v.dst {
                     self.set_scalar(w, d, u64::from(x));
@@ -2840,8 +3486,14 @@ impl Machine<'_> {
                 let d = vreg()?;
                 for lane in active(writes) {
                     let below = if *high { lane.saturating_sub(32) } else { lane };
-                    let part = if below >= 32 { u32::MAX } else { (1u32 << below) - 1 };
-                    let x = (get(w, 0, lane) & part).count_ones().wrapping_add(get(w, 1, lane));
+                    let part = if below >= 32 {
+                        u32::MAX
+                    } else {
+                        (1u32 << below) - 1
+                    };
+                    let x = (get(w, 0, lane) & part)
+                        .count_ones()
+                        .wrapping_add(get(w, 1, lane));
                     put(w, d, lane, x);
                 }
             }
@@ -2856,9 +3508,17 @@ impl Machine<'_> {
                 let (values, fetch, zero) = (w.v[from], v.opsel & 1 != 0, v.opsel & 2 != 0);
                 for lane in active(writes) {
                     let pos = lane & 15;
-                    let packed = if pos < 8 { get(w, 1, lane) } else { get(w, 2, lane) };
+                    let packed = if pos < 8 {
+                        get(w, 1, lane)
+                    } else {
+                        get(w, 2, lane)
+                    };
                     let pick = (packed >> (4 * (pos & 7)) & 15) as usize;
-                    let row = if *other_row { (lane & !15) ^ 16 } else { lane & !15 };
+                    let row = if *other_row {
+                        (lane & !15) ^ 16
+                    } else {
+                        lane & !15
+                    };
                     let at = row | pick;
                     if fetch || exec >> at & 1 == 1 {
                         w.v[d][lane] = values[at];
@@ -2881,7 +3541,11 @@ impl Machine<'_> {
                     }
                     let c = cin >> lane & 1;
                     // The carry out of an addition, the borrow of a subtraction.
-                    let (x, carry) = if *subtract { (a.wrapping_sub(b).wrapping_sub(c), b + c > a) } else { (a + b + c, a + b + c > u64::from(u32::MAX)) };
+                    let (x, carry) = if *subtract {
+                        (a.wrapping_sub(b).wrapping_sub(c), b + c > a)
+                    } else {
+                        (a + b + c, a + b + c > u64::from(u32::MAX))
+                    };
                     w.v[d][lane] = x as u32;
                     out |= u64::from(carry) << lane;
                 }
@@ -2903,7 +3567,11 @@ impl Machine<'_> {
                 let mut out = 0u64;
                 for lane in active(writes) {
                     let (a, b, c) = (get(w, 0, lane), get(w, 1, lane), self.wide(w, v, 2, lane)?);
-                    let product = if *signed { (i64::from(a as i32) * i64::from(b as i32)) as u64 } else { u64::from(a) * u64::from(b) };
+                    let product = if *signed {
+                        (i64::from(a as i32) * i64::from(b as i32)) as u64
+                    } else {
+                        u64::from(a) * u64::from(b)
+                    };
                     let x = product.wrapping_add(c);
                     out |= u64::from(x < c) << lane;
                     w.v[d][lane] = x as u32;
@@ -2957,7 +3625,11 @@ impl Machine<'_> {
                 let d = vreg()?;
                 family(self, *fam);
                 for lane in active(writes) {
-                    let h = half_out(f(half_float(w, 0, lane), half_float(w, 1, lane), half_float(w, 2, lane)));
+                    let h = half_out(f(
+                        half_float(w, 0, lane),
+                        half_float(w, 1, lane),
+                        half_float(w, 2, lane),
+                    ));
                     put_half(w, d, lane, h);
                 }
             }
@@ -2967,7 +3639,13 @@ impl Machine<'_> {
                 family(self, *fam);
                 for lane in active(writes) {
                     let old = w.v[d][lane];
-                    let acc = f16_to_f32((if v.opsel >> 3 & 1 != 0 { old >> 16 } else { old }) & 0xFFFF);
+                    let acc = f16_to_f32(
+                        (if v.opsel >> 3 & 1 != 0 {
+                            old >> 16
+                        } else {
+                            old
+                        }) & 0xFFFF,
+                    );
                     let h = half_out(f(half_float(w, 0, lane), half_float(w, 1, lane), acc));
                     put_half(w, d, lane, h);
                 }
@@ -2975,7 +3653,10 @@ impl Machine<'_> {
             V::W2(f) => {
                 let d = vreg()?;
                 for lane in active(writes) {
-                    let (a, b) = (half_bits(w, 0, lane, v.opsel & 1 != 0), half_bits(w, 1, lane, v.opsel & 2 != 0));
+                    let (a, b) = (
+                        half_bits(w, 0, lane, v.opsel & 1 != 0),
+                        half_bits(w, 1, lane, v.opsel & 2 != 0),
+                    );
                     put_half(w, d, lane, f(a, b) & 0xFFFF);
                 }
             }
@@ -3021,7 +3702,11 @@ impl Machine<'_> {
                 for lane in active(writes) {
                     let mut xs = [0f32; 3];
                     for (k, x) in xs.iter_mut().enumerate() {
-                        let mut f = if v.opsel_hi >> k & 1 != 0 { f16_to_f32(half_bits(w, k, lane, v.opsel >> k & 1 != 0)) } else { f32::from_bits(get(w, k, lane)) };
+                        let mut f = if v.opsel_hi >> k & 1 != 0 {
+                            f16_to_f32(half_bits(w, k, lane, v.opsel >> k & 1 != 0))
+                        } else {
+                            f32::from_bits(get(w, k, lane))
+                        };
                         if v.neg_hi >> k & 1 != 0 {
                             f = f.abs();
                         }
@@ -3036,9 +3721,19 @@ impl Machine<'_> {
                         continue;
                     }
                     // The half goes to one half of the destination; the other stays.
-                    let h = to_half(if v.clamp && !r.is_nan() { r.clamp(0.0, 1.0) } else if v.clamp { 0.0 } else { r });
+                    let h = to_half(if v.clamp && !r.is_nan() {
+                        r.clamp(0.0, 1.0)
+                    } else if v.clamp {
+                        0.0
+                    } else {
+                        r
+                    });
                     let old = w.v[d][lane];
-                    w.v[d][lane] = if *kind == 2 { old & 0xFFFF | h << 16 } else { old & 0xFFFF_0000 | h };
+                    w.v[d][lane] = if *kind == 2 {
+                        old & 0xFFFF | h << 16
+                    } else {
+                        old & 0xFFFF_0000 | h
+                    };
                 }
             }
             V::PkF2(_) | V::PkF3(_) | V::PkI2(_) => {
@@ -3048,9 +3743,15 @@ impl Machine<'_> {
                 for lane in active(writes) {
                     let mut out = [0u32; 2];
                     for (part, o) in out.iter_mut().enumerate() {
-                        let (pick, negate) = if part == 0 { (v.opsel, v.neg) } else { (v.opsel_hi, v.neg_hi) };
+                        let (pick, negate) = if part == 0 {
+                            (v.opsel, v.neg)
+                        } else {
+                            (v.opsel_hi, v.neg_hi)
+                        };
                         let bits = |k: usize| half_bits(w, k, lane, pick >> k & 1 != 0);
-                        let float = |k: usize| f16_to_f32(bits(k) ^ if negate >> k & 1 != 0 { 0x8000 } else { 0 });
+                        let float = |k: usize| {
+                            f16_to_f32(bits(k) ^ if negate >> k & 1 != 0 { 0x8000 } else { 0 })
+                        };
                         *o = match op {
                             V::PkF2(f) => to_half(f(float(0), float(1))),
                             V::PkF3(f) => to_half(f(float(0), float(1), float(2))),
@@ -3084,7 +3785,11 @@ impl Machine<'_> {
         match v.src.get(k) {
             Some(&Operand::Vector { reg, dwords }) => {
                 let low = u64::from(w.v[usize::from(reg)][lane]);
-                Ok(if dwords > 1 { low | u64::from(w.v[usize::from(reg) + 1][lane]) << 32 } else { low })
+                Ok(if dwords > 1 {
+                    low | u64::from(w.v[usize::from(reg) + 1][lane]) << 32
+                } else {
+                    low
+                })
             }
             Some(op) => self.scalar(w, op),
             None => Err("a missing operand".to_owned()),
@@ -3102,8 +3807,17 @@ impl Machine<'_> {
             // The lane read, if it lies in the row; whether an unread lane gives 0; and
             // whether lanes that are not running are read too.
             let (at, zero, fetch) = match dpp {
-                Dpp::Lanes { sel, fi } => (Some(lane & !7 | (sel >> (3 * (lane & 7)) & 7) as usize), true, fi),
-                Dpp::Row { ctrl, bound_ctrl, fi, .. } => {
+                Dpp::Lanes { sel, fi } => (
+                    Some(lane & !7 | (sel >> (3 * (lane & 7)) & 7) as usize),
+                    true,
+                    fi,
+                ),
+                Dpp::Row {
+                    ctrl,
+                    bound_ctrl,
+                    fi,
+                    ..
+                } => {
                     let n = usize::from(ctrl & 15);
                     let at = match ctrl {
                         0..=0xFF => Some(lane & !3 | usize::from(ctrl >> (2 * (lane & 3)) & 3)),
@@ -3129,7 +3843,11 @@ impl Machine<'_> {
                 None => {}
             }
             // Row (16 lanes) and bank (4 lanes of a row) write masks.
-            if let Dpp::Row { row_mask, bank_mask, .. } = dpp
+            if let Dpp::Row {
+                row_mask,
+                bank_mask,
+                ..
+            } = dpp
                 && (row_mask >> (lane >> 4 & 3) & 1 == 0 || bank_mask >> (lane >> 2 & 3) & 1 == 0)
             {
                 enabled &= !(1 << lane);
@@ -3145,7 +3863,14 @@ mod tests {
 
     #[test]
     fn halves_convert_both_ways() {
-        for (h, f) in [(0x3C00, 1.0f32), (0xC000, -2.0), (0x7C00, f32::INFINITY), (0x0001, 5.960_464_5e-8), (0x3555, 0.333_251_95), (0, 0.0)] {
+        for (h, f) in [
+            (0x3C00, 1.0f32),
+            (0xC000, -2.0),
+            (0x7C00, f32::INFINITY),
+            (0x0001, 5.960_464_5e-8),
+            (0x3555, 0.333_251_95),
+            (0, 0.0),
+        ] {
             assert_eq!(f16_to_f32(h), f, "{h:#x}");
             assert_eq!(f32_to_f16(f), h, "{f}");
         }

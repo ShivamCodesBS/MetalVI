@@ -172,14 +172,47 @@ enum EnvCatalog {
         ),
         EnvVarDefinition(
             key: "XH_GPU_FRAMEGEN",
-            title: "MetalFX Frame Generation",
-            oneLiner: "Apple MetalFX 2x frame interpolation with HUD-clean overlay.",
+            title: "Frame Generation (2x / 3x / 4x)",
+            oneLiner: "Apple MetalFX 2x or native Metal LARP MVFG 2x/3x/4x motion-vector frame gen with HUD-clean 4K overlay.",
             category: .displayGraphics,
             control: .picker([
                 EnvOption(value: "off", label: "Off"),
-                EnvOption(value: "metalfx", label: "MetalFX 2x (On)")
+                EnvOption(value: "metalfx", label: "MetalFX 2x (Apple)"),
+                EnvOption(value: "mvfg2x", label: "LARP MVFG 2x"),
+                EnvOption(value: "mvfg3x", label: "LARP MVFG 3x (30+ FPS)"),
+                EnvOption(value: "mvfg4x", label: "LARP MVFG 4x (Max)")
             ]),
             recommendedValue: "off",
+            recommendedLabel: "Off",
+            isAdvanced: false
+        ),
+        EnvVarDefinition(
+            key: "XH_GPU_SHARPEN",
+            title: "RCAS Sharpening",
+            oneLiner: "Contrast-adaptive sharpening in the present pass (zero extra pass). Keeps 44–50% MetalFX crisp.",
+            category: .displayGraphics,
+            control: .slider(min: 0.0, max: 1.0, step: 0.05, unit: "", isInt: false),
+            recommendedValue: "0.35",
+            recommendedLabel: "0.35",
+            isAdvanced: false
+        ),
+        EnvVarDefinition(
+            key: "XH_GPU_EXPOSURE_EV",
+            title: "Exposure (EV)",
+            oneLiner: "Brightness offset in EV for the final picture (-2.0 to +2.0).",
+            category: .displayGraphics,
+            control: .slider(min: -2.0, max: 2.0, step: 0.1, unit: "EV", isInt: false),
+            recommendedValue: "0.0",
+            recommendedLabel: "0.0 EV",
+            isAdvanced: false
+        ),
+        EnvVarDefinition(
+            key: "XH_GPU_VSYNC",
+            title: "VSync",
+            oneLiner: "Synchronizes window presentation to display refresh; frame-generation outputs use minimum-duration timed presents.",
+            category: .displayGraphics,
+            control: .toggle(onValue: "1", offValue: "0"),
+            recommendedValue: "0",
             recommendedLabel: "Off",
             isAdvanced: false
         ),
@@ -255,17 +288,18 @@ enum EnvCatalog {
         EnvVarDefinition(
             key: "XH_TITLE_GI",
             title: "Title RT GI & Volumetrics Tier",
-            oneLiner: "Lowers the title's own RT GI screen probes & clip levels (saves ~3 ms).",
+            oneLiner: "Lowers the title's own RT GI, reflections, and volumetric cloud/fog budgets for higher GPU FPS.",
             category: .lightingRT,
             control: .picker([
                 EnvOption(value: "p3,p4", label: "Low RT GI (p3,p4)"),
-                EnvOption(value: "", label: "Title Default (Full)"),
+                EnvOption(value: "p3,p4,p6,v1,v2,v3", label: "Max FPS RT (Half Refl + Low Volumetrics)"),
+                EnvOption(value: "p3,p4,v1", label: "Low GI + Volumetrics"),
                 EnvOption(value: "p1,p2", label: "Balanced (p1,p2)"),
-                EnvOption(value: "p3,p4,v1", label: "Low GI + Volumetrics")
+                EnvOption(value: "", label: "Title Default (Full)")
             ]),
-            recommendedValue: "p3,p4",
-            recommendedLabel: "p3,p4",
-            isAdvanced: true,
+            recommendedValue: "p3,p4,p6,v1,v2,v3",
+            recommendedLabel: "Max FPS RT",
+            isAdvanced: false,
             omitWhenEmpty: true
         ),
         EnvVarDefinition(
@@ -369,6 +403,26 @@ enum EnvCatalog {
             key: "XH_GPU_DRAWN_LIST",
             title: "Remember Drawn Materials",
             oneLiner: "Keeps a list of the materials drawn with and makes them while loading at the next start.",
+            category: .gpuShaders,
+            control: .toggle(onValue: "1", offValue: "0"),
+            recommendedValue: "1",
+            recommendedLabel: "On",
+            isAdvanced: false
+        ),
+        EnvVarDefinition(
+            key: "XH_GPU_PREWARM_COMPUTE",
+            title: "Prewarm All RT Compute Shaders",
+            oneLiner: "Eagerly compiles all ~600 RT resolve shaders (even unused ones). Keep Off — used ones are prewarmed via Remember Drawn Materials.",
+            category: .gpuShaders,
+            control: .toggle(onValue: "1", offValue: "0"),
+            recommendedValue: "0",
+            recommendedLabel: "Off",
+            isAdvanced: true
+        ),
+        EnvVarDefinition(
+            key: "XH_GPU_PREWARM_BOOST",
+            title: "P-Core Load Prewarm Boost",
+            oneLiner: "Runs shader prewarm workers on performance cores during loading, then drops back to E-cores in-game.",
             category: .gpuShaders,
             control: .toggle(onValue: "1", offValue: "0"),
             recommendedValue: "1",
@@ -615,7 +669,7 @@ enum EnvCatalog {
         EnvVarDefinition(
             key: "XH_GPU_PIPELINE_ARCHIVE",
             title: "Compute Pipeline Archive",
-            oneLiner: "Caches compute PSOs to disk to cut cold compile stalls (experimental).",
+            oneLiner: "Caches compiled Metal compute PSOs to disk (.metalar). Off by default to avoid 200 MB RAM overhead.",
             category: .gpuShaders,
             control: .toggle(onValue: "1", offValue: "0"),
             recommendedValue: "0",
@@ -771,8 +825,28 @@ enum EnvCatalog {
             oneLiner: "Max MB of touched game memory wired in RAM before pinning stops.",
             category: .memoryPacing,
             control: .slider(min: 1000, max: 16000, step: 250, unit: "MB", isInt: true),
-            recommendedValue: "7500",
-            recommendedLabel: "7500 MB",
+            recommendedValue: "6500",
+            recommendedLabel: "6500 MB",
+            isAdvanced: false
+        ),
+        EnvVarDefinition(
+            key: "XH_GPU_CARD_BUDGET_MB",
+            title: "GPU Card Memory Budget (cardmem)",
+            oneLiner: "Unified GPU working-set cap in MB (0 = automatic). Drives pressure-based texture eviction and heap trim.",
+            category: .memoryPacing,
+            control: .slider(min: 0, max: 16384, step: 256, unit: "MB", isInt: true),
+            recommendedValue: "0",
+            recommendedLabel: "Auto (0 MB)",
+            isAdvanced: false
+        ),
+        EnvVarDefinition(
+            key: "XH_GPU_REAPER",
+            title: "Background Metal Reaper",
+            oneLiner: "Offloads retired Metal buffer/texture releases to an E-core thread so GPU settle & present never stall.",
+            category: .memoryPacing,
+            control: .toggle(onValue: "1", offValue: "0"),
+            recommendedValue: "1",
+            recommendedLabel: "On",
             isAdvanced: false
         ),
         EnvVarDefinition(
@@ -902,6 +976,16 @@ enum EnvCatalog {
         ),
 
         // MARK: - Audio & Interface
+        EnvVarDefinition(
+            key: "XH_MOUSE_AS_STICK",
+            title: "Mouse Aim Compatibility",
+            oneLiner: "Feeds mouse motion into the virtual right stick. Keep enabled for the current title input path.",
+            category: .displayGraphics,
+            control: .toggle(onValue: "1", offValue: "0"),
+            recommendedValue: "1",
+            recommendedLabel: "On",
+            isAdvanced: false
+        ),
         EnvVarDefinition(
             key: "XH_AUDIO",
             title: "Game Audio",
@@ -1044,6 +1128,48 @@ enum EnvCatalog {
     }
 
     static let presets: [LauncherPreset] = [
+        LauncherPreset(
+            id: "m4_16gb_30fps_mission",
+            name: "30+ FPS Mission Mode (RCAS + LARP MVFG 3x)",
+            subtitle: "44% render scale + RCAS 0.45 + No-RT Fast Lighting + LARP MVFG 3x FG + Zero-Swap 16GB budget (30–45 FPS)",
+            icon: "gauge.with.needle.fill",
+            renderMode: .lit,
+            overrides: [
+                "XH_GPU_RT": "off",
+                "XH_TITLE_RENDER_SCALE": "0.4448",
+                "XH_GPU_TEXTURE_MAX": "512",
+                "XH_GPU_HEAP_TEXTURE_MB": "1600",
+                "XH_GPU_UPSCALER": "metalfx",
+                "XH_GPU_SHARPEN": "0.45",
+                "XH_GPU_FRAMEGEN": "mvfg3x",
+                "XH_TITLE_GI": "p3,p4,p6,v1,v2,v3",
+                "XH_MEM_PIN_MAX_MB": "5000",
+                "XH_GPU_CARD_BUDGET_MB": "7168",
+                "XH_GPU_REAPER": "1",
+                "XH_GPU_PREWARM_BOOST": "1"
+            ]
+        ),
+        LauncherPreset(
+            id: "m4_16gb_crisp_fast",
+            name: "M4 16GB RT Fast (256x + RCAS + 2x FG)",
+            subtitle: "44% render scale + RCAS 0.45 + 256x textures + Max FPS RT + MetalFX 2x FG + Anti-Swap 16GB budget",
+            icon: "bolt.circle.fill",
+            renderMode: .lit,
+            overrides: [
+                "XH_GPU_RT": "metal",
+                "XH_TITLE_RENDER_SCALE": "0.4448",
+                "XH_GPU_TEXTURE_MAX": "256",
+                "XH_GPU_HEAP_TEXTURE_MB": "1800",
+                "XH_GPU_UPSCALER": "metalfx",
+                "XH_GPU_SHARPEN": "0.45",
+                "XH_GPU_FRAMEGEN": "metalfx",
+                "XH_TITLE_GI": "p3,p4,p6,v1,v2,v3",
+                "XH_MEM_PIN_MAX_MB": "5500",
+                "XH_GPU_CARD_BUDGET_MB": "7680",
+                "XH_GPU_REAPER": "1",
+                "XH_GPU_PREWARM_BOOST": "1"
+            ]
+        ),
         LauncherPreset(
             id: "m4_air_16gb",
             name: "M4 Air 16GB",

@@ -363,25 +363,30 @@ struct PlayHubView: View {
                     .controlSize(.small)
                 }
 
-                // 6. MetalFX Frame Generation
-                let fgOn = appState.envValue(for: "XH_GPU_FRAMEGEN") == "metalfx"
+                // 6. Frame Generation (MetalFX 2x / LARP MVFG 2x/3x/4x)
+                let fgVal = appState.envValue(for: "XH_GPU_FRAMEGEN")
+                let fgActive = fgVal != "off" && !fgVal.isEmpty
                 quickTile(
                     title: "Frame Gen",
                     icon: "hare.fill",
                     accent: VicePalette.cyan,
-                    rec: "Rec: Off",
+                    rec: "3x = 30+ FPS",
                     modified: appState.isModified("XH_GPU_FRAMEGEN")
                 ) {
-                    Toggle(isOn: Binding(
-                        get: { fgOn },
-                        set: { appState.setEnvValue($0 ? "metalfx" : "off", for: "XH_GPU_FRAMEGEN") }
+                    Picker("", selection: Binding(
+                        get: { fgVal.isEmpty ? "off" : fgVal },
+                        set: { appState.setEnvValue($0, for: "XH_GPU_FRAMEGEN") }
                     )) {
-                        Text(fgOn ? "MetalFX 2x" : "Off")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(fgOn ? VicePalette.cyan : .white.opacity(0.6))
+                        Text("Off").tag("off")
+                        Text("MetalFX 2x").tag("metalfx")
+                        Text("MVFG 2x").tag("mvfg2x")
+                        Text("MVFG 3x").tag("mvfg3x")
+                        Text("MVFG 4x").tag("mvfg4x")
                     }
-                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .pickerStyle(.menu)
                     .controlSize(.small)
+                    .tint(fgActive ? VicePalette.cyan : .white.opacity(0.6))
                 }
             }
         }
@@ -441,7 +446,16 @@ struct PlayHubView: View {
                         Text(playButtonTitle)
                             .font(.system(size: 15, weight: .black, design: .rounded))
                             .tracking(0.6)
-                        Text("\(renderScaleLabel)\(outputLabel) • \(texLabel) • \(appState.config.renderMode.shortLabel)\(appState.envValue(for: "XH_GPU_FRAMEGEN") == "metalfx" ? " • FG 2x" : "")")
+                        let fgBadge: String = {
+                            switch appState.envValue(for: "XH_GPU_FRAMEGEN") {
+                            case "metalfx": return " • FG 2x"
+                            case "mvfg2x": return " • MVFG 2x"
+                            case "mvfg3x": return " • MVFG 3x"
+                            case "mvfg4x": return " • MVFG 4x"
+                            default: return ""
+                            }
+                        }()
+                        Text("\(renderScaleLabel)\(outputLabel) • \(texLabel) • \(appState.config.renderMode.shortLabel)\(fgBadge)")
                             .font(.system(size: 10.5, weight: .semibold))
                             .opacity(0.88)
                     }

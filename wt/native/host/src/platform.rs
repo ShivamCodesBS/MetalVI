@@ -49,11 +49,12 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSEvent, NSMenu, NSMenuItem,
-    NSResponder, NSScreen, NSView, NSWindow, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType,
+    NSEvent, NSMenu, NSMenuItem, NSResponder, NSScreen, NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSActivityOptions, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSTimer,
+    NSActivityOptions, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSProcessInfo, NSRect,
+    NSSize, NSString, NSTimer,
 };
 use objc2_quartz_core::CAMetalLayer;
 use xenora_host::services::sys_misc;
@@ -102,8 +103,12 @@ fn process_cpu_micros() -> u64 {
         if libc::getrusage(libc::RUSAGE_SELF, &raw mut ru) != 0 {
             return 0;
         }
-        let user = (ru.ru_utime.tv_sec as u64).saturating_mul(1_000_000).saturating_add(ru.ru_utime.tv_usec as u64);
-        let sys = (ru.ru_stime.tv_sec as u64).saturating_mul(1_000_000).saturating_add(ru.ru_stime.tv_usec as u64);
+        let user = (ru.ru_utime.tv_sec as u64)
+            .saturating_mul(1_000_000)
+            .saturating_add(ru.ru_utime.tv_usec as u64);
+        let sys = (ru.ru_stime.tv_sec as u64)
+            .saturating_mul(1_000_000)
+            .saturating_add(ru.ru_stime.tv_usec as u64);
         user.saturating_add(sys)
     }
 }
@@ -112,8 +117,13 @@ fn process_ram_bytes() -> u64 {
     // SAFETY: out-parameter call with `rusage_info_v4` for the calling process.
     unsafe {
         let mut info: libc::rusage_info_v4 = std::mem::zeroed();
-        if libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&raw mut info).cast()) == 0 {
-            if info.ri_phys_footprint > 0 { info.ri_phys_footprint } else { info.ri_resident_size }
+        if libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&raw mut info).cast()) == 0
+        {
+            if info.ri_phys_footprint > 0 {
+                info.ri_phys_footprint
+            } else {
+                info.ri_resident_size
+            }
         } else {
             0
         }
@@ -125,7 +135,13 @@ fn system_ram_and_cpus() -> (u64, f64) {
     let mut len = std::mem::size_of::<u64>();
     // SAFETY: read-only sysctl queries into stack scalars.
     unsafe {
-        libc::sysctlbyname(c"hw.memsize".as_ptr(), (&raw mut mem).cast(), &raw mut len, std::ptr::null_mut(), 0);
+        libc::sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            (&raw mut mem).cast(),
+            &raw mut len,
+            std::ptr::null_mut(),
+            0,
+        );
     }
     let ncpus = std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64);
     (mem, ncpus)
@@ -228,7 +244,11 @@ impl HudState {
         let (fps, fg_native_fps, frame_ms) = if d_interpolated > 0 && d_presented > 0 {
             let pres_fps = d_presented as f64 / dt;
             let native_fps = d_frames as f64 / dt;
-            (pres_fps, Some(native_fps), (dt * 1000.0) / d_presented as f64)
+            (
+                pres_fps,
+                Some(native_fps),
+                (dt * 1000.0) / d_presented as f64,
+            )
         } else if d_frames > 0 {
             let fps = d_frames as f64 / dt;
             (fps, None, (dt * 1000.0) / d_frames as f64)
@@ -295,10 +315,18 @@ fn fullscreen_wanted() -> bool {
 
 /// `XH_WINDOW_SIZE=<w>x<h>`: the window's content in pixels (it is still made to fit the screen).
 fn asked_window_size() -> Option<(u32, u32)> {
-    let spec = std::env::var("XH_WINDOW_SIZE").ok().filter(|s| !s.trim().is_empty())?;
-    let size = spec.trim().split_once(['x', 'X']).and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))).filter(|&(w, h)| w >= 320 && h >= 180);
+    let spec = std::env::var("XH_WINDOW_SIZE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())?;
+    let size = spec
+        .trim()
+        .split_once(['x', 'X'])
+        .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)))
+        .filter(|&(w, h)| w >= 320 && h >= 180);
     if size.is_none() {
-        eprintln!("[xhost] XH_WINDOW_SIZE={spec}: expected <width>x<height> in pixels, at least 320x180; the window keeps the title's size");
+        eprintln!(
+            "[xhost] XH_WINDOW_SIZE={spec}: expected <width>x<height> in pixels, at least 320x180; the window keeps the title's size"
+        );
     }
     size
 }
@@ -308,15 +336,26 @@ fn asked_window_size() -> Option<(u32, u32)> {
 /// no larger than the picture needs to fit in it at its own size.
 pub fn drawable_for(content: (u32, u32), picture: (u32, u32)) -> (u32, u32) {
     let (cw, ch) = (f64::from(content.0.max(1)), f64::from(content.1.max(1)));
-    let needs = (f64::from(picture.0.max(1)) / cw).max(f64::from(picture.1.max(1)) / ch).min(1.0);
-    (((cw * needs).round() as u32).max(1), ((ch * needs).round() as u32).max(1))
+    let needs = (f64::from(picture.0.max(1)) / cw)
+        .max(f64::from(picture.1.max(1)) / ch)
+        .min(1.0);
+    (
+        ((cw * needs).round() as u32).max(1),
+        ((ch * needs).round() as u32).max(1),
+    )
 }
 
 /// The content's size in pixels now.
 fn content_pixels(window: &NSWindow) -> (u32, u32) {
     let scale = window.backingScaleFactor();
-    let bounds = window.contentView().map(|v| v.bounds().size).unwrap_or(NSSize::new(1.0, 1.0));
-    (((bounds.width * scale).round() as u32).max(1), ((bounds.height * scale).round() as u32).max(1))
+    let bounds = window
+        .contentView()
+        .map(|v| v.bounds().size)
+        .unwrap_or(NSSize::new(1.0, 1.0));
+    (
+        ((bounds.width * scale).round() as u32).max(1),
+        ((bounds.height * scale).round() as u32).max(1),
+    )
 }
 
 /// `XH_WINDOW_TEST`: whether to quit (else close the window), and after
@@ -349,8 +388,14 @@ pub fn sizes((w, h): (u32, u32), visible: (f64, f64), scale: f64) -> ((f64, f64)
     if shrink >= 1.0 {
         return ((points_w, points_h), (w, h));
     }
-    let (points_w, points_h) = ((points_w * shrink).floor().max(1.0), (points_h * shrink).floor().max(1.0));
-    ((points_w, points_h), ((points_w * scale) as u32, (points_h * scale) as u32))
+    let (points_w, points_h) = (
+        (points_w * shrink).floor().max(1.0),
+        (points_h * shrink).floor().max(1.0),
+    );
+    (
+        (points_w, points_h),
+        ((points_w * scale) as u32, (points_h * scale) as u32),
+    )
 }
 
 /// Opens the window for the title's `info`.
@@ -359,7 +404,10 @@ fn open(mtm: MainThreadMarker, info: &sys_misc::WindowInfo) {
     let (visible, scale) = match &screen {
         Some(s) => {
             let frame = s.visibleFrame();
-            ((frame.size.width, frame.size.height), s.backingScaleFactor())
+            (
+                (frame.size.width, frame.size.height),
+                s.backingScaleFactor(),
+            )
         }
         None => ((1920.0, 1080.0), 1.0),
     };
@@ -370,15 +418,28 @@ fn open(mtm: MainThreadMarker, info: &sys_misc::WindowInfo) {
     let (points, content) = sizes(wanted, visible, scale);
     let pixels = drawable_for(content, picture);
     let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(points.0, points.1));
-    let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable | NSWindowStyleMask::Resizable;
+    let style = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Closable
+        | NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable;
     let fullscreen = fullscreen_wanted();
     // SAFETY: a plain window; it is not released when closed (we hold it).
     let window = unsafe {
-        let window = NSWindow::initWithContentRect_styleMask_backing_defer(mtm.alloc(), rect, style, NSBackingStoreType::Buffered, false);
+        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+            mtm.alloc(),
+            rect,
+            style,
+            NSBackingStoreType::Buffered,
+            false,
+        );
         window.setReleasedWhenClosed(false);
         window
     };
-    let base_title = if info.title.is_empty() { "xhost".to_owned() } else { info.title.clone() };
+    let base_title = if info.title.is_empty() {
+        "xhost".to_owned()
+    } else {
+        info.title.clone()
+    };
     window.setTitle(&NSString::from_str(&base_title));
     let layer = CAMetalLayer::new();
     layer.setContentsScale(scale);
@@ -402,7 +463,13 @@ fn open(mtm: MainThreadMarker, info: &sys_misc::WindowInfo) {
     }
     window.center();
     // SAFETY: a valid CAMetalLayer; the backend keeps its own reference.
-    unsafe { victory_gpu::metal::attach_layer(Retained::as_ptr(&layer).cast_mut().cast(), pixels.0, pixels.1) };
+    unsafe {
+        victory_gpu::metal::attach_layer(
+            Retained::as_ptr(&layer).cast_mut().cast(),
+            pixels.0,
+            pixels.1,
+        )
+    };
     // `XH_WINDOW_NO_FOCUS=1` (the scripted test runs set it): the window is shown but
     // does not become the active application, so it neither takes the keyboard from
     // whoever is typing elsewhere nor reads their keys as the title's (Esc is Menu:
@@ -411,7 +478,9 @@ fn open(mtm: MainThreadMarker, info: &sys_misc::WindowInfo) {
     if std::env::var_os("XH_WINDOW_NO_FOCUS").is_some_and(|v| v != "0") {
         window.orderFront(None);
         if fullscreen {
-            eprintln!("[xhost] XH_WINDOW_MODE=fullscreen is not followed with XH_WINDOW_NO_FOCUS=1: a full-screen window would take the screen");
+            eprintln!(
+                "[xhost] XH_WINDOW_MODE=fullscreen is not followed with XH_WINDOW_NO_FOCUS=1: a full-screen window would take the screen"
+            );
         }
     } else {
         window.makeKeyAndOrderFront(None);
@@ -430,7 +499,11 @@ fn open(mtm: MainThreadMarker, info: &sys_misc::WindowInfo) {
         asked.1,
         picture.0,
         picture.1,
-        if fullscreen { ", going full screen" } else { "" },
+        if fullscreen {
+            ", going full screen"
+        } else {
+            ""
+        },
         points.0,
         points.1,
         pixels.0,
@@ -688,19 +761,32 @@ fn release_pointer() {
 /// macOS virtual key codes, any one of which counts.
 fn release_keys() -> &'static [Vec<u16>] {
     static KEYS: std::sync::LazyLock<Vec<Vec<u16>>> = std::sync::LazyLock::new(|| {
-        let spec = std::env::var("XH_MOUSE_RELEASE").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "Ctrl+Alt".into());
-        if ["off", "none", "0"].iter().any(|o| spec.trim().eq_ignore_ascii_case(o)) {
-            eprintln!("[xhost] input: XH_MOUSE_RELEASE=off: no keys free the pointer (Cmd-Tab still does)");
+        let spec = std::env::var("XH_MOUSE_RELEASE")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "Ctrl+Alt".into());
+        if ["off", "none", "0"]
+            .iter()
+            .any(|o| spec.trim().eq_ignore_ascii_case(o))
+        {
+            eprintln!(
+                "[xhost] input: XH_MOUSE_RELEASE=off: no keys free the pointer (Cmd-Tab still does)"
+            );
             return Vec::new();
         }
         let keys: Option<Vec<Vec<u16>>> = spec.split('+').map(mac_keys_by_name).collect();
         match keys {
             Some(k) if !k.is_empty() => {
-                eprintln!("[xhost] input: {} frees the pointer (XH_MOUSE_RELEASE)", spec.trim());
+                eprintln!(
+                    "[xhost] input: {} frees the pointer (XH_MOUSE_RELEASE)",
+                    spec.trim()
+                );
                 k
             }
             _ => {
-                eprintln!("[xhost] input: XH_MOUSE_RELEASE={spec:?} has a name not known; Ctrl+Alt frees the pointer");
+                eprintln!(
+                    "[xhost] input: XH_MOUSE_RELEASE={spec:?} has a name not known; Ctrl+Alt frees the pointer"
+                );
                 vec![vec![0x3B, 0x3E], vec![0x3A, 0x3D]]
             }
         }
@@ -716,28 +802,64 @@ fn release_keys_held() -> bool {
     }
     let keys = release_keys();
     // SAFETY: plain queries (0: the login session's combined keyboard state).
-    !keys.is_empty() && keys.iter().all(|any| any.iter().any(|&k| unsafe { CGEventSourceKeyState(0, k) }))
+    !keys.is_empty()
+        && keys
+            .iter()
+            .all(|any| any.iter().any(|&k| unsafe { CGEventSourceKeyState(0, k) }))
 }
 
 /// macOS virtual key codes for a key name of `XH_MOUSE_RELEASE`.
 fn mac_keys_by_name(name: &str) -> Option<Vec<u16>> {
     const LETTERS: &[u8; 26] = &[
-        0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2E, 0x2D, 0x1F, 0x23, 0x0C, 0x0F, 0x01, 0x11,
-        0x20, 0x09, 0x0D, 0x07, 0x10, 0x06,
+        0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2E, 0x2D, 0x1F,
+        0x23, 0x0C, 0x0F, 0x01, 0x11, 0x20, 0x09, 0x0D, 0x07, 0x10, 0x06,
     ];
     const DIGITS: &[u8; 10] = &[0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19];
-    const FKEYS: &[u16; 12] = &[0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F];
+    const FKEYS: &[u16; 12] = &[
+        0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F,
+    ];
     const NAMED: &[(&str, &[u16])] = &[
-        ("Ctrl", &[0x3B, 0x3E]), ("Control", &[0x3B, 0x3E]), ("Alt", &[0x3A, 0x3D]), ("Option", &[0x3A, 0x3D]),
-        ("Shift", &[0x38, 0x3C]), ("Cmd", &[0x37, 0x36]), ("Command", &[0x37, 0x36]),
-        ("LCtrl", &[0x3B]), ("RCtrl", &[0x3E]), ("LAlt", &[0x3A]), ("RAlt", &[0x3D]), ("LShift", &[0x38]), ("RShift", &[0x3C]),
-        ("LCmd", &[0x37]), ("RCmd", &[0x36]),
-        ("Enter", &[0x24, 0x4C]), ("Esc", &[0x35]), ("Tab", &[0x30]), ("Backspace", &[0x33]), ("Space", &[0x31]),
-        ("Up", &[0x7E]), ("Down", &[0x7D]), ("Left", &[0x7B]), ("Right", &[0x7C]),
-        ("Home", &[0x73]), ("End", &[0x77]), ("PageUp", &[0x74]), ("PageDown", &[0x79]), ("Delete", &[0x75]),
-        ("Minus", &[0x1B]), ("Equals", &[0x18]), ("Comma", &[0x2B]), ("Period", &[0x2F]), ("Slash", &[0x2C]),
-        ("Semicolon", &[0x29]), ("Quote", &[0x27]), ("LBracket", &[0x21]), ("RBracket", &[0x1E]), ("Backslash", &[0x2A]),
-        ("Grave", &[0x32]), ("CapsLock", &[0x39]),
+        ("Ctrl", &[0x3B, 0x3E]),
+        ("Control", &[0x3B, 0x3E]),
+        ("Alt", &[0x3A, 0x3D]),
+        ("Option", &[0x3A, 0x3D]),
+        ("Shift", &[0x38, 0x3C]),
+        ("Cmd", &[0x37, 0x36]),
+        ("Command", &[0x37, 0x36]),
+        ("LCtrl", &[0x3B]),
+        ("RCtrl", &[0x3E]),
+        ("LAlt", &[0x3A]),
+        ("RAlt", &[0x3D]),
+        ("LShift", &[0x38]),
+        ("RShift", &[0x3C]),
+        ("LCmd", &[0x37]),
+        ("RCmd", &[0x36]),
+        ("Enter", &[0x24, 0x4C]),
+        ("Esc", &[0x35]),
+        ("Tab", &[0x30]),
+        ("Backspace", &[0x33]),
+        ("Space", &[0x31]),
+        ("Up", &[0x7E]),
+        ("Down", &[0x7D]),
+        ("Left", &[0x7B]),
+        ("Right", &[0x7C]),
+        ("Home", &[0x73]),
+        ("End", &[0x77]),
+        ("PageUp", &[0x74]),
+        ("PageDown", &[0x79]),
+        ("Delete", &[0x75]),
+        ("Minus", &[0x1B]),
+        ("Equals", &[0x18]),
+        ("Comma", &[0x2B]),
+        ("Period", &[0x2F]),
+        ("Slash", &[0x2C]),
+        ("Semicolon", &[0x29]),
+        ("Quote", &[0x27]),
+        ("LBracket", &[0x21]),
+        ("RBracket", &[0x1E]),
+        ("Backslash", &[0x2A]),
+        ("Grave", &[0x32]),
+        ("CapsLock", &[0x39]),
     ];
     let name = name.trim();
     if name.len() == 1 {
@@ -748,10 +870,17 @@ fn mac_keys_by_name(name: &str) -> Option<Vec<u16>> {
             _ => None,
         };
     }
-    if let Some(n) = name.strip_prefix(['F', 'f']).and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=12).contains(n)) {
+    if let Some(n) = name
+        .strip_prefix(['F', 'f'])
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|n| (1..=12).contains(n))
+    {
         return Some(vec![FKEYS[n - 1]]);
     }
-    NAMED.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, k)| k.to_vec())
+    NAMED
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, k)| k.to_vec())
 }
 
 /// How many times mouse look hid the pointer since it took it (each is undone on letting go).
@@ -786,14 +915,21 @@ fn capture_pointer(window: &NSWindow, take: bool) {
         // The middle of the content, in the global display space (origin top left of the
         // first screen), so that clicks land in the window whatever brought it forward.
         let frame = window.contentRectForFrameRect(window.frame());
-        let top = NSScreen::screens(mtm).firstObject().map_or(frame.size.height, |s| s.frame().size.height);
-        let middle = NSPoint::new(frame.origin.x + frame.size.width / 2.0, top - (frame.origin.y + frame.size.height / 2.0));
+        let top = NSScreen::screens(mtm)
+            .firstObject()
+            .map_or(frame.size.height, |s| s.frame().size.height);
+        let middle = NSPoint::new(
+            frame.origin.x + frame.size.width / 2.0,
+            top - (frame.origin.y + frame.size.height / 2.0),
+        );
         // SAFETY: a plain call.
         unsafe { CGWarpMouseCursorPosition(middle) };
         set_pointer_associated(false);
         hide_pointer();
         sys_misc::set_mouse_captured(true);
-        eprintln!("[xhost] input: mouse look has the pointer (XH_MOUSE_RELEASE keys or Cmd-Tab give it back, a click in the game takes it again; XH_MOUSE_LOOK=0 turns it off)");
+        eprintln!(
+            "[xhost] input: mouse look has the pointer (XH_MOUSE_RELEASE keys or Cmd-Tab give it back, a click in the game takes it again; XH_MOUSE_LOOK=0 turns it off)"
+        );
     } else {
         sys_misc::set_mouse_captured(false);
         set_pointer_associated(true);
@@ -821,13 +957,24 @@ fn menu(mtm: MainThreadMarker, app: &NSApplication) {
     // SAFETY: `terminate:` is NSApplication's action; the item has no
     // explicit target, so it goes up the responder chain to the application.
     let quit = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::from_str("Quit xhost"), Some(sel!(terminate:)), &NSString::from_str("q"))
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            &NSString::from_str("Quit xhost"),
+            Some(sel!(terminate:)),
+            &NSString::from_str("q"),
+        )
     };
     // SAFETY: `toggleFullScreen:` is NSWindow's action; with no target it goes to the key window.
     // Its key is Ctrl-Cmd-F (NSEventModifierFlagControl 1 << 18, NSEventModifierFlagCommand 1 << 20).
     let full = unsafe {
-        let item = NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::from_str("Toggle Full Screen"), Some(sel!(toggleFullScreen:)), &NSString::from_str("f"));
-        let _: () = msg_send![&*item, setKeyEquivalentModifierMask: (1usize << 18) | (1usize << 20)];
+        let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            &NSString::from_str("Toggle Full Screen"),
+            Some(sel!(toggleFullScreen:)),
+            &NSString::from_str("f"),
+        );
+        let _: () =
+            msg_send![&*item, setKeyEquivalentModifierMask: (1usize << 18) | (1usize << 20)];
         item
     };
     menu.addItem(&full);
@@ -857,7 +1004,11 @@ pub fn run(guest: libc::pthread_t) -> ! {
     let Some(mtm) = mtm else {
         eprintln!(
             "[xhost] no window ({}): the main thread waits for the guest",
-            if wanted { "this process has no window server session" } else { "XH_WINDOW=0" }
+            if wanted {
+                "this process has no window server session"
+            } else {
+                "XH_WINDOW=0"
+            }
         );
         // SAFETY: a thread `main` created and nobody else joins.
         unsafe { libc::pthread_join(guest, std::ptr::null_mut()) };
@@ -881,7 +1032,9 @@ pub fn run(guest: libc::pthread_t) -> ! {
         )
     };
     std::mem::forget(delegate);
-    eprintln!("[xhost] AppKit runs on the main thread; the window opens when the title creates one");
+    eprintln!(
+        "[xhost] AppKit runs on the main thread; the window opens when the title creates one"
+    );
     app.run();
     // `run` returns only if the application is stopped without terminating.
     end(0, "the application's run loop ended");
@@ -907,10 +1060,16 @@ fn stay_awake() {
     if xenora_host::services::thread::qos::split_on() {
         eprintln!(
             "[xhost] XH_QOS_SPLIT=1: the process holds a user-initiated, latency-critical activity for as long as it runs{}",
-            if std::env::var("XH_NAP").is_ok_and(|v| v == "1") { " (XH_NAP=1 is overridden)" } else { " (as without the split)" }
+            if std::env::var("XH_NAP").is_ok_and(|v| v == "1") {
+                " (XH_NAP=1 is overridden)"
+            } else {
+                " (as without the split)"
+            }
         );
     } else if std::env::var("XH_NAP").is_ok_and(|v| v == "1") {
-        eprintln!("[xhost] XH_NAP=1: the system may put the process to nap while its window is not in front");
+        eprintln!(
+            "[xhost] XH_NAP=1: the system may put the process to nap while its window is not in front"
+        );
         return;
     }
     let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
@@ -929,19 +1088,39 @@ pub fn shown() -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_hud_title, process_cpu_micros, process_ram_bytes, sizes, system_ram_and_cpus};
+    use super::{
+        format_hud_title, process_cpu_micros, process_ram_bytes, sizes, system_ram_and_cpus,
+    };
 
     #[test]
     fn the_drawable_is_the_requested_size_when_it_fits() {
         // A Retina display with room: half as many points, the exact pixels.
-        assert_eq!(sizes((1920, 1080), (1470.0, 900.0), 2.0), ((960.0, 540.0), (1920, 1080)));
+        assert_eq!(
+            sizes((1920, 1080), (1470.0, 900.0), 2.0),
+            ((960.0, 540.0), (1920, 1080))
+        );
         // The drawable has the content's shape and is no larger than the picture needs.
         assert_eq!(drawable_for((1920, 1080), (1920, 1080)), (1920, 1080));
-        assert_eq!(drawable_for((2940, 1838), (1920, 1200)), (1920, 1200), "a full screen larger than the picture");
-        assert_eq!(drawable_for((2940, 1838), (1920, 1080)), (1920, 1200), "a 16:9 picture in it: bars above and below");
-        assert_eq!(drawable_for((1280, 800), (2560, 1600)), (1280, 800), "a picture larger than the content");
+        assert_eq!(
+            drawable_for((2940, 1838), (1920, 1200)),
+            (1920, 1200),
+            "a full screen larger than the picture"
+        );
+        assert_eq!(
+            drawable_for((2940, 1838), (1920, 1080)),
+            (1920, 1200),
+            "a 16:9 picture in it: bars above and below"
+        );
+        assert_eq!(
+            drawable_for((1280, 800), (2560, 1600)),
+            (1280, 800),
+            "a picture larger than the content"
+        );
         // An ordinary display: one point per pixel.
-        assert_eq!(sizes((1920, 1080), (2560.0, 1400.0), 1.0), ((1920.0, 1080.0), (1920, 1080)));
+        assert_eq!(
+            sizes((1920, 1080), (2560.0, 1400.0), 1.0),
+            ((1920.0, 1080.0), (1920, 1080))
+        );
         // Too large for the screen: scaled down, same shape.
         let (points, pixels) = sizes((3840, 2160), (1470.0, 900.0), 2.0);
         assert_eq!(points, (1470.0, 826.0));
@@ -952,10 +1131,40 @@ mod tests {
     #[test]
     fn title_hud_formats_telemetry_and_reads_host_stats() {
         let gib = 1u64 << 30;
-        let title = format_hud_title("GTA VI", 5.4, None, 185.2, 62.4, 114.6, 34.8, 8 * gib, 16 * gib, 5 * gib, 11 * gib);
-        assert_eq!(title, "GTA VI — 5.4 FPS (185 ms) · GPU 62% (115 ms) · CPU 35% · RAM 8.0/16 GB · VRAM 5.0/11.0 GB");
-        let fg_title = format_hud_title("GTA VI", 10.8, Some(5.4), 92.6, 68.0, 118.0, 36.0, 8 * gib, 16 * gib, 5 * gib, 11 * gib);
-        assert_eq!(fg_title, "GTA VI — 10.8 FPS [FG · 5.4 native] (93 ms) · GPU 68% (118 ms) · CPU 36% · RAM 8.0/16 GB · VRAM 5.0/11.0 GB");
+        let title = format_hud_title(
+            "GTA VI",
+            5.4,
+            None,
+            185.2,
+            62.4,
+            114.6,
+            34.8,
+            8 * gib,
+            16 * gib,
+            5 * gib,
+            11 * gib,
+        );
+        assert_eq!(
+            title,
+            "GTA VI — 5.4 FPS (185 ms) · GPU 62% (115 ms) · CPU 35% · RAM 8.0/16 GB · VRAM 5.0/11.0 GB"
+        );
+        let fg_title = format_hud_title(
+            "GTA VI",
+            10.8,
+            Some(5.4),
+            92.6,
+            68.0,
+            118.0,
+            36.0,
+            8 * gib,
+            16 * gib,
+            5 * gib,
+            11 * gib,
+        );
+        assert_eq!(
+            fg_title,
+            "GTA VI — 10.8 FPS [FG · 5.4 native] (93 ms) · GPU 68% (118 ms) · CPU 36% · RAM 8.0/16 GB · VRAM 5.0/11.0 GB"
+        );
         let (ram_total, ncpus) = system_ram_and_cpus();
         assert!(ram_total > 0 && ncpus >= 1.0);
         assert!(process_ram_bytes() > 0);

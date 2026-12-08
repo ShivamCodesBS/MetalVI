@@ -54,7 +54,9 @@ fn main() {
     let memory = unsafe { libc_mmap(SIZE) };
     let lay = |at: usize, bytes: &[u8]| {
         // SAFETY: inside the mapping.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), (memory + at) as *mut u8, bytes.len()) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), (memory + at) as *mut u8, bytes.len())
+        };
         (memory + at) as u64
     };
     let calls_out = lay(0x000, CALLS_OUT);
@@ -72,7 +74,10 @@ fn main() {
 
     // SAFETY (all calls below): the code laid down above, on this thread.
     let r = unsafe { thread.call(calls_out, &[5, 4, stub]) };
-    println!("host -> guest -> host -> guest: f(5, 4) = {r} (expected {})", (5 + 3 * 4) * 3 + 7 + 1);
+    println!(
+        "host -> guest -> host -> guest: f(5, 4) = {r} (expected {})",
+        (5 + 3 * 4) * 3 + 7 + 1
+    );
     assert_eq!(r, (5 + 3 * 4) * 3 + 7 + 1);
     let r = unsafe { thread.call(avx2, &[21]) } as u32;
     println!("AVX2 over NEON: g(21) = {r} (expected 42)");
@@ -88,7 +93,10 @@ fn main() {
         sum = sum.wrapping_add(unsafe { thread.call(calls_out, &[i, 1, stub]) });
     }
     let each = start.elapsed().as_nanos() as f64 / N as f64;
-    println!("{N} round trips (host -> guest -> host -> guest and back): {each:.0} ns each, sum {sum}, {} service calls, store order emulated: {tso}", fexbridge::service_calls());
+    println!(
+        "{N} round trips (host -> guest -> host -> guest and back): {each:.0} ns each, sum {sum}, {} service calls, store order emulated: {tso}",
+        fexbridge::service_calls()
+    );
     println!("ok");
 }
 
@@ -100,7 +108,16 @@ unsafe fn libc_mmap(size: usize) -> usize {
     const PROT_READ_WRITE: i32 = 1 | 2;
     const MAP_PRIVATE_ANON: i32 = 0x0002 | 0x1000;
     // SAFETY: a fresh mapping.
-    let at = unsafe { mmap(std::ptr::null_mut(), size, PROT_READ_WRITE, MAP_PRIVATE_ANON, -1, 0) };
+    let at = unsafe {
+        mmap(
+            std::ptr::null_mut(),
+            size,
+            PROT_READ_WRITE,
+            MAP_PRIVATE_ANON,
+            -1,
+            0,
+        )
+    };
     assert!(at as isize != -1, "mmap");
     at as usize
 }

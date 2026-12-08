@@ -9,7 +9,12 @@ use std::time::{Duration, Instant};
 const OS_CLOCK_MACH_ABSOLUTE_TIME: u32 = 32;
 
 unsafe extern "C" {
-    fn os_sync_wait_on_address(addr: *mut libc::c_void, value: u64, size: usize, flags: u32) -> libc::c_int;
+    fn os_sync_wait_on_address(
+        addr: *mut libc::c_void,
+        value: u64,
+        size: usize,
+        flags: u32,
+    ) -> libc::c_int;
     fn os_sync_wait_on_address_with_timeout(
         addr: *mut libc::c_void,
         value: u64,
@@ -18,8 +23,10 @@ unsafe extern "C" {
         clockid: u32,
         timeout_ns: u64,
     ) -> libc::c_int;
-    fn os_sync_wake_by_address_any(addr: *mut libc::c_void, size: usize, flags: u32) -> libc::c_int;
-    fn os_sync_wake_by_address_all(addr: *mut libc::c_void, size: usize, flags: u32) -> libc::c_int;
+    fn os_sync_wake_by_address_any(addr: *mut libc::c_void, size: usize, flags: u32)
+    -> libc::c_int;
+    fn os_sync_wake_by_address_all(addr: *mut libc::c_void, size: usize, flags: u32)
+    -> libc::c_int;
 }
 
 /// Result of a single futex wait.
@@ -36,7 +43,12 @@ pub fn deadline_ms(ms: u32) -> Option<Instant> {
     (ms != u32::MAX).then(|| Instant::now() + Duration::from_millis(ms as u64))
 }
 
-unsafe fn wait_raw(addr: *mut libc::c_void, value: u64, size: usize, deadline: Option<Instant>) -> Wait {
+unsafe fn wait_raw(
+    addr: *mut libc::c_void,
+    value: u64,
+    size: usize,
+    deadline: Option<Instant>,
+) -> Wait {
     if (addr as usize) % size != 0 {
         // Misaligned guest object: the kernel refuses it, so poll instead.
         if let Some(d) = deadline {
@@ -55,7 +67,16 @@ unsafe fn wait_raw(addr: *mut libc::c_void, value: u64, size: usize, deadline: O
                 return Wait::TimedOut;
             }
             let ns = (d - now).as_nanos().clamp(1, u64::MAX as u128) as u64;
-            unsafe { os_sync_wait_on_address_with_timeout(addr, value, size, 0, OS_CLOCK_MACH_ABSOLUTE_TIME, ns) }
+            unsafe {
+                os_sync_wait_on_address_with_timeout(
+                    addr,
+                    value,
+                    size,
+                    0,
+                    OS_CLOCK_MACH_ABSOLUTE_TIME,
+                    ns,
+                )
+            }
         }
     };
     if ret < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ETIMEDOUT) {
@@ -111,10 +132,17 @@ mod tests {
         let t = Instant::now();
         let r = wait32(&a, 7, Some(Instant::now() + Duration::from_millis(30)));
         assert_eq!(r, Wait::TimedOut);
-        assert!(t.elapsed() >= Duration::from_millis(29), "{:?}", t.elapsed());
+        assert!(
+            t.elapsed() >= Duration::from_millis(29),
+            "{:?}",
+            t.elapsed()
+        );
         // Value mismatch returns immediately.
         let t = Instant::now();
-        assert_eq!(wait32(&a, 8, Some(Instant::now() + Duration::from_secs(5))), Wait::Woken);
+        assert_eq!(
+            wait32(&a, 8, Some(Instant::now() + Duration::from_secs(5))),
+            Wait::Woken
+        );
         assert!(t.elapsed() < Duration::from_secs(1));
     }
 

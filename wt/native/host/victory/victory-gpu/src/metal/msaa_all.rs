@@ -51,16 +51,29 @@ pub(crate) fn note(hash: &str, container: &[u8], metallib: &[u8]) {
         return;
     }
     let found = verdict(container, metallib);
-    verdicts().lock().unwrap_or_else(|e| e.into_inner()).entry(hash.to_owned()).or_insert(found);
+    verdicts()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(hash.to_owned())
+        .or_insert(found);
 }
 
 /// `SPI_PS_INPUT_ADDR` bits that mean the program runs per sample or reads which sample it
 /// is: the sample-rate perspective (0) and linear (4) barycentrics, the ancillary VGPR (13,
 /// which carries the sample id) and the sample coverage (14).
 const PER_SAMPLE_INPUTS: [(u32, &str); 4] = [
-    (0, "interpolates at sample positions (perspective sample barycentrics in SPI_PS_INPUT_ADDR)"),
-    (4, "interpolates at sample positions (linear sample barycentrics in SPI_PS_INPUT_ADDR)"),
-    (13, "reads the ancillary VGPR, which carries the sample id (SPI_PS_INPUT_ADDR)"),
+    (
+        0,
+        "interpolates at sample positions (perspective sample barycentrics in SPI_PS_INPUT_ADDR)",
+    ),
+    (
+        4,
+        "interpolates at sample positions (linear sample barycentrics in SPI_PS_INPUT_ADDR)",
+    ),
+    (
+        13,
+        "reads the ancillary VGPR, which carries the sample id (SPI_PS_INPUT_ADDR)",
+    ),
     (14, "reads the sample coverage (SPI_PS_INPUT_ADDR)"),
 ];
 
@@ -68,12 +81,18 @@ const PER_SAMPLE_INPUTS: [(u32, &str); 4] = [
 pub(crate) fn verdict(container: &[u8], metallib: &[u8]) -> Result<(), &'static str> {
     use victory_shader::native::StageIo;
     use victory_shader::{Container, FourCC, HwStage};
-    let has = |bytes: &[u8], what: &[u8]| bytes.windows(what.len()).any(|w| w.eq_ignore_ascii_case(what));
+    let has = |bytes: &[u8], what: &[u8]| {
+        bytes
+            .windows(what.len())
+            .any(|w| w.eq_ignore_ascii_case(what))
+    };
     if has(metallib, b"air.sample_id") {
         return Err("the translated program takes [[sample_id]] (air.sample_id in its metallib)");
     }
     if has(metallib, b"air.sample_mask") {
-        return Err("the translated program reads or writes [[sample_mask]] (air.sample_mask in its metallib)");
+        return Err(
+            "the translated program reads or writes [[sample_mask]] (air.sample_mask in its metallib)",
+        );
     }
     for (name, why) in [
         (&b"SV_SampleIndex"[..], "its signature names SV_SampleIndex"),
@@ -84,10 +103,20 @@ pub(crate) fn verdict(container: &[u8], metallib: &[u8]) -> Result<(), &'static 
             return Err(why);
         }
     }
-    let Ok(c) = Container::parse(container) else { return Err("its container does not parse") };
-    let Some(part) = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) else { return Err("its container has no native program part") };
-    let Ok(programs) = victory_shader::native_programs(part.data) else { return Err("its native programs do not read") };
-    let Some(StageIo::Ps { input_addr, .. }) = programs.iter().find(|p| p.stage == HwStage::Ps).map(|p| &p.io) else {
+    let Ok(c) = Container::parse(container) else {
+        return Err("its container does not parse");
+    };
+    let Some(part) = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) else {
+        return Err("its container has no native program part");
+    };
+    let Ok(programs) = victory_shader::native_programs(part.data) else {
+        return Err("its native programs do not read");
+    };
+    let Some(StageIo::Ps { input_addr, .. }) = programs
+        .iter()
+        .find(|p| p.stage == HwStage::Ps)
+        .map(|p| &p.io)
+    else {
         return Err("no native pixel program with pixel inputs in its container");
     };
     for (bit, why) in PER_SAMPLE_INPUTS {
@@ -108,7 +137,9 @@ pub(crate) fn wanted(pipeline: &HostPipeline) -> bool {
             if all() {
                 static SAID: AtomicU64 = AtomicU64::new(0);
                 if SAID.fetch_add(1, Relaxed) == 0 {
-                    tracing::info!("XH_GPU_CONSERVATIVE_MSAA=all: a conservative draw with no pixel program on the host stays 16 shifted draws");
+                    tracing::info!(
+                        "XH_GPU_CONSERVATIVE_MSAA=all: a conservative draw with no pixel program on the host stays 16 shifted draws"
+                    );
                 }
             }
             return false;
@@ -121,13 +152,25 @@ pub(crate) fn wanted(pipeline: &HostPipeline) -> bool {
         return false;
     }
     static SAID: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
-    let found = verdicts().lock().unwrap_or_else(|e| e.into_inner()).get(pixel.hash.as_str()).copied().unwrap_or(Err("its pixel stage was not looked at when it was made"));
-    let mut said = SAID.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let found = verdicts()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(pixel.hash.as_str())
+        .copied()
+        .unwrap_or(Err("its pixel stage was not looked at when it was made"));
+    let mut said = SAID
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if !said.contains(pixel.hash.as_str()) {
         said.insert(pixel.hash.clone());
         match found {
-            Ok(()) => tracing::info!(pixel = %pixel.hash, "XH_GPU_CONSERVATIVE_MSAA=all: a pixel program matched: its conservative draws are 4 draws into a pass of 4 samples"),
-            Err(why) => tracing::info!(pixel = %pixel.hash, why, "XH_GPU_CONSERVATIVE_MSAA=all: a pixel program stays on 16 shifted draws"),
+            Ok(()) => {
+                tracing::info!(pixel = %pixel.hash, "XH_GPU_CONSERVATIVE_MSAA=all: a pixel program matched: its conservative draws are 4 draws into a pass of 4 samples")
+            }
+            Err(why) => {
+                tracing::info!(pixel = %pixel.hash, why, "XH_GPU_CONSERVATIVE_MSAA=all: a pixel program stays on 16 shifted draws")
+            }
         }
     }
     found.is_ok()
@@ -179,8 +222,13 @@ mod tests {
     /// The light proxies' pixel program, from the captured containers, when they are on disk.
     #[test]
     fn the_light_proxy_pixel_program_takes_4_samples() {
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../../analysis/shaders/captured/shaders/5ad3a82b1c3cc63a.pixel.dxbc");
-        let Ok(container) = std::fs::read(file) else { return };
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../analysis/shaders/captured/shaders/5ad3a82b1c3cc63a.pixel.dxbc"
+        );
+        let Ok(container) = std::fs::read(file) else {
+            return;
+        };
         assert_eq!(verdict(&container, b""), Ok(()));
     }
 
@@ -188,26 +236,45 @@ mod tests {
     /// asserts only that the reader reads them).
     #[test]
     fn census_of_captured_pixel_programs() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../../analysis/shaders/captured/shaders");
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../analysis/shaders/captured/shaders"
+        );
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         let mut by: std::collections::BTreeMap<&'static str, u32> = Default::default();
         for e in entries.flatten() {
             let path = e.path();
             if !path.to_string_lossy().ends_with(".pixel.dxbc") {
                 continue;
             }
-            let Ok(c) = std::fs::read(&path) else { continue };
-            *by.entry(verdict(&c, b"").err().unwrap_or("takes 4 samples")).or_default() += 1;
+            let Ok(c) = std::fs::read(&path) else {
+                continue;
+            };
+            *by.entry(verdict(&c, b"").err().unwrap_or("takes 4 samples"))
+                .or_default() += 1;
             // (That the inputs are read at all: programs that read the pixel position.)
             let addr = victory_shader::Container::parse(&c)
                 .ok()
-                .and_then(|c| c.part(victory_shader::FourCC::DXIL).and_then(|p| victory_shader::native_programs(p.data).ok()))
-                .and_then(|p| p.into_iter().find_map(|p| match p.io { victory_shader::native::StageIo::Ps { input_addr, .. } => Some(input_addr), _ => None }));
+                .and_then(|c| {
+                    c.part(victory_shader::FourCC::DXIL)
+                        .and_then(|p| victory_shader::native_programs(p.data).ok())
+                })
+                .and_then(|p| {
+                    p.into_iter().find_map(|p| match p.io {
+                        victory_shader::native::StageIo::Ps { input_addr, .. } => Some(input_addr),
+                        _ => None,
+                    })
+                });
             if addr.is_some_and(|a| a & 0xf00 != 0) {
                 *by.entry("(of all: reads the pixel position)").or_default() += 1;
             }
         }
         eprintln!("{by:#?}");
-        assert!(by.get("its container does not parse").copied().unwrap_or(0) < by.values().sum::<u32>().max(1));
+        assert!(
+            by.get("its container does not parse").copied().unwrap_or(0)
+                < by.values().sum::<u32>().max(1)
+        );
     }
 }

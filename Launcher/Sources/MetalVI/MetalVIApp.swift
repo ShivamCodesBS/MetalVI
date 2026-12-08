@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        // (A warm-up pass is MetalVI's own child: it does not outlive MetalVI.)
+        // (A warm-up pass is MetalVI's own child: it does not outlive Capri.)
         ShaderWarmupService.endRunningPass()
     }
 

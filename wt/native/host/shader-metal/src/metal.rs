@@ -24,9 +24,10 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::{NSError, NSString};
 use objc2_metal::{
-    MTLBlendFactor, MTLBlendOperation, MTLColorWriteMask, MTLComputePipelineState, MTLCreateSystemDefaultDevice,
-    MTLDevice, MTLFunction, MTLLibrary, MTLMeshRenderPipelineDescriptor, MTLPipelineOption, MTLPixelFormat,
-    MTLPrimitiveTopologyClass, MTLRenderPipelineColorAttachmentDescriptorArray, MTLRenderPipelineDescriptor,
+    MTLBlendFactor, MTLBlendOperation, MTLColorWriteMask, MTLComputePipelineState,
+    MTLCreateSystemDefaultDevice, MTLDevice, MTLFunction, MTLLibrary,
+    MTLMeshRenderPipelineDescriptor, MTLPipelineOption, MTLPixelFormat, MTLPrimitiveTopologyClass,
+    MTLRenderPipelineColorAttachmentDescriptorArray, MTLRenderPipelineDescriptor,
     MTLRenderPipelineState, MTLVertexDescriptor, MTLVertexFormat, MTLVertexStepFunction,
 };
 
@@ -59,7 +60,10 @@ pub struct Function {
 
 impl Function {
     /// `newLibraryWithData` on the metallib, then its entry point.
-    pub fn new(device: &ProtocolObject<dyn MTLDevice>, shader: &MetalShader) -> Result<Function, String> {
+    pub fn new(
+        device: &ProtocolObject<dyn MTLDevice>,
+        shader: &MetalShader,
+    ) -> Result<Function, String> {
         if shader.reflection.needs_function_constants {
             return Err(format!(
                 "the shader needs function constants ({:?}), which nothing here supplies",
@@ -68,7 +72,9 @@ impl Function {
         }
         let library = if crate::msl::is_metallib(&shader.metallib) {
             let data = dispatch2::DispatchData::from_bytes(&shader.metallib);
-            device.newLibraryWithData_error(&data).map_err(|e| format!("newLibraryWithData: {}", text(&e)))?
+            device
+                .newLibraryWithData_error(&data)
+                .map_err(|e| format!("newLibraryWithData: {}", text(&e)))?
         } else {
             // The direct chain without the `metal` compiler: the source itself.
             Self::library_from_source(device, &String::from_utf8_lossy(&shader.metallib))?
@@ -83,12 +89,17 @@ impl Function {
 impl Function {
     /// A library of Metal Shading Language source, compiled as the direct chain's sources
     /// are ([`crate::msl`]: its language version, safe math).
-    pub fn library_from_source(device: &ProtocolObject<dyn MTLDevice>, source: &str) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, String> {
+    pub fn library_from_source(
+        device: &ProtocolObject<dyn MTLDevice>,
+        source: &str,
+    ) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, String> {
         let options = objc2_metal::MTLCompileOptions::new();
         options.setLanguageVersion(objc2_metal::MTLLanguageVersion::Version3_1);
         options.setMathMode(objc2_metal::MTLMathMode::Safe);
         options.setMathFloatingPointFunctions(objc2_metal::MTLMathFloatingPointFunctions::Fast);
-        device.newLibraryWithSource_options_error(&NSString::from_str(source), Some(&options)).map_err(|e| format!("newLibraryWithSource: {}", text(&e)))
+        device
+            .newLibraryWithSource_options_error(&NSString::from_str(source), Some(&options))
+            .map_err(|e| format!("newLibraryWithSource: {}", text(&e)))
     }
 }
 
@@ -205,7 +216,10 @@ pub fn has_stencil(dxgi: u32) -> bool {
 }
 
 pub fn integer_format(dxgi: u32) -> bool {
-    matches!(dxgi, 3 | 4 | 12 | 14 | 17 | 18 | 25 | 30 | 32 | 36 | 38 | 42 | 43 | 50 | 52 | 57 | 59 | 62 | 64)
+    matches!(
+        dxgi,
+        3 | 4 | 12 | 14 | 17 | 18 | 25 | 30 | 32 | 36 | 38 | 42 | 43 | 50 | 52 | 57 | 59 | 62 | 64
+    )
 }
 
 /// The Metal vertex format of an input element's DXGI format and its size in bytes.
@@ -319,7 +333,8 @@ fn colour_attachments(
         if format == 0 {
             continue;
         }
-        let pixel = pixel_format(format).ok_or_else(|| format!("render target format {format} has no Metal format here"))?;
+        let pixel = pixel_format(format)
+            .ok_or_else(|| format!("render target format {format} has no Metal format here"))?;
         // SAFETY: at most eight targets, each index below Metal's limit.
         let a = unsafe { attachments.objectAtIndexedSubscript(i) };
         a.setPixelFormat(pixel);
@@ -328,8 +343,12 @@ fn colour_attachments(
         };
         a.setWriteMask(write_mask(b.write_mask));
         if b.enable && !integer_format(format) {
-            let factor = |f| blend_factor(f).ok_or_else(|| format!("blend factor {f} has no Metal factor"));
-            let operation = |o| blend_operation(o).ok_or_else(|| format!("blend operation {o} has no Metal operation"));
+            let factor =
+                |f| blend_factor(f).ok_or_else(|| format!("blend factor {f} has no Metal factor"));
+            let operation = |o| {
+                blend_operation(o)
+                    .ok_or_else(|| format!("blend operation {o} has no Metal operation"))
+            };
             a.setBlendingEnabled(true);
             a.setSourceRGBBlendFactor(factor(b.src)?);
             a.setDestinationRGBBlendFactor(factor(b.dst)?);
@@ -347,14 +366,28 @@ fn depth_formats(dxgi: u32) -> Result<(MTLPixelFormat, MTLPixelFormat), String> 
     if dxgi == 0 {
         return Ok((MTLPixelFormat::Invalid, MTLPixelFormat::Invalid));
     }
-    let depth = pixel_format(dxgi).ok_or_else(|| format!("depth format {dxgi} has no Metal format here"))?;
-    Ok((depth, if has_stencil(dxgi) { depth } else { MTLPixelFormat::Invalid }))
+    let depth = pixel_format(dxgi)
+        .ok_or_else(|| format!("depth format {dxgi} has no Metal format here"))?;
+    Ok((
+        depth,
+        if has_stencil(dxgi) {
+            depth
+        } else {
+            MTLPixelFormat::Invalid
+        },
+    ))
 }
 
 /// The vertex descriptor of a translated vertex shader under an input layout.
-pub fn vertex_descriptor(vertex: &MetalShader, inputs: &[InputElement]) -> Result<Retained<MTLVertexDescriptor>, String> {
+pub fn vertex_descriptor(
+    vertex: &MetalShader,
+    inputs: &[InputElement],
+) -> Result<Retained<MTLVertexDescriptor>, String> {
     let StageInfo::Vertex(info) = &vertex.reflection.stage else {
-        return Err(format!("not a vertex shader's reflection: {}", vertex.reflection.shader_type));
+        return Err(format!(
+            "not a vertex shader's reflection: {}",
+            vertex.reflection.shader_type
+        ));
     };
     let descriptor = MTLVertexDescriptor::vertexDescriptor();
     // Appended elements start where D3D12 places them: at the next multiple
@@ -365,7 +398,11 @@ pub fn vertex_descriptor(vertex: &MetalShader, inputs: &[InputElement]) -> Resul
         .map(|e| {
             let slot = e.slot.min(31) as usize;
             let size = vertex_format(e.format).map_or(0, |(_, size)| size);
-            let offset = if e.offset == u32::MAX { next[slot].next_multiple_of(size.clamp(1, 4)) } else { e.offset };
+            let offset = if e.offset == u32::MAX {
+                next[slot].next_multiple_of(size.clamp(1, 4))
+            } else {
+                e.offset
+            };
             next[slot] = offset.saturating_add(size);
             (e, offset)
         })
@@ -374,13 +411,24 @@ pub fn vertex_descriptor(vertex: &MetalShader, inputs: &[InputElement]) -> Resul
         let (element, offset) = placed
             .iter()
             .find(|(e, _)| format!("{}{}", e.semantic.to_ascii_lowercase(), e.index) == input.name)
-            .ok_or_else(|| format!("vertex input {:?} has no element in the input layout", input.name))?;
-        let (format, _) = vertex_format(element.format)
-            .ok_or_else(|| format!("input element format {} has no Metal vertex format here", element.format))?;
+            .ok_or_else(|| {
+                format!(
+                    "vertex input {:?} has no element in the input layout",
+                    input.name
+                )
+            })?;
+        let (format, _) = vertex_format(element.format).ok_or_else(|| {
+            format!(
+                "input element format {} has no Metal vertex format here",
+                element.format
+            )
+        })?;
         let buffer = runtime::VERTEX_BUFFER_BIND_POINT as usize + element.slot as usize;
         // SAFETY: attribute and buffer indices below Metal's limits (31).
         unsafe {
-            let a = descriptor.attributes().objectAtIndexedSubscript(runtime::STAGE_IN_ATTRIBUTE_START as usize + input.index as usize);
+            let a = descriptor.attributes().objectAtIndexedSubscript(
+                runtime::STAGE_IN_ATTRIBUTE_START as usize + input.index as usize,
+            );
             a.setFormat(format);
             a.setOffset(*offset as usize);
             a.setBufferIndex(buffer);
@@ -426,7 +474,9 @@ pub fn render_pipeline(
     d.setAlphaToCoverageEnabled(state.alpha_to_coverage);
     // SAFETY: a topology class of the enumeration.
     unsafe { d.setInputPrimitiveTopology(topology_class(state.topology_type)) };
-    device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| text(&e))
+    device
+        .newRenderPipelineStateWithDescriptor_error(&d)
+        .map_err(|e| text(&e))
 }
 
 /// A mesh render pipeline state of a translated mesh shader and (optionally) pixel shader.
@@ -437,7 +487,10 @@ pub fn mesh_pipeline(
     state: &GraphicsState,
 ) -> Result<RenderPipeline, String> {
     let StageInfo::Mesh(info) = &mesh.0.reflection.stage else {
-        return Err(format!("not a mesh shader's reflection: {}", mesh.0.reflection.shader_type));
+        return Err(format!(
+            "not a mesh shader's reflection: {}",
+            mesh.0.reflection.shader_type
+        ));
     };
     let d = MTLMeshRenderPipelineDescriptor::new();
     // SAFETY: functions of the stages they are set for.
@@ -454,13 +507,22 @@ pub fn mesh_pipeline(
     d.setStencilAttachmentPixelFormat(stencil);
     d.setAlphaToCoverageEnabled(state.alpha_to_coverage);
     device
-        .newRenderPipelineStateWithMeshDescriptor_options_reflection_error(&d, MTLPipelineOption::None, None)
+        .newRenderPipelineStateWithMeshDescriptor_options_reflection_error(
+            &d,
+            MTLPipelineOption::None,
+            None,
+        )
         .map_err(|e| text(&e))
 }
 
 /// A compute pipeline state of a translated compute shader.
-pub fn compute_pipeline(device: &ProtocolObject<dyn MTLDevice>, compute: &Function) -> Result<ComputePipeline, String> {
-    device.newComputePipelineStateWithFunction_error(&compute.function).map_err(|e| text(&e))
+pub fn compute_pipeline(
+    device: &ProtocolObject<dyn MTLDevice>,
+    compute: &Function,
+) -> Result<ComputePipeline, String> {
+    device
+        .newComputePipelineStateWithFunction_error(&compute.function)
+        .map_err(|e| text(&e))
 }
 
 #[cfg(test)]
@@ -471,12 +533,18 @@ mod tests {
     fn formats_map() {
         assert_eq!(pixel_format(28), Some(MTLPixelFormat::RGBA8Unorm));
         assert_eq!(pixel_format(87), Some(MTLPixelFormat::BGRA8Unorm));
-        assert_eq!(pixel_format(45), Some(MTLPixelFormat::Depth32Float_Stencil8));
+        assert_eq!(
+            pixel_format(45),
+            Some(MTLPixelFormat::Depth32Float_Stencil8)
+        );
         assert_eq!(pixel_format(9999), None);
         assert!(has_stencil(20) && !has_stencil(40));
         assert_eq!(vertex_format(16), Some((MTLVertexFormat::Float2, 8)));
         assert_eq!(vertex_format(30), Some((MTLVertexFormat::UChar4, 4)));
-        assert_eq!(write_mask(0b1001), MTLColorWriteMask::Red | MTLColorWriteMask::Alpha);
+        assert_eq!(
+            write_mask(0b1001),
+            MTLColorWriteMask::Red | MTLColorWriteMask::Alpha
+        );
         assert_eq!(write_mask(15), MTLColorWriteMask::All);
     }
 }

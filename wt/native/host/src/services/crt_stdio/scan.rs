@@ -4,7 +4,7 @@
 //! buffer size in the va_list), bit 2 `LEGACY_WIDE_SPECIFIERS` (`%s`/`%c` wide in wide functions),
 //! bit 4 `LEGACY_MSVCRT_COMPATIBILITY` (ignored).
 
-use super::{set_errno, EINVAL, ERANGE};
+use super::{EINVAL, ERANGE, set_errno};
 use crate::registry::Registry;
 
 pub const SCANF_SECURECRT: u64 = 1;
@@ -90,7 +90,16 @@ fn dst_bytes_needed(wide_dst: bool, units: &[u16], nul: bool) -> usize {
     let n: usize = if wide_dst {
         units.len()
     } else {
-        units.iter().map(|&u| if u < 0x80 { 1 } else { char::from_u32(u as u32).map_or(1, |c| c.len_utf8()) }).sum()
+        units
+            .iter()
+            .map(|&u| {
+                if u < 0x80 {
+                    1
+                } else {
+                    char::from_u32(u as u32).map_or(1, |c| c.len_utf8())
+                }
+            })
+            .sum()
     };
     n + nul as usize
 }
@@ -107,7 +116,11 @@ pub unsafe fn scan(wide: bool, options: u64, input: &[u16], fmt: &[u16], args: *
     // Returns on matching failure or input failure.
     macro_rules! finish {
         ($input_fail:expr) => {{
-            return if $input_fail && assigned == 0 { EOF } else { assigned };
+            return if $input_fail && assigned == 0 {
+                EOF
+            } else {
+                assigned
+            };
         }};
     }
     while i < fmt.len() {
@@ -134,7 +147,12 @@ pub unsafe fn scan(wide: bool, options: u64, input: &[u16], fmt: &[u16], args: *
         }
         let mut width: Option<usize> = None;
         while (0x30..=0x39).contains(&at(i)) {
-            width = Some(width.unwrap_or(0).saturating_mul(10).saturating_add((at(i) - 0x30) as usize));
+            width = Some(
+                width
+                    .unwrap_or(0)
+                    .saturating_mul(10)
+                    .saturating_add((at(i) - 0x30) as usize),
+            );
             i += 1;
         }
         let mut sz = Sz::Default;
@@ -234,7 +252,11 @@ pub unsafe fn scan(wide: bool, options: u64, input: &[u16], fmt: &[u16], args: *
                 let mut ndig = 0usize;
                 // optional 0x / leading 0
                 if (base == 0 || base == 16) && used < maxw && peek(pos) == Some(b'0' as u16) {
-                    if used + 1 < maxw && matches!(peek(pos + 1), Some(0x78 | 0x58)) && peek(pos + 2).is_some_and(|c| (c as u8 as char).is_ascii_hexdigit() && c < 128) {
+                    if used + 1 < maxw
+                        && matches!(peek(pos + 1), Some(0x78 | 0x58))
+                        && peek(pos + 2)
+                            .is_some_and(|c| (c as u8 as char).is_ascii_hexdigit() && c < 128)
+                    {
                         pos += 2;
                         used += 2;
                         base = 16;
@@ -283,21 +305,31 @@ pub unsafe fn scan(wide: bool, options: u64, input: &[u16], fmt: &[u16], args: *
                 }
                 let maxw = width.unwrap_or(usize::MAX);
                 let mut tok = String::new();
-                let take = |pos: &mut usize, tok: &mut String, f: &dyn Fn(char, &str) -> bool| -> bool {
-                    if tok.len() < maxw {
-                        if let Some(c) = input.get(*pos).copied().filter(|&c| c < 128).map(|c| c as u8 as char) {
-                            if f(c, tok) {
-                                tok.push(c);
-                                *pos += 1;
-                                return true;
+                let take =
+                    |pos: &mut usize, tok: &mut String, f: &dyn Fn(char, &str) -> bool| -> bool {
+                        if tok.len() < maxw {
+                            if let Some(c) = input
+                                .get(*pos)
+                                .copied()
+                                .filter(|&c| c < 128)
+                                .map(|c| c as u8 as char)
+                            {
+                                if f(c, tok) {
+                                    tok.push(c);
+                                    *pos += 1;
+                                    return true;
+                                }
                             }
                         }
-                    }
-                    false
-                };
+                        false
+                    };
                 take(&mut pos, &mut tok, &|c, _| c == '+' || c == '-');
                 let lower = |pos: usize, s: &str| -> bool {
-                    s.chars().enumerate().all(|(k, ch)| input.get(pos + k).is_some_and(|&c| c < 128 && (c as u8 as char).to_ascii_lowercase() == ch))
+                    s.chars().enumerate().all(|(k, ch)| {
+                        input.get(pos + k).is_some_and(|&c| {
+                            c < 128 && (c as u8 as char).to_ascii_lowercase() == ch
+                        })
+                    })
                 };
                 let special = if lower(pos, "infinity") {
                     Some(8)
@@ -389,7 +421,8 @@ pub unsafe fn scan(wide: bool, options: u64, input: &[u16], fmt: &[u16], args: *
                             break;
                         }
                         first = false;
-                        if at(i + 1) == b'-' as u16 && at(i + 2) != b']' as u16 && i + 2 < fmt.len() {
+                        if at(i + 1) == b'-' as u16 && at(i + 2) != b']' as u16 && i + 2 < fmt.len()
+                        {
                             set.push((c, fmt[i + 2]));
                             i += 3;
                         } else {
@@ -406,7 +439,11 @@ pub unsafe fn scan(wide: bool, options: u64, input: &[u16], fmt: &[u16], args: *
                 if peek(pos).is_none() {
                     finish!(true);
                 }
-                let maxw = if is_c { width.unwrap_or(1) } else { width.unwrap_or(usize::MAX) };
+                let maxw = if is_c {
+                    width.unwrap_or(1)
+                } else {
+                    width.unwrap_or(usize::MAX)
+                };
                 let mut got: Vec<u16> = Vec::new();
                 while got.len() < maxw {
                     let Some(c) = peek(pos) else { break };
@@ -483,7 +520,13 @@ unsafe fn wide_input(p: *const u16, count: usize) -> Vec<u16> {
     v
 }
 
-pub(super) unsafe fn sscanf_narrow(options: u64, buf: *const u8, count: usize, fmt: *const u8, args: *const u64) -> i32 {
+pub(super) unsafe fn sscanf_narrow(
+    options: u64,
+    buf: *const u8,
+    count: usize,
+    fmt: *const u8,
+    args: *const u64,
+) -> i32 {
     if buf.is_null() || fmt.is_null() {
         set_errno(EINVAL);
         return EOF;
@@ -493,7 +536,13 @@ pub(super) unsafe fn sscanf_narrow(options: u64, buf: *const u8, count: usize, f
     unsafe { scan(false, options, &input, &f, args) }
 }
 
-pub(super) unsafe fn sscanf_wide(options: u64, buf: *const u16, count: usize, fmt: *const u16, args: *const u64) -> i32 {
+pub(super) unsafe fn sscanf_wide(
+    options: u64,
+    buf: *const u16,
+    count: usize,
+    fmt: *const u16,
+    args: *const u64,
+) -> i32 {
     if buf.is_null() || fmt.is_null() {
         set_errno(EINVAL);
         return EOF;

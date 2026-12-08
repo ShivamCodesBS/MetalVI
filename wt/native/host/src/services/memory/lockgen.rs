@@ -28,7 +28,11 @@ pub struct Known<T> {
 
 impl<T> Known<T> {
     pub fn new(stamp: u64, set: T) -> Known<T> {
-        Known { stamp, set, found_again: 0 }
+        Known {
+            stamp,
+            set,
+            found_again: 0,
+        }
     }
 
     /// The candidates as things stand at count `now` (read under the lock the caller
@@ -54,7 +58,11 @@ pub struct Times {
 impl Times {
     pub const fn new() -> Times {
         use std::sync::atomic::AtomicU64;
-        Times { total: AtomicU64::new(0), longest: AtomicU64::new(0), count: AtomicU64::new(0) }
+        Times {
+            total: AtomicU64::new(0),
+            longest: AtomicU64::new(0),
+            count: AtomicU64::new(0),
+        }
     }
 
     pub fn add(&self, ns: u64) {
@@ -67,7 +75,11 @@ impl Times {
     /// (total, longest, count) since the last call, set back to zero.
     pub fn take(&self) -> (u64, u64, u64) {
         use std::sync::atomic::Ordering::Relaxed;
-        (self.total.swap(0, Relaxed), self.longest.swap(0, Relaxed), self.count.swap(0, Relaxed))
+        (
+            self.total.swap(0, Relaxed),
+            self.longest.swap(0, Relaxed),
+            self.count.swap(0, Relaxed),
+        )
     }
 }
 

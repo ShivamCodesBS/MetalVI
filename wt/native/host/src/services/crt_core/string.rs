@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use super::{EINVAL, ERANGE, STRUNCATE, ENOMEM, set_errno};
+use super::{EINVAL, ENOMEM, ERANGE, STRUNCATE, set_errno};
 use crate::registry::Registry;
 
 const TRUNCATE: usize = usize::MAX;
@@ -107,7 +107,11 @@ guest_fn! { fn isupper(c: i32) -> i32 { class(c, UPPER) } }
 guest_fn! { fn isxdigit(c: i32) -> i32 { class(c, HEX) } }
 
 fn lower(c: i32) -> i32 {
-    if (b'A' as i32..=b'Z' as i32).contains(&c) { c + 32 } else { c }
+    if (b'A' as i32..=b'Z' as i32).contains(&c) {
+        c + 32
+    } else {
+        c
+    }
 }
 
 guest_fn! { fn tolower(c: i32) -> i32 { lower(c) } }
@@ -184,7 +188,9 @@ guest_fn! {
     }
 }
 
-fn sign(a: i32) -> i32 { a.signum() }
+fn sign(a: i32) -> i32 {
+    a.signum()
+}
 
 guest_fn! {
     fn strcmp(a: *const u8, b: *const u8) -> i32 {
@@ -455,7 +461,13 @@ fn wcmp(a: *const u16, b: *const u16, count: usize, fold: bool) -> i32 {
             y = wlower(y);
         }
         if x != y {
-            return if fold { x as i32 - y as i32 } else if x > y { 1 } else { -1 };
+            return if fold {
+                x as i32 - y as i32
+            } else if x > y {
+                1
+            } else {
+                -1
+            };
         }
         if x == 0 {
             break;
@@ -581,10 +593,11 @@ guest_fn! {
 
 pub fn register(r: &mut Registry) {
     reg!(
-        r, isalnum, isalpha, isdigit, islower, isspace, isupper, isxdigit, tolower, toupper, iswalnum, iswdigit,
-        iswspace, iswxdigit, strlen, __strncnt, strcpy, strcat, strncpy, strncat, strcmp, strncmp, _stricmp,
-        _strnicmp, strcspn, strpbrk, strtok, strtok_s, strcpy_s, strcat_s, strncpy_s, wcslen, wcsnlen, wcsncpy,
-        wcscmp, wcscoll, _wcsicoll, _wcsnicmp, _wcsdup, wcscpy_s, wcscat_s, wcstok_s
+        r, isalnum, isalpha, isdigit, islower, isspace, isupper, isxdigit, tolower, toupper,
+        iswalnum, iswdigit, iswspace, iswxdigit, strlen, __strncnt, strcpy, strcat, strncpy,
+        strncat, strcmp, strncmp, _stricmp, _strnicmp, strcspn, strpbrk, strtok, strtok_s,
+        strcpy_s, strcat_s, strncpy_s, wcslen, wcsnlen, wcsncpy, wcscmp, wcscoll, _wcsicoll,
+        _wcsnicmp, _wcsdup, wcscpy_s, wcscat_s, wcstok_s
     );
 }
 
@@ -600,13 +613,48 @@ mod tests {
     #[test]
     fn ctype_and_case() {
         unsafe {
-        assert_eq!((isalpha(b'a' as i32), isalpha(0xE9), isdigit(b'7' as i32), isspace(10), isxdigit(b'F' as i32)), (1, 0, 1, 1, 1));
-        assert_eq!((isalpha(-1), isalpha(300), isalnum(b'_' as i32), isupper(b'Q' as i32), islower(b'Q' as i32)), (0, 0, 0, 1, 0));
-        assert_eq!((tolower(b'Q' as i32), toupper(b'q' as i32), toupper(0xE9), tolower(-1)), (b'q' as i32, b'Q' as i32, 0xE9, -1));
-        let t = ctype_table();
-        assert_eq!(t.read() & 0, 0);
-        assert_ne!(t.add(b'A' as usize).read() & UPPER, 0);
-        assert_eq!((iswalnum(0x4E00), iswdigit(b'5' as u32), iswspace(0x3000), iswxdigit(b'g' as u32), iswalnum(b'-' as u32)), (1, 1, 1, 0, 0));
+            assert_eq!(
+                (
+                    isalpha(b'a' as i32),
+                    isalpha(0xE9),
+                    isdigit(b'7' as i32),
+                    isspace(10),
+                    isxdigit(b'F' as i32)
+                ),
+                (1, 0, 1, 1, 1)
+            );
+            assert_eq!(
+                (
+                    isalpha(-1),
+                    isalpha(300),
+                    isalnum(b'_' as i32),
+                    isupper(b'Q' as i32),
+                    islower(b'Q' as i32)
+                ),
+                (0, 0, 0, 1, 0)
+            );
+            assert_eq!(
+                (
+                    tolower(b'Q' as i32),
+                    toupper(b'q' as i32),
+                    toupper(0xE9),
+                    tolower(-1)
+                ),
+                (b'q' as i32, b'Q' as i32, 0xE9, -1)
+            );
+            let t = ctype_table();
+            assert_eq!(t.read() & 0, 0);
+            assert_ne!(t.add(b'A' as usize).read() & UPPER, 0);
+            assert_eq!(
+                (
+                    iswalnum(0x4E00),
+                    iswdigit(b'5' as u32),
+                    iswspace(0x3000),
+                    iswxdigit(b'g' as u32),
+                    iswalnum(b'-' as u32)
+                ),
+                (1, 1, 1, 0, 0)
+            );
         }
     }
 
@@ -690,14 +738,23 @@ mod tests {
             let mut n = [0x55u8; 8];
             assert_eq!(strncpy_s(n.as_mut_ptr(), 8, b"abcdef\0".as_ptr(), 3), 0);
             assert_eq!(&n[..4], b"abc\0");
-            assert_eq!(strncpy_s(n.as_mut_ptr(), 4, b"abcdef\0".as_ptr(), TRUNCATE), STRUNCATE);
+            assert_eq!(
+                strncpy_s(n.as_mut_ptr(), 4, b"abcdef\0".as_ptr(), TRUNCATE),
+                STRUNCATE
+            );
             assert_eq!(&n[..4], b"abc\0");
             assert_eq!(strncpy_s(n.as_mut_ptr(), 4, b"abc\0".as_ptr(), TRUNCATE), 0);
-            assert_eq!(strncpy_s(n.as_mut_ptr(), 3, b"abcdef\0".as_ptr(), 5), ERANGE);
+            assert_eq!(
+                strncpy_s(n.as_mut_ptr(), 3, b"abcdef\0".as_ptr(), 5),
+                ERANGE
+            );
             assert_eq!(n[0], 0);
             assert_eq!(strncpy_s(n.as_mut_ptr(), 8, b"abc\0".as_ptr(), 0), 0);
             assert_eq!(strncpy_s(std::ptr::null_mut(), 0, b"abc\0".as_ptr(), 0), 0);
-            assert_eq!(strncpy_s(std::ptr::null_mut(), 0, b"abc\0".as_ptr(), 1), EINVAL);
+            assert_eq!(
+                strncpy_s(std::ptr::null_mut(), 0, b"abc\0".as_ptr(), 1),
+                EINVAL
+            );
         }
     }
 
