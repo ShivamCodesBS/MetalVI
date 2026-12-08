@@ -197,6 +197,11 @@ pub(crate) enum Op {
     RtBuild(Box<super::rt_accel::RtBuild>),
     /// `XH_GPU_RT=metal`: copy/compact an acceleration structure.
     RtCopy { dst: u64, src: u64, mode: u32 },
+    /// Xbox PIX `BeginEvent` / `EndEvent` / `SetMarker` decoded when `XH_GPU_LABELS=1`
+    /// for Xcode Metal Debugger & `xctrace` Metal System Trace (ported from CNF-larp `7203a1e`).
+    BeginEvent(String),
+    EndEvent,
+    SetMarker(String),
 }
 
 /// What an upscale dispatch names (`ffxDispatchDescUpscale`): the title's
@@ -252,6 +257,25 @@ impl Recording {
     }
 
     pub(crate) fn push(&mut self, op: Op) {
+        // Deduplicate redundant consecutive fixed-function state calls (ported from CNF-larp 54bf91a).
+        if let Some(last) = self.ops.last() {
+            let dup = match (last, &op) {
+                (Op::Pipeline(a), Op::Pipeline(b)) => a == b,
+                (Op::Heaps(a), Op::Heaps(b)) => a == b,
+                (Op::Topology(a), Op::Topology(b)) => a == b,
+                (Op::StencilRef(a), Op::StencilRef(b)) => a == b,
+                (Op::BlendFactor(a), Op::BlendFactor(b)) => {
+                    a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+                }
+                (Op::DepthBounds(a0, a1), Op::DepthBounds(b0, b1)) => {
+                    a0.to_bits() == b0.to_bits() && a1.to_bits() == b1.to_bits()
+                }
+                _ => false,
+            };
+            if dup {
+                return;
+            }
+        }
         self.ops.push(op);
     }
 

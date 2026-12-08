@@ -338,8 +338,13 @@ fn process(decoder: &mut OpusDecoder, options: u32, command: &Process, result: &
     result.input = input;
     result.input_length = input_length;
     result.output = output;
-    if input.is_null() || output.is_null() || input_length == 0 {
+    if output.is_null() || (input_length > 0 && input.is_null()) {
         result.error = E_INVALIDARG;
+        return;
+    }
+    if input_length == 0 {
+        result.frames = 0;
+        result.output_length = 0;
         return;
     }
     // SAFETY: the title's packet in its connection memory.

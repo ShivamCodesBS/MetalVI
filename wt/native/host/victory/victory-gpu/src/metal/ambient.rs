@@ -200,11 +200,12 @@ fn set_from(env: Option<&str>, rt_real: bool) -> Set {
         Some(raw) => parse(raw),
         // Under real Metal RT, `IrradianceCache` multi-bounce probe re-shading
         // (`CS_IrradianceCache_PropagateProbeShadingSignal`) is inactive indoors,
-        // so diffuse GI collapses ~100x in rooms away from direct sunlight. Supply
-        // a temporally stable, unclamped multi-bounce floor (`max(was, found)`)
-        // calibrated for the `1/pi` irradiance-to-radiance factor in `TL_PS_*SKIN`
-        // and `PS_SSSResolve`; set `XH_GPU_AMBIENT=0` to disable or `=<level>` to tune.
-        None if rt_real => parse("3.8"),
+        // so diffuse GI collapses in rooms away from direct sunlight. Supply a
+        // moderate multi-bounce floor (`max(was, found)`) that scales down with
+        // night-time eye adaptation (`exposure_ref = 16.0`) so dark bars and night
+        // streets keep their shadow contrast and local light falloff; set
+        // `XH_GPU_AMBIENT=0` to disable or `=<level>` to tune.
+        None if rt_real => parse("1.8"),
         None => parse("0.8"),
     }
 }
@@ -234,7 +235,7 @@ fn cap_from(env: Option<&str>, rt_real: bool) -> f32 {
     match env.map(str::trim) {
         Some(v) if v.is_empty() || v == "0" || v.eq_ignore_ascii_case("off") => 0.0,
         Some(v) => v.parse::<f32>().ok().filter(|x| x.is_finite() && *x > 0.0).unwrap_or(0.0),
-        None => if rt_real { 0.88 } else { 0.0 },
+        None => if rt_real { 0.48 } else { 0.0 },
     }
 }
 
@@ -245,13 +246,13 @@ fn cap() -> f32 {
 
 /// `XH_GPU_AMBIENT_HOLD`: downward room-memory retention time constant in ms
 /// (`0` / `off` = symmetric with `XH_GPU_AMBIENT_SETTLE`). Under real Metal RT
-/// defaults to `120000.0` (120 s) so walking around the shaded back of a room
-/// away from windows retains the room's warm multi-bounce light.
+/// defaults to `15000.0` (15 s) so quick camera pans hold room bounce without
+/// trapping bright-room memory into dark/night interiors for minutes.
 fn hold_from(env: Option<&str>, rt_real: bool) -> f32 {
     match env.map(str::trim) {
         Some(v) if v.is_empty() || v == "0" || v.eq_ignore_ascii_case("off") => 0.0,
         Some(v) => v.parse::<f32>().ok().filter(|x| x.is_finite() && *x > 0.0).unwrap_or(0.0),
-        None => if rt_real { 120000.0 } else { 0.0 },
+        None => if rt_real { 15000.0 } else { 0.0 },
     }
 }
 
@@ -307,21 +308,25 @@ fn exposure() -> f32 {
     f32::from_bits(EXPOSURE.load(Ordering::Relaxed))
 }
 
-/// `XH_GPU_AMBIENT_EXPOSURE=<reference exposure>` (off by default): the
-/// stand-in's estimate is a level in unexposed units that hardly follows how
-/// much light the scene has (`shape_indoor` lifts a dark measurement towards
-/// a room level), so when the title's eye adaptation raises its exposure for
-/// a dark scene, the screen shows the stand-in's light multiplied by it. With
-/// a reference, above that exposure the estimate is scaled by
-/// `reference / exposure`: what it adds on screen stays what it adds at the
-/// reference. Below the reference it is unchanged.
-fn exposure_ref_from(env: Option<&str>) -> f32 {
-    env.and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0)
+/// `XH_GPU_AMBIENT_EXPOSURE=<reference exposure>` (default `16.0` under real
+/// Metal RT, `0` / `off` otherwise): the stand-in's estimate is a level in
+/// unexposed units, so when the title's eye adaptation raises its exposure for
+/// a dark/night scene (e.g. ~50x in a night bar, ~130x on a night street), the
+/// screen shows the stand-in's light multiplied by it. With a reference, above
+/// that exposure the estimate is scaled by `reference / exposure`: what it adds
+/// on screen stays bounded instead of washing out night-time shadows. Below the
+/// reference it is unchanged. Set `XH_GPU_AMBIENT_EXPOSURE=0` to disable.
+fn exposure_ref_from(env: Option<&str>, rt_real: bool) -> f32 {
+    match env.map(str::trim) {
+        Some(v) if v.is_empty() || v == "0" || v.eq_ignore_ascii_case("off") => 0.0,
+        Some(v) => v.parse::<f32>().ok().filter(|x| x.is_finite() && *x > 0.0).unwrap_or(0.0),
+        None => if rt_real { 16.0 } else { 0.0 },
+    }
 }
 
 fn exposure_ref() -> f32 {
     static SET: OnceLock<f32> = OnceLock::new();
-    *SET.get_or_init(|| exposure_ref_from(std::env::var("XH_GPU_AMBIENT_EXPOSURE").ok().as_deref()))
+    *SET.get_or_init(|| exposure_ref_from(std::env::var("XH_GPU_AMBIENT_EXPOSURE").ok().as_deref(), rt_real_active()))
 }
 
 fn exposure_scale_for(reference: f32, exposure: f32) -> f32 {
@@ -843,7 +848,7 @@ kernel void NAME(                                                               
     float3 found;                                                                                \
     if (P.most < 0.0f) {                                                                         \
         float indoor = (cells[2 * CELLS + 1].w > 0.0f) ? cells[2 * CELLS + 1].y : 1.0f;          \
-        float dir_wrap = clamp(1.0f + 0.22f * dot(dipole, LUMA) / max(dot(all, LUMA), 1e-4f), 0.84f, 1.16f); \
+        float dir_wrap = clamp(1.0f + 0.45f * dot(dipole, LUMA) / max(dot(all, LUMA), 1e-4f), 0.65f, 1.35f); \
         float3 room = cells[CELLS].rgb;                                                          \
         float3 all_eff = mix(all, shape_indoor_lim(all, P.lift), indoor);                         \
         float3 base = max(mix(all_eff, room, 0.82f), 0.90f * room) * dir_wrap * P.level * P.gain; \
@@ -852,7 +857,7 @@ kernel void NAME(                                                               
             float bl = dot(base, LUMA);                                                          \
             base *= rsqrt(1.0f + (bl / cap_eff) * (bl / cap_eff));                               \
         }                                                                                        \
-        found = base * mix(1.0f, open, 0.55f) * P.expo;                                          \
+        found = base * mix(1.0f, open, 0.85f) * P.expo;                                          \
     } else {                                                                                     \
         found = clamp(all + 1.2f * dipole, 0.2f * all, 2.5f * all);                              \
         found = mix(found, cells[CELLS].rgb, 0.2f) * P.level * open * P.gain;                    \
@@ -953,26 +958,28 @@ fn build_pass(host: &Host) -> Option<Pass> {
             return None;
         }
     };
-    let pipe = |name: &str| -> Option<Retained<ProtocolObject<dyn MTLComputePipelineState>>> {
+    let pipe = |name: &str, group: [u32; 3]| -> Option<Retained<ProtocolObject<dyn MTLComputePipelineState>>> {
         let func = library.newFunctionWithName(&NSString::from_str(name))?;
-        host.device
-            .newComputePipelineStateWithFunction_error(&func)
+        super::rt_common::make_compute_pipeline(host, &func, group)
             .inspect_err(|e| tracing::error!(kernel = name, error = %e.localizedDescription(), "no compute pipeline for ambient stand-in"))
             .ok()
     };
     let buf = |len: usize| -> Option<Buffer> {
-        Some(Shared(host.device.newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)?))
+        Some(Shared(host.device.newBufferWithLength_options(
+            len,
+            MTLResourceOptions::StorageModeShared | MTLResourceOptions::HazardTrackingModeUntracked,
+        )?))
     };
     Some(Pass {
-        keep: pipe("xh_ambient_keep")?,
-        mean: pipe("xh_ambient_mean")?,
-        place_depth: pipe("xh_ambient_place_depth")?,
-        place_color: pipe("xh_ambient_place_color")?,
-        gather_depth: pipe("xh_ambient_gather_depth")?,
-        gather_color: pipe("xh_ambient_gather_color")?,
-        raise_depth: pipe("xh_ambient_raise_depth")?,
-        raise_color: pipe("xh_ambient_raise_color")?,
-        air: pipe("xh_ambient_clear_air")?,
+        keep: pipe("xh_ambient_keep", [8, 4, 1])?,
+        mean: pipe("xh_ambient_mean", [1, 1, 1])?,
+        place_depth: pipe("xh_ambient_place_depth", [8, 4, 1])?,
+        place_color: pipe("xh_ambient_place_color", [8, 4, 1])?,
+        gather_depth: pipe("xh_ambient_gather_depth", [8, 2, 1])?,
+        gather_color: pipe("xh_ambient_gather_color", [8, 2, 1])?,
+        raise_depth: pipe("xh_ambient_raise_depth", [8, 8, 1])?,
+        raise_color: pipe("xh_ambient_raise_color", [8, 8, 1])?,
+        air: pipe("xh_ambient_clear_air", [8, 8, 2])?,
         cells: buf(CELL_BYTES)?,
         points: buf(POINT_BYTES)?,
         stats: buf(256)?,
@@ -1942,7 +1949,7 @@ mod tests {
         assert!(!rt_resolve_from(Some("0"), true));
         assert!(rt_resolve_from(Some("1"), false));
 
-        assert_eq!(set_from(None, true), Set::Estimate(3.8));
+        assert_eq!(set_from(None, true), Set::Estimate(1.8));
         assert_eq!(set_from(None, false), Set::Estimate(0.8));
         assert_eq!(set_from(Some("0"), true), Set::Off);
         assert_eq!(set_from(Some("0.5"), true), Set::Estimate(0.5));
@@ -1950,23 +1957,25 @@ mod tests {
         assert_eq!(knee_from(None, true), 2.5);
         assert_eq!(knee_from(None, false), 20.0);
         assert_eq!(knee_from(Some("5.5"), true), 5.5);
-        assert_eq!(cap_from(None, true), 0.88);
+        assert_eq!(cap_from(None, true), 0.48);
         assert_eq!(cap_from(None, false), 0.0);
         assert_eq!(cap_from(Some("off"), true), 0.0);
         assert_eq!(cap_from(Some("0.3"), false), 0.3);
         assert_eq!(tint_from(None, true), 0.40);
         assert_eq!(tint_from(None, false), 0.35);
-        assert_eq!(hold_from(None, true), 120000.0);
+        assert_eq!(hold_from(None, true), 15000.0);
         assert_eq!(hold_from(None, false), 0.0);
         assert_eq!(hold_from(Some("0"), true), 0.0);
     }
 
     #[test]
     fn exposure_reference_scales_only_above_it() {
-        assert_eq!(exposure_ref_from(None), 0.0);
-        assert_eq!(exposure_ref_from(Some("off")), 0.0);
-        assert_eq!(exposure_ref_from(Some("-3")), 0.0);
-        assert_eq!(exposure_ref_from(Some(" 40 ")), 40.0);
+        assert_eq!(exposure_ref_from(None, false), 0.0);
+        assert_eq!(exposure_ref_from(None, true), 16.0);
+        assert_eq!(exposure_ref_from(Some("0"), true), 0.0);
+        assert_eq!(exposure_ref_from(Some("off"), true), 0.0);
+        assert_eq!(exposure_ref_from(Some("-3"), true), 0.0);
+        assert_eq!(exposure_ref_from(Some(" 40 "), true), 40.0);
         // Off, or the exposure not seen yet: unchanged.
         assert_eq!(exposure_scale_for(0.0, 140.0), 1.0);
         assert_eq!(exposure_scale_for(40.0, 0.0), 1.0);

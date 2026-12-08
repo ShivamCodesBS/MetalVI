@@ -561,28 +561,56 @@ fn drain_rt_graveyard(frame: u64) {
     bury_rt(Vec::new(), frame);
 }
 
-/// `XH_GPU_RT_BLAS_IDLE_FRAMES` (default 60; 0 disables idle BLAS eviction):
-/// retire BLASes not referenced by any live TLAS for at least this many frames.
+/// Total physical RAM in bytes (`hw.memsize` on macOS).
+fn host_ram_bytes() -> u64 {
+    let mut bytes: u64 = 0;
+    let mut size = std::mem::size_of::<u64>();
+    let name = c"hw.memsize";
+    // SAFETY: `bytes` and `size` are valid stack pointers for `sysctlbyname`.
+    let rc = unsafe { libc::sysctlbyname(name.as_ptr(), (&raw mut bytes).cast(), &raw mut size, std::ptr::null_mut(), 0) };
+    if rc == 0 { bytes } else { 0 }
+}
+
+/// `XH_GPU_RT_PREFER_FAST_BUILD=1` (off by default): set Metal's
+/// `PreferFastBuild` hint on TLAS and fast-build BLAS descriptors. Leaving it
+/// off lets Apple Silicon build its higher-quality Fast-Trace SAH BVH, which
+/// speeds up incoherent GI and reflection ray traversal.
+fn prefer_fast_build() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("XH_GPU_RT_PREFER_FAST_BUILD").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// Default `(idle_frames, soft_cap)` for RT BLAS retention given host RAM:
+/// 32+ GiB Macs keep world BLASes resident much longer to avoid LRU eviction
+/// churn (`unbuilt` TLAS instances / dark RT shadows & GI).
+fn default_blas_limits(ram_bytes: u64) -> (u64, usize) {
+    if ram_bytes >= 32 << 30 { (600, 3000) } else { (60, 1000) }
+}
+
+/// `XH_GPU_RT_BLAS_IDLE_FRAMES` (default 60 on <32 GiB Macs, 600 on >=32 GiB;
+/// 0 disables idle BLAS eviction): retire BLASes not referenced by any live
+/// TLAS for at least this many frames.
 fn blas_idle_frames() -> u64 {
     static N: OnceLock<u64> = OnceLock::new();
     *N.get_or_init(|| {
         std::env::var("XH_GPU_RT_BLAS_IDLE_FRAMES")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(60)
+            .unwrap_or_else(|| default_blas_limits(host_ram_bytes()).0)
     })
 }
 
-/// `XH_GPU_RT_BLAS_SOFT_CAP` (default 1000; 0 disables soft-cap eviction):
-/// when live BLAS count exceeds this cap, retire oldest unreferenced BLASes
-/// that have been idle for at least `BLAS_SOFT_MIN_IDLE_FRAMES`.
+/// `XH_GPU_RT_BLAS_SOFT_CAP` (default 1000 on <32 GiB Macs, 3000 on >=32 GiB;
+/// 0 disables soft-cap eviction): when live BLAS count exceeds this cap, retire
+/// oldest unreferenced BLASes that have been idle for at least
+/// `BLAS_SOFT_MIN_IDLE_FRAMES`.
 fn blas_soft_cap() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
     *N.get_or_init(|| {
         std::env::var("XH_GPU_RT_BLAS_SOFT_CAP")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(1000)
+            .unwrap_or_else(|| default_blas_limits(host_ram_bytes()).1)
     })
 }
 
@@ -695,6 +723,7 @@ pub(crate) fn allocated_bytes() -> u64 {
         return total;
     };
     let mut seen_accels = HashSet::with_capacity(st.blas.len() + st.tlas.len());
+    let mut seen_bufs = HashSet::new();
     for b in st.blas.values() {
         let p = Retained::as_ptr(&b.accel.0) as *const () as usize;
         if seen_accels.insert(p) {
@@ -702,7 +731,10 @@ pub(crate) fn allocated_bytes() -> u64 {
         }
         for g in &b.geom_topo {
             if let Some((buf, _, _)) = &g.index_buf {
-                total += buf.length() as u64;
+                let bp = Retained::as_ptr(&buf.0) as *const () as usize;
+                if seen_bufs.insert(bp) {
+                    total += buf.length() as u64;
+                }
             }
         }
     }
@@ -2023,10 +2055,12 @@ fn encode_blas_batch_on_fenced(
             let mut usage = MTLAccelerationStructureUsage::None;
             if pb.allow_update || pb.is_refit {
                 usage |= MTLAccelerationStructureUsage::Refit;
+                if prefer_fast_build() && (pb.build.flags & 0x08) != 0 {
+                    usage |= MTLAccelerationStructureUsage::PreferFastBuild;
+                }
             }
-            if (pb.build.flags & 0x08) != 0 {
-                usage |= MTLAccelerationStructureUsage::PreferFastBuild;
-            }
+            // Static non-refit BLASes stay on `MTLAccelerationStructureUsage::None` (Apple's
+            // fast-trace default) instead of `PreferFastBuild` for faster ray traversal every frame.
             prim_desc.setUsage(usage);
 
             let sizes = host.device.accelerationStructureSizesWithDescriptor(&prim_desc);
@@ -2312,7 +2346,11 @@ fn encode_tlas_build(
     let retained_blases: Vec<Retained<ProtocolObject<dyn MTLAccelerationStructure>>> =
         blas_table.iter().map(|b| b.0.clone()).collect();
     let tlas_desc = MTLInstanceAccelerationStructureDescriptor::descriptor();
-    tlas_desc.setUsage(MTLAccelerationStructureUsage::PreferFastBuild);
+    tlas_desc.setUsage(if prefer_fast_build() {
+        MTLAccelerationStructureUsage::PreferFastBuild
+    } else {
+        MTLAccelerationStructureUsage::None
+    });
     tlas_desc.setInstanceDescriptorType(MTLAccelerationStructureInstanceDescriptorType::UserID);
     tlas_desc.setInstanceDescriptorBuffer(Some(&inst_buf));
     unsafe {

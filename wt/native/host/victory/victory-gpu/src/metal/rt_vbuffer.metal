@@ -400,6 +400,7 @@ static Hit trace(instance_acceleration_structure tlas, const device InstanceMeta
                  float3 O, float3 D, float tmax, uint kind, thread Side &s, thread const Ctx &c)
 {
     intersection_params p;
+    p.assume_geometry_type(geometry_type::triangle);
     p.set_triangle_cull_mode(triangle_cull_mode::back);
     intersection_query<instancing, triangle_data> q;
     q.reset(ray(O, D, 0.0f, tmax), tlas, mask, p);
@@ -492,6 +493,7 @@ static Hit trace(instance_acceleration_structure tlas, const device InstanceMeta
 static bool trace_t3(instance_acceleration_structure tlas, float3 O, float3 D, thread float &tB, thread float &tF, thread uint *sc)
 {
     intersection_params p;
+    p.assume_geometry_type(geometry_type::triangle);
     p.set_triangle_cull_mode(triangle_cull_mode::none);
     p.set_opacity_cull_mode(opacity_cull_mode::none);
     p.force_opacity(forced_opacity::non_opaque);

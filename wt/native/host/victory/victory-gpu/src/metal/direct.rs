@@ -573,7 +573,7 @@ fn stride_of(r: &[u32; 8]) -> u32 {
 fn partial_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !cfg!(test) && std::env::var("XH_GPU_DIRECT_PARTIAL").is_ok_and(|v| v.trim() == "1");
+        let on = !cfg!(test) && std::env::var("XH_GPU_DIRECT_PARTIAL").map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false"));
         if on {
             eprintln!("[xhost] XH_GPU_DIRECT_PARTIAL=1: a buffer view only the beginning of which is committed has that beginning made resident");
         }

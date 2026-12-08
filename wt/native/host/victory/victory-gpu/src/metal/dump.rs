@@ -40,9 +40,12 @@ fn wanted() -> &'static [u64] {
 /// `stats::frame` saw a frame of the world: the frame number (presents so
 /// far).
 pub(crate) fn world_frame(frame: u64) {
-    if !wanted().is_empty() || tally_range().is_some() {
-        let _ = FIRST_WORLD.compare_exchange(0, frame, Relaxed, Relaxed);
-    }
+    let _ = FIRST_WORLD.compare_exchange(0, frame, Relaxed, Relaxed);
+}
+
+/// The present frame number of the first 3D world frame (0 if still in front-end/loading).
+pub(crate) fn first_world_frame() -> u64 {
+    FIRST_WORLD.load(Relaxed)
 }
 
 /// Whether passes of frame `frame` (`Run::frame`) are dumped.

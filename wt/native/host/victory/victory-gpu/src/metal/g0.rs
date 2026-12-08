@@ -145,11 +145,26 @@ thread_local! {
 
 #[inline]
 fn ticks() -> u64 {
-    unsafe extern "C" {
-        fn mach_absolute_time() -> u64;
+    #[cfg(target_arch = "aarch64")]
+    {
+        let v: u64;
+        // SAFETY: unprivileged Apple Silicon virtual counter register (same timebase as mach_absolute_time).
+        unsafe { core::arch::asm!("mrs {}, cntvct_el0", out(reg) v, options(nomem, nostack, preserves_flags)) };
+        v
     }
-    // SAFETY: a libc call without arguments.
-    unsafe { mach_absolute_time() }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        unsafe extern "C" {
+            fn mach_absolute_time() -> u64;
+        }
+        // SAFETY: a libc call without arguments.
+        unsafe { mach_absolute_time() }
+    }
+}
+
+fn timebase_cached() -> (u64, u64) {
+    static TB: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
+    *TB.get_or_init(timebase)
 }
 
 /// Nanoseconds per tick, as a fraction.
@@ -292,42 +307,66 @@ pub(crate) fn no_work() -> bool {
     from.is_some_and(|from| super::stats::C.frames.load(Relaxed) >= u64::from(from))
 }
 
-/// `XH_GPU_BIND_TIMERS=1`: per-call clock reads inside `bind` (off by default since
-/// 2026-12-04). Run `ig_4` (`CPU-RENDER-PROFILE-2026-12-02.md`) found the bind's laps,
-/// about 33,000 clock reads a frame, costing as much CPU as the bind itself; with them off
-/// `binding_ms` and the `bind_*_ms` figures are not measured, and the stats lines say so
-/// (`bind_timers=off`). The frame's totals (`lists_ms`, `lists_cpu_ms`, `behind_drain_ms`)
-/// are measured either way.
+/// `XH_GPU_BIND_TIMERS=1` (sampled 1-in-16 frames via inline ARM64 `cntvct_el0`, <0.2 ms/frame)
+/// or `XH_GPU_BIND_TIMERS=all` (every frame via `cntvct_el0`). Off by default.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BindTimerMode {
+    Off,
+    Sampled16,
+    All,
+}
+
 #[inline]
-pub(crate) fn bind_timers() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = std::env::var("XH_GPU_BIND_TIMERS").is_ok_and(|v| v.trim() == "1");
-        if on {
-            tracing::info!("XH_GPU_BIND_TIMERS=1: the bind's steps are timed per call (binding_ms, bind_*_ms; about 33,000 clock reads a frame, as much CPU as the bind itself)");
+fn bind_timer_mode() -> BindTimerMode {
+    static MODE: std::sync::OnceLock<BindTimerMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("XH_GPU_BIND_TIMERS").ok().as_deref().map(str::trim) {
+        Some("1") | Some("sampled") => {
+            tracing::info!("XH_GPU_BIND_TIMERS=1: sampled 1-in-16 frames via inline cntvct_el0 (<0.2 ms/frame overhead)");
+            BindTimerMode::Sampled16
         }
-        on
+        Some("all") | Some("full") => {
+            tracing::info!("XH_GPU_BIND_TIMERS=all: every frame timed via inline cntvct_el0");
+            BindTimerMode::All
+        }
+        _ => BindTimerMode::Off,
     })
 }
 
-/// A clock read for one of the bind's steps: `None` with the bind timers off.
 #[inline]
-pub(crate) fn bind_clock() -> Option<std::time::Instant> {
-    bind_timers().then(std::time::Instant::now)
+pub(crate) fn bind_timers() -> bool {
+    bind_timer_mode() != BindTimerMode::Off
 }
 
-/// Adds the time since [`bind_clock`]'s read to `counter` (nanoseconds; nothing without a read).
+/// A lightweight counter read for one of the bind's steps: `None` when off or on skipped sample frames.
 #[inline]
-pub(crate) fn bind_lap(counter: &AtomicU64, since: Option<std::time::Instant>) {
-    if let Some(since) = since {
-        counter.fetch_add(since.elapsed().as_nanos() as u64, Relaxed);
+pub(crate) fn bind_clock() -> Option<u64> {
+    match bind_timer_mode() {
+        BindTimerMode::Off => None,
+        BindTimerMode::Sampled16 => ((super::stats::C.frames.load(Relaxed) & 15) == 0).then(ticks),
+        BindTimerMode::All => Some(ticks()),
     }
 }
 
-/// What the stats lines say about the bind's timers: "on", or that their figures are not
-/// measured (zeros there are not "free").
+/// Adds the time since [`bind_clock`]'s read to `counter` (nanoseconds; scales by 16x in sampled mode).
+#[inline]
+pub(crate) fn bind_lap(counter: &AtomicU64, since: Option<u64>) {
+    if let Some(start) = since {
+        let dt = ticks().wrapping_sub(start);
+        let (numer, denom) = timebase_cached();
+        let mult = if bind_timer_mode() == BindTimerMode::Sampled16 { 16 } else { 1 };
+        let ns = (dt.saturating_mul(numer).saturating_mul(mult)) / denom;
+        counter.fetch_add(ns, Relaxed);
+    }
+}
+
+/// What the stats lines say about the bind's timers: "on (1-in-16 sampled)" / "on (all)",
+/// or that their figures are not measured (zeros there are not "free").
 pub(crate) fn bind_timers_said() -> &'static str {
-    if bind_timers() { "on" } else { "off: binding_ms and the bind_*_ms figures are NOT measured and read 0 (XH_GPU_BIND_TIMERS set to 1 measures them)" }
+    match bind_timer_mode() {
+        BindTimerMode::Off => "off: binding_ms and the bind_*_ms figures are NOT measured and read 0 (XH_GPU_BIND_TIMERS=1 enables 1-in-16 sampled timing)",
+        BindTimerMode::Sampled16 => "on (1-in-16 sampled via cntvct_el0)",
+        BindTimerMode::All => "on (all frames via cntvct_el0)",
+    }
 }
 
 #[cfg(test)]

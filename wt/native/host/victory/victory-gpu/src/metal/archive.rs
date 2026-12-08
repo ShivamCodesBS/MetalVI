@@ -334,3 +334,47 @@ pub(crate) fn write_now() {
         }
     });
 }
+
+/// Removes Metal's internal `archiveUsage.db` LMDB file when it exceeds 768 KiB.
+///
+/// Metal creates `archiveUsage.db` with a fixed 1 MiB LMDB map that it never
+/// trims; once full, Metal logs `MDB_MAP_FULL` on every subsequent shader cache
+/// write across future runs. Pruning it before `MTLCreateSystemDefaultDevice()`
+/// prevents permanent shader-cache degradation.
+pub(crate) fn prune_usage_db() {
+    const LIMIT: u64 = 768 * 1024;
+    fn scan(dir: &std::path::Path, depth: u8) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_name() == "archiveUsage.db" {
+                let bytes = entry.metadata().map_or(0, |m| m.len());
+                if bytes > LIMIT {
+                    if std::fs::remove_file(&path).is_ok() {
+                        let _ = std::fs::remove_file(path.with_file_name("archiveUsage.db-lock"));
+                        tracing::info!(path = %path.display(), bytes, "removed oversized Metal archiveUsage.db (>768 KiB) to prevent MDB_MAP_FULL");
+                    }
+                }
+            } else if depth > 0 && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                scan(&path, depth - 1);
+            }
+        }
+    }
+    let mut buf = vec![0u8; 1024];
+    // SAFETY: `confstr` writes at most `buf.len()` NUL-terminated bytes into `buf`.
+    let n = unsafe { libc::confstr(libc::_CS_DARWIN_USER_CACHE_DIR, buf.as_mut_ptr().cast::<libc::c_char>(), buf.len()) };
+    if n > 1 && n <= buf.len() {
+        if let Ok(s) = std::str::from_utf8(&buf[..n - 1]) {
+            let metal_cache = std::path::PathBuf::from(s).join("com.apple.metal");
+            if metal_cache.is_dir() {
+                scan(&metal_cache, 4);
+            }
+        }
+    }
+    let shader_cache = std::env::var_os("XH_SHADER_METAL_CACHE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| xenora_host::paths::state_dir().join("shader-metal"));
+    if shader_cache.is_dir() {
+        scan(&shader_cache, 2);
+    }
+}

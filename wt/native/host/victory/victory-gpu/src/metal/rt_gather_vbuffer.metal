@@ -298,6 +298,7 @@ static inline TraceOut trace_one(
     // opaque backfaces commit as valid hits (backface=0, never invalidating probes
     // inside walls) and opaque glass/portals/water (`M0 & 0x3da00`) block GI rays!
     intersection_params params;
+    params.assume_geometry_type(geometry_type::triangle);
     params.set_triangle_cull_mode(triangle_cull_mode::none);
     params.set_opacity_cull_mode(opacity_cull_mode::none);
     params.force_opacity(forced_opacity::non_opaque);
@@ -478,6 +479,7 @@ static inline TraceOut trace_phase(
 
 static inline bool trace_t357(instance_acceleration_structure t357, float3 O, float3 D, float t_hit) {
     intersection_params params;
+    params.assume_geometry_type(geometry_type::triangle);
     params.set_triangle_cull_mode(triangle_cull_mode::none);
     params.set_opacity_cull_mode(opacity_cull_mode::none);
     params.force_opacity(forced_opacity::non_opaque);

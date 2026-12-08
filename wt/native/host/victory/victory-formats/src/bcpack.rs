@@ -14,6 +14,10 @@
 
 use std::fmt;
 
+/// Sources and tables that fix the decoded bytes of any BCPack stream (used to
+/// key the persistent DirectStorage decoded-result cache).
+pub const IDENTITY: &[&[u8]] = &[include_bytes!("bcpack.rs"), include_bytes!("bcpack-tables.bin")];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Error(pub &'static str);
 

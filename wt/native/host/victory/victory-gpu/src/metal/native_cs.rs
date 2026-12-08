@@ -134,7 +134,7 @@ fn compile(host: &Host, p: &Program) -> Option<Shared<ProtocolObject<dyn MTLComp
         }
     };
     let function = library.newFunctionWithName(&NSString::from_str(p.kernel))?;
-    match host.device.newComputePipelineStateWithFunction_error(&function) {
+    match super::rt_common::make_compute_pipeline(host, &function, [p.group as u32, 1, 1]) {
         Ok(state) if state.maxTotalThreadsPerThreadgroup() >= p.group => Some(Shared(state)),
         Ok(state) => {
             eprintln!("[xhost] native-cs: the kernel for {} runs at most {} threads a group, the title's group is {}", p.title, state.maxTotalThreadsPerThreadgroup(), p.group);
@@ -335,6 +335,99 @@ fn encode(run: &mut Run<'_>, record: &DrawCall<'_>, k: usize, container: &[u8]) 
     Ok(())
 }
 
+/// `a1bf269d5b19f025` — `CS_SortRayTiles` (2-pass SIMD-accelerated radix sort, ported from CNF-larp).
+pub(super) const HASH_SORT_RAY_TILES: &str = "a1bf269d5b19f025";
+const SORT_RAY_TILES_MSL: &str = include_str!("native_cs/sort_ray_tiles.metal");
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SortRayTilesArgs {
+    list_a_len: u32,
+    list_b_len: u32,
+    counts_len: u32,
+    consts_len: u32,
+    elem_stride: u32,
+}
+
+fn sort_ray_tiles_pso(host: &Host) -> Option<&'static Shared<ProtocolObject<dyn MTLComputePipelineState>>> {
+    static PSO: OnceLock<Option<Shared<ProtocolObject<dyn MTLComputePipelineState>>>> = OnceLock::new();
+    PSO.get_or_init(|| {
+        let options = MTLCompileOptions::new();
+        options.setLanguageVersion(MTLLanguageVersion::Version3_1);
+        let lib = host
+            .device
+            .newLibraryWithSource_options_error(&NSString::from_str(SORT_RAY_TILES_MSL), Some(&options))
+            .map_err(|e| tracing::error!(error = %e.localizedDescription(), "sort_ray_tiles MSL compile failed"))
+            .ok()?;
+        let func = lib.newFunctionWithName(&NSString::from_str("cs_sort_ray_tiles"))?;
+        super::rt_common::make_compute_pipeline(host, &func, [256, 1, 1])
+            .map(Shared)
+            .map_err(|e| tracing::error!(error = %e.localizedDescription(), "sort_ray_tiles PSO failed"))
+            .ok()
+    })
+    .as_ref()
+}
+
+/// Dispatches `CS_SortRayTiles` (`a1bf269d5b19f025`) using Metal SIMD prefix sums.
+pub(super) fn dispatch_sort_ray_tiles(run: &mut Run<'_>, record: &DrawCall<'_>) -> Result<(), &'static str> {
+    if !on() {
+        return Err("native_cs disabled");
+    }
+    let Call::Dispatch { groups, flags } = record.call else {
+        return Err("sort_ray_tiles: non-direct dispatch");
+    };
+    let g = if flags & THREAD_DIMENSIONS != 0 {
+        [groups[0].div_ceil(256), groups[1], groups[2]]
+    } else {
+        groups
+    };
+    if g.contains(&0) {
+        return Ok(());
+    }
+    let Some(pso) = sort_ray_tiles_pso(run.host) else {
+        return Err("sort_ray_tiles: PSO unavailable");
+    };
+    let t0 = table(record.root(), 0).ok_or("sort_ray_tiles: missing table 0")?;
+    let t1 = table(record.root(), 1).ok_or("sort_ray_tiles: missing table 1")?;
+
+    let (consts_at, consts_len) = heaps::buffer_range(t0 + 0xca0).ok_or("sort_ray_tiles: missing consts")?;
+    let (counts_at, counts_len) = heaps::buffer_range(t1).ok_or("sort_ray_tiles: missing counts")?;
+    let (list_a_at, list_a_len) = heaps::buffer_range(t1 + 0x20).ok_or("sort_ray_tiles: missing list_a")?;
+    let (list_b_at, list_b_len) = heaps::buffer_range(t1 + 0x40).ok_or("sort_ray_tiles: missing list_b")?;
+
+    let host = run.host;
+    let consts_v = run.views.of(host, consts_at as usize, (consts_len as usize).max(0x980), false).ok_or("sort_ray_tiles: consts view")?;
+    let counts_v = run.views.of(host, counts_at as usize, (counts_len as usize).max(32), false).ok_or("sort_ray_tiles: counts view")?;
+    let list_a_v = run.views.of(host, list_a_at as usize, (list_a_len as usize).max(4), true).ok_or("sort_ray_tiles: list_a view")?;
+    let list_b_v = run.views.of(host, list_b_at as usize, (list_b_len as usize).max(4), true).ok_or("sort_ray_tiles: list_b view")?;
+
+    let elem_stride = 4u32;
+
+    let args = SortRayTilesArgs {
+        list_a_len: list_a_len.min(u64::from(u32::MAX)) as u32,
+        list_b_len: list_b_len.min(u64::from(u32::MAX)) as u32,
+        counts_len: counts_len.min(u64::from(u32::MAX)) as u32,
+        consts_len: consts_len.min(u64::from(u32::MAX)) as u32,
+        elem_stride,
+    };
+
+    let enc = run.compute_encoder()?;
+    enc.setComputePipelineState(&pso.0);
+    unsafe {
+        enc.setBytes_length_atIndex(NonNull::from(&args).cast(), size_of::<SortRayTilesArgs>(), 0);
+        enc.setBuffer_offset_atIndex(Some(&consts_v.buffer.0), consts_v.offset, 1);
+        enc.setBuffer_offset_atIndex(Some(&counts_v.buffer.0), counts_v.offset, 2);
+        enc.setBuffer_offset_atIndex(Some(&list_a_v.buffer.0), list_a_v.offset, 3);
+        enc.setBuffer_offset_atIndex(Some(&list_b_v.buffer.0), list_b_v.offset, 4);
+    }
+    enc.dispatchThreadgroups_threadsPerThreadgroup(
+        MTLSize { width: g[0] as usize, height: g[1] as usize, depth: g[2] as usize },
+        MTLSize { width: 256, height: 1, depth: 1 },
+    );
+    run.gpu_writes_pending = true;
+    Ok(())
+}
+
 /// For the log: every program with a kernel that was dispatched at all.
 pub(crate) fn line() -> Option<String> {
     let why = *LAST_REFUSAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -362,5 +455,6 @@ mod tests {
         for p in PROGRAMS {
             assert!(compile(host, p).is_some(), "{}", p.title);
         }
+        assert!(sort_ray_tiles_pso(host).is_some(), "cs_sort_ray_tiles");
     }
 }

@@ -45,9 +45,24 @@ pub(crate) fn program(hash: &str) -> bool {
 /// bright pixels, that the title's temporal resolve would have averaged);
 /// 2 that and a blend with its four neighbours (checkerboards). It rides in
 /// the lit pass's `source.x`, which that pass did not read.
+static LIVE_DESTIPPLE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
 pub(crate) fn destipple() -> f32 {
-    static D: OnceLock<f32> = OnceLock::new();
-    *D.get_or_init(|| std::env::var("XH_GPU_LIT_DESTIPPLE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0).clamp(0.0, 2.0))
+    let raw = LIVE_DESTIPPLE.load(std::sync::atomic::Ordering::Relaxed);
+    if raw != u32::MAX {
+        return f32::from_bits(raw);
+    }
+    let init = std::env::var("XH_GPU_LIT_DESTIPPLE")
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .unwrap_or(0.0)
+        .clamp(0.0, 2.0);
+    let _ = LIVE_DESTIPPLE.compare_exchange(u32::MAX, init.to_bits(), std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+    init
+}
+
+pub(crate) fn set_destipple(v: f32) {
+    LIVE_DESTIPPLE.store(v.clamp(0.0, 2.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
 /// `XH_GPU_LIT_SKIP_UPSCALER` (on with the lit view; `0`: off): the title's

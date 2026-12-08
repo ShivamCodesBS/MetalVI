@@ -63,6 +63,7 @@ final class AppState: ObservableObject {
     private var launchWatchTimer: Timer?
     private var warmupCancel: CancelFlag?
     private var warmupActivity: NSObjectProtocol?
+    private var hasAutoPrewarmed = false
 
     enum LaunchStage: Int, Comparable {
         case preparing
@@ -106,6 +107,10 @@ final class AppState: ObservableObject {
             showOnboarding = true
         }
         refreshShaderState()
+        DispatchQueue.global(qos: .utility).async {
+            guard !ShaderWarmupService.gameIsRunning() else { return }
+            ShaderStore.pruneOldEntries()
+        }
         if CapriData.chosenIsMissing, let chosen = CapriData.chosenURL {
             let path = CapriData.display(chosen)
             DispatchQueue.main.async { [weak self] in
@@ -235,8 +240,22 @@ final class AppState: ObservableObject {
                     self.config.xhostBinaryPath = report.defaultBinaryPath
                 }
                 self.refreshDiscoveredSources()
+                self.refreshShaderState()
                 if autoShowOnboardingIfInvalid && !report.isPlayable {
                     self.showOnboarding = true
+                } else if report.isPlayable,
+                          self.config.autoPrewarmOnLaunch,
+                          !self.hasAutoPrewarmed,
+                          self.config.renderMode != .null,
+                          self.warmup == nil,
+                          !self.isLaunching,
+                          self.dataMoveText == nil,
+                          (self.shaderState == .notPrepared || self.shaderState == .otherRuntime) {
+                    let gameRunning = self.runningGamePID.map { kill($0, 0) == 0 } ?? false
+                    if !gameRunning {
+                        self.hasAutoPrewarmed = true
+                        self.startWarmup()
+                    }
                 }
                 _ = sources
             }
@@ -276,7 +295,7 @@ final class AppState: ObservableObject {
     }
 
     func refreshShaderState() {
-        shaderState = ShaderStore.state(binaryPath: runtimePath)
+        shaderState = ShaderStore.state(binaryPath: runtimePath, environment: config.envValues)
     }
 
     /// The Play button: asks once about preparing shaders when they were never prepared
@@ -284,7 +303,7 @@ final class AppState: ObservableObject {
     func playTapped() {
         guard !isLaunching, warmup == nil, dataMoveText == nil else { return }
         refreshShaderState()
-        let identity = runtimePath.map { ShaderStore.runtimeIdentity(binaryPath: $0) }
+        let identity = runtimePath.map { ShaderStore.runtimeIdentity(binaryPath: $0, environment: config.envValues) }
         let asked = identity != nil && config.warmupDeclinedFor == identity
         switch shaderState {
         case .prepared, .partly:
@@ -302,7 +321,7 @@ final class AppState: ObservableObject {
     func declineWarmupAndPlay() {
         showWarmupPrompt = false
         if let path = runtimePath {
-            config.warmupDeclinedFor = ShaderStore.runtimeIdentity(binaryPath: path)
+            config.warmupDeclinedFor = ShaderStore.runtimeIdentity(binaryPath: path, environment: config.envValues)
         }
         launchGame()
     }
@@ -402,7 +421,7 @@ final class AppState: ObservableObject {
 
     // MARK: - Shader warm-up
 
-    func startWarmup() {
+    func startWarmup(launchAfter: Bool = true) {
         showWarmupPrompt = false
         guard warmup == nil, !isLaunching, dataMoveText == nil else { return }
         if let pid = runningGamePID, kill(pid, 0) == 0 {
@@ -436,7 +455,11 @@ final class AppState: ObservableObject {
                     self.warmupActivity = nil
                 }
                 self.refreshShaderState()
-                self.warmupSummary = Self.summary(of: outcome)
+                if launchAfter, self.config.autoLaunchAfterWarmup, case .finished = outcome {
+                    self.launchGame()
+                } else {
+                    self.warmupSummary = Self.summary(of: outcome)
+                }
             }
         }
     }

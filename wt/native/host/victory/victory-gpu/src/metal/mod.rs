@@ -73,6 +73,41 @@ pub use directory::record_build as directory_record_build;
 pub use directory::register_note as directory_register_note;
 /// For the title-exception report (`xenora_host::dbg::FLOAT_POINTER_NOTE`).
 pub use directory::float_pointer_note as directory_float_pointer_note;
+
+/// Live runtime graphics settings adjustable from the in-game `F10` HUD overlay.
+pub mod live_settings {
+    pub fn rcas() -> f32 { super::present::rcas_sharpness() }
+    pub fn set_rcas(v: f32) { super::present::set_rcas_sharpness(v); }
+    pub fn exposure_ev() -> f32 { super::present::exposure_ev() }
+    pub fn set_exposure_ev(v: f32) { super::present::set_exposure_ev(v); }
+    pub fn destipple() -> f32 { super::lit::destipple() }
+    pub fn set_destipple(v: f32) { super::lit::set_destipple(v); }
+    pub fn framegen_mode() -> u8 { super::framegen::mode_code() }
+    pub fn set_framegen_mode(code: u8) { super::framegen::set_mode_code(code); }
+    pub fn framegen_pace() -> bool { super::framegen::pace_enabled() }
+    pub fn set_framegen_pace(on: bool) { super::framegen::set_pace_enabled(on); }
+    pub fn present_drain() -> bool { super::present::present_drain_full() }
+    pub fn set_present_drain(on: bool) { super::present::set_present_drain_full(on); }
+    pub fn async_queue() -> usize { super::exec::behind_most() }
+    pub fn set_async_queue(n: usize) { super::exec::set_behind_most(n); }
+}
+
+/// Stable hex digest of the shader translator + active `XH_SHADER_*` / `VICTORY_*`
+/// switches. Changes only when shader translation output can change (not on unrelated
+/// `victory-gpu` / `victory-hle` rebuilds).
+pub fn shader_fingerprint() -> String {
+    let mut h = blake3::Hasher::new();
+    let backend = std::env::var("XH_SHADER_BACKEND").unwrap_or_else(|_| "dxil".into());
+    h.update(backend.trim().to_ascii_lowercase().as_bytes());
+    h.update(&[0]);
+    let tx = victory_shader::emit::translation_fingerprint();
+    h.update(&(tx.len() as u64).to_le_bytes());
+    h.update(&tx);
+    let msl = victory_shader::emit::msl_fingerprint();
+    h.update(&(msl.len() as u64).to_le_bytes());
+    h.update(&msl);
+    h.finalize().to_hex().to_string()
+}
 pub(crate) mod draw;
 pub(crate) mod drawn;
 pub(crate) mod dump;
@@ -86,7 +121,6 @@ pub(crate) mod heaplayout;
 pub(crate) mod heaps;
 pub(crate) mod lit;
 pub(crate) mod framegen;
-pub(crate) mod mvfg;
 pub(crate) mod metalfx;
 pub mod ffx;
 pub(crate) mod indirect;
@@ -233,6 +267,7 @@ pub(crate) struct Host {
 impl Host {
     /// The system's default device and one queue on it.
     pub(crate) fn new() -> Option<Host> {
+        archive::prune_usage_db();
         let device = MTLCreateSystemDefaultDevice()?;
         let queue = device.newCommandQueue()?;
         let overlay = std::env::var("XH_GPU_DEBUG").is_ok_and(|v| v != "0" && !v.is_empty());

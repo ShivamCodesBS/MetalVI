@@ -79,6 +79,7 @@ struct HudSample {
     interpolated: u64,
     gpu_micros: u64,
     cpu_micros: u64,
+    uploaded_bytes: u64,
 }
 
 /// Live performance telemetry state kept on the AppKit main thread (`XH_TITLE_HUD`, default on).
@@ -164,8 +165,54 @@ fn format_hud_title(
         Some(native) => format!("{fps:.1} FPS [FG · {native:.1} native] ({frame_ms:.0} ms)"),
         None => format!("{fps:.1} FPS ({frame_ms:.0} ms)"),
     };
+    let gfx_part = {
+        static SCALE_LABEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let scale = SCALE_LABEL.get_or_init(|| {
+            let s: f32 = std::env::var("XH_TITLE_RENDER_SCALE")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0.6667);
+            let w = ((1920.0 * s) / 16.0).round() as u32 * 16;
+            let h = ((1080.0 * s) / 8.0).round() as u32 * 8;
+            format!("{w}x{h} ({:.0}%)", s * 100.0)
+        });
+        static GI_BUDGET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let gi_b = GI_BUDGET.get_or_init(|| {
+            let v = std::env::var("XH_TITLE_GI").unwrap_or_default();
+            if v.trim().is_empty() { "Full".to_owned() } else { v.trim().to_owned() }
+        });
+        let gi_q = xenora_host::title_settings::display_quality(xenora_host::title_settings::QualityField::GlobalIllum);
+        let gi_part = if gi_q == "Default" {
+            format!("GI:{gi_b}")
+        } else {
+            format!("GI:{gi_b}/{gi_q}")
+        };
+        let dist = xenora_host::title_settings::display(xenora_host::title_settings::DistanceField::Render);
+        format!("{scale} · {gi_part} · Dist:{dist}")
+    };
+    let exec_part = {
+        let mode = if victory_gpu::metal::live_settings::present_drain() { "Serial" } else { "Overlap" };
+        let q = victory_gpu::metal::live_settings::async_queue();
+        if q == 0 {
+            format!("{mode}/Sync")
+        } else {
+            format!("{mode} Q{q}")
+        }
+    };
+    let trace_part = {
+        let gpu_t = std::env::var("XH_GPU_PASS_TIMES").is_ok_and(|v| v.trim() == "1")
+            || std::env::var("METAL_CAPTURE_ENABLED").is_ok_and(|v| v.trim() == "1")
+            || std::env::var("XH_GPU_DUMP").is_ok_and(|v| !v.trim().is_empty());
+        let cpu_t = std::env::var("XH_GPU_BIND_TIMERS").is_ok_and(|v| v.trim() == "1");
+        match (cpu_t, gpu_t) {
+            (true, true) => " · [TRACE: CPU+GPU]",
+            (true, false) => " · [TRACE: CPU]",
+            (false, true) => " · [TRACE: GPU]",
+            (false, false) => "",
+        }
+    };
     format!(
-        "{base} — {fps_part} · GPU {gpu_pct:.0}% ({gpu_ms:.0} ms) · CPU {cpu_pct:.0}% · {ram_part} · {vram_part}"
+        "{base} — {fps_part} · {gfx_part} · {exec_part}{trace_part} · GPU {gpu_pct:.0}% ({gpu_ms:.0} ms) · CPU {cpu_pct:.0}% · {ram_part} · {vram_part}"
     )
 }
 
@@ -182,6 +229,7 @@ impl HudState {
             interpolated: snap.interpolated,
             gpu_micros: snap.gpu_micros,
             cpu_micros: process_cpu_micros(),
+            uploaded_bytes: snap.uploaded_bytes,
         });
         Self {
             enabled: title_hud_enabled(),
@@ -212,6 +260,7 @@ impl HudState {
             interpolated: snap.interpolated,
             gpu_micros: snap.gpu_micros,
             cpu_micros,
+            uploaded_bytes: snap.uploaded_bytes,
         });
         // Keep ~1.5 s of history so low-FPS scenes (3–6 FPS) stay smooth without flickering to 0.
         while self.window.len() > 2 && now.duration_since(self.window[1].at).as_millis() >= 1500 {
@@ -260,6 +309,30 @@ impl HudState {
             snap.vram_budget_bytes,
         );
         window.setTitle(&NSString::from_str(&title));
+        let d_uploaded = snap.uploaded_bytes.saturating_sub(oldest.uploaded_bytes);
+        let upload_mb_per_frame = if d_frames > 0 {
+            (d_uploaded as f64 / (1024.0 * 1024.0)) / d_frames as f64
+        } else {
+            0.0
+        };
+        crate::overlay::update_perf(crate::overlay::PerfMetrics {
+            shown_fps: fps,
+            native_fps: fg_native_fps.unwrap_or(fps),
+            frame_ms,
+            gpu_pct,
+            gpu_ms,
+            cpu_pct,
+            ram_gb: ram_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+            total_ram_gb: self.ram_total_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+            vram_gb: snap.vram_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+            max_vram_gb: snap.vram_budget_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+            textures_mb: snap.textures_bytes >> 20,
+            streamed_mb: snap.streamed_textures_bytes >> 20,
+            rt_accel_mb: snap.rt_accel_bytes >> 20,
+            buffers_mb: snap.buffers_bytes >> 20,
+            mirror_mb: snap.mirror_pieces_mb,
+            upload_mb_per_frame,
+        });
     }
 }
 
@@ -574,7 +647,10 @@ define_class!(
         }
 
         #[unsafe(method(keyDown:))]
-        fn key_down(&self, _event: &NSEvent) {
+        fn key_down(&self, event: &NSEvent) {
+            if crate::overlay::handle_key(event.keyCode(), self) {
+                return;
+            }
             if sys_misc::mouse_captured() && release_keys_held() {
                 release_pointer();
             }

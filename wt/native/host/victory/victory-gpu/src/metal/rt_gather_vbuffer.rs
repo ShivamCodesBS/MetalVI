@@ -74,7 +74,8 @@ fn compile(host: &Host, primary: bool) -> Option<Pipeline> {
             }
         };
     let func = lib.newFunctionWithName(&NSString::from_str("cs_gather_vbuffer"))?;
-    match host.device.newComputePipelineStateWithFunction_error(&func) {
+    let group = if primary { GROUP_PRIMARY } else { GROUP_IRRADIANCE };
+    match super::rt_common::make_compute_pipeline(host, &func, group) {
         Ok(p) => Some(p),
         Err(e) => {
             eprintln!(

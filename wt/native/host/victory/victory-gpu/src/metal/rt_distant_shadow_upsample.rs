@@ -82,7 +82,7 @@ pub(super) fn compile_source(host: &Host, source: &str, depth_texture: bool) -> 
         }
     };
     let func = lib.newFunctionWithName(&NSString::from_str(FUNCTION))?;
-    match host.device.newComputePipelineStateWithFunction_error(&func) {
+    match super::rt_common::make_compute_pipeline(host, &func, GROUP) {
         Ok(p) => Some(p),
         Err(e) => {
             eprintln!("[xhost] rt-metal: no pipeline of the distant shadow upsample kernel: {}", e.localizedDescription());

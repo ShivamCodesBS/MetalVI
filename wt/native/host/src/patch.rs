@@ -493,6 +493,8 @@ pub fn apply_title_switches() {
         rt_scenes(m.base, m.size);
         output_size(m.base, m.size);
         render_scale(m.base, m.size);
+        crate::title_settings::install(m.base, m.size);
+        crate::mouse_camera::install(m.base, m.size);
     }
 }
 
@@ -945,6 +947,9 @@ pub fn apply_to_main_image() {
         // SAFETY: our own mapping; from now on it only executes.
         unsafe { libc::mprotect(r.at as *mut libc::c_void, r.len, libc::PROT_READ | libc::PROT_EXEC) };
     }
+    // SAFETY: main image is mapped, verified, and no guest code has run yet.
+    unsafe { crate::title_settings::install(m.base, m.size) };
+    unsafe { crate::mouse_camera::install(m.base, m.size) };
     eprintln!(
         "[xhost] patch: {} of {} listed sites replaced before the title runs: {} clwb (NOP), {} clzero loops and {} insertq (routines at {:#x}); {} mismatched, {} out of reach",
         counts.clwb + counts.clzero_loops + counts.insertq,

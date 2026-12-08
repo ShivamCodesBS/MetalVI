@@ -982,6 +982,96 @@ impl Translator {
             Err(messages) => cache::Entry::Failed(ConvertError { step: "metal compiler", code: 0, payload: messages.chars().take(2000).collect() }),
         })
     }
+
+    /// Assembles a precompiled hand-written compute override metallib (`XH_GPU_METALLIB_DIR`)
+    /// directly from the console container's metadata without invoking the DXIL-to-Metal
+    /// converter. Used when the original shader fails conversion (e.g. `UnsupportedWaveSize`)
+    /// even though a hand-written Metal kernel is bundled for it.
+    pub fn assemble_override(&self, container: &[u8], stage: Stage, metallib: Vec<u8>, entry_point: String) -> Result<MetalShader, Error> {
+        use victory_shader::emit::{ROOT_CBV_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES, USER_DATA_SPACE};
+        if stage != Stage::Compute {
+            return Err(Error::Translate(ShaderError::Unsupported { offset: 0, what: "override metallib assembly is compute-only" }));
+        }
+        let parsed = victory_shader::Container::parse(container)
+            .map_err(|_| Error::Translate(ShaderError::Unsupported { offset: 0, what: "invalid console shader container" }))?;
+        let part = parsed
+            .part(victory_shader::FourCC::DXIL)
+            .or_else(|| parsed.part(victory_shader::FourCC::ACCC))
+            .ok_or(Error::Translate(ShaderError::Unsupported { offset: 0, what: "console shader container missing DXIL/ACCC part" }))?;
+        let threads = victory_shader::native_programs(part.data)
+            .ok()
+            .and_then(|programs| {
+                programs.into_iter().find_map(|p| match p.io {
+                    victory_shader::native::StageIo::Cs(cs) => Some(cs.threads),
+                    _ => None,
+                })
+            })
+            .unwrap_or([1, 1, 1]);
+        let started = Instant::now();
+        let host = victory_shader::emit::translate(container)?;
+        let translate = started.elapsed();
+        if Stage::of(host.stage) != Some(stage) {
+            return Err(Error::StageMismatch { asked: stage, found: host.stage });
+        }
+        let root = HostRootSignature::for_shader(&host, stage, self.options.root_views);
+        let mut locations = Vec::new();
+        let mut entries = Vec::new();
+        let mut offset = 0u32;
+        let dwords = host.user_data_dwords();
+        if dwords > 0 {
+            let size = u64::from(dwords) * 4;
+            locations.push(ResourceLocation { kind: 1, space: USER_DATA_SPACE, slot: 0, top_level_offset: offset, size_bytes: size, name: String::new() });
+            entries.push(format!(r#"{{"EltOffset":{offset},"Name":"","Size":{size},"Slot":0,"Space":{USER_DATA_SPACE},"Type":"Constant"}}"#));
+            offset += dwords * 4;
+        }
+        for (kind, slots) in [(2u32, &host.root_cbvs), (3, &host.root_srvs), (4, &host.root_uavs)] {
+            for &slot in slots {
+                let ours = match kind {
+                    4 => slot == SLOT_FAULTS,
+                    _ => slot == SLOT_STRIDES || slot == SLOT_MEMORY,
+                };
+                let table = kind != 2 && self.options.root_views == RootViews::Tables && !ours;
+                let name = match (kind, table) {
+                    (_, true) => "Table",
+                    (2, _) => "CBV",
+                    (3, _) => "SRV",
+                    _ => "UAV",
+                };
+                let loc_kind = if table { 0 } else { kind };
+                locations.push(ResourceLocation { kind: loc_kind, space: ROOT_CBV_SPACE, slot: u32::from(slot), top_level_offset: offset, size_bytes: 8, name: String::new() });
+                entries.push(format!(r#"{{"EltOffset":{offset},"Name":"","Size":8,"Slot":{slot},"Space":{ROOT_CBV_SPACE},"Type":"{name}"}}"#));
+                offset += 8;
+            }
+        }
+        if !host.static_samplers.is_empty() {
+            locations.push(ResourceLocation { kind: 0, space: u32::MAX, slot: u32::MAX, top_level_offset: offset, size_bytes: 8, name: String::new() });
+            entries.push(format!(r#"{{"EltOffset":{offset},"Name":"","Size":8,"Slot":{},"Space":{},"Type":"Table"}}"#, u32::MAX, u32::MAX));
+        }
+        let reflection_json = format!(
+            r#"{{"EntryPoint":"{entry_point}","FunctionConstants":[],"NeedsFunctionConstants":false,"ShaderType":"Compute","TopLevelArgumentBuffer":[{}],"state":{{"tg_size":[{},{},{}]}}}}"#,
+            entries.join(","),
+            threads[0],
+            threads[1],
+            threads[2],
+        );
+        assemble(
+            cache::Stored {
+                stage,
+                metallib,
+                entry_point,
+                reflection_json,
+                needs_function_constants: false,
+                root_signature: root.serialize(),
+                resources: locations.clone(),
+                root_resources: locations,
+                host: HostBindings::of(&host),
+                dxil_len: 0,
+                translate_micros: translate.as_micros() as u64,
+                convert_micros: 0,
+            },
+            false,
+        )
+    }
 }
 
 /// Whether a translated program's DXIL container declares 64-bit floats (bit 0 of its

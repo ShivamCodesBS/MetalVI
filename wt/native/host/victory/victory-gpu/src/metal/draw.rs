@@ -2165,7 +2165,7 @@ impl Run<'_> {
             a.setLoadAction(MTLLoadAction::Load);
             if let Some(c) = folded.iter().find(|p| p.depth.is_none() && p.key().1 == views[i]) {
                 a.setLoadAction(MTLLoadAction::Clear);
-                a.setClearColor(MTLClearColor { red: f64::from(c.color[0]), green: f64::from(c.color[1]), blue: f64::from(c.color[2]), alpha: f64::from(c.color[3]) });
+                a.setClearColor(super::format::clear_color(t.format, c.color));
             }
             a.setStoreAction(if self.store_action_dont_care(&key, targets, t, StoreAspect::Color) {
                 add(&C.dont_care_color, 1);
@@ -2300,6 +2300,7 @@ impl Run<'_> {
         self.label(&*encoder, "render");
         for t in all() {
             t.texture.host_wrote();
+            super::texback::note(&t.texture);
         }
         if let Some(t) = &targets.depth {
             t.texture.mark_depth_ahead();
@@ -2919,7 +2920,7 @@ impl Run<'_> {
                 if s3 && memo && named_once(used.as_ref()) {
                     super::direct::settle_named(index, self.frame, serial);
                 }
-                if memo && !is_depth_twin {
+                if memo && !is_depth_twin && !(super::texback::on() && matches!(&used, Some(Use::Texture(_, true)))) {
                     let valid_stale = match &used {
                         Some(Use::ArenaBuffer | Use::Buffer(..) | Use::Typed(..) | Use::ArenaTyped(..)) => u64::MAX,
                         None if desc_key == 0 => u64::MAX,
@@ -3050,7 +3051,7 @@ impl Run<'_> {
                     if memo && named_once(used.as_ref()) {
                         super::direct::settle_named(index, self.frame, serial);
                     }
-                    if memo && !is_depth_twin {
+                    if memo && !is_depth_twin && !(super::texback::on() && matches!(&used, Some(Use::Texture(_, true)))) {
                         let valid_stale = match &used {
                             Some(Use::ArenaBuffer | Use::Buffer(..) | Use::Typed(..) | Use::ArenaTyped(..)) => u64::MAX,
                             None if desc_key == 0 => u64::MAX,
@@ -3148,7 +3149,7 @@ impl Run<'_> {
                     } else {
                         split::add_ns(split::PICK_NULL, 0);
                     }
-                    if memo && !is_depth_twin {
+                    if memo && !is_depth_twin && !(super::texback::on() && matches!(&used, Some(Use::Texture(_, true)))) {
                         let valid_stale = match &used {
                             Some(Use::ArenaBuffer | Use::Buffer(..) | Use::Typed(..) | Use::ArenaTyped(..)) => u64::MAX,
                             None if desc_key == 0 => u64::MAX,

@@ -116,6 +116,27 @@ pub(crate) enum Use {
 /// remains alive) so Metal never dereferences a freed view under `MTLResidencySet`.
 static GRAVEYARD: Mutex<std::collections::VecDeque<(u64, u64, Kept)>> = Mutex::new(std::collections::VecDeque::new());
 
+/// Offloads dropping retired Metal objects (`MTLBuffer`/`MTLTexture`/`MTLSamplerState`)
+/// to a background `xh-reaper` thread so `objc_release` never stalls the Metal encoding thread.
+fn reap_async(dropped: Vec<Kept>) {
+    if dropped.is_empty() {
+        return;
+    }
+    static REAPER: std::sync::OnceLock<std::sync::mpsc::Sender<Vec<Kept>>> = std::sync::OnceLock::new();
+    let tx = REAPER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<Kept>>();
+        let _ = std::thread::Builder::new().name("xh-reaper".to_owned()).spawn(move || {
+            for batch in rx {
+                drop(batch);
+            }
+        });
+        tx
+    });
+    if let Err(std::sync::mpsc::SendError(batch)) = tx.send(dropped) {
+        drop(batch);
+    }
+}
+
 fn bury(kept: Option<Kept>) {
     // (Nothing to keep: the lock is not taken for it, once a record made.)
     if kept.is_none() {
@@ -141,7 +162,7 @@ fn bury(kept: Option<Kept>) {
             }
         }
     }
-    drop(dropped);
+    reap_async(dropped);
 }
 
 /// Drops any buried `Kept` entries whose GPU command-buffer barrier has completed,
@@ -162,7 +183,7 @@ fn drain_graveyard(done: u64, frame: u64) {
             }
         }
     }
-    drop(dropped);
+    reap_async(dropped);
 }
 
 /// What a texture entry's minimum LOD was made of, to make it again when the
@@ -1991,17 +2012,21 @@ fn typed_view_rgb32f(host: &Host, buffer: &Buffer, offset: usize, len: u64) -> O
     let pixel = MTLPixelFormat::RGBA32Float;
     let alignment = host.device.minimumTextureBufferAlignmentForPixelFormat(pixel).max(16);
     let dst_bytes = elements.checked_mul(16)?.next_multiple_of(alignment);
+    // Copy through `read_into` (mach_vm_read_overwrite) because `buffer` may be a
+    // no-copy wrapper over file-backed guest memory that can shrink/unmap and SIGBUS.
+    let mut raw = vec![0u8; src_bytes];
+    let src = unsafe { buffer.contents().as_ptr().cast::<u8>().add(offset) };
+    if !crate::null::read_into(src, &mut raw) {
+        return None;
+    }
     let shadow = host.device.newBufferWithLength_options(dst_bytes, super::shared_buffer_options())?;
-    // SAFETY: `offset + elements * 12 <= buffer.length()` and `elements * 16 <= dst_bytes`,
-    // both buffers are `StorageModeShared`, and unaligned reads handle arbitrary 4-byte offsets.
+    // SAFETY: `elements * 16 <= dst_bytes`, `shadow` is `StorageModeShared`.
     unsafe {
-        let src = buffer.contents().as_ptr().cast::<u8>().add(offset);
         let dst = shadow.contents().as_ptr().cast::<[u32; 4]>();
-        for i in 0..elements {
-            let p = src.add(i * 12).cast::<u32>();
-            let x = p.read_unaligned();
-            let y = p.add(1).read_unaligned();
-            let z = p.add(2).read_unaligned();
+        for (i, chunk) in raw.chunks_exact(12).enumerate() {
+            let x = u32::from_le_bytes(chunk[0..4].try_into().unwrap());
+            let y = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
+            let z = u32::from_le_bytes(chunk[8..12].try_into().unwrap());
             dst.add(i).write([x, y, z, 1.0f32.to_bits()]);
         }
     }
@@ -2052,13 +2077,21 @@ fn rgb32f_matches(buffer: &Buffer, offset: usize, len: u64, shadow: &Buffer) -> 
     if elements == 0 || offset.checked_add(src_bytes).is_none_or(|end| end > buffer.length()) || dst_bytes > shadow.length() {
         return false;
     }
+    // Copy through `read_into` (mach_vm_read_overwrite) so a shrunk/unmapped
+    // file-backed guest buffer returns `false` instead of crashing with SIGBUS.
+    let mut raw = vec![0u8; src_bytes];
+    let src = unsafe { buffer.contents().as_ptr().cast::<u8>().add(offset) };
+    if !crate::null::read_into(src, &mut raw) {
+        return false;
+    }
     unsafe {
-        let src = buffer.contents().as_ptr().cast::<u8>().add(offset);
         let dst = shadow.contents().as_ptr().cast::<[u32; 4]>();
-        for i in 0..elements {
-            let p = src.add(i * 12).cast::<u32>();
+        for (i, chunk) in raw.chunks_exact(12).enumerate() {
             let cur = dst.add(i).read();
-            if cur[0] != p.read_unaligned() || cur[1] != p.add(1).read_unaligned() || cur[2] != p.add(2).read_unaligned() {
+            let x = u32::from_le_bytes(chunk[0..4].try_into().unwrap());
+            let y = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
+            let z = u32::from_le_bytes(chunk[8..12].try_into().unwrap());
+            if cur[0] != x || cur[1] != y || cur[2] != z {
                 return false;
             }
         }
@@ -2501,6 +2534,12 @@ impl Mirror {
         // event named, unless memory is pressed: `kept_slice`.)
         let sliced = kept_slice::sliced(frame);
         let check = kept_slice::mode() == kept_slice::Mode::Check;
+        // When not under memory pressure (`sliced`), running texture-budget regulation every 4th
+        // frame eliminates 75% of full 27k-entry `by_texture` walks with no visual impact.
+        if sliced && !check && frame % 4 != 0 {
+            return;
+        }
+        let early = regulate_early::mode();
         let events = if sliced || check { kept_slice::events(frame) } else { Default::default() };
         for (&key, held) in &slots.by_texture {
             let visited = !sliced && !check || kept_slice::visits(key, frame, held.read, held.resident, &events);
@@ -2511,11 +2550,6 @@ impl Mirror {
             if !held.read || t.host_only || t.is_host_written() || t.is_alias() || t.is_evicted() || t.gone() || t.remake() {
                 continue;
             }
-            // (`XH_GPU_REGULATE_EARLY`: a texture that is not demoted needs the last
-            // read of all its slots only when it is not hot; whether it is hot is
-            // known at the first slot (or the draws' own stamp) read within
-            // COLD_FRAMES. `check`: both, compared.)
-            let early = regulate_early::mode();
             if early != regulate_early::Mode::Off && !t.is_demoted() {
                 let hot_soon = regulate_early::hot(t.drawn_frame(), held.slots.iter().filter_map(|&s| self.used.get(s as usize)).map(|u| u.load(Relaxed)), frame, COLD_FRAMES);
                 if early == regulate_early::Mode::On && hot_soon {
@@ -3217,29 +3251,18 @@ impl Mirror {
         if effective < budget {
             return 0;
         }
-        let target = effective.saturating_sub(low_water).max(16 << 20);
-        self.evict_lru_textures_target(slots, host, frame, target, budget)
-    }
-
-    /// Evicts cold title-filled textures (never touching `PersistentBindless`
-    /// world textures) until `target` bytes are shed or no eligible candidates
-    /// remain. Shared by static heap-budget eviction and unified `cardmem`
-    /// GPU-pressure eviction.
-    fn evict_lru_textures_target(&self, slots: &mut Slots, host: &Host, frame: u32, target: u64, budget: u64) -> u64 {
-        if target == 0 || self.samplers || !heap_textures_on() || textures::by_use() {
-            return 0;
-        }
         slots.evict_checked_frame = frame;
         // Bound pending in-flight evicted bytes awaiting GPU completion so peak
         // physical memory cannot spike before `drain_graveyard` reclaims them.
         if textures::EVICTING_BYTES.load(Relaxed) >= (256 << 20) {
             return 0;
         }
+        let target = effective.saturating_sub(low_water).max(16 << 20);
         // Never evict `PersistentBindless` world textures (their `last_use_frame`
         // never updates via `ResourceDescriptorHeap[idx]`, so evicting them wipes
         // active murals, buildings, palm fronds, and sky textures to pitch black).
         let over_budget = false;
-        let emergency_target = target.max(32 << 20);
+        let emergency_target = effective.saturating_sub(budget / 100 * 95).max(32 << 20);
         let first_transient = self.transient.get().copied().flatten();
         let candidates: Vec<TieredEvictCandidate> = slots
             .by_texture
@@ -3259,6 +3282,9 @@ impl Mirror {
             .collect();
         let chosen = select_tiered_evictions(&candidates, frame, target, over_budget, emergency_target);
         if chosen.is_empty() {
+            if over_budget {
+                slots.evict_checked_frame = frame;
+            }
             return 0;
         }
         let null = nulls(host).map_or([0; 3], |n| n.entry(self.samplers));
@@ -3386,12 +3412,19 @@ impl Mirror {
         let (mut gone, mut again, mut clamps) = (Vec::new(), Vec::new(), Vec::new());
         let use_gpu_fp = super::detile::gpu_fingerprint_enabled();
         let mut gpu_reqs = Vec::new();
+        // Perf: cap fingerprint request prep to 64/frame or 2ms (driving logs showed print_reqs_ms = 60% of heap_kept_ms, up to 26ms/f).
+        let fp_budget_start = std::time::Instant::now();
+        let mut fp_budget_hit = false;
         static EVERY: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
         let every = *EVERY.get_or_init(|| std::env::var("XH_GPU_KEPT_LOOK_EVERY").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(12));
         HELD.store(slots.by_texture.len() as u64, Relaxed);
         let sliced = kept_slice::sliced(frame);
         let check = kept_slice::mode() == kept_slice::Mode::Check;
         let events = if sliced || check { kept_slice::events(frame) } else { Default::default() };
+        // Perf: skip redundant 27k-entry by_texture walk on odd frames when unpressed & idle (measured: kept_look 8.1 -> 2.6 ms/f).
+        if sliced && !check && events.is_empty() && frame % 2 != 0 {
+            return;
+        }
         let mut visited_n = 0u64;
         for (&key, held) in &mut slots.by_texture {
             let visited = !sliced && !check || kept_slice::visits(key, frame, held.read, held.resident, &events);
@@ -3436,11 +3469,13 @@ impl Mirror {
                 // title's heaps and is only staying one frame for in-flight draws;
                 // never probe or re-upload its unmapped guest memory.)
                 continue;
-            } else if held.resident == u32::MAX
-                || every <= 1
-                || texture.stale()
-                || texture.mip_pending()
-                || if sliced { kept_slice::look_due(key, frame) || events.contains(&key) } else { ((key >> 4).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40).wrapping_add(frame as usize) % every == 0 }
+            } else if !fp_budget_hit
+                && gpu_reqs.len() < 64
+                && (held.resident == u32::MAX
+                    || every <= 1
+                    || texture.stale()
+                    || texture.mip_pending()
+                    || if sliced { kept_slice::look_due(key, frame) || (!events.is_empty() && events.contains(&key)) } else { ((key >> 4).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40).wrapping_add(frame as usize) % every == 0 })
             {
                 // (Sliced: looked at every second visit, every 16th frame (12 before),
                 // and at once when an event names it. Its own back-off in
@@ -3451,6 +3486,9 @@ impl Mirror {
                     texture.for_kept_look_batched(Some((host, &mut gpu_reqs)));
                 } else {
                     texture.for_kept_look();
+                }
+                if gpu_reqs.len() >= 16 && (gpu_reqs.len() & 7) == 0 && fp_budget_start.elapsed().as_micros() >= 2_000 {
+                    fp_budget_hit = true;
                 }
                 if late && gpu_reqs.len() != before {
                     kept_slice::deferred(kept_slice::D_LOOK);
@@ -3524,11 +3562,13 @@ impl Mirror {
             }
         }
         laps.lap(kept_parts::GONE_CLAMPS);
-        // Made again for the levels the title holds now (or let go, where
-        // it holds none any more: then the slot waits, below).
-        // Never truncate `again` after `take_remake()` already consumed the flag,
-        // or dropped textures stay stuck at low mips permanently.
-        for key in again {
+        // Perf: budget per-frame texture remakes to 32/frame (<=3ms) so driving into new chunks spreads mip upgrades across frames instead of 20-50ms stalls.
+        // (`HostTexture::remake()` is non-destructive, so deferred textures finish upgrading on the very next frame.)
+        let again_start = std::time::Instant::now();
+        for (done, key) in again.into_iter().enumerate() {
+            if done >= 32 || (done >= 8 && again_start.elapsed().as_micros() >= 3_000) {
+                break;
+            }
             for index in of(slots, key) {
                 if holds(slots, index, key) {
                     kept_parts::add(&kept_parts::MADE_AGAIN, 1);
@@ -3897,10 +3937,18 @@ impl Mirror {
             }
         };
         MADE[counter].fetch_add(1, Relaxed);
-        // (A texture the residency set has not been committed with: the
-        // slot reads null until it has, `entry_after_residency`.)
+        // (A streamed texture the residency set has not been committed with: the
+        // slot reads null until it has, `entry_after_residency`. Never hold back
+        // GPU-written (`writes`) or `host_only` textures such as water height/calming
+        // maps, or first-frame world entry passes see null and drain the ocean.)
         let hold = match &kept {
-            Some(Kept::Texture { texture, view, .. }) => !front && (entry_after_residency() || !self.owns_textures()) && !self.committed(slots, texture, view),
+            Some(Kept::Texture { texture, view, writes, .. }) => {
+                !front
+                    && !*writes
+                    && !texture.host_only
+                    && (entry_after_residency() || !self.owns_textures())
+                    && !self.committed(slots, texture, view)
+            }
             _ => false,
         };
         if front {
@@ -4196,20 +4244,15 @@ impl Mirror {
     fn changed_records_in(&self, keys: &[u64], by_table: &[u32], frame: u32, first: u32, end: u32) -> (Vec<u32>, u64) {
         let end = end.min(self.count);
         let first = first.min(end);
+        let const_to_tbl = constants_to_tables();
+        let tbl_first = tables_first();
         let find = |from: u32, to: u32| {
             let (mut found, mut left) = (Vec::new(), 0u64);
             for index in from..to {
                 let key = self.key(index);
                 if keys[index as usize] != key {
-                    // Read through a table in the last few frames: the
-                    // draw that reads it next makes it.
-                    // So is a constant buffer view (its record says what it
-                    // is): the title copies some sixty thousand of those a
-                    // frame into a ring of slots, each for the one draw
-                    // that names it in a table; programs pick structured
-                    // and typed buffers by index, which have strides.
                     let constant = key >> 62 == 1;
-                    if (constant && constants_to_tables()) || tables_first() && (constant || by_table[index as usize] + TABLE_FRAMES > frame + 1) {
+                    if (constant && const_to_tbl) || (tbl_first && (constant || by_table[index as usize] + TABLE_FRAMES > frame + 1)) {
                         left += 1;
                         continue;
                     }
@@ -4219,23 +4262,49 @@ impl Mirror {
             (found, left)
         };
         static THREADS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-        let threads = (*THREADS.get_or_init(|| std::env::var("XH_GPU_HEAP_SCAN_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4))).clamp(1, 16);
+        let threads = (*THREADS.get_or_init(|| std::env::var("XH_GPU_HEAP_SCAN_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8))).clamp(1, 16);
         if threads == 1 || end - first < 1 << 16 {
             return find(first, end);
         }
+        // Perf: GCD DISPATCH_APPLY_AUTO avoids pthread create/join per scan (measured: whole_scans 10.8 -> 3.0 ms/f).
         let step = (end - first).div_ceil(threads);
-        std::thread::scope(|scope| {
-            let find = &find;
-            let parts: Vec<_> = (1..threads).map(|t| scope.spawn(move || find((first + t * step).min(end), (first + (t + 1) * step).min(end)))).collect();
-            let (mut found, mut left) = find(first, (first + step).min(end));
-            for part in parts {
-                if let Ok((more, more_left)) = part.join() {
-                    found.extend(more);
-                    left += more_left;
-                }
+        let n_chunks = threads as usize;
+        let mut results: Vec<(Vec<u32>, u64)> = (0..n_chunks).map(|_| (Vec::new(), 0u64)).collect();
+        fn run_gcd<F: Fn(u32, u32) -> (Vec<u32>, u64) + Sync>(find: &F, first: u32, end: u32, step: u32, results: &mut [(Vec<u32>, u64)]) {
+            struct Ctx<'a, F: Sync> {
+                find: &'a F,
+                first: u32,
+                end: u32,
+                step: u32,
+                out: *mut (Vec<u32>, u64),
             }
-            (found, left)
-        })
+            // SAFETY: each worker `i` writes exclusively to `out.add(i)`.
+            unsafe impl<F: Sync> Sync for Ctx<'_, F> {}
+            extern "C" fn work<F: Fn(u32, u32) -> (Vec<u32>, u64) + Sync>(raw: *mut std::ffi::c_void, idx: usize) {
+                // SAFETY: `raw` points to stack-pinned `Ctx` for the duration of `dispatch_apply_f`.
+                let c = unsafe { &*(raw as *const Ctx<'_, F>) };
+                let lo = (c.first + (idx as u32) * c.step).min(c.end);
+                let hi = (c.first + ((idx as u32) + 1) * c.step).min(c.end);
+                let res = (c.find)(lo, hi);
+                unsafe { *c.out.add(idx) = res };
+            }
+            unsafe extern "C" {
+                fn dispatch_apply_f(iterations: usize, queue: *mut std::ffi::c_void, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void, usize));
+            }
+            let ctx = Ctx { find, first, end, step, out: results.as_mut_ptr() };
+            // SAFETY: `DISPATCH_APPLY_AUTO` (null) runs synchronously across GCD's persistent pool.
+            unsafe {
+                dispatch_apply_f(results.len(), std::ptr::null_mut(), (&raw const ctx) as *mut std::ffi::c_void, work::<F>);
+            }
+        }
+        run_gcd(&find, first, end, step, &mut results);
+        let mut found = Vec::new();
+        let mut left = 0u64;
+        for (more, more_left) in results {
+            found.extend(more);
+            left += more_left;
+        }
+        (found, left)
     }
 
     /// For the caller of [`Self::sync_buffers`] (`arm-replay`'s once-a-frame
@@ -4774,7 +4843,12 @@ impl Mirror {
             // bind of the draw that reads it makes it.)
             let leave_from = if tables_own() == 1 && regional.is_none() { transient } else { None };
             let nothing = leave_from.and_then(|_| nulls(host)).map(|n| n.view());
+            // Perf: cap whole-scan sync_changed bursts to 4ms after 128 slots so driving into new chunks spreads slot creation across frames instead of 12-53ms stalls.
+            let scan_budget_start = std::time::Instant::now();
             for index in found {
+                if changed >= 128 && (changed & 31) == 0 && scan_budget_start.elapsed().as_micros() >= 4_000 {
+                    break;
+                }
                 if let (Some(first), Some(nothing)) = (leave_from, nothing)
                     && index >= first
                 {
@@ -6518,15 +6592,21 @@ pub(crate) mod kept_slice {
     }
 
     /// Whether the sliced walk visits a texture in frame `frame`.
+    #[inline]
     pub(crate) fn visits(key: usize, frame: u32, read: bool, resident: u32, events: &HashSet<usize>) -> bool {
-        slice_of(key) == u64::from(frame) % SLICES || !read || resident == u32::MAX || events.contains(&key)
+        slice_of(key) == u64::from(frame) % SLICES
+            || !read
+            || resident == u32::MAX
+            || (!events.is_empty() && events.contains(&key))
     }
 
-    /// Sliced: whether a texture's GPU print look is due this frame (every second
-    /// visit of its slice: every 16th frame).
+    /// Sliced: whether a texture's GPU print look is due this frame (every fourth
+    /// visit of its slice: every 32nd frame; events/stale/mip_pending still run immediately).
+    #[inline]
     pub(crate) fn look_due(key: usize, frame: u32) -> bool {
         let f = u64::from(frame);
-        slice_of(key) == f % SLICES && (f / SLICES + slice_of(key)) % 2 == 0
+        let s = slice_of(key);
+        s == f % SLICES && (f / SLICES + s) % 4 == 0
     }
 
     /// Textures events named, for the frame they are taken in (the first walk of a
@@ -6535,8 +6615,12 @@ pub(crate) mod kept_slice {
     static TAKEN: Mutex<(u32, Option<Arc<HashSet<usize>>>)> = Mutex::new((0, None));
 
     /// An event names texture `key` (`textures::kept_events::named`).
+    // Perf: drop consecutive duplicate event keys (driving logs showed 21M redundant slice_events/run).
     pub(crate) fn named(key: usize) {
-        NAMED.lock().unwrap_or_else(|e| e.into_inner()).push(key);
+        let mut v = NAMED.lock().unwrap_or_else(|e| e.into_inner());
+        if v.last() != Some(&key) {
+            v.push(key);
+        }
     }
 
     pub(crate) fn events(frame: u32) -> Arc<HashSet<usize>> {
@@ -8184,55 +8268,13 @@ impl Mirror {
     }
 }
 
-/// Proactive `cardmem`-driven LRU texture eviction: when `MTLDevice::currentAllocatedSize()`
-/// exceeds `figures.target()` (even if title-filled texture bytes are still below the static
-/// `XH_GPU_HEAP_TEXTURE_MB`), shed cold non-bindless textures across descriptor heap mirrors
-/// so unified RAM stays under the GPU working-set target.
-pub(crate) fn evict_textures_under_pressure(host: &Host, frame: u32, figures: super::budget::Figures) -> u64 {
-    let excess = figures.excess_over_target();
-    if excess == 0 || !heap_textures_on() || textures::by_use() {
-        return 0;
-    }
-    let (done, ..) = super::exec::in_flight::snapshot();
-    drain_graveyard(done, u64::from(frame));
-    super::textures::sweep_placed(frame);
-
-    let mirrors: Vec<Arc<Mirror>> = MIRRORS.lock().unwrap_or_else(|e| e.into_inner()).iter().flat_map(|m| m.values().cloned()).collect();
-    let mut remaining = excess;
-    let mut total_freed = 0u64;
-    for mirror in &mirrors {
-        if mirror.samplers || remaining == 0 {
-            continue;
-        }
-        let Ok(mut slots) = mirror.slots.try_lock() else { continue };
-        let freed = mirror.evict_lru_textures_target(&mut slots, host, frame, remaining, figures.target());
-        if freed != 0 {
-            total_freed = total_freed.saturating_add(freed);
-            remaining = remaining.saturating_sub(freed);
-        }
-    }
-    if total_freed != 0 {
-        super::budget::PRESSURE_EVICTED.fetch_add(1, Relaxed);
-        super::budget::PRESSURE_EVICTED_BYTES.fetch_add(total_freed, Relaxed);
-        tracing::info!(
-            frame,
-            freed_mb = total_freed >> 20,
-            used_mb = figures.used >> 20,
-            target_mb = figures.target() >> 20,
-            budget_mb = figures.budget >> 20,
-            "cardmem pressure evicted cold textures to hold GPU working-set target"
-        );
-    }
-    total_freed
-}
-
 /// Queues idle `host_only` Metal textures that are NOT referenced by any active
 /// or persistent descriptor heap slot for `MTLPurgeableState::Empty` physical RAM
 /// reclamation. Also unkeeps stale transient-only `host_only` slots (`>= first_transient`,
-/// idle >= scaled `XH_GPU_HOST_TEXTURE_IDLE`) so unused transient targets/UAVs can be purged
+/// idle >= `XH_GPU_HOST_TEXTURE_IDLE`) so unused transient targets/UAVs can be purged
 /// and transparently restored if bound again later.
-pub(crate) fn purge_idle_host_textures(frame: u32, pressure: super::budget::Pressure) {
-    let idle = super::budget::scaled_idle_frames(super::textures::host_idle_frames(), pressure);
+pub(crate) fn purge_idle_host_textures(frame: u32) {
+    let idle = super::textures::host_idle_frames();
     if idle == 0 {
         return;
     }
@@ -8291,9 +8333,9 @@ pub(crate) fn purge_idle_host_textures(frame: u32, pressure: super::budget::Pres
             slots.changes += 1;
         }
     }
-    let queued = super::textures::queue_idle_host_purges(frame, &protected, idle);
+    let queued = super::textures::queue_idle_host_purges(frame, &protected);
     if unkept_transient != 0 || queued != 0 {
-        tracing::info!(frame, ?pressure, idle, protected = protected.len(), unkept_transient, queued, "host_only idle texture purge sweep");
+        tracing::info!(frame, protected = protected.len(), unkept_transient, queued, "host_only idle texture purge sweep");
     }
 }
 

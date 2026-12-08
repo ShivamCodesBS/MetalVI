@@ -162,9 +162,10 @@ fn next_frame(data: &[u8], start: usize, end: usize) -> Option<usize> {
         let mut cursor = Cursor { data, pos: at };
         let bits = cursor.bits(LENGTH_BITS)? as usize;
         // The same rule as `read_frame`: a length that does not cover its own
-        // field is not a frame. A zero length would never move `at`, so a
-        // damaged packet would loop here for good.
-        if bits <= LENGTH_BITS as usize {
+        // field is not a frame, and `0x7fff` is the end-of-packet sentinel
+        // (ported from CNF-larp 4869b47). A zero length would never move `at`,
+        // so a damaged packet would loop here for good.
+        if bits <= LENGTH_BITS as usize || bits == 0x7fff {
             return None;
         }
         at += bits;

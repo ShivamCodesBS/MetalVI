@@ -234,6 +234,7 @@ static TraceHit trace_first_accepted(instance_acceleration_structure tlas, const
     // (No t can be tmin <= t < tmax: the loop accepts nothing.)
     if (!(tmax > tmin)) return h;
     intersection_params p;
+    p.assume_geometry_type(geometry_type::triangle);
     p.set_triangle_cull_mode(triangle_cull_mode::back);
     p.accept_any_intersection(true);
     intersection_query<instancing, triangle_data> q;
@@ -330,6 +331,7 @@ static bool leak_plug_trace(instance_acceleration_structure t357, float3 P, floa
                       fma(-lmul(Qz, pull), r, Qz));              // v33 @0x924, v32 @0x928
     float3 dir = float3(0.0f - L.x, 0.0f - L.y, 0.0f - L.z);    // s61 (0x544/0x5d4), v63 (0x50c), s60 (0x514/0x5ec): -L, unnormalised
     intersection_params p;
+    p.assume_geometry_type(geometry_type::triangle);
     p.set_triangle_cull_mode(triangle_cull_mode::none);
     p.accept_any_intersection(true);
     intersection_query<instancing, triangle_data> q;

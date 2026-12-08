@@ -66,7 +66,7 @@ enum Kinds {
 fn kinds() -> &'static Kinds {
     static KINDS: OnceLock<Kinds> = OnceLock::new();
     KINDS.get_or_init(|| {
-        const DEFAULT: &str = "256x256f41,256x256f16,64x64f16,128x128f36";
+        const DEFAULT: &str = "256x256f41,256x256f39,256x256f16,256x256f15,128x128f41,128x128f39,128x128f36,128x128f33,64x64f41,64x64f39,64x64f16,64x64f15";
         let spec = std::env::var("XH_GPU_TEXTURE_BACK").unwrap_or_default();
         let spec = spec.trim();
         let kinds = match spec {

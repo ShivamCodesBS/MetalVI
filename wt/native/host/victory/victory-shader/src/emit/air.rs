@@ -160,7 +160,10 @@ fn pack_stage_slots(elements: &[SigElement], filter_used: bool) -> (Vec<StageSlo
     for (r, es) in by_row {
         let first_float = es[0].1.comp == 9;
         let first_half = es[0].1.half;
-        let uniform = es.iter().all(|(_, e)| (e.comp == 9) == first_float && e.half == first_half);
+        let first_interp = es[0].1.interp;
+        let uniform = es
+            .iter()
+            .all(|(_, e)| (e.comp == 9) == first_float && e.half == first_half && e.interp == first_interp);
         if uniform {
             let is_signed = !first_float && es.iter().any(|(_, e)| e.comp == 4);
             let cols = es
@@ -1472,7 +1475,15 @@ impl<'a> Em<'a> {
             Op::Phi(_) => Ok(()),
             Op::Bin(op, x, y) => {
                 let ty = self.tname(inst.ty)?;
-                let name = match (op, ty == "float") {
+                let is_f32 = ty == "float";
+                let fast = is_f32 && super::lower::host_rdna() != 0;
+                let name = match (op, is_f32) {
+                    // Use `nsz contract reassoc` (FMA fusion + reassociation) without `nnan`/`ninf`
+                    // so shader NaN/Inf guards and skinned character/cloth shading stay intact.
+                    (Bin::Add, true) if fast => "fadd nsz contract reassoc",
+                    (Bin::Sub, true) if fast => "fsub nsz contract reassoc",
+                    (Bin::Mul, true) if fast => "fmul nsz contract reassoc",
+                    (Bin::SDiv, true) => "fdiv",
                     (Bin::Add, true) => "fadd",
                     (Bin::Sub, true) => "fsub",
                     (Bin::Mul, true) => "fmul",
@@ -1538,6 +1549,8 @@ impl<'a> Em<'a> {
                     pred::SLE => ("icmp", "sle"),
                     _ => return Err("a comparison the AIR emitter does not know"),
                 };
+                // Never emit `fcmp fast`: `nnan`/`ninf` constant-folds `fcmp uno` (`isnan`) to false
+                // and `fcmp ord` to true, breaking NaN guards and causing black blotches on skinned meshes.
                 self.line(&format!("%v{i} = {kind} {name} {}, {}", self.tv(*x)?, self.val(*y)));
                 Ok(())
             }
@@ -2444,7 +2457,8 @@ impl<'a> Em<'a> {
                         }
                         17..=19 if !depth => {
                             depth = true;
-                            let how = ["any", "greater", "less"][usize::from(e.kind) - 17];
+                            // DXIL SemanticKind: 17 = Depth, 18 = DepthLessEqual, 19 = DepthGreaterEqual.
+                            let how = ["any", "less", "greater"][usize::from(e.kind) - 17];
                             outputs.push(format!(r#"!{{!"air.depth", !"air.depth_qualifier", !"air.{how}", {}}}"#, named("float", "depth")));
                             ret_types.push("float".to_owned());
                             ret_fields.push(RetField::Element(id, 1, "float"));
@@ -2846,5 +2860,55 @@ mod tests {
             let &(slot_idx, _) = mmap.get(&id).expect("mixed element mapped");
             assert_eq!(mslots[slot_idx].name, format!("row{}", e.row.unwrap()));
         }
+    }
+
+    #[test]
+    fn conservative_depth_qualifiers_match_dxil_semantic_kinds() {
+        for (kind, expected_air, expected_msl) in [
+            (17u8, r#"!"air.depth_qualifier", !"air.any""#, "[[depth(any)]]"),
+            (18u8, r#"!"air.depth_qualifier", !"air.less""#, "[[depth(less)]]"),
+            (19u8, r#"!"air.depth_qualifier", !"air.greater""#, "[[depth(greater)]]"),
+        ] {
+            let mut s = Shader::new(true);
+            s.outputs.push(SigElement {
+                name: "SV_Depth".into(),
+                index: 0,
+                kind,
+                comp: 9,
+                interp: 0,
+                row: None,
+                col: 0,
+                cols: 1,
+                usage: 1,
+                half: false,
+            });
+            s.m.terminate(s.entry, Term::Ret);
+            let cfg = MslConfig::default();
+            let air_out = emit(&s, &cfg).expect("AIR emit succeeds");
+            assert!(
+                air_out.source.contains(expected_air),
+                "AIR kind {kind} should emit {expected_air}, got:\n{}",
+                air_out.source
+            );
+            let msl_out = crate::emit::msl::emit(&s, &cfg).expect("MSL emit succeeds");
+            assert!(
+                msl_out.source.contains(expected_msl),
+                "MSL kind {kind} should emit {expected_msl}, got:\n{}",
+                msl_out.source
+            );
+        }
+    }
+
+    #[test]
+    fn pack_stage_slots_does_not_merge_mismatched_interpolation_modes() {
+        let mut a = mk_elem(1, 0, 2, 9, false);
+        a.interp = 1; // nointerpolation (flat)
+        let mut b = mk_elem(1, 2, 2, 9, false);
+        b.interp = 2; // linear (perspective)
+        let elems = vec![a, b];
+        let (slots, map) = pack_stage_slots(&elems, false);
+        assert_eq!(slots.len(), 2, "same-row elements with different interp modes must stay separate");
+        assert_eq!(slots[map[&0].0].interp, 1);
+        assert_eq!(slots[map[&1].0].interp, 2);
     }
 }

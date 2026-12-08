@@ -1482,6 +1482,16 @@ mod mac {
         if unsafe { CGEventSourceKeyState(SESSION, 0x4C) } && !down.contains(&0x0D) {
             down.push(0x0D);
         }
+        // When an interactive Capri HUD (`F8` or `F10`) is open, mask navigation keys
+        // so arrows/Enter/Esc/Delete don't trigger in-game phone/menus/actions.
+        if xenora_host::world_control::is_hud_menu_open() {
+            down.retain(|vk| {
+                !matches!(
+                    *vk,
+                    0x08 | 0x0D | 0x1B | 0x25 | 0x26 | 0x27 | 0x28 | 0x2E | 0x77 | 0x78 | 0x79
+                )
+            });
+        }
         down
     }
 
@@ -1559,7 +1569,11 @@ mod mac {
             if !sys_misc::mouse_captured() {
                 return PadState::default();
             }
-            self.look.read(sys_misc::take_mouse_motion(), Instant::now())
+            let delta = sys_misc::take_mouse_motion();
+            if xenora_host::mouse_camera::camera_live() {
+                return self.look.read((0.0, 0.0), Instant::now());
+            }
+            self.look.read(delta, Instant::now())
         }
     }
 }

@@ -180,6 +180,7 @@ pub const MOUSE_RIGHT: u8 = 2;
 pub const MOUSE_MIDDLE: u8 = 4;
 
 pub fn add_mouse_motion(dx: f64, dy: f64) {
+    crate::mouse_camera::add_motion(dx, dy);
     if let Ok(mut m) = MOUSE_MOTION.lock() {
         m.0 += dx;
         m.1 += dy;
@@ -209,6 +210,7 @@ pub fn set_mouse_captured(captured: bool) {
     MOUSE_CAPTURED.store(captured, std::sync::atomic::Ordering::Relaxed);
     if !captured {
         MOUSE_BUTTONS.store(0, std::sync::atomic::Ordering::Relaxed);
+        crate::mouse_camera::clear_motion();
         take_mouse_motion();
     }
 }

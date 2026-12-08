@@ -66,7 +66,7 @@ fn compile(host: &Host) -> Option<Retained<ProtocolObject<dyn MTLComputePipeline
         }
     };
     let func = lib.newFunctionWithName(&NSString::from_str("cs_collision_raytraced"))?;
-    match host.device.newComputePipelineStateWithFunction_error(&func) {
+    match super::rt_common::make_compute_pipeline(host, &func, GROUP) {
         Ok(p) => Some(p),
         Err(e) => {
             eprintln!("[xhost] rt-metal: no pipeline of the collision kernel: {}", e.localizedDescription());

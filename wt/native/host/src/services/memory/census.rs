@@ -642,19 +642,19 @@ fn name_slot(key: &[u8]) -> usize {
 }
 
 /// The counting allocator over the system's.
-pub struct Counting;
+pub struct Counting<A = System>(pub A);
 
 fn prefix(layout: Layout) -> usize {
     layout.align().max(16)
 }
 
-// SAFETY: every block handed out is the system's block moved on by `prefix`, which
+// SAFETY: every block handed out is `self.0`'s block moved on by `prefix`, which
 // keeps the alignment asked for; the prefix's last word holds the class.
-unsafe impl GlobalAlloc for Counting {
+unsafe impl<A: GlobalAlloc> GlobalAlloc for Counting<A> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let pre = prefix(layout);
         let Ok(outer) = Layout::from_size_align(layout.size() + pre, layout.align().max(16)) else { return std::ptr::null_mut() };
-        let base = unsafe { System.alloc(outer) };
+        let base = unsafe { self.0.alloc(outer) };
         if base.is_null() {
             return base;
         }
@@ -674,7 +674,7 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         let pre = prefix(layout);
         let Ok(outer) = Layout::from_size_align(layout.size() + pre, layout.align().max(16)) else { return std::ptr::null_mut() };
-        let base = unsafe { System.alloc_zeroed(outer) };
+        let base = unsafe { self.0.alloc_zeroed(outer) };
         if base.is_null() {
             return base;
         }
@@ -692,7 +692,7 @@ unsafe impl GlobalAlloc for Counting {
         unsafe {
             let c = ptr.sub(8).cast::<u64>().read() as usize % CLASSES;
             HELD[c].fetch_sub(layout.size() as i64, Relaxed);
-            System.dealloc(ptr.sub(pre), Layout::from_size_align_unchecked(layout.size() + pre, layout.align().max(16)));
+            self.0.dealloc(ptr.sub(pre), Layout::from_size_align_unchecked(layout.size() + pre, layout.align().max(16)));
         }
     }
 
@@ -701,7 +701,7 @@ unsafe impl GlobalAlloc for Counting {
         unsafe {
             let c = ptr.sub(8).cast::<u64>().read() as usize % CLASSES;
             let outer = Layout::from_size_align_unchecked(layout.size() + pre, layout.align().max(16));
-            let base = System.realloc(ptr.sub(pre), outer, new_size + pre);
+            let base = self.0.realloc(ptr.sub(pre), outer, new_size + pre);
             if base.is_null() {
                 return base;
             }

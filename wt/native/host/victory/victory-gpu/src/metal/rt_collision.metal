@@ -283,6 +283,7 @@ static Hit trace(instance_acceleration_structure tlas, const device InstanceMeta
     // (Nothing lies in [0, ext) for ext <= 0; ext is never NaN after the setup's fallback.)
     if (!(ext > 0.0f)) return h;
     intersection_params p;
+    p.assume_geometry_type(geometry_type::triangle);
     p.set_triangle_cull_mode(triangle_cull_mode::none);
     intersection_query<instancing, triangle_data> q;
     q.reset(ray(O, D, 0.0f, ext), tlas, mask, p);

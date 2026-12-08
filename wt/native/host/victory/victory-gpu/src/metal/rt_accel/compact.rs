@@ -109,7 +109,7 @@ pub(crate) fn mode() -> Mode {
     }
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let raw = std::env::var("XH_GPU_RT_COMPACT").unwrap_or_default();
+        let raw = std::env::var("XH_GPU_RT_COMPACT").unwrap_or_else(|_| "static".to_owned());
         match parse_mode(&raw) {
             Some(Mode::Off) => Mode::Off,
             Some(m) => {

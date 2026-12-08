@@ -510,11 +510,29 @@ fn level_bytes(format: &Format, (width, height, depth, slices, mips): (u32, u32,
     sum * u64::from(slices)
 }
 
+/// `XH_GPU_TEXTURE_DETAIL` (`0` = full, `1` = 1 mip level coarser, `2` = 2 levels coarser;
+/// ported from Doomsday / CNF-larp `TEXTURE_DETAIL`). Only applies to BC-compressed art textures.
+fn texture_detail_levels() -> u32 {
+    static LEVELS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *LEVELS.get_or_init(|| {
+        std::env::var("XH_GPU_TEXTURE_DETAIL")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(0)
+            .min(2)
+    })
+}
+
 /// Levels to leave out for a cap of `max` texels (0: none) and of `kib`
 /// KiB (0: none).
 fn skip_for(format: &Format, shape: (u32, u32, u32, u32, u32), max: u32, kib: u64) -> u32 {
+    // Only skip leading mips on BC-compressed art textures; uncompressed float/uint data
+    // textures (e.g. ocean bathymetry, heightfields, water masks) may be indexed by exact coords.
+    if format.class != super::format::Class::Block {
+        return 0;
+    }
     let (width, height, _, _, mips) = shape;
-    let mut skip = 0;
+    let mut skip = texture_detail_levels().min(mips.saturating_sub(1));
     while skip + 1 < mips && ((max != 0 && (width.max(height) >> skip) > max) || (kib != 0 && level_bytes(format, shape, skip) > kib << 10)) {
         skip += 1;
     }
@@ -1144,65 +1162,26 @@ pub(crate) fn heaps_in_set_each(keys: &[usize]) -> (Vec<bool>, usize, usize) {
     }
 }
 
-/// Pure selection policy for [`trim_empty_heaps`] (ported from `larp-amd`'s
-/// `heaps.rs` 1-spare-per-kind hysteresis).
-///
-/// Each item in `slots` is `(bucket, is_empty, last_alloc_frame)`.
-/// Returns the indices of empty heaps to retire, keeping up to `spares_per_bucket`
-/// most-recently-allocated empty heaps per bucket warm to prevent create/destroy
-/// and `MTLResidencySet::commit()` thrashing at bucket boundaries.
-fn select_empty_heaps_to_retire(slots: &[(u8, bool, u64)], frame: u64, min_idle: u64, spares_per_bucket: usize) -> Vec<usize> {
-    let mut by_bucket: [Vec<(usize, u64)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-    for (idx, &(bucket, is_empty, last_alloc_frame)) in slots.iter().enumerate() {
-        if !is_empty || frame.saturating_sub(last_alloc_frame) < min_idle {
-            continue;
-        }
-        if let Some(list) = by_bucket.get_mut(bucket as usize) {
-            list.push((idx, last_alloc_frame));
-        }
-    }
-    let mut retire = Vec::new();
-    for list in &mut by_bucket {
-        if list.len() <= spares_per_bucket {
-            continue;
-        }
-        // Keep the newest `spares_per_bucket` empty heaps; retire the oldest ones.
-        list.sort_by_key(|&(idx, last_alloc)| (std::cmp::Reverse(last_alloc), idx));
-        for &(idx, _) in &list[spares_per_bucket..] {
-            retire.push(idx);
-        }
-    }
-    retire.sort_unstable();
-    retire
-}
-
-/// Retires completely empty `MTLHeap`s back to macOS, keeping 1 warm spare per
-/// size bucket under normal pressure (`larp-amd` `heaps.rs` hysteresis) and
-/// reclaiming all empty heaps immediately under `High`/`Critical` GPU pressure.
-pub(crate) fn trim_empty_heaps(frame: u64, pressure: super::budget::Pressure) {
+/// Retires completely empty `MTLHeap`s (unused for >= 30 frames) back to macOS.
+pub(crate) fn trim_empty_heaps(frame: u64) {
     let Ok(mut pool) = TEX_HEAPS.try_lock() else { return };
     if pool.heaps.is_empty() {
         return;
     }
-    let min_idle = match pressure {
-        super::budget::Pressure::Normal => 15,
-        super::budget::Pressure::High | super::budget::Pressure::Critical => 4,
-    };
-    let spares = super::budget::spare_empty_heaps_per_bucket(pressure);
-    let snapshot: Vec<(u8, bool, u64)> = pool
-        .heaps
-        .iter()
-        .map(|s| (s.bucket, s.heap.0.usedSize() == 0, s.last_alloc_frame))
-        .collect();
-    let retire_indices = select_empty_heaps_to_retire(&snapshot, frame, min_idle, spares);
-    if retire_indices.is_empty() {
-        return;
-    }
     let (_done, _last, barrier, _unfinished) = super::exec::in_flight::snapshot();
-    let mut retired = Vec::with_capacity(retire_indices.len());
-    // Remove in descending index order so `swap_remove` never invalidates earlier indices.
-    for idx in retire_indices.into_iter().rev() {
-        retired.push(pool.heaps.swap_remove(idx));
+    let mut retired = Vec::new();
+    let mut i = 0;
+    while i < pool.heaps.len() {
+        let empty = pool.heaps[i].heap.0.usedSize() == 0
+            && frame.saturating_sub(pool.heaps[i].last_alloc_frame) >= 15;
+        if empty {
+            retired.push(pool.heaps.swap_remove(i));
+        } else {
+            i += 1;
+        }
+    }
+    if retired.is_empty() {
+        return;
     }
     let count = retired.len() as u64;
     let reclaimed_bytes: u64 = retired.iter().map(|s| s.size as u64).sum();
@@ -1225,7 +1204,7 @@ pub(crate) fn trim_empty_heaps(frame: u64, pressure: super::budget::Pressure) {
         super::exec::let_go_later(retired);
     }
     TEX_HEAP_RECLAIMED.fetch_add(count, Relaxed);
-    tracing::info!(frame, heaps_reclaimed = count, mb = reclaimed_bytes >> 20, ?pressure, spares_kept = spares, "reclaimed empty title-filled MTLHeaps");
+    tracing::info!(frame, heaps_reclaimed = count, mb = reclaimed_bytes >> 20, "reclaimed empty title-filled MTLHeaps");
 }
 
 /// Allocation count and MiB held in `TextureHeapPool`'s residency set.
@@ -1367,8 +1346,8 @@ pub(crate) fn host_idle_frames() -> u32 {
 /// reclamation once all in-flight command buffers finish.
 /// `protected` holds `Arc::as_ptr` addresses of textures currently referenced by
 /// any descriptor heap mirror (never purges textures still bound in a heap).
-/// `idle` is the pressure-scaled idle frame threshold (`0` disables).
-pub(crate) fn queue_idle_host_purges(frame: u32, protected: &HashSet<usize>, idle: u32) -> u64 {
+pub(crate) fn queue_idle_host_purges(frame: u32, protected: &HashSet<usize>) -> u64 {
+    let idle = host_idle_frames();
     if idle == 0 {
         return 0;
     }
@@ -5820,38 +5799,5 @@ pub(crate) mod kept_events {
         if super::super::heaps::kept_slice::mode() != super::super::heaps::kept_slice::Mode::Off {
             super::super::heaps::kept_slice::named(t as *const HostTexture as usize);
         }
-    }
-}
-
-#[cfg(test)]
-mod empty_heap_hysteresis_tests {
-    use super::select_empty_heaps_to_retire;
-
-    #[test]
-    fn keeps_one_newest_empty_spare_per_bucket_at_normal_pressure() {
-        // (bucket, is_empty, last_alloc_frame)
-        let slots = [
-            (0, true, 10),  // bucket 0 oldest empty -> retire
-            (0, true, 40),  // bucket 0 newest empty -> keep as spare
-            (0, false, 5),  // bucket 0 in use -> never retire
-            (1, true, 20),  // bucket 1 sole empty -> keep as spare
-            (2, true, 12),  // bucket 2 oldest empty -> retire
-            (2, true, 30),  // bucket 2 mid empty -> retire
-            (2, true, 50),  // bucket 2 newest empty -> keep as spare
-            (2, true, 95),  // bucket 2 too recent (< 15 idle at frame 100) -> skip
-        ];
-        assert_eq!(select_empty_heaps_to_retire(&slots, 100, 15, 1), vec![0, 4, 5]);
-    }
-
-    #[test]
-    fn releases_all_empty_heaps_under_pressure() {
-        let slots = [
-            (0, true, 10),
-            (0, true, 40),
-            (0, false, 5),
-            (1, true, 20),
-            (2, true, 97), // only 3 frames idle (< 4) -> skip
-        ];
-        assert_eq!(select_empty_heaps_to_retire(&slots, 100, 4, 0), vec![0, 1, 3]);
     }
 }

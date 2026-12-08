@@ -58,37 +58,16 @@ struct List {
     fresh: Mutex<Vec<(u64, Entry)>>,
 }
 
-/// Resolves the persistent drawn-pipelines list path:
-/// - `"0" | "off" | "false"` -> disabled (`None`)
-/// - unset, empty, or `"1" | "on" | "true"` -> `<XH_SHADER_METAL_CACHE>/drawn-pipelines.list`
-///   (falling back to `<XH_STATE_DIR>/drawn-pipelines.list`)
-/// - any other value -> used as an explicit file path.
-fn resolve_list_path(raw: Option<&str>, cache_dir: Option<&std::path::Path>, state_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    match raw.map(str::trim) {
-        Some("0" | "off" | "false") => None,
-        None | Some("" | "1" | "on" | "true") => {
-            let base = cache_dir.unwrap_or(state_dir);
-            Some(base.join("drawn-pipelines.list"))
-        }
-        Some(explicit) => Some(std::path::PathBuf::from(explicit)),
-    }
-}
-
 fn list() -> Option<&'static List> {
     static LIST: OnceLock<Option<List>> = OnceLock::new();
     static WRITER: std::sync::Once = std::sync::Once::new();
     let list = LIST
         .get_or_init(|| {
-            if cfg!(test) {
-                return None;
-            }
-            let raw = std::env::var("XH_GPU_DRAWN_LIST").ok();
-            let cache_dir = std::env::var_os("XH_SHADER_METAL_CACHE").map(std::path::PathBuf::from);
-            let path = resolve_list_path(raw.as_deref(), cache_dir.as_deref(), &xenora_host::paths::state_dir())?;
+            let path = std::path::PathBuf::from(std::env::var("XH_GPU_DRAWN_LIST").ok().filter(|p| !p.trim().is_empty())?);
             let known = std::fs::read_to_string(&path).map(|text| parse(&text)).unwrap_or_default();
             let entries: usize = known.values().map(Vec::len).sum();
             LISTED.store(entries as u64, Relaxed);
-            tracing::info!(path = %path.display(), pipelines = known.len(), entries, "XH_GPU_DRAWN_LIST: prewarming pipelines from earlier runs ahead of first draw");
+            tracing::info!(path = %path.display(), pipelines = known.len(), entries, "XH_GPU_DRAWN_LIST: the pipelines drawn with in earlier runs are made ahead of their first draw");
             Some(List { path, known: Mutex::new(known), fresh: Mutex::new(Vec::new()) })
         })
         .as_ref()?;
@@ -231,7 +210,7 @@ pub(crate) fn listed(key: u64) -> Vec<Entry> {
     }
     static CAP: OnceLock<u64> = OnceLock::new();
     static TAKEN: AtomicU64 = AtomicU64::new(0);
-    let cap = *CAP.get_or_init(|| std::env::var("XH_GPU_DRAWN_PREBUILD_MAX").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(10_000));
+    let cap = *CAP.get_or_init(|| std::env::var("XH_GPU_DRAWN_PREBUILD_MAX").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(6000));
     let before = TAKEN.fetch_add(entries.len() as u64, Relaxed);
     if before >= cap {
         PREBUILD_CAPPED.fetch_add(entries.len() as u64, Relaxed);
@@ -302,17 +281,5 @@ mod tests {
         assert_ne!(a, key(&d(Some(g.clone())), [("mesh", "aab"), ("pixel", "b")].into_iter()));
         assert_ne!(a, key(&d(Some(other)), [("mesh", "aa"), ("pixel", "bb")].into_iter()));
         assert_ne!(a, key(&d(None), [("mesh", "aa"), ("pixel", "bb")].into_iter()));
-    }
-
-    #[test]
-    fn resolves_drawn_list_path_defaults_and_overrides() {
-        let cache = std::path::Path::new("/tmp/cache");
-        let state = std::path::Path::new("/tmp/state");
-        assert_eq!(resolve_list_path(None, Some(cache), state), Some(cache.join("drawn-pipelines.list")));
-        assert_eq!(resolve_list_path(Some("1"), Some(cache), state), Some(cache.join("drawn-pipelines.list")));
-        assert_eq!(resolve_list_path(Some("1"), None, state), Some(state.join("drawn-pipelines.list")));
-        assert_eq!(resolve_list_path(Some("0"), Some(cache), state), None);
-        assert_eq!(resolve_list_path(Some("off"), Some(cache), state), None);
-        assert_eq!(resolve_list_path(Some("/custom/play.list"), Some(cache), state), Some(std::path::PathBuf::from("/custom/play.list")));
     }
 }

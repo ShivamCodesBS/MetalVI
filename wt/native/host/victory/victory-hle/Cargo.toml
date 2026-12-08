@@ -15,6 +15,7 @@ victory-pe.workspace = true
 victory-formats.workspace = true
 opus-pure.workspace = true
 zlib-rs.workspace = true
+blake3.workspace = true
 tracing.workspace = true
 
 # xhost: off Windows the title's objects (handles, events, threads, memory)
@@ -23,6 +24,7 @@ tracing.workspace = true
 [target.'cfg(not(windows))'.dependencies]
 xenora-host.workspace = true
 xenora-winshim.workspace = true
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

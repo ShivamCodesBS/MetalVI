@@ -509,19 +509,30 @@ impl HostPipeline {
                 // (From the host's pipeline archive when it has the
                 // program, `archive`; else made, and added to it.)
                 let func = shader.function(host)?;
-                let made = match super::archive::get(&host.device) {
-                    Some(archive) => {
-                        let d = objc2_metal::MTLComputePipelineDescriptor::new();
-                        d.setComputeFunction(Some(&func));
-                        archive.make_with(
-                            |list, o| {
-                                d.setBinaryArchives(list);
-                                host.device.newComputePipelineStateWithDescriptor_options_reflection_error(&d, o, None)
-                            },
-                            |a| objc2_metal::MTLBinaryArchive::addComputePipelineFunctionsWithDescriptor_error(a, &d),
-                        )
+                let d = objc2_metal::MTLComputePipelineDescriptor::new();
+                d.setComputeFunction(Some(&func));
+                if let Some(tg) = shader.info.threads_per_group() {
+                    let total = (tg[0].max(1) as usize) * (tg[1].max(1) as usize) * (tg[2].max(1) as usize);
+                    if total > 0 && total <= 1024 {
+                        d.setMaxTotalThreadsPerThreadgroup(total);
+                        // Apple Silicon GPUs (M1–M5) have a 32-lane SIMD execution width;
+                        // declaring exact multiples lets AGX drop partial-SIMD bounds masks.
+                        if total % 32 == 0 {
+                            // SAFETY: compute dispatches always pass `shader.info.threads_per_group()`
+                            // (`draw.rs:6269`), which is a multiple of Apple Silicon's 32-lane SIMD width.
+                            unsafe { d.setThreadGroupSizeIsMultipleOfThreadExecutionWidth(true) };
+                        }
                     }
-                    None => host.device.newComputePipelineStateWithFunction_error(&func),
+                }
+                let made = match super::archive::get(&host.device) {
+                    Some(archive) => archive.make_with(
+                        |list, o| {
+                            d.setBinaryArchives(list);
+                            host.device.newComputePipelineStateWithDescriptor_options_reflection_error(&d, o, None)
+                        },
+                        |a| objc2_metal::MTLBinaryArchive::addComputePipelineFunctionsWithDescriptor_error(a, &d),
+                    ),
+                    None => host.device.newComputePipelineStateWithDescriptor_options_reflection_error(&d, objc2_metal::MTLPipelineOption::None, None),
                 };
                 let state = made.map_err(|e| {
                     STATES_REFUSED[2].fetch_add(1, Relaxed);
@@ -748,33 +759,13 @@ static EVERY_FRAME: Mutex<Option<std::collections::HashSet<String>>> = Mutex::ne
 /// part>`: these parts of names in place of the list.
 fn every_frame_name(name: &str) -> bool {
     static PARTS: OnceLock<Vec<String>> = OnceLock::new();
+    // Perf: include ps_texturedlit/ps_vehicle/ps_glass/ps_water in every-frame async PSO list (avoids 1.0-1.4s driving freezes on first-time chunk materials).
     let parts = PARTS.get_or_init(|| match std::env::var("XH_GPU_FIRST_DRAW_ASYNC_NAMES") {
         Ok(list) => list.split(',').map(|p| p.trim().to_ascii_lowercase()).filter(|p| !p.is_empty()).collect(),
         Err(_) => [
-            "deferred",
-            "vbuffer",
-            "gbuffer",
-            "lineardepth",
-            "alphaprepass",
-            "alphatransmission",
-            "ptfx_",
-            "ps_pedtextured",
-            "ps_textured_eight",
-            "ps_weapon",
-            "ps_vehicle",
-            "ps_foliage",
-            "ps_water",
-            "ps_glass",
-            "ps_cloth",
-            "ps_hair",
-            "ps_eye",
-            "ps_terrain",
-            "ps_forward",
-            "ps_transparent",
-        ]
-        .iter()
-        .map(|p| (*p).to_owned())
-        .collect(),
+            "deferred", "vbuffer", "lineardepth", "alphaprepass", "alphatransmission",
+            "ptfx_", "ps_pedtextured", "ps_textured_eight", "ps_texturedlit", "ps_vehicle", "ps_glass", "ps_water",
+        ].iter().map(|p| (*p).to_owned()).collect(),
     });
     let name = name.to_ascii_lowercase();
     parts.iter().any(|part| name.contains(part.as_str()))
@@ -966,7 +957,11 @@ impl Parts {
                 d.setFragmentFunction(fragment.as_deref());
                 d.setRasterSampleCount(variant.samples.max(1) as usize);
             }
-            d.setMaxTotalThreadsPerMeshThreadgroup(info.num_threads.iter().product::<u32>().max(1) as usize);
+            let mesh_threads = info.num_threads.iter().product::<u32>().max(1) as usize;
+            d.setMaxTotalThreadsPerMeshThreadgroup(mesh_threads);
+            if mesh_threads % 32 == 0 {
+                d.setMeshThreadgroupSizeIsMultipleOfThreadExecutionWidth(true);
+            }
             d.setPayloadMemoryLength(info.max_payload_size_in_bytes as usize);
             for i in 0..8 {
                 if variant.color[i] != 0 {
@@ -1241,13 +1236,10 @@ impl State {
             // render states for the passes it was drawn in after it. A draw
             // that comes first makes it as without the list (the `OnceLock`
             // and the states' map hold one maker each).
-            let mut prewarmed = false;
             if super::drawn::on() && !super::wire::enabled() {
                 let key = *self.drawn_key.get_or_init(|| super::drawn::key(&self.description, shaders.iter().map(|s| (s.stage, s.hash.as_str()))));
                 let listed = super::drawn::listed(key);
                 if !listed.is_empty() {
-                    prewarmed = true;
-                    let (made, description, pending_shaders, shaders) = (made.clone(), description.clone(), pending_shaders.clone(), shaders.clone());
                     workers().send_ahead(Box::new(move || {
                         let started = std::time::Instant::now();
                         let fresh = made.get().is_none();
@@ -1266,29 +1258,6 @@ impl State {
                         super::drawn::PREBUILD_MICROS.fetch_add(started.elapsed().as_micros() as u64, Relaxed);
                     }));
                 }
-            }
-            // `XH_GPU_PREWARM_COMPUTE=1` (off by default): eagerly prewarm all
-            // `CS_RaytracingResolve*` compute pipelines even if not in `drawn.list`.
-            // Kept off by default because the title creates ~600 huge (65-78 KiB)
-            // unused RT resolve variants; prewarming all of them clogs the worker
-            // queue behind `drawn.list` and starves character/material shaders.
-            // Used RT compute pipelines are recorded in `drawn.list` (`Entry::Compute`)
-            // and prewarmed automatically on subsequent runs without clogging.
-            static PREWARM_COMPUTE: OnceLock<bool> = OnceLock::new();
-            let prewarm_compute = *PREWARM_COMPUTE.get_or_init(|| {
-                !cfg!(test) && std::env::var("XH_GPU_PREWARM_COMPUTE").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
-            });
-            if !prewarmed && is_async && prewarm_compute && !super::wire::enabled() {
-                workers().send_ahead(Box::new(move || {
-                    let started = std::time::Instant::now();
-                    let fresh = made.get().is_none();
-                    let _ = made.get_or_init(|| HostPipeline::new(host, &description, shaders.iter().map(|s| (s.stage, s.hash.as_str(), s.container()))));
-                    *pending_shaders.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                    if fresh {
-                        super::drawn::PREBUILT_PIPELINES.fetch_add(1, Relaxed);
-                    }
-                    super::drawn::PREBUILD_MICROS.fetch_add(started.elapsed().as_micros() as u64, Relaxed);
-                }));
             }
             return;
         }
@@ -1337,44 +1306,12 @@ struct Workers {
 /// this queue.
 fn urgent_boost() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("XH_GPU_URGENT_BOOST").map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false"))
-            && xenora_host::services::thread::qos::split_on()
-    })
-}
-
-/// `XH_GPU_PREWARM_BOOST` (default on when `XH_QOS_SPLIT=1`): during the
-/// loading screen (before the world renders), boost shader prewarm workers to
-/// P-cores so cached shaders and pipelines finish compiling before gameplay
-/// begins instead of competing on E-cores.
-fn prewarm_boost() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("XH_GPU_PREWARM_BOOST").map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false"))
-            && xenora_host::services::thread::qos::split_on()
-    })
+    *ON.get_or_init(|| std::env::var("XH_GPU_URGENT_BOOST").is_ok_and(|v| v.trim() == "1") && xenora_host::services::thread::qos::split_on())
 }
 
 /// Jobs run in the raised class, and their time.
 pub(crate) static URGENT_BOOSTED: AtomicU64 = AtomicU64::new(0);
 pub(crate) static URGENT_BOOSTED_MICROS: AtomicU64 = AtomicU64::new(0);
-
-/// Whether worker `index` may pop a background `drawn-pipelines.list` prebuild
-/// job (`jobs.3`). During loading (`!world_started`) every worker helps; once
-/// gameplay starts only worker 0 drains background prebuilds, and it pauses
-/// automatically under [`super::budget::Pressure::Critical`] (ported from
-/// `larpcity/larp`'s `drawn_commit_headroom_low` pause) so background shader
-/// compilation never competes for RAM/CPU during memory spikes.
-#[inline]
-fn allow_prebuild_pop(index: usize, world_started: bool, pressure: super::budget::Pressure) -> bool {
-    !world_started || (index == 0 && pressure != super::budget::Pressure::Critical)
-}
-
-/// Wakes shader workers (called when GPU memory pressure drops back below
-/// `Critical` so paused background prebuilds can resume).
-pub(crate) fn wake_workers() {
-    workers().ready.notify_all();
-}
 
 impl Workers {
     fn send(&self, job: Job) {
@@ -1409,7 +1346,7 @@ impl Workers {
             if let Some(job) = jobs.2.pop_front().or_else(|| jobs.0.pop_front()) {
                 return (job, false);
             }
-            if allow_prebuild_pop(index, super::wire::world_started(), super::budget::current_pressure())
+            if (index == 0 || !super::wire::world_started())
                 && let Some(job) = jobs.3.pop_front()
             {
                 return (job, false);
@@ -1451,16 +1388,13 @@ fn workers() -> &'static Workers {
                 let workers = WORKERS.get().expect("made above");
                 loop {
                     let (job, urgent) = workers.next(i);
-                    let boost_for_load = !super::wire::world_started() && prewarm_boost();
-                    if (urgent && urgent_boost()) || boost_for_load {
+                    if urgent && urgent_boost() {
                         let started = std::time::Instant::now();
                         xenora_host::services::thread::qos::helper_boost(true);
                         job();
                         xenora_host::services::thread::qos::helper_boost(false);
-                        if urgent {
-                            URGENT_BOOSTED.fetch_add(1, Relaxed);
-                            URGENT_BOOSTED_MICROS.fetch_add(started.elapsed().as_micros() as u64, Relaxed);
-                        }
+                        URGENT_BOOSTED.fetch_add(1, Relaxed);
+                        URGENT_BOOSTED_MICROS.fetch_add(started.elapsed().as_micros() as u64, Relaxed);
                     } else {
                         job();
                     }
@@ -1479,20 +1413,7 @@ mod tests {
     /// program that may draw once into something kept may not.
     #[test]
     fn programs_drawn_every_frame_by_name() {
-        for name in [
-            "PS_DeferredPedTexturedNC_6a40bffd",
-            "PS_VfxVBuffer_c6448ed4",
-            "ptfx_PS_alphathreshold_mv_uvdistort_0a",
-            "PS_Textured_deferred_AlphaClip_11",
-            "PS_PedAlphaPrepass_52f61330",
-            "PS_PedTextured_Eight_Decals_52f61330",
-            "PS_LinearDepthOpaque_00",
-            "PS_HairStrandVBuffer_01",
-            "PS_WeaponStandard_01",
-            "PS_VehiclePaint_02",
-            "PS_FoliageCutout_03",
-            "PS_WaterSurface_04",
-        ] {
+        for name in ["PS_DeferredPedTexturedNC_6a40bffd", "PS_VfxVBuffer_c6448ed4", "ptfx_PS_alphathreshold_mv_uvdistort_0a", "PS_Textured_deferred_AlphaClip_11", "PS_PedAlphaPrepass_52f61330", "PS_PedTextured_Eight_Decals_52f61330", "PS_LinearDepthOpaque_00", "PS_HairStrandVBuffer_01"] {
             assert!(every_frame_name(name), "{name}");
         }
         for name in ["PS_IntegrateEnvBRDF_00", "PS_DecorationBlend_0011_00", "PS_CascadeShadows_texture_00", "PS_RenderFaces_SingleRender_00", "PS_TrailMapPropGrassFlatten_UAV_00", "PS_Decal_Dynamic_00", "PS_ClearUint32_00", "PS_Decal_Hybrid_Gpu_Forward_Prepass_00", ""] {
@@ -1551,18 +1472,5 @@ mod tests {
         // SAFETY: a whole subobject.
         unsafe { g.read(11, sub(11, &[0, 1, 2, 0, 0xffff, 1, 1, 1, 8, 1, 1, 1, 8]).as_ptr()) };
         assert_eq!((g.depth_enable, g.depth_write, g.depth_bounds), (false, true, false));
-    }
-
-    #[test]
-    fn prebuild_pacing_pauses_under_critical_pressure_after_world_start() {
-        use super::super::budget::Pressure;
-        // During loading screen, all workers help regardless of pressure.
-        assert!(allow_prebuild_pop(0, false, Pressure::Normal));
-        assert!(allow_prebuild_pop(3, false, Pressure::Critical));
-        // During gameplay, only worker 0 prebuilds, and pauses at Critical.
-        assert!(allow_prebuild_pop(0, true, Pressure::Normal));
-        assert!(allow_prebuild_pop(0, true, Pressure::High));
-        assert!(!allow_prebuild_pop(0, true, Pressure::Critical));
-        assert!(!allow_prebuild_pop(1, true, Pressure::Normal));
     }
 }

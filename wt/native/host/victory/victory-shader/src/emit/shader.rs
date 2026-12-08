@@ -322,6 +322,33 @@ impl Shader {
         }
     }
 
+    /// Rewrites a wave64 compute shader so each 32-lane host thread executes two console lanes
+    /// (`n` and `n + 32`), eliminating cross-wavegroup barriers (ported from CNF-larp `pairs.rs`).
+    pub fn pair_lanes(&mut self, mode: u32) -> Result<(), &'static str> {
+        let threads = self.threads.map(|t| t.iter().product::<u32>());
+        let group = match (threads, self.wave_size, self.mesh) {
+            (Some(g), Some(64), None) if g % 64 == 0 && self.lds_dwords == 0 && self.lds.is_none() => {
+                g
+            }
+            _ => {
+                return Err(
+                    "lane pairs: not a compute program of whole 64-lane waves without group memory",
+                );
+            }
+        };
+        let counter = if group > 64 {
+            self.lds_dwords = 1;
+            Some((self.lds(), 0, mode))
+        } else {
+            None
+        };
+        self.m.pair_lanes(counter)?;
+        self.threads = Some([group / 2, 1, 1]);
+        self.wave_size = Some(32);
+        self.flags |= flags::WAVE_OPS;
+        Ok(())
+    }
+
     /// The thread-group shared memory: `[lds_dwords x i32]` in address
     /// space 3.
     pub fn lds(&mut self) -> V {

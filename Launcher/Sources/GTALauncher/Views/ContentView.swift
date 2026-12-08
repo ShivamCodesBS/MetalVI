@@ -5,11 +5,21 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            HStack(spacing: 0) {
-                glassSidebar
-                Divider().overlay(Color.white.opacity(0.10))
-                mainCanvas
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    glassSidebar
+                    Divider().overlay(Color.white.opacity(0.10))
+                    mainCanvas
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if let progress = appState.warmup {
+                    Divider().overlay(Color.white.opacity(0.14))
+                    WarmupBottomBar(progress: progress)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(.easeOut(duration: 0.2), value: appState.warmup != nil)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Floating Toast Banner
