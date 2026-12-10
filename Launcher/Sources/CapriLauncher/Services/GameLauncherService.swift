@@ -255,7 +255,13 @@ enum GameLauncherService {
             logPath = runDir.appendingPathComponent("run.log").path
             env["XH_GPU_SCREENSHOT"] = shotsDir.path
             if env["XH_STATS"] == nil {
-                env["XH_STATS"] = "5"
+                env["XH_STATS"] = "2"
+            }
+            if env["XH_GPU_PASS_TIMES"] == "0" || env["XH_GPU_PASS_TIMES"] == nil {
+                env["XH_GPU_PASS_TIMES"] = "1"
+            }
+            if env["XH_DUMP_THREADS"] == nil {
+                env["XH_DUMP_THREADS"] = "1"
             }
         } else {
             logPath = hostAnalysis.appendingPathComponent("user_run.log").path

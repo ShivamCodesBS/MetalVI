@@ -16,6 +16,14 @@ let package = Package(
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
+        ),
+        .testTarget(
+            name: "CapriLauncherTests",
+            dependencies: ["CapriLauncher"],
+            path: "Tests/CapriLauncherTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
         )
     ]
 )
