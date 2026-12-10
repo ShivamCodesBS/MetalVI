@@ -1601,6 +1601,8 @@ fn srgb_alias(a: MTLPixelFormat, b: MTLPixelFormat) -> bool {
             | (MTLPixelFormat::RG8Snorm, MTLPixelFormat::RG8Unorm)
             | (MTLPixelFormat::RG16Unorm, MTLPixelFormat::RG16Snorm)
             | (MTLPixelFormat::RG16Snorm, MTLPixelFormat::RG16Unorm)
+            | (MTLPixelFormat::RGBA16Unorm, MTLPixelFormat::RGBA16Snorm)
+            | (MTLPixelFormat::RGBA16Snorm, MTLPixelFormat::RGBA16Unorm)
             | (MTLPixelFormat::BC1_RGBA_sRGB, MTLPixelFormat::BC1_RGBA)
             | (MTLPixelFormat::BC1_RGBA, MTLPixelFormat::BC1_RGBA_sRGB)
             | (MTLPixelFormat::BC2_RGBA_sRGB, MTLPixelFormat::BC2_RGBA)
@@ -1831,7 +1833,10 @@ fn unordered_view(host: &Host, texture: &HostTexture, desc: Option<&[u32; 10]>) 
         texture.used(1);
         return Some(texture.texture().clone());
     }
-    if pixel != texture.format.metal && !texture.format.typeless && !srgb_alias(texture.format.metal, pixel) {
+    let same_size_alias = texture.texture().usage().contains(objc2_metal::MTLTextureUsage::PixelFormatView)
+        && format::texel_bytes(pixel).is_some()
+        && format::texel_bytes(pixel) == format::texel_bytes(texture.format.metal);
+    if pixel != texture.format.metal && !texture.format.typeless && !srgb_alias(texture.format.metal, pixel) && !same_size_alias {
         return None;
     }
     if !view_possible(pixel, texture.format.metal) {
@@ -3217,18 +3222,29 @@ impl Mirror {
         if effective < budget {
             return 0;
         }
+        let target = effective.saturating_sub(low_water).max(16 << 20);
+        self.evict_lru_textures_target(slots, host, frame, target, budget)
+    }
+
+    /// Evicts cold title-filled textures (never touching `PersistentBindless`
+    /// world textures) until `target` bytes are shed or no eligible candidates
+    /// remain. Shared by static heap-budget eviction and unified `cardmem`
+    /// GPU-pressure eviction.
+    fn evict_lru_textures_target(&self, slots: &mut Slots, host: &Host, frame: u32, target: u64, budget: u64) -> u64 {
+        if target == 0 || self.samplers || !heap_textures_on() || textures::by_use() {
+            return 0;
+        }
         slots.evict_checked_frame = frame;
         // Bound pending in-flight evicted bytes awaiting GPU completion so peak
         // physical memory cannot spike before `drain_graveyard` reclaims them.
         if textures::EVICTING_BYTES.load(Relaxed) >= (256 << 20) {
             return 0;
         }
-        let target = effective.saturating_sub(low_water).max(16 << 20);
         // Never evict `PersistentBindless` world textures (their `last_use_frame`
         // never updates via `ResourceDescriptorHeap[idx]`, so evicting them wipes
         // active murals, buildings, palm fronds, and sky textures to pitch black).
         let over_budget = false;
-        let emergency_target = effective.saturating_sub(budget / 100 * 95).max(32 << 20);
+        let emergency_target = target.max(32 << 20);
         let first_transient = self.transient.get().copied().flatten();
         let candidates: Vec<TieredEvictCandidate> = slots
             .by_texture
@@ -3248,9 +3264,6 @@ impl Mirror {
             .collect();
         let chosen = select_tiered_evictions(&candidates, frame, target, over_budget, emergency_target);
         if chosen.is_empty() {
-            if over_budget {
-                slots.evict_checked_frame = frame;
-            }
             return 0;
         }
         let null = nulls(host).map_or([0; 3], |n| n.entry(self.samplers));
@@ -6942,6 +6955,37 @@ mod tests {
     }
 
     #[test]
+    fn same_size_format_alias_unordered_views_succeed() {
+        let Some(host) = crate::metal::test_host() else { return };
+        let r32u_uav_desc = [42, 4, 0, 0, 1, 0, 0, 0, 0, 0];
+
+        // 1. R8G8B8A8_UNORM (DXGI 28) RT+UAV viewed as R32_UINT (DXGI 42) UAV.
+        let mut rgba8_desc = described(1 | 4, 32, 32);
+        rgba8_desc.format = 28;
+        let rgba8 = HostTexture::make(host, &rgba8_desc, 0).expect("RGBA8Unorm RT+UAV");
+        let uav1 = unordered_view(host, &rgba8, Some(&r32u_uav_desc)).expect("R32Uint UAV over RGBA8Unorm");
+        assert_eq!(uav1.pixelFormat(), MTLPixelFormat::R32Uint);
+        assert!(uav1.usage().contains(objc2_metal::MTLTextureUsage::ShaderWrite));
+
+        // 2. R16G16_UNORM (DXGI 35) UAV viewed as R32_UINT (DXGI 42) UAV.
+        let mut rg16_desc = described(4, 32, 32);
+        rg16_desc.format = 35;
+        let rg16 = HostTexture::make(host, &rg16_desc, 0).expect("RG16Unorm UAV");
+        let uav2 = unordered_view(host, &rg16, Some(&r32u_uav_desc)).expect("R32Uint UAV over RG16Unorm");
+        assert_eq!(uav2.pixelFormat(), MTLPixelFormat::R32Uint);
+        assert!(uav2.usage().contains(objc2_metal::MTLTextureUsage::ShaderWrite));
+
+        // 3. R16G16B16A16_SNORM (DXGI 13) UAV viewed as R16G16B16A16_UNORM (DXGI 11) UAV.
+        let mut rgba16_desc = described(4, 32, 32);
+        rgba16_desc.format = 13;
+        let rgba16 = HostTexture::make(host, &rgba16_desc, 0).expect("RGBA16Snorm UAV");
+        let rgba16u_uav_desc = [11, 4, 0, 0, 1, 0, 0, 0, 0, 0];
+        let uav3 = unordered_view(host, &rgba16, Some(&rgba16u_uav_desc)).expect("RGBA16Unorm UAV over RGBA16Snorm");
+        assert_eq!(uav3.pixelFormat(), MTLPixelFormat::RGBA16Unorm);
+        assert!(uav3.usage().contains(objc2_metal::MTLTextureUsage::ShaderWrite));
+    }
+
+    #[test]
     fn srgb_texture_allows_linear_unordered_view_and_stencil_swizzles_to_green() {
         let Some(host) = crate::metal::test_host() else { return };
         // 1. GBuffer0 pattern: R8G8B8A8_UNORM_SRGB (29) render target + UAV (flags 1 | 4),
@@ -8176,13 +8220,55 @@ impl Mirror {
     }
 }
 
+/// Proactive `cardmem`-driven LRU texture eviction: when `MTLDevice::currentAllocatedSize()`
+/// exceeds `figures.target()` (even if title-filled texture bytes are still below the static
+/// `XH_GPU_HEAP_TEXTURE_MB`), shed cold non-bindless textures across descriptor heap mirrors
+/// so unified RAM stays under the GPU working-set target.
+pub(crate) fn evict_textures_under_pressure(host: &Host, frame: u32, figures: super::budget::Figures) -> u64 {
+    let excess = figures.excess_over_target();
+    if excess == 0 || !heap_textures_on() || textures::by_use() {
+        return 0;
+    }
+    let (done, ..) = super::exec::in_flight::snapshot();
+    drain_graveyard(done, u64::from(frame));
+    super::textures::sweep_placed(frame);
+
+    let mirrors: Vec<Arc<Mirror>> = MIRRORS.lock().unwrap_or_else(|e| e.into_inner()).iter().flat_map(|m| m.values().cloned()).collect();
+    let mut remaining = excess;
+    let mut total_freed = 0u64;
+    for mirror in &mirrors {
+        if mirror.samplers || remaining == 0 {
+            continue;
+        }
+        let Ok(mut slots) = mirror.slots.try_lock() else { continue };
+        let freed = mirror.evict_lru_textures_target(&mut slots, host, frame, remaining, figures.target());
+        if freed != 0 {
+            total_freed = total_freed.saturating_add(freed);
+            remaining = remaining.saturating_sub(freed);
+        }
+    }
+    if total_freed != 0 {
+        super::budget::PRESSURE_EVICTED.fetch_add(1, Relaxed);
+        super::budget::PRESSURE_EVICTED_BYTES.fetch_add(total_freed, Relaxed);
+        tracing::info!(
+            frame,
+            freed_mb = total_freed >> 20,
+            used_mb = figures.used >> 20,
+            target_mb = figures.target() >> 20,
+            budget_mb = figures.budget >> 20,
+            "cardmem pressure evicted cold textures to hold GPU working-set target"
+        );
+    }
+    total_freed
+}
+
 /// Queues idle `host_only` Metal textures that are NOT referenced by any active
 /// or persistent descriptor heap slot for `MTLPurgeableState::Empty` physical RAM
 /// reclamation. Also unkeeps stale transient-only `host_only` slots (`>= first_transient`,
-/// idle >= `XH_GPU_HOST_TEXTURE_IDLE`) so unused transient targets/UAVs can be purged
+/// idle >= scaled `XH_GPU_HOST_TEXTURE_IDLE`) so unused transient targets/UAVs can be purged
 /// and transparently restored if bound again later.
-pub(crate) fn purge_idle_host_textures(frame: u32) {
-    let idle = super::textures::host_idle_frames();
+pub(crate) fn purge_idle_host_textures(frame: u32, pressure: super::budget::Pressure) {
+    let idle = super::budget::scaled_idle_frames(super::textures::host_idle_frames(), pressure);
     if idle == 0 {
         return;
     }
@@ -8241,9 +8327,9 @@ pub(crate) fn purge_idle_host_textures(frame: u32) {
             slots.changes += 1;
         }
     }
-    let queued = super::textures::queue_idle_host_purges(frame, &protected);
+    let queued = super::textures::queue_idle_host_purges(frame, &protected, idle);
     if unkept_transient != 0 || queued != 0 {
-        tracing::info!(frame, protected = protected.len(), unkept_transient, queued, "host_only idle texture purge sweep");
+        tracing::info!(frame, ?pressure, idle, protected = protected.len(), unkept_transient, queued, "host_only idle texture purge sweep");
     }
 }
 

@@ -664,19 +664,27 @@ pub(crate) fn frame() -> bool {
     // The working-set bound (`budget`), a few times a second; the device's figures once.
     let n = C.frames.load(Relaxed);
     if let Some(host) = super::host() {
+        let figs = super::budget::sample(host, n);
+        let pressure = figs.map_or(super::budget::Pressure::Normal, |f| f.pressure());
         if n == 1 {
             tracing::info!(
                 allocated_mb = objc2_metal::MTLDevice::currentAllocatedSize(&*host.device) >> 20,
                 recommended_working_set_mb = objc2_metal::MTLDevice::recommendedMaxWorkingSetSize(&*host.device) >> 20,
+                card_budget_mb = figs.map_or(0, |f| f.budget >> 20),
+                card_target_mb = figs.map_or(0, |f| f.target() >> 20),
                 bound_percent = super::budget::percent(),
                 idle_frames = super::budget::idle_frames(),
-                "the device's memory (XH_GPU_WORKING_SET_PERCENT)"
+                "the device's memory (XH_GPU_WORKING_SET_PERCENT / XH_GPU_CARD_BUDGET_MB)"
             );
         }
-        if n % 30 == 0 {
+        let sweep_every = if pressure == super::budget::Pressure::Critical { 10 } else { 30 };
+        if n % sweep_every == 0 {
             super::heaps::trim_pieces(host, n as u32);
-            super::heaps::purge_idle_host_textures(n as u32);
-            super::textures::trim_empty_heaps(n);
+            super::heaps::purge_idle_host_textures(n as u32, pressure);
+            if let Some(f) = figs {
+                super::heaps::evict_textures_under_pressure(host, n as u32, f);
+            }
+            super::textures::trim_empty_heaps(n, pressure);
             super::detile::trim_idle_scratch(n);
             super::shader::trim_idle_libraries(n as u32);
         }

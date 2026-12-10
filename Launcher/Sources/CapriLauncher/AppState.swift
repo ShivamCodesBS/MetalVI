@@ -54,9 +54,9 @@ final class AppState: ObservableObject {
     @Published var showWarmupPrompt: Bool = false
     @Published var shaderState: ShaderStore.State = .notPrepared
 
-    // MetalVI's data folder.
-    @Published var dataFolderDisplay: String = MetalVIData.display(MetalVIData.rootURL)
-    @Published var dataFolderIsDefault: Bool = MetalVIData.isDefault
+    // Capri's data folder.
+    @Published var dataFolderDisplay: String = CapriData.display(CapriData.rootURL)
+    @Published var dataFolderIsDefault: Bool = CapriData.isDefault
     @Published var dataMoveText: String?
 
     private var gameWatchTimer: Timer?
@@ -106,12 +106,12 @@ final class AppState: ObservableObject {
             showOnboarding = true
         }
         refreshShaderState()
-        if MetalVIData.chosenIsMissing, let chosen = MetalVIData.chosenURL {
-            let path = MetalVIData.display(chosen)
+        if CapriData.chosenIsMissing, let chosen = CapriData.chosenURL {
+            let path = CapriData.display(chosen)
             DispatchQueue.main.async { [weak self] in
                 self?.showBanner(
-                    "MetalVI's data folder is not there",
-                    detail: "\(path) cannot be reached (is its disk connected?). Until it is back, MetalVI uses its default folder.",
+                    "Capri's data folder is not there",
+                    detail: "\(path) cannot be reached (is its disk connected?). Until it is back, Capri uses its default folder.",
                     isError: true
                 )
             }
@@ -179,8 +179,8 @@ final class AppState: ObservableObject {
 
     func pickDumpFolderWithPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Select GTA Scarlett Dump Folder"
-        panel.message = "Choose the folder containing game_scarlett_master.exe and your .rpf game archives."
+        panel.title = "Select Game Folder"
+        panel.message = "Choose the folder containing your game executable and data files."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -346,9 +346,9 @@ final class AppState: ObservableObject {
         runningGamePID = pid
         generatedRunName = plan.runName
 
-        // MetalVI stays until the game's window is on screen (its own log line says so), so
+        // Capri stays until the game's window is on screen (its own log line says so), so
         // that the wait between the click and the window is not a blank one; a game that
-        // stops before that is reported instead of MetalVI quietly going away.
+        // stops before that is reported instead of Capri quietly going away.
         let started = Date()
         launchWatchTimer?.invalidate()
         launchWatchTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] timer in
@@ -484,16 +484,16 @@ final class AppState: ObservableObject {
 
     func pickDataFolderWithPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Choose Where MetalVI Keeps Its Data"
-        panel.message = "Settings, saves and prepared shaders go into a MetalVI folder here."
+        panel.title = "Choose Where Capri Keeps Its Data"
+        panel.message = "Settings, saves and prepared shaders go into a Capri folder here."
         panel.prompt = "Use This Folder"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.directoryURL = MetalVIData.rootURL.deletingLastPathComponent()
+        panel.directoryURL = CapriData.rootURL.deletingLastPathComponent()
         if panel.runModal() == .OK, let url = panel.url {
-            moveData(to: MetalVIData.folder(forPicked: url))
+            moveData(to: CapriData.folder(forPicked: url))
         }
     }
 
@@ -504,13 +504,13 @@ final class AppState: ObservableObject {
     private func moveData(to target: URL?) {
         guard dataMoveText == nil, warmup == nil, !isLaunching else { return }
         if let pid = runningGamePID, kill(pid, 0) == 0 {
-            showBanner("The game is running", detail: "Close it before moving MetalVI's data.", isError: true)
+            showBanner("The game is running", detail: "Close it before moving Capri's data.", isError: true)
             return
         }
         config.save()
         dataMoveText = "Preparing…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result { try MetalVIData.move(to: target) { text in DispatchQueue.main.async { self?.dataMoveText = text } } }
+            let result = Result { try CapriData.move(to: target) { text in DispatchQueue.main.async { self?.dataMoveText = text } } }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.dataMoveText = nil
@@ -519,15 +519,15 @@ final class AppState: ObservableObject {
                     // (The settings of the folder now in use: the copy just made, or the
                     // ones that folder already held.)
                     self.config = LauncherConfig.load()
-                    self.dataFolderDisplay = MetalVIData.display(MetalVIData.rootURL)
-                    self.dataFolderIsDefault = MetalVIData.isDefault
+                    self.dataFolderDisplay = CapriData.display(CapriData.rootURL)
+                    self.dataFolderIsDefault = CapriData.isDefault
                     self.refreshShaderState()
                     var parts: [String] = []
-                    if moved.adoptedExisting { parts.append("The MetalVI data already in that folder is used.") }
+                    if moved.adoptedExisting { parts.append("The Capri data already in that folder is used.") }
                     if moved.copiedSaves { parts.append("Saves and settings were copied; the old folder keeps its copy.") }
                     if moved.movedShaders { parts.append("Prepared shaders were moved.") }
                     parts.append(contentsOf: moved.notes)
-                    self.showBanner("MetalVI data is now in \(self.dataFolderDisplay)", detail: parts.joined(separator: " "), isError: false)
+                    self.showBanner("Capri data is now in \(self.dataFolderDisplay)", detail: parts.joined(separator: " "), isError: false)
                 case .failure(let error):
                     self.showBanner("The data folder was not changed", detail: error.localizedDescription, isError: true)
                 }

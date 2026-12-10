@@ -1,6 +1,6 @@
-# Contributing to MetalVI
+# Contributing to Xenora
 
-MetalVI is an experimental Apple Silicon runtime and Metal graphics project. Contributions should improve verified behavior rather than expand untested claims. This repository includes inherited runtime source; preserve its license and attribution requirements.
+Xenora is an experimental Xbox Series X|S recompilation framework for Apple Silicon. Its graphics subsystem, XenoMetal, targets native Metal execution. Contributions should improve verified behavior rather than expand untested claims.
 
 ## Getting started
 
@@ -26,13 +26,18 @@ For an instruction or compiler change, cite the applicable ISA section, state th
 
 For a performance change, provide reproducible before-and-after results using equivalent inputs, hardware and settings. For a new dependency, explain why it is needed, verify its license and native ARM64 compatibility, and record its provenance.
 
-## Research and source attribution
+## Research and clean-room policy
 
-Use publicly accessible specifications and authorized materials only. Keep inherited source and required project notices attributed; do not present inherited code as solely authored by MetalVI contributors. Do not submit leaked SDKs, confidential documentation, firmware, keys, proprietary game binaries or unauthorized shader dumps. Under the inherited runtime's clean-room policy, anyone who has accessed leaked or confidential Xbox materials must not contribute. Do not post details of restricted material in issues or PRs.
+Use publicly accessible specifications and authorized materials only. Do not submit leaked SDKs, confidential documentation, firmware, keys, proprietary game binaries or unauthorized shader dumps. Under Xenora's clean-room policy, anyone who has accessed leaked or confidential Xbox materials must not contribute. Do not post details of restricted material in issues or PRs.
 
 Distinguish desktop RDNA behavior from Xbox-specific behavior. Cite primary sources with exact applicable architectures and record uncertainties using the project's evidence classification when available. Tests on Apple GPUs do not establish verification on Xbox hardware.
 
-The inherited runtime contains Rust guest execution, shader translation, and native Metal backend components. Preserve its source notices and license terms. New work must be independently authored from public technical specifications and tests; do not copy, port, or adapt emulator code or internal metadata from other projects.
+Xenora implements its own Rust guest runtime, decoder, typed IR, shader
+compiler and native Metal backend from public technical specifications
+and independently derived tests. Contributions must not copy, port or
+adapt code, decoder tables, internal metadata or implementation
+architecture from other emulators. External results can inform test
+selection. Author the resulting code and fixtures independently.
 
 Before incorporating third-party code, verify per-file license compatibility with GPL-3.0-or-later, record the exact upstream revision and original paths, preserve copyright notices and document changes. Update applicable attribution records. Public visibility alone is not proof of authorization or license compatibility.
 

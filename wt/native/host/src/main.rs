@@ -110,6 +110,13 @@ fn main() {
         eprintln!("usage: xhost <path-to-game-exe>");
         std::process::exit(2);
     };
+    if exe == "--shader-fingerprint" {
+        #[cfg(target_os = "macos")]
+        println!("{}", victory_gpu::metal::shader_fingerprint());
+        #[cfg(not(target_os = "macos"))]
+        println!("unknown");
+        return;
+    }
     // Rosetta only reports AVX/AVX2/FMA/BMI in CPUID when this variable is set at
     // process start (it executes those instructions either way), and the guest checks CPUID.
     #[cfg(target_arch = "x86_64")]

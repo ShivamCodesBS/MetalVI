@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "MetalVI",
+    name: "CapriLauncher",
     platforms: [
         .macOS(.v15)
     ],
     products: [
-        .executable(name: "MetalVI", targets: ["MetalVI"])
+        .executable(name: "CapriLauncher", targets: ["CapriLauncher"])
     ],
     targets: [
         .executableTarget(
-            name: "MetalVI",
-            path: "Sources/MetalVI",
+            name: "CapriLauncher",
+            path: "Sources/CapriLauncher",
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]

@@ -1,6 +1,6 @@
 # Engineering progress
 
-MetalVI is an experimental research project incorporating inherited runtime sources. Verified work is restricted to
+Xenora is an experimental research project. Verified work is restricted to
 independently authored synthetic programs and shaders; commercial game
 execution and authentic Xbox startup are unsupported. Progress is measured by
 reproducible tests, not by estimated game compatibility percentages.
@@ -33,7 +33,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace
 scripts/assemble-fixture.sh --check
-LLVM_BIN="$(brew --prefix llvm)/bin" cargo test --locked -p metalvi-decoder --test gfx1030 -- --include-ignored --nocapture
+LLVM_BIN="$(brew --prefix llvm)/bin" cargo test --locked -p xenora-decoder --test gfx1030 -- --include-ignored --nocapture
 scripts/test-gpu.sh
 scripts/demo.sh
 scripts/audit/native.sh

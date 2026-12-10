@@ -28,7 +28,7 @@ struct ControlsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(group.rawValue)
                             .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .foregroundStyle(VicePalette.cyan)
+                            .foregroundStyle(CapriPalette.cyan)
                         ForEach(controls) { control in
                             row(control)
                         }
@@ -49,11 +49,11 @@ struct ControlsView: View {
         HStack(spacing: 16) {
             ZStack {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(VicePalette.magenta.opacity(0.18))
+                    .fill(CapriPalette.magenta.opacity(0.18))
                     .frame(width: 54, height: 54)
                 Image(systemName: "keyboard.fill")
                     .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(VicePalette.magenta)
+                    .foregroundStyle(CapriPalette.magenta)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Keyboard & Mouse Controls")
@@ -83,7 +83,7 @@ struct ControlsView: View {
             HStack {
                 Label("Mouse Look", systemImage: "computermouse.fill")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(VicePalette.cyan)
+                    .foregroundStyle(CapriPalette.cyan)
                 Spacer()
                 Toggle("", isOn: Binding(
                     get: { lookOn },
@@ -111,7 +111,7 @@ struct ControlsView: View {
                 )
                 Text(String(format: "%.2f×", sens))
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(VicePalette.amber)
+                    .foregroundStyle(CapriPalette.amber)
                     .frame(width: 54, alignment: .trailing)
                 Button("1×") { appState.setEnvValue("1", for: KeyBindings.sensitivityKey) }
                     .buttonStyle(.bordered)
@@ -149,10 +149,10 @@ struct ControlsView: View {
             if recordingRelease {
                 Text(releasePeak.isEmpty ? "Press the keys…" : Self.comboNames(releasePeak, key: nil).map { KeyBindings.displayCombo($0) }.joined())
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(VicePalette.amber)
+                    .foregroundStyle(CapriPalette.amber)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 8).strokeBorder(VicePalette.amber.opacity(0.6), lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: 8).strokeBorder(CapriPalette.amber.opacity(0.6), lineWidth: 1))
                 Button("Cancel") { stopRecordingRelease() }
                     .buttonStyle(.borderless)
                     .controlSize(.small)
@@ -162,7 +162,7 @@ struct ControlsView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(VicePalette.cyan.opacity(0.18)))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(CapriPalette.cyan.opacity(0.18)))
                 Button("Record") { startRecordingRelease() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -176,7 +176,7 @@ struct ControlsView: View {
                 Button("Default") { appState.setEnvValue("", for: KeyBindings.releaseKey) }
                     .buttonStyle(.borderless)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(VicePalette.amber)
+                    .foregroundStyle(CapriPalette.amber)
             }
         }
     }
@@ -240,7 +240,7 @@ struct ControlsView: View {
         let keys = map[control.id] ?? control.defaults
         let changed = keys != control.defaults
         return HStack(alignment: .center, spacing: 12) {
-            PillBadge(text: control.pad, color: VicePalette.magenta)
+            PillBadge(text: control.pad, color: CapriPalette.magenta)
                 .frame(width: 64, alignment: .leading)
             Text(control.action)
                 .font(.system(size: 12.5, weight: .semibold))
@@ -270,7 +270,7 @@ struct ControlsView: View {
                 Button("Default") { set(control, control.defaults) }
                     .buttonStyle(.borderless)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(VicePalette.amber)
+                    .foregroundStyle(CapriPalette.amber)
             }
         }
     }
@@ -294,14 +294,14 @@ struct ControlsView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 8).fill(VicePalette.cyan.opacity(0.18)))
+        .background(RoundedRectangle(cornerRadius: 8).fill(CapriPalette.cyan.opacity(0.18)))
     }
 
     private func listeningChip(_ control: PadControl, _ keys: [String]) -> some View {
         HStack(spacing: 6) {
             Text("Press a key…")
                 .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(VicePalette.amber)
+                .foregroundStyle(CapriPalette.amber)
             ForEach(["Mouse1", "Mouse2", "Mouse3"], id: \.self) { button in
                 Button(KeyBindings.display(button)) {
                     add(button, to: control)
@@ -315,7 +315,7 @@ struct ControlsView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(RoundedRectangle(cornerRadius: 8).strokeBorder(VicePalette.amber.opacity(0.6), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 8).strokeBorder(CapriPalette.amber.opacity(0.6), lineWidth: 1))
     }
 
     /// The other controls a key also drives (the runtime allows it; shown so it is not a surprise).

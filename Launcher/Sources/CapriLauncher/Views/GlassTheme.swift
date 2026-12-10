@@ -21,7 +21,7 @@ struct ViewState<Value>: DynamicProperty {
     }
 }
 
-enum VicePalette {
+enum CapriPalette {
     static let magenta = Color(red: 1.0, green: 0.23, blue: 0.60)
     static let cyan = Color(red: 0.0, green: 0.88, blue: 1.0)
     static let amber = Color(red: 1.0, green: 0.68, blue: 0.24)
@@ -94,7 +94,7 @@ struct GlassCardModifier: ViewModifier {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(VicePalette.glassRimGradient, lineWidth: 1)
+                        .strokeBorder(CapriPalette.glassRimGradient, lineWidth: 1)
                 )
                 .shadow(color: .black.opacity(0.28), radius: 16, x: 0, y: 8)
         } else {
@@ -109,7 +109,7 @@ struct GlassCardModifier: ViewModifier {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(VicePalette.glassRimGradient, lineWidth: 1)
+                        .strokeBorder(CapriPalette.glassRimGradient, lineWidth: 1)
                 )
                 .shadow(color: .black.opacity(0.28), radius: 16, x: 0, y: 8)
         }
@@ -137,7 +137,7 @@ struct NeonPlayButtonStyle: ButtonStyle {
                             .fill(Color.white.opacity(0.10))
                     } else {
                         Capsule()
-                            .fill(VicePalette.playGradient)
+                            .fill(CapriPalette.playGradient)
                             .overlay(
                                 Capsule()
                                     .fill(
@@ -156,7 +156,7 @@ struct NeonPlayButtonStyle: ButtonStyle {
                     .strokeBorder(Color.white.opacity(disabled ? 0.14 : 0.45), lineWidth: 1)
             )
             .shadow(
-                color: disabled ? .clear : VicePalette.magenta.opacity(isHovered ? 0.65 : 0.40),
+                color: disabled ? .clear : CapriPalette.magenta.opacity(isHovered ? 0.65 : 0.40),
                 radius: isHovered ? 24 : 14,
                 x: 0,
                 y: 6
@@ -291,9 +291,9 @@ struct AmbientBackdropView: View {
                         .allowsHitTesting(false)
                 }
 
-                // Vice ambient corner glows
+                // Capri ambient corner glows
                 RadialGradient(
-                    colors: [VicePalette.magenta.opacity(0.22), .clear],
+                    colors: [CapriPalette.magenta.opacity(0.22), .clear],
                     center: .topTrailing,
                     startRadius: 10,
                     endRadius: 520
@@ -301,7 +301,7 @@ struct AmbientBackdropView: View {
                 .allowsHitTesting(false)
 
                 RadialGradient(
-                    colors: [VicePalette.cyan.opacity(0.16), .clear],
+                    colors: [CapriPalette.cyan.opacity(0.16), .clear],
                     center: .bottomLeading,
                     startRadius: 10,
                     endRadius: 540
@@ -310,8 +310,8 @@ struct AmbientBackdropView: View {
 
                 LinearGradient(
                     colors: [
-                        VicePalette.deepNight.opacity(0.58),
-                        VicePalette.deepNight.opacity(0.76)
+                        CapriPalette.deepNight.opacity(0.58),
+                        CapriPalette.deepNight.opacity(0.76)
                     ],
                     startPoint: .top,
                     endPoint: .bottom

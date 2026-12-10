@@ -3,17 +3,17 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-APP_NAME="MetalVI"
+APP_NAME="Capri"
 APP_BUNDLE="$ROOT_DIR/$APP_NAME.app"
-EXECUTABLE_NAME="MetalVI"
-SWIFT_PRODUCT_NAME="MetalVI"
+EXECUTABLE_NAME="Capri"
+SWIFT_PRODUCT_NAME="CapriLauncher"
 
 # What this bundle must not carry: anything that names the machine it was built on or its
 # user. The executables hold absolute build paths (the home folder in every dependency's
 # panic location, the workspace's volume in debug records and in a few fallback paths), so
 # each one shipped goes through scrub_binary before it is signed, and audit_bundle refuses
 # a bundle in which any such path is left, in any file.
-# METALVI_AUDIT_EXTRA="text,text": more strings the audit refuses (a name, a mail address).
+# CAPRI_AUDIT_EXTRA="text,text": more strings the audit refuses (a name, a mail address).
 PRIVATE_PY='
 import os, re, socket, subprocess, sys
 home, root = os.path.expanduser("~").rstrip("/"), sys.argv[2]
@@ -50,11 +50,11 @@ for h in [socket.gethostname(), cmd_out(["scutil", "--get", "HostName"]), cmd_ou
 
 for gkey in ["user.name", "user.email", "github.user"]:
     v = cmd_out(["git", "config", "--get", gkey])
-    if v and v.lower() not in ("metalvi", "metalvi@local", "dev", "dev@local"):
+    if v and v.lower() not in ("capri", "capri@local", "dev", "dev@local"):
         host_candidates.add(v)
 
 # Extract any GitHub owner handle from local git remotes (without hardcoding it in this script)
-for repo_dir in [root, os.path.join(root, "wt", "native")]:
+for repo_dir in [root, os.path.join(root, "wt", "native"), os.path.join(root, "xenora")]:
     remotes = cmd_out(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.url$"])
     for gh_owner in re.findall(r"github\.com[:/]([A-Za-z0-9_.-]+)", remotes, re.I):
         if gh_owner.lower() not in ("apple", "rust-lang", "microsoft"):
@@ -70,7 +70,7 @@ if user:
             host_candidates.add(f"{user}@{h}")
 
 for tok in sorted(host_candidates, key=len, reverse=True):
-    if len(tok) >= 4 and tok.lower() not in ("local", "metalvi", "localhost"):
+    if len(tok) >= 4 and tok.lower() not in ("local", "capri", "localhost"):
         b = tok.encode()
         pairs.append((b, b"x" * len(b), True))
 
@@ -94,7 +94,7 @@ print("    scrubbed %d build paths in %s" % (total, os.path.basename(path)))
 }
 audit_bundle() {
   /usr/bin/python3 -c "$PRIVATE_PY"'
-extra = [t.strip().encode() for t in os.environ.get("METALVI_AUDIT_EXTRA", "").split(",") if t.strip()]
+extra = [t.strip().encode() for t in os.environ.get("CAPRI_AUDIT_EXTRA", "").split(",") if t.strip()]
 bad = 0
 for folder, _, names in os.walk(sys.argv[1]):
     for name in names:
@@ -184,12 +184,13 @@ git -C "$XHOST_WT_DIR" diff --quiet HEAD -- host 2>/dev/null || GIT_REV="${GIT_R
 GIT_BRANCH="$(git -C "$XHOST_WT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'native/metal')"
 echo "${GIT_BRANCH}@${GIT_REV} ($(date '+%Y-%m-%d'))" > "$RUNTIME_DIR/build_info.txt"
 
-# Generate AppIcon.icns from the MetalVI mark and embed it for the in-app sidebar/onboarding.
-LOGO_SRC="$SCRIPT_DIR/Assets/MetalVILogo.png"
+# Generate AppIcon.icns from Capri Sunset Arch logo (and embed CapriLogo.png for in-app sidebar/onboarding)
+LOGO_SRC="$SCRIPT_DIR/Assets/CapriLogo.png"
+[ -f "$LOGO_SRC" ] || LOGO_SRC="$ROOT_DIR/xbs_logo_480.png"
 ICON_PLIST_ENTRY=""
 if [ -f "$LOGO_SRC" ]; then
-  echo "==> Embedding MetalVILogo.png and generating AppIcon.icns..."
-  cp "$LOGO_SRC" "$APP_BUNDLE/Contents/Resources/MetalVILogo.png"
+  echo "==> Embedding CapriLogo.png and generating AppIcon.icns..."
+  cp "$LOGO_SRC" "$APP_BUNDLE/Contents/Resources/CapriLogo.png"
   TMP_ICONSET="$(mktemp -d)/AppIcon.iconset"
   mkdir -p "$TMP_ICONSET"
 
@@ -277,7 +278,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundleExecutable</key>
     <string>$EXECUTABLE_NAME</string>
     <key>CFBundleIdentifier</key>
-    <string>com.shivamcodesbs.metalvi</string>
+    <string>com.local.capri.launcher</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>

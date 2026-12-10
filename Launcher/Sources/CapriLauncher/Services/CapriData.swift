@@ -1,92 +1,28 @@
 import Foundation
 
-/// Where MetalVI keeps what it writes: its settings (`config.json`), the saves it runs the
+/// Where Capri keeps what it writes: its settings (`config.json`), the saves it runs the
 /// game with (`Saves`), the game's prepared shaders (`ShaderCache`) and the warm-up pass's
 /// own scratch files (`Warmup`).
 ///
-/// The folder is `~/Library/Application Support/MetalVI` unless the user chose another one
+/// The folder is `~/Library/Application Support/Capri` unless the user chose another one
 /// in Settings. The choice is one line of text in `data_location.txt` in that default
-/// folder, read when MetalVI starts; nothing of it is in the app bundle.
-enum MetalVIData {
+/// folder, read when Capri starts; nothing of it is in the app bundle.
+enum CapriData {
     private static let lock = NSLock()
     private static var chosen: URL?
     private static var resolved = false
 
-    /// `~/Library/Application Support/MetalVI`: the default data folder, and always the
+    /// `~/Library/Application Support/Capri`: the default data folder, and always the
     /// place of the one-line pointer to a chosen one.
     static var homeURL: URL {
         let fm = FileManager.default
         let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = appSupport.appendingPathComponent("MetalVI", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("Capri", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        migrateLegacyDataIfNeeded(to: dir, fileManager: fm)
         return dir
     }
 
-    private static var legacyHomeURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("Capri", isDirectory: true)
-    }
-
     private static var pointerURL: URL { homeURL.appendingPathComponent("data_location.txt") }
-    private static var legacyConfigURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("GTAVILauncher/config.json")
-    }
-    private static var legacyPointerURL: URL { legacyHomeURL.appendingPathComponent("data_location.txt") }
-    private static var legacyWarmupMarkerURL: URL { legacyHomeURL.appendingPathComponent("ShaderCache/capri-warmup.json") }
-    private static var priorMetalWarmupMarkerURL: URL { legacyHomeURL.appendingPathComponent("ShaderCache/caprilauncher-warmup.json") }
-
-    private static let migrationLock = NSLock()
-    private static var didMigrateLegacyData = false
-
-    private static func migrateLegacyDataIfNeeded(to destination: URL, fileManager fm: FileManager) {
-        migrationLock.lock()
-        defer { migrationLock.unlock() }
-        guard !didMigrateLegacyData else { return }
-        didMigrateLegacyData = true
-
-        let source = legacyHomeURL
-        guard fm.fileExists(atPath: source.path) || fm.fileExists(atPath: legacyConfigURL.path) else { return }
-        let existingMetalConfig = destination.appendingPathComponent("config.json")
-        let legacyConfig = fm.fileExists(atPath: source.appendingPathComponent("config.json").path)
-            ? source.appendingPathComponent("config.json")
-            : legacyConfigURL
-        let hasMetalConfig = fm.fileExists(atPath: existingMetalConfig.path)
-        var items: [(URL, URL)] = []
-        if !hasMetalConfig { items.append((legacyConfig, existingMetalConfig)) }
-        items.append(contentsOf: [
-            (source.appendingPathComponent("Saves", isDirectory: true), destination.appendingPathComponent("Saves", isDirectory: true)),
-            (source.appendingPathComponent("ShaderCache", isDirectory: true), destination.appendingPathComponent("ShaderCache", isDirectory: true)),
-            (legacyWarmupMarkerURL, destination.appendingPathComponent("ShaderCache/metalvi-warmup.json")),
-            (priorMetalWarmupMarkerURL, destination.appendingPathComponent("ShaderCache/metalvi-warmup.json")),
-            (source.appendingPathComponent("Warmup", isDirectory: true), destination.appendingPathComponent("Warmup", isDirectory: true)),
-        ])
-        let legacyPointerExists = fm.fileExists(atPath: legacyPointerURL.path)
-            && !fm.fileExists(atPath: destination.appendingPathComponent("data_location.txt").path)
-        if legacyPointerExists {
-            items.append((legacyPointerURL, destination.appendingPathComponent("data_location.txt")))
-        }
-        for (from, to) in items {
-            guard fm.fileExists(atPath: from.path), !fm.fileExists(atPath: to.path) else { continue }
-            do {
-                try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try fm.copyItem(at: from, to: to)
-            } catch {
-                try? fm.removeItem(at: to)
-                didMigrateLegacyData = false
-                return
-            }
-        }
-    }
-
-    private static func savedDataLocation() -> URL? {
-        let text = (try? String(contentsOf: pointerURL, encoding: .utf8))
-            ?? (try? String(contentsOf: legacyPointerURL, encoding: .utf8))
-        guard let text else { return nil }
-        let path = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return path.isEmpty ? nil : URL(fileURLWithPath: path, isDirectory: true)
-    }
 
     /// The folder the user chose, as written down (nil: the default), whether or not it
     /// can be reached right now.
@@ -94,13 +30,16 @@ enum MetalVIData {
         lock.lock(); defer { lock.unlock() }
         if !resolved {
             resolved = true
-            chosen = savedDataLocation()
+            if let text = try? String(contentsOf: pointerURL, encoding: .utf8) {
+                let path = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !path.isEmpty { chosen = URL(fileURLWithPath: path, isDirectory: true) }
+            }
         }
         return chosen
     }
 
     /// Whether a chosen folder is written down but cannot be used now (its disk is not
-    /// connected, or the folder was removed). MetalVI then works from the default folder
+    /// connected, or the folder was removed). Capri then works from the default folder
     /// and leaves the choice as it is.
     static var chosenIsMissing: Bool {
         guard let url = chosenURL else { return false }
@@ -137,15 +76,15 @@ enum MetalVIData {
         return fm.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue && fm.isWritableFile(atPath: url.path)
     }
 
-    /// The folder MetalVI would use for a folder picked in the panel: the folder itself when
-    /// it is named MetalVI or already holds MetalVI's data, else a `MetalVI` folder inside it, so
+    /// The folder Capri would use for a folder picked in the panel: the folder itself when
+    /// it is named Capri or already holds Capri's data, else a `Capri` folder inside it, so
     /// that a pick like "Games" does not get loose files.
     static func folder(forPicked picked: URL) -> URL {
         let fm = FileManager.default
         let holdsData = fm.fileExists(atPath: picked.appendingPathComponent("config.json").path)
             || fm.fileExists(atPath: picked.appendingPathComponent("Saves").path)
-        if picked.lastPathComponent.lowercased() == "metalvi" || picked.lastPathComponent.lowercased() == "caprilauncher" || holdsData { return picked }
-        return picked.appendingPathComponent("MetalVI", isDirectory: true)
+        if picked.lastPathComponent.lowercased() == "capri" || holdsData { return picked }
+        return picked.appendingPathComponent("Capri", isDirectory: true)
     }
 
     enum MoveError: LocalizedError {
@@ -155,7 +94,7 @@ enum MetalVIData {
 
         var errorDescription: String? {
             switch self {
-            case .notWritable(let path): return "MetalVI cannot write to \(path)."
+            case .notWritable(let path): return "Capri cannot write to \(path)."
             case .sameFolder: return "That is the folder already in use."
             case .inside(let what): return "The data folder cannot be inside \(what)."
             }
@@ -173,7 +112,7 @@ enum MetalVIData {
     ///
     /// Settings and saves are copied, never moved: the old folder keeps its copy. Prepared
     /// shaders are moved (they are large and can be made again). Where the new folder
-    /// already holds MetalVI data (a folder used before, or by another Mac's MetalVI), that
+    /// already holds Capri data (a folder used before, or by another Mac's Capri), that
     /// data is used as it is and nothing is written over.
     /// Call it off the main thread: shaders moved to another disk are copied file by file.
     static func move(to target: URL?, status: (String) -> Void) throws -> MoveResult {
@@ -239,7 +178,7 @@ enum MetalVIData {
             }
         }
 
-        // The choice itself, last: until here a failure leaves MetalVI where it was.
+        // The choice itself, last: until here a failure leaves Capri where it was.
         lock.lock()
         if target == nil {
             try? fm.removeItem(at: pointerURL)

@@ -77,11 +77,31 @@ vertex Corner xh_present_vertex(uint id [[vertex_id]]) {
 }
 
 // The plane's texels as they are (alpha forced opaque: the window is).
-// `color.x` is a brightness (1 but under XH_GPU_WIREFRAME's lines).
+// `color.x`: brightness * exposure gain (1.0 normally, 0.3 under XH_GPU_WIREFRAME).
+// `color.y`: FidelityFX RCAS contrast-adaptive sharpening strength (0.0 = off, 0..1).
 fragment float4 xh_present_plane(Corner in [[stage_in]], texture2d<float> plane [[texture(0)]], sampler s [[sampler(0)]],
                                  constant Parameters &parameters [[buffer(0)]]) {
     float2 uv = mix(parameters.source.xy, parameters.source.zw, in.uv);
-    return float4(plane.sample(s, uv).rgb * parameters.color.x, 1.0);
+    float3 e = plane.sample(s, uv).rgb;
+    float sharp = parameters.color.y;
+    if (sharp > 0.001) {
+        float2 inv = float2(1.0 / max(float(plane.get_width()), 1.0), 1.0 / max(float(plane.get_height()), 1.0));
+        float3 b = plane.sample(s, uv + float2(0.0, -inv.y)).rgb;
+        float3 d = plane.sample(s, uv + float2(-inv.x, 0.0)).rgb;
+        float3 f = plane.sample(s, uv + float2(inv.x, 0.0)).rgb;
+        float3 h = plane.sample(s, uv + float2(0.0, inv.y)).rgb;
+        float3 mn4 = min(e, min(min(b, d), min(f, h)));
+        float3 mx4 = max(e, max(max(b, d), max(f, h)));
+        // Luma-weighted RCAS lobe (capped at -0.1875 to prevent ringing on edges).
+        float3 luma_w = float3(0.299, 0.587, 0.114);
+        float mn_l = dot(mn4, luma_w);
+        float mx_l = dot(mx4, luma_w);
+        float hit_min = mn_l / max(4.0 * mx_l, 1e-4);
+        float hit_max = (1.0 - mx_l) / max(4.0 * (1.0 - mn_l), 1e-4);
+        float lobe = clamp(-min(hit_min, hit_max), -0.1875, 0.0) * sharp;
+        e = clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 0.0, 1.0);
+    }
+    return float4(clamp(e * parameters.color.x, 0.0, 1.0), 1.0);
 }
 
 // A plane above the first: its texels over what is below, by its alpha
@@ -301,6 +321,9 @@ pub(crate) unsafe fn attach(host: &Host, layer: *mut c_void, width: u32, height:
     // The title paces its frames itself (`frame`): a present must not wait
     // for the display, least of all behind a hidden window.
     layer.setDisplaySyncEnabled(false);
+    // Triple-buffered drawable pool keeps MVFG multi-frame bursts from stalling
+    // `nextDrawable()` while bounding maximum swapchain queue depth.
+    layer.setMaximumDrawableCount(3);
     tracing::info!(width, height, format = ?DRAWABLE_FORMAT, "presenting to the window's CAMetalLayer (drawable size in pixels)");
     *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(Window { layer: Shared(layer), width, height });
 }
@@ -740,9 +763,8 @@ fn show(host: &Host, planes: u32, parameters: *const u8, frame: u64, options: Op
                 // SAFETY: attachment 0 exists.
                 let scene_att = unsafe { scene_pass.colorAttachments().objectAtIndexedSubscript(0) };
                 scene_att.setTexture(Some(&*curr_target.0));
-                scene_att.setLoadAction(MTLLoadAction::Clear);
+                scene_att.setLoadAction(MTLLoadAction::DontCare);
                 scene_att.setStoreAction(MTLStoreAction::Store);
-                scene_att.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
                 let scene_enc = commands.renderCommandEncoderWithDescriptor(&scene_pass)?;
                 scene_enc.setLabel(Some(&NSString::from_str("XH_GPU_FRAMEGEN: Plane 0 scene")));
                 let full_scene = [0, 0, scene_size.0, scene_size.1];
@@ -766,8 +788,9 @@ fn show(host: &Host, planes: u32, parameters: *const u8, frame: u64, options: Op
 
                 if let Some(fg) = super::framegen::finish_scene_and_interpolate(host, &commands, scene_size) {
                     let debug_bars = overlay.then(|| bars(frame, dw));
-                    if let Some((interp_tex, ema_dt_s)) = fg.interpolated
-                        && let Some(staged_real) = super::framegen::acquire_staged_real(host, (dw, dh))
+                    if let Some((interp_frames, ema_dt_s)) = fg.interpolated
+                        && !interp_frames.is_empty()
+                        && let Some(staged_batch) = super::framegen::acquire_staged_batch(host, (dw, dh), interp_frames.len())
                     {
                         composite_fg_target(
                             &commands,
@@ -775,11 +798,25 @@ fn show(host: &Host, planes: u32, parameters: *const u8, frame: u64, options: Op
                             &target,
                             (dw, dh),
                             place,
-                            &interp_tex.0,
+                            &interp_frames[0].0,
                             &above,
                             debug_bars.as_ref(),
-                            "XH_GPU_FRAMEGEN: composite F_{N-0.5}",
+                            "XH_GPU_FRAMEGEN: composite first generated frame",
                         )?;
+                        for (idx, extra) in interp_frames[1..].iter().enumerate() {
+                            composite_fg_target(
+                                &commands,
+                                passes,
+                                &staged_batch[idx].0,
+                                (dw, dh),
+                                place,
+                                &extra.0,
+                                &above,
+                                debug_bars.as_ref(),
+                                "XH_GPU_FRAMEGEN: stage extra generated frame",
+                            )?;
+                        }
+                        let staged_real = staged_batch.last().unwrap();
                         composite_fg_target(
                             &commands,
                             passes,
@@ -805,12 +842,12 @@ fn show(host: &Host, planes: u32, parameters: *const u8, frame: u64, options: Op
                         commands.commit();
                         super::detile::poll_fingerprints();
                         add(&C.presented, 1);
-                        add(&C.interpolated, 1);
-                        super::framegen::schedule_paced_real(
+                        add(&C.interpolated, interp_frames.len() as u64);
+                        super::framegen::schedule_paced_batch(
                             host,
                             window.layer.clone(),
                             commands.clone(),
-                            staged_real,
+                            staged_batch,
                             ema_dt_s,
                         );
                         if !sampling {
@@ -883,8 +920,9 @@ fn show(host: &Host, planes: u32, parameters: *const u8, frame: u64, options: Op
             unsafe {
                 encoder.setFragmentTexture_atIndex(Some(&texture.texture()), 0);
             }
-            let brightness = if wire_on && !clay { 0.3 } else { 1.0 };
-            let shown = Parameters { source: [source[0] as f32 / tw, source[1] as f32 / th, source[2] as f32 / tw, source[3] as f32 / th], color: [brightness, 0.0, 0.0, 0.0] };
+            let brightness = if wire_on && !clay { 0.3 } else { 1.0 } * present_exposure_gain();
+            let sharpen = if wire_on || clay { 0.0 } else { present_sharpen_strength() };
+            let shown = Parameters { source: [source[0] as f32 / tw, source[1] as f32 / th, source[2] as f32 / tw, source[3] as f32 / th], color: [brightness, sharpen, 0.0, 0.0] };
             draw(&passes.plane, place, shown);
         }
         // (The clay view is the picture: the interface's planes go over it.)
@@ -1033,9 +1071,14 @@ fn composite_fg_target(
     // SAFETY: attachment 0 exists.
     let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
     attachment.setTexture(Some(target));
-    attachment.setLoadAction(MTLLoadAction::Clear);
+    let fills_target = place == [0, 0, dw, dh];
+    if fills_target {
+        attachment.setLoadAction(MTLLoadAction::DontCare);
+    } else {
+        attachment.setLoadAction(MTLLoadAction::Clear);
+        attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+    }
     attachment.setStoreAction(MTLStoreAction::Store);
-    attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
     let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
     encoder.setLabel(Some(&NSString::from_str(label)));
     // SAFETY: sampler and 2D scene texture at slot 0.
@@ -1047,7 +1090,7 @@ fn composite_fg_target(
         &encoder,
         &passes.plane,
         place,
-        Parameters { source: [0.0, 0.0, 1.0, 1.0], color: [1.0, 0.0, 0.0, 0.0] },
+        Parameters { source: [0.0, 0.0, 1.0, 1.0], color: [present_exposure_gain(), present_sharpen_strength(), 0.0, 0.0] },
     );
     for (ui_tex, ui_src) in above {
         let (tw, th) = (ui_tex.width as f32, ui_tex.height as f32);
@@ -1139,9 +1182,14 @@ fn title_picture(
     // SAFETY: attachment 0 exists.
     let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
     attachment.setTexture(Some(target));
-    attachment.setLoadAction(MTLLoadAction::Clear);
+    let fills_target = place == [0, 0, dw, dh];
+    if fills_target {
+        attachment.setLoadAction(MTLLoadAction::DontCare);
+    } else {
+        attachment.setLoadAction(MTLLoadAction::Clear);
+        attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+    }
     attachment.setStoreAction(MTLStoreAction::Store);
-    attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
     let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
     encoder.setLabel(Some(&NSString::from_str("XH_GPU_TITLE_SHOT: the title's planes")));
     let uv = |t: &HostTexture, s: [u32; 4]| [s[0] as f32 / t.width as f32, s[1] as f32 / t.height as f32, s[2] as f32 / t.width as f32, s[3] as f32 / t.height as f32];
@@ -1411,6 +1459,54 @@ pub(crate) fn wait_idle() {
     drop(WINDOW.lock().unwrap_or_else(|e| e.into_inner()).take());
 }
 
+/// Parses `XH_GPU_SHARPEN` (`0.0..=1.0`, ported from `larp-amd`'s `sharpen.rs`).
+/// Defaults to `0.35` when MetalFX upscaling is active so lower render scales
+/// stay crisp, and `0.0` otherwise.
+fn parse_sharpen_strength(raw: Option<&str>, upscaler_metalfx: bool) -> f32 {
+    match raw.map(str::trim) {
+        Some(v) if v.is_empty() => if upscaler_metalfx { 0.35 } else { 0.0 },
+        Some(v) if v.eq_ignore_ascii_case("off") => 0.0,
+        Some(v) => v.parse::<f32>().ok().filter(|x| x.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0),
+        None => if upscaler_metalfx { 0.35 } else { 0.0 },
+    }
+}
+
+fn present_sharpen_strength() -> f32 {
+    if cfg!(test) {
+        return 0.0;
+    }
+    static STRENGTH: OnceLock<f32> = OnceLock::new();
+    *STRENGTH.get_or_init(|| {
+        let metalfx = std::env::var("XH_GPU_UPSCALER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("metalfx"));
+        let s = parse_sharpen_strength(std::env::var("XH_GPU_SHARPEN").ok().as_deref(), metalfx);
+        if s > 0.001 {
+            tracing::info!(strength = s, "XH_GPU_SHARPEN: FidelityFX RCAS sharpening active in present pass");
+        }
+        s
+    })
+}
+
+/// Parses `XH_GPU_EXPOSURE_EV` (`-2.0..=+2.0` EV, ported from `larp-amd`'s
+/// `Target::Exposure`), returning the linear multiplier `exp2(ev)`.
+fn parse_exposure_gain(raw: Option<&str>) -> f32 {
+    let ev = raw
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|x| x.is_finite())
+        .unwrap_or(0.0)
+        .clamp(-2.0, 2.0);
+    ev.exp2()
+}
+
+fn present_exposure_gain() -> f32 {
+    if cfg!(test) {
+        return 1.0;
+    }
+    static GAIN: OnceLock<f32> = OnceLock::new();
+    *GAIN.get_or_init(|| parse_exposure_gain(std::env::var("XH_GPU_EXPOSURE_EV").ok().as_deref()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1556,5 +1652,19 @@ mod tests {
     fn the_present_shaders_compile() {
         let Some(host) = crate::metal::test_host() else { return };
         assert!(passes(host).is_some());
+    }
+
+    #[test]
+    fn sharpen_and_exposure_parse_and_clamp() {
+        assert!((parse_sharpen_strength(None, true) - 0.35).abs() < 1e-6);
+        assert_eq!(parse_sharpen_strength(None, false), 0.0);
+        assert_eq!(parse_sharpen_strength(Some("off"), true), 0.0);
+        assert!((parse_sharpen_strength(Some("0.6"), false) - 0.6).abs() < 1e-6);
+        assert_eq!(parse_sharpen_strength(Some("2.5"), false), 1.0);
+
+        assert!((parse_exposure_gain(None) - 1.0).abs() < 1e-6);
+        assert!((parse_exposure_gain(Some("1.0")) - 2.0).abs() < 1e-5);
+        assert!((parse_exposure_gain(Some("-1.0")) - 0.5).abs() < 1e-5);
+        assert!((parse_exposure_gain(Some("5.0")) - 4.0).abs() < 1e-5);
     }
 }

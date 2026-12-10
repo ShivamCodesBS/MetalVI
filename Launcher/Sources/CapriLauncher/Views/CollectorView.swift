@@ -48,11 +48,11 @@ struct CollectorView: View {
         HStack(spacing: 16) {
             ZStack {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(VicePalette.cyan.opacity(0.18))
+                    .fill(CapriPalette.cyan.opacity(0.18))
                     .frame(width: 54, height: 54)
                 Image(systemName: "archivebox.fill")
                     .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(VicePalette.cyan)
+                    .foregroundStyle(CapriPalette.cyan)
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -99,7 +99,7 @@ struct CollectorView: View {
 
                     Text(".zip")
                         .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(VicePalette.cyan)
+                        .foregroundStyle(CapriPalette.cyan)
 
                     Button {
                         appState.regenerateRunName()
@@ -108,7 +108,7 @@ struct CollectorView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                     }
-                    .buttonStyle(GlassActionButtonStyle(tint: VicePalette.magenta))
+                    .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.magenta))
                 }
             }
 
@@ -126,7 +126,7 @@ struct CollectorView: View {
                     } label: {
                         Label("Refresh Runs", systemImage: "arrow.clockwise")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(VicePalette.cyan)
+                            .foregroundStyle(CapriPalette.cyan)
                     }
                     .buttonStyle(.plain)
                 }
@@ -150,10 +150,10 @@ struct CollectorView: View {
 
                     if let src = selectedSource {
                         HStack(spacing: 10) {
-                            if src.logPath != nil { PillBadge(text: "Log Found", color: VicePalette.emerald, icon: "doc.text.fill") }
-                            if src.envPath != nil { PillBadge(text: "Env Snapshot", color: VicePalette.cyan, icon: "list.bullet.rectangle") }
-                            if src.screenshotDir != nil { PillBadge(text: "Screenshots Available", color: VicePalette.magenta, icon: "photo.stack.fill") }
-                            if !src.sidecarPaths.isEmpty { PillBadge(text: "\(src.sidecarPaths.count) Telemetry Files", color: VicePalette.amber, icon: "waveform.path.ecg") }
+                            if src.logPath != nil { PillBadge(text: "Log Found", color: CapriPalette.emerald, icon: "doc.text.fill") }
+                            if src.envPath != nil { PillBadge(text: "Env Snapshot", color: CapriPalette.cyan, icon: "list.bullet.rectangle") }
+                            if src.screenshotDir != nil { PillBadge(text: "Screenshots Available", color: CapriPalette.magenta, icon: "photo.stack.fill") }
+                            if !src.sidecarPaths.isEmpty { PillBadge(text: "\(src.sidecarPaths.count) Telemetry Files", color: CapriPalette.amber, icon: "waveform.path.ecg") }
                         }
                     }
                 }
@@ -210,7 +210,7 @@ struct CollectorView: View {
                 Text("Optional Run Notes (included in RUN_SUMMARY.md for the developer)")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.white.opacity(0.82))
-                TextField("e.g. Tested 512x textures near Vice Beach; noticed flicker indoors with RT off…", text: $runNotes)
+                TextField("e.g. Tested 512x textures outdoors; noticed flicker indoors with RT off…", text: $runNotes)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12.5))
             }
@@ -222,7 +222,7 @@ struct CollectorView: View {
                         ProgressView().controlSize(.small)
                         Text(appState.collectorProgressText)
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(VicePalette.cyan)
+                            .foregroundStyle(CapriPalette.cyan)
                     }
                 } else {
                     Text("Output: <DumpFolder>/collected_runs/\(appState.generatedRunName).zip")
@@ -318,7 +318,7 @@ struct CollectorView: View {
                         HStack(spacing: 12) {
                             Image(systemName: "doc.zipper")
                                 .font(.system(size: 18))
-                                .foregroundStyle(VicePalette.emerald)
+                                .foregroundStyle(CapriPalette.emerald)
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(zip.runName).zip")
@@ -350,14 +350,14 @@ struct CollectorView: View {
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(.white)
                             }
-                            .buttonStyle(GlassActionButtonStyle(tint: VicePalette.cyan))
+                            .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.cyan))
 
                             Button {
                                 appState.config.collectedZips.removeAll { $0.id == zip.id }
                             } label: {
                                 Image(systemName: "trash")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(VicePalette.crimson.opacity(0.85))
+                                    .foregroundStyle(CapriPalette.crimson.opacity(0.85))
                             }
                             .buttonStyle(GlassActionButtonStyle())
                             .help("Remove from list")

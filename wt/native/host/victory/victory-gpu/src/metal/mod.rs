@@ -86,6 +86,7 @@ pub(crate) mod heaplayout;
 pub(crate) mod heaps;
 pub(crate) mod lit;
 pub(crate) mod framegen;
+pub(crate) mod mvfg;
 pub(crate) mod metalfx;
 pub mod ffx;
 pub(crate) mod indirect;
@@ -146,6 +147,24 @@ impl<T: objc2::Message> Clone for Shared<T> {
 
 pub(crate) type Texture = Shared<ProtocolObject<dyn objc2_metal::MTLTexture>>;
 pub(crate) type Buffer = Shared<ProtocolObject<dyn objc2_metal::MTLBuffer>>;
+
+/// Stable content fingerprint of the shader translator (`victory-shader`).
+///
+/// Changes only when the shader translator itself changes — NOT when unrelated
+/// runtime/UI/present/MVFG code in `xhost` is rebuilt. Used by the launcher
+/// (`xhost --shader-fingerprint`) so updates do not trigger unnecessary shader
+/// cache invalidation or re-warmup.
+pub fn shader_fingerprint() -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(b"capri-shader-fp-v1\0");
+    let tf = victory_shader::emit::translation_fingerprint();
+    h.update(&(tf.len() as u64).to_le_bytes());
+    h.update(&tf);
+    let mf = victory_shader::emit::msl_fingerprint();
+    h.update(&(mf.len() as u64).to_le_bytes());
+    h.update(&mf);
+    format!("sf1-{}", &h.finalize().to_hex()[..16])
+}
 
 #[cfg(test)]
 thread_local! {

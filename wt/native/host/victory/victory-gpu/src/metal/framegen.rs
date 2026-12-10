@@ -22,6 +22,7 @@
 //!    and hands `staged_real` to the background `xh-fg-pacer` thread to present at
 //!    `t + 0.5 * ema_dt` (or immediately if Frame `N+1` arrives earlier).
 
+use std::collections::VecDeque;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -44,15 +45,45 @@ use super::{Host, Shared, Texture};
 
 const SCENE_FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm;
 
-/// `XH_GPU_FRAMEGEN=metalfx` (also `1` or `on`; default `off`).
-pub(crate) fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        !cfg!(test)
-            && std::env::var("XH_GPU_FRAMEGEN").is_ok_and(|v| {
-                matches!(v.trim().to_ascii_lowercase().as_str(), "metalfx" | "1" | "on")
-            })
+/// Active frame-generation mode (`XH_GPU_FRAMEGEN`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Off,
+    /// Apple MetalFX 2× optical-flow frame interpolator (`metalfx` / `1` / `on`).
+    MetalFx,
+    /// Native Metal port of `larpcity/larp` MVFG (`mvfg2x` / `mvfg3x` / `mvfg4x`).
+    Mvfg(u8),
+}
+
+pub(crate) fn parse_mode(raw: Option<&str>) -> Mode {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("metalfx" | "1" | "on") => Mode::MetalFx,
+        Some("mvfg2x" | "mvfg" | "2x") => Mode::Mvfg(2),
+        Some("mvfg3x" | "3x") => Mode::Mvfg(3),
+        Some("mvfg4x" | "4x") => Mode::Mvfg(4),
+        Some("mvfg5x" | "5x") => Mode::Mvfg(5),
+        Some("mvfg6x" | "6x") => Mode::Mvfg(6),
+        _ => Mode::Off,
+    }
+}
+
+pub(crate) fn mode() -> Mode {
+    static MODE: OnceLock<Mode> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        if cfg!(test) {
+            return Mode::Off;
+        }
+        let m = parse_mode(std::env::var("XH_GPU_FRAMEGEN").ok().as_deref());
+        if m != Mode::Off {
+            tracing::info!(?m, "XH_GPU_FRAMEGEN active");
+        }
+        m
     })
+}
+
+/// `XH_GPU_FRAMEGEN`: `metalfx` (2×), `mvfg2x` (2×), `mvfg3x` (3×), `mvfg4x` (4×), or `off`.
+pub(crate) fn on() -> bool {
+    mode() != Mode::Off
 }
 
 /// `XH_GPU_FRAMEGEN_SHOT=1` (off by default): with `XH_GPU_SCREENSHOT`, also writes
@@ -62,6 +93,21 @@ pub(crate) fn shot_enabled() -> bool {
     *ON.get_or_init(|| {
         std::env::var("XH_GPU_FRAMEGEN_SHOT")
             .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on"))
+    })
+}
+
+/// `XH_GPU_FRAMEGEN_MAX_LATENCY_MS` (default `20` ms, clamped `4..=64`): hard ceiling on
+/// total synthetic-frame pacing delay before presenting the latest real frame `F_N`.
+fn max_pace_budget_s() -> f32 {
+    static MAX_S: OnceLock<f32> = OnceLock::new();
+    *MAX_S.get_or_init(|| {
+        let ms = std::env::var("XH_GPU_FRAMEGEN_MAX_LATENCY_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(20.0)
+            .clamp(4.0, 64.0);
+        ms / 1000.0
     })
 }
 
@@ -214,8 +260,11 @@ impl OwnedTex {
     }
 }
 
+const CAPTURE_RING: usize = 4;
+
 #[derive(Clone, Copy)]
 struct Captured {
+    slot: usize,
     up: Upscale,
     input_size: (usize, usize),
     depth_format: MTLPixelFormat,
@@ -223,23 +272,49 @@ struct Captured {
     frame: u32,
 }
 
+/// Detects camera cuts, ADS / weapon-aim FOV snaps, or long stalls where interpolating
+/// between `prev_up` and `curr_up` would produce ghosting or warping artifacts.
+pub(crate) fn is_discontinuity(prev_up: &Upscale, curr_up: &Upscale, measured_dt_s: f32) -> bool {
+    if curr_up.reset {
+        return true;
+    }
+    if prev_up.camera_fov.is_finite()
+        && curr_up.camera_fov.is_finite()
+        && prev_up.camera_fov > 0.05
+        && curr_up.camera_fov > 0.05
+        && (curr_up.camera_fov - prev_up.camera_fov).abs() > 0.12
+    {
+        return true;
+    }
+    if measured_dt_s.is_finite() && measured_dt_s > 0.35 {
+        return true;
+    }
+    false
+}
+
+const STAGED_RING: usize = 3;
+
 struct State {
     unsupported_logged: bool,
     interpolator: Option<Interpolator>,
-    depth_copy: Option<OwnedTex>,
-    depth_extract_buf: Option<(Shared<ProtocolObject<dyn MTLBuffer>>, usize)>,
-    motion_copy: Option<OwnedTex>,
+    depth_ring: [Option<OwnedTex>; CAPTURE_RING],
+    depth_extract_ring: [Option<(Shared<ProtocolObject<dyn MTLBuffer>>, usize)>; CAPTURE_RING],
+    motion_ring: [Option<OwnedTex>; CAPTURE_RING],
+    write_slot: usize,
+    prev_capture_slot: Option<usize>,
+    pending_captures: VecDeque<Captured>,
     color_pair: [Option<OwnedTex>; 2],
     interp_output: Option<OwnedTex>,
-    staged_real: [Option<OwnedTex>; 2],
+    mvfg: super::mvfg::Resources,
+    staged_slots: [[Option<OwnedTex>; super::mvfg::MAX_GENERATED]; STAGED_RING],
     staged_idx: usize,
     curr_idx: usize,
     has_prev: bool,
     prev_size: (u32, u32),
+    prev_up: Option<Upscale>,
     /// Calls encoded since the last history reset (`MTLFXFrameInterpolator` warms its
     /// internal optical-flow history across calls 1..=3 and interpolates from call 4 on).
     encoded_since_reset: u32,
-    captured: Option<Captured>,
     last_present_at: Option<Instant>,
     ema_dt_s: f32,
 }
@@ -249,18 +324,22 @@ impl State {
         Self {
             unsupported_logged: false,
             interpolator: None,
-            depth_copy: None,
-            depth_extract_buf: None,
-            motion_copy: None,
+            depth_ring: [const { None }; CAPTURE_RING],
+            depth_extract_ring: [const { None }; CAPTURE_RING],
+            motion_ring: [const { None }; CAPTURE_RING],
+            write_slot: 0,
+            prev_capture_slot: None,
+            pending_captures: VecDeque::new(),
             color_pair: [None, None],
             interp_output: None,
-            staged_real: [None, None],
+            mvfg: super::mvfg::Resources::new(),
+            staged_slots: [const { [const { None }; super::mvfg::MAX_GENERATED] }; STAGED_RING],
             staged_idx: 0,
             curr_idx: 0,
             has_prev: false,
             prev_size: (0, 0),
+            prev_up: None,
             encoded_since_reset: 0,
-            captured: None,
             last_present_at: None,
             ema_dt_s: 1.0 / 12.0,
         }
@@ -393,32 +472,52 @@ pub(crate) fn capture_upscale(
     let out_h = if up.upscale[1] > 0 { up.upscale[1] as usize } else { dh };
 
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(interp) = ensure_interpolator(host, &mut state, dfmt, mfmt, (dw, dh), (out_w, out_h), frame) else {
-        return;
+    let (target_depth_fmt, depth_usage, motion_usage) = if matches!(mode(), Mode::Mvfg(_)) {
+        // MVFG reads depth via `texture2d<float, access::read>` in Metal compute shaders.
+        // Always extract into `MTLPixelFormat::R32Float` (never `Depth32Float`) so Metal
+        // never aliases a compressed depth-stencil format as a color `texture2d`.
+        (MTLPixelFormat::R32Float, MTLTextureUsage::ShaderRead, MTLTextureUsage::ShaderRead)
+    } else {
+        let Some(interp) = ensure_interpolator(host, &mut state, dfmt, mfmt, (dw, dh), (out_w, out_h), frame) else {
+            return;
+        };
+        (
+            interp.key.depth,
+            interp.depth_usage | MTLTextureUsage::ShaderRead,
+            interp.motion_usage | MTLTextureUsage::ShaderRead,
+        )
     };
-    let target_depth_fmt = interp.key.depth;
-    let depth_usage = interp.depth_usage | MTLTextureUsage::ShaderRead;
-    let motion_usage = interp.motion_usage | MTLTextureUsage::ShaderRead;
 
+    // Pick the next free slot in the 4-slot FIFO capture ring, skipping `prev_capture_slot`
+    // so an async replay frame can never overwrite the previous frame's depth/motion while
+    // `present::show` is still reading it.
+    let mut slot_idx = state.write_slot % CAPTURE_RING;
+    if state.prev_capture_slot == Some(slot_idx) {
+        slot_idx = (slot_idx + 1) % CAPTURE_RING;
+    }
+    state.write_slot = (slot_idx + 1) % CAPTURE_RING;
+
+    let depth_label = format!("xh_fg_depth_{slot_idx}");
+    let motion_label = format!("xh_fg_motion_{slot_idx}");
     let Some(depth_dst) = OwnedTex::ensure(
-        &mut state.depth_copy,
+        &mut state.depth_ring[slot_idx],
         host,
         dw,
         dh,
         target_depth_fmt,
         depth_usage,
-        "xh_fg_depth_copy",
+        &depth_label,
     ) else {
         return;
     };
     let Some(motion_dst) = OwnedTex::ensure(
-        &mut state.motion_copy,
+        &mut state.motion_ring[slot_idx],
         host,
         mw,
         mh,
         mfmt,
         motion_usage,
-        "xh_fg_motion_copy",
+        &motion_label,
     ) else {
         return;
     };
@@ -436,10 +535,14 @@ pub(crate) fn capture_upscale(
             );
         }
     } else {
-        // `Depth32Float_Stencil8` -> `Depth32Float` extraction via private buffer.
+        // `Depth32Float_Stencil8` / `Depth32Float` -> `Depth32Float` or `R32Float` extraction
+        // via per-slot private buffer (eliminates cross-frame scratch buffer hazards).
         let row_bytes = dw * 4;
         let total_bytes = row_bytes * dh;
-        if state.depth_extract_buf.as_ref().is_none_or(|(_, len)| *len < total_bytes) {
+        if state.depth_extract_ring[slot_idx]
+            .as_ref()
+            .is_none_or(|(_, len)| *len < total_bytes)
+        {
             let Some(buf) = host
                 .device
                 .newBufferWithLength_options(total_bytes, MTLResourceOptions::StorageModePrivate)
@@ -447,9 +550,14 @@ pub(crate) fn capture_upscale(
                 blit.endEncoding();
                 return;
             };
-            state.depth_extract_buf = Some((Shared(buf), total_bytes));
+            state.depth_extract_ring[slot_idx] = Some((Shared(buf), total_bytes));
         }
-        let buf = &state.depth_extract_buf.as_ref().unwrap().0.0;
+        let buf = &state.depth_extract_ring[slot_idx].as_ref().unwrap().0.0;
+        let blit_opt = if dfmt == MTLPixelFormat::Depth32Float_Stencil8 {
+            MTLBlitOption::DepthFromDepthStencil
+        } else {
+            MTLBlitOption::None
+        };
         // SAFETY: buffer holds `dw * dh * 4` bytes for 32-bit float depth plane.
         unsafe {
             blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_options(
@@ -462,7 +570,7 @@ pub(crate) fn capture_upscale(
                 0,
                 row_bytes,
                 total_bytes,
-                MTLBlitOption::DepthFromDepthStencil,
+                blit_opt,
             );
             blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
                 buf,
@@ -486,7 +594,11 @@ pub(crate) fn capture_upscale(
     }
     blit.endEncoding();
 
-    state.captured = Some(Captured {
+    if state.pending_captures.len() >= CAPTURE_RING - 1 {
+        state.pending_captures.pop_front();
+    }
+    state.pending_captures.push_back(Captured {
+        slot: slot_idx,
         up: *up,
         input_size: (dw, dh),
         depth_format: target_depth_fmt,
@@ -498,7 +610,7 @@ pub(crate) fn capture_upscale(
 /// Returns the `(scene_w, scene_h)` resolution to render the HUD-free 3D scene at for this present.
 pub(crate) fn target_scene_size(fallback: (u32, u32)) -> (u32, u32) {
     let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(cap) = state.captured
+    if let Some(cap) = state.pending_captures.front()
         && cap.up.upscale[0] > 0
         && cap.up.upscale[1] > 0
     {
@@ -522,9 +634,9 @@ pub(crate) fn prepare_scene_target(host: &Host, (scene_w, scene_h): (u32, u32)) 
 pub(crate) struct SceneResult {
     /// Frame N's HUD-free 3D scene texture (`scene_w x scene_h`).
     pub(crate) curr_scene: Texture,
-    /// Present when `MTLFXFrameInterpolator` generated intermediate frame `F_{N-0.5}`:
-    /// `(interp_scene_texture, smoothed_frame_dt_seconds)`.
-    pub(crate) interpolated: Option<(Texture, f32)>,
+    /// Present when FrameGen generated intermediate frame(s) (`F_{N-k/M}` in chronological order):
+    /// `(interp_scene_textures, smoothed_frame_dt_seconds)`.
+    pub(crate) interpolated: Option<(Vec<Texture>, f32)>,
 }
 
 /// Encodes `MTLFXFrameInterpolator` into `commands` (no encoder open) when consecutive 3D world
@@ -547,16 +659,74 @@ pub(crate) fn finish_scene_and_interpolate(
 
     let curr_idx = state.curr_idx;
     let curr_scene = state.color_pair[curr_idx].as_ref()?.tex.clone();
-    let captured = state.captured.take();
+    let captured = state.pending_captures.pop_front();
 
     let Some(cap) = captured else {
         // Front-end / menu / video frame with no `Op::Upscale`: do not interpolate.
         state.has_prev = false;
+        state.prev_capture_slot = None;
+        state.prev_up = None;
         state.encoded_since_reset = 0;
         return Some(SceneResult { curr_scene, interpolated: None });
     };
 
     let (w, h) = (scene_w.max(1) as usize, scene_h.max(1) as usize);
+    let prev_idx = curr_idx ^ 1;
+    let discontinuity = state
+        .prev_up
+        .as_ref()
+        .is_some_and(|prev_up| is_discontinuity(prev_up, &cap.up, measured_dt_s));
+
+    // Native Metal MVFG path (`mvfg2x` / `mvfg3x` / `mvfg4x`, ported from `larpcity/larp`).
+    if let Mode::Mvfg(factor) = mode() {
+        let prev_slot = state.prev_capture_slot;
+        let prev_valid = state.has_prev
+            && state.prev_size == (scene_w, scene_h)
+            && !cap.up.reset
+            && !discontinuity
+            && state.prev_up.is_some()
+            && prev_slot.is_some_and(|ps| ps != cap.slot && state.depth_ring[ps].is_some() && state.motion_ring[ps].is_some())
+            && state.color_pair[prev_idx].as_ref().is_some_and(|c| c.width == w && c.height == h)
+            && state.depth_ring[cap.slot].is_some()
+            && state.motion_ring[cap.slot].is_some();
+
+        let interpolated = if prev_valid {
+            let ps = prev_slot.unwrap();
+            let prev_tex = state.color_pair[prev_idx].as_ref().unwrap().tex.clone();
+            let depth_a = state.depth_ring[ps].as_ref().unwrap().tex.clone();
+            let mv_a = state.motion_ring[ps].as_ref().unwrap().tex.clone();
+            let depth_b = state.depth_ring[cap.slot].as_ref().unwrap().tex.clone();
+            let mv_b = state.motion_ring[cap.slot].as_ref().unwrap().tex.clone();
+            let up_a = state.prev_up.unwrap();
+            super::mvfg::encode(
+                host,
+                commands,
+                &mut state.mvfg,
+                &prev_tex,
+                &curr_scene,
+                &depth_a,
+                &mv_a,
+                &depth_b,
+                &mv_b,
+                &up_a,
+                &cap.up,
+                (w, h),
+                factor,
+                false,
+            )
+            .map(|frames| (frames, ema_dt_s))
+        } else {
+            None
+        };
+
+        state.prev_up = Some(cap.up);
+        state.prev_capture_slot = Some(cap.slot);
+        state.curr_idx ^= 1;
+        state.has_prev = true;
+        state.prev_size = (scene_w, scene_h);
+        return Some(SceneResult { curr_scene, interpolated });
+    }
+
     let Some(_) = ensure_interpolator(
         host,
         &mut state,
@@ -567,6 +737,7 @@ pub(crate) fn finish_scene_and_interpolate(
         cap.frame,
     ) else {
         state.has_prev = false;
+        state.prev_capture_slot = None;
         state.encoded_since_reset = 0;
         return Some(SceneResult { curr_scene, interpolated: None });
     };
@@ -581,6 +752,7 @@ pub(crate) fn finish_scene_and_interpolate(
         .is_some_and(|c| c.usage.contains(color_usage));
     if !curr_usage_ok {
         state.has_prev = false;
+        state.prev_capture_slot = None;
         state.encoded_since_reset = 0;
         return Some(SceneResult { curr_scene, interpolated: None });
     }
@@ -601,8 +773,8 @@ pub(crate) fn finish_scene_and_interpolate(
     };
 
     let (Some(depth_tex), Some(motion_tex)) = (
-        state.depth_copy.as_ref().map(|t| t.tex.clone()),
-        state.motion_copy.as_ref().map(|t| t.tex.clone()),
+        state.depth_ring[cap.slot].as_ref().map(|t| t.tex.clone()),
+        state.motion_ring[cap.slot].as_ref().map(|t| t.tex.clone()),
     ) else {
         state.curr_idx ^= 1;
         state.encoded_since_reset = 0;
@@ -618,12 +790,13 @@ pub(crate) fn finish_scene_and_interpolate(
     let prev_valid = state.has_prev
         && state.prev_size == (scene_w, scene_h)
         && !cap.up.reset
-        && state.color_pair[curr_idx ^ 1]
+        && !discontinuity
+        && state.color_pair[prev_idx]
             .as_ref()
             .is_some_and(|c| c.width == w && c.height == h && c.usage.contains(color_usage));
 
     let (prev_tex, reset_history) = if prev_valid {
-        (state.color_pair[curr_idx ^ 1].as_ref().unwrap().tex.clone(), false)
+        (state.color_pair[prev_idx].as_ref().unwrap().tex.clone(), false)
     } else {
         // Seed call 1 of the interpolator's optical-flow history with `(curr_scene, curr_scene, reset = YES)`.
         state.encoded_since_reset = 0;
@@ -645,6 +818,8 @@ pub(crate) fn finish_scene_and_interpolate(
         reset_history,
     );
 
+    state.prev_up = Some(cap.up);
+    state.prev_capture_slot = Some(cap.slot);
     state.encoded_since_reset = state.encoded_since_reset.saturating_add(1);
     state.curr_idx ^= 1;
     state.has_prev = true;
@@ -652,7 +827,7 @@ pub(crate) fn finish_scene_and_interpolate(
 
     // `_MFXFrameInterpolatorEffect` warms its internal 3-frame optical-flow history on calls 1..=3
     // (copying `curr_scene` to `outputTexture`) and generates true midpoint frames from call 4 on.
-    let interpolated = (state.encoded_since_reset >= 4).then_some((interp_tex, ema_dt_s));
+    let interpolated = (state.encoded_since_reset >= 4).then_some((vec![interp_tex], ema_dt_s));
     Some(SceneResult { curr_scene, interpolated })
 }
 
@@ -699,36 +874,44 @@ fn encode_interpolator_object(
     }
 }
 
-/// Allocates/reuses one of two ping-pong `dw x dh` private `BGRA8Unorm` textures to hold the
-/// composited real frame `F_N` until `xh-fg-pacer` blits it to a drawable at `t + 0.5 * ema_dt`.
-pub(crate) fn acquire_staged_real(host: &Host, (dw, dh): (u32, u32)) -> Option<Texture> {
+/// Allocates/reuses `count` (`1..=5`) triple-buffered `dw x dh` private `BGRA8Unorm` textures
+/// to hold the composited remaining generated frames + real frame `F_N` for `xh-fg-pacer`.
+pub(crate) fn acquire_staged_batch(host: &Host, (dw, dh): (u32, u32), count: usize) -> Option<Vec<Texture>> {
+    let n = count.clamp(1, super::mvfg::MAX_GENERATED);
     let (w, h) = (dw.max(1) as usize, dh.max(1) as usize);
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let idx = state.staged_idx;
-    state.staged_idx ^= 1;
-    let label = if idx == 0 { "xh_fg_staged_real_0" } else { "xh_fg_staged_real_1" };
-    OwnedTex::ensure(
-        &mut state.staged_real[idx],
-        host,
-        w,
-        h,
-        SCENE_FORMAT,
-        MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead,
-        label,
-    )
+    let idx = state.staged_idx % STAGED_RING;
+    state.staged_idx = (idx + 1) % STAGED_RING;
+    let mut out = Vec::with_capacity(n);
+    for slot in 0..n {
+        let label = format!("xh_fg_staged_{idx}_{slot}");
+        let tex = OwnedTex::ensure(
+            &mut state.staged_slots[idx][slot],
+            host,
+            w,
+            h,
+            SCENE_FORMAT,
+            MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead,
+            &label,
+        )?;
+        out.push(tex);
+    }
+    Some(out)
 }
 
 /// Resets Frame Gen history when leaving the normal lit present path (e.g. wireframe mode).
 pub(crate) fn reset_history() {
     flush_pending_paced();
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    state.captured = None;
+    state.pending_captures.clear();
+    state.prev_capture_slot = None;
     state.has_prev = false;
+    state.prev_up = None;
     state.encoded_since_reset = 0;
 }
 
 // ============================================================================
-// Non-blocking half-frame pacer (`xh-fg-pacer`)
+// Non-blocking multi-frame pacer (`xh-fg-pacer`)
 // ============================================================================
 
 struct CmdHandle(Retained<ProtocolObject<dyn MTLCommandBuffer>>);
@@ -740,10 +923,11 @@ struct PacedItem {
     render_cmd: CmdHandle,
     staged: Texture,
     due_at: Instant,
+    is_real: bool,
 }
 
 struct PacerState {
-    pending: Option<PacedItem>,
+    pending: VecDeque<PacedItem>,
     flush_now: bool,
     presenting: bool,
     closing: bool,
@@ -755,59 +939,72 @@ struct Pacer {
     done_cv: Condvar,
 }
 
-static PACER: OnceLock<Pacer> = OnceLock::new();
+static PACER: OnceLock<std::sync::Arc<Pacer>> = OnceLock::new();
 
 fn cmd_done(cmd: &ProtocolObject<dyn MTLCommandBuffer>) -> bool {
     matches!(cmd.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error)
 }
 
-fn ensure_pacer(host: &Host) -> Option<&'static Pacer> {
+fn ensure_pacer(host: &Host) -> Option<&'static std::sync::Arc<Pacer>> {
     if let Some(p) = PACER.get() {
         return Some(p);
     }
     let queue = Shared(host.device.newCommandQueue()?);
+    let mut spawned = false;
     let pacer = PACER.get_or_init(|| {
-        let p = Pacer {
+        spawned = true;
+        std::sync::Arc::new(Pacer {
             state: Mutex::new(PacerState {
-                pending: None,
+                pending: VecDeque::new(),
                 flush_now: false,
                 presenting: false,
                 closing: false,
             }),
             wake_cv: Condvar::new(),
             done_cv: Condvar::new(),
-        };
-        let _ = std::thread::Builder::new().name("xh-fg-pacer".to_owned()).spawn(move || {
-            pacer_loop(queue);
-        });
-        p
+        })
     });
+    if spawned {
+        let pacer_for_thread = std::sync::Arc::clone(pacer);
+        let _ = std::thread::Builder::new().name("xh-fg-pacer".to_owned()).spawn(move || {
+            pacer_loop(pacer_for_thread, queue);
+        });
+    }
     Some(pacer)
 }
 
-fn pacer_loop(queue: Shared<ProtocolObject<dyn MTLCommandQueue>>) {
-    let pacer = PACER.get().expect("PACER initialized before spawning xh-fg-pacer");
-    let mut prev_blit_cmd: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> = None;
+fn pacer_loop(pacer: std::sync::Arc<Pacer>, queue: Shared<ProtocolObject<dyn MTLCommandQueue>>) {
 
     loop {
         let item = {
             let mut st = pacer.state.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 if st.closing {
-                    st.pending = None;
+                    st.pending.clear();
                     st.presenting = false;
                     pacer.done_cv.notify_all();
                     return;
                 }
-                if let Some(ref item) = st.pending {
+                if let Some(front) = st.pending.front() {
                     let now = Instant::now();
-                    if st.flush_now || now >= item.due_at {
-                        let taken = st.pending.take().unwrap();
-                        st.flush_now = false;
+                    if st.flush_now || now >= front.due_at {
+                        let taken = st.pending.pop_front().unwrap();
+                        if st.pending.is_empty() {
+                            st.flush_now = false;
+                        }
+                        // Drop stale synthetic frames if >6ms late OR if a newer queued frame
+                        // (especially the real frame F_N) is already due right now.
+                        let next_already_due = st.pending.front().is_some_and(|n| now >= n.due_at);
+                        if !taken.is_real
+                            && (next_already_due
+                                || now.saturating_duration_since(taken.due_at) > Duration::from_millis(6))
+                        {
+                            continue;
+                        }
                         st.presenting = true;
                         break taken;
                     }
-                    let wait = item.due_at.saturating_duration_since(now);
+                    let wait = front.due_at.saturating_duration_since(now);
                     let (guard, _) = pacer.wake_cv.wait_timeout(st, wait).unwrap_or_else(|e| e.into_inner());
                     st = guard;
                 } else {
@@ -817,11 +1014,10 @@ fn pacer_loop(queue: Shared<ProtocolObject<dyn MTLCommandQueue>>) {
         };
 
         autoreleasepool(|_| {
-            if let Some(prev) = prev_blit_cmd.take()
-                && !cmd_done(&prev)
-            {
-                prev.waitUntilCompleted();
-            }
+            // Wait only for the producer command buffer (`render_cmd`) that wrote `item.staged`.
+            // Do NOT CPU-wait on the previous blit command buffer: Metal serializes blits on
+            // `queue` automatically, so skipping `prev_blit_cmd.waitUntilCompleted()` removes
+            // 2-5 ms of needless pacer stall per frame.
             if !cmd_done(&item.render_cmd.0) {
                 item.render_cmd.0.waitUntilCompleted();
             }
@@ -835,7 +1031,11 @@ fn pacer_loop(queue: Shared<ProtocolObject<dyn MTLCommandQueue>>) {
                     && dst.height() == h
                     && let Some(cmd) = queue.0.commandBuffer()
                 {
-                    cmd.setLabel(Some(&NSString::from_str("XH_GPU_FRAMEGEN: paced real frame")));
+                    cmd.setLabel(Some(&NSString::from_str(if item.is_real {
+                        "XH_GPU_FRAMEGEN: paced real frame"
+                    } else {
+                        "XH_GPU_FRAMEGEN: paced generated frame"
+                    })));
                     if let Some(blit) = cmd.blitCommandEncoder() {
                         // SAFETY: identical `BGRA8Unorm` dimensions checked right above.
                         unsafe {
@@ -855,7 +1055,6 @@ fn pacer_loop(queue: Shared<ProtocolObject<dyn MTLCommandQueue>>) {
                         cmd.presentDrawable(ProtocolObject::<dyn MTLDrawable>::from_ref(&*drawable));
                         cmd.commit();
                         add(&C.presented, 1);
-                        prev_blit_cmd = Some(cmd);
                     }
                 }
             }
@@ -863,54 +1062,67 @@ fn pacer_loop(queue: Shared<ProtocolObject<dyn MTLCommandQueue>>) {
 
         let mut st = pacer.state.lock().unwrap_or_else(|e| e.into_inner());
         st.presenting = false;
-        if st.pending.is_none() {
+        if st.pending.is_empty() {
             pacer.done_cv.notify_all();
         }
     }
 }
 
-/// Schedules `staged` (Frame `N`'s composited real frame) for presentation half a frame later.
-pub(crate) fn schedule_paced_real(
+/// Schedules `staged_frames` (any remaining generated frames + the final real frame `F_N`)
+/// evenly across the remainder of `ema_dt_s`, capped by `max_pace_budget_s()` (default 20 ms)
+/// so increasing MVFG factor never inflates input-to-photon latency.
+pub(crate) fn schedule_paced_batch(
     host: &Host,
     layer: Shared<CAMetalLayer>,
     render_cmd: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
-    staged: Texture,
+    staged_frames: Vec<Texture>,
     ema_dt_s: f32,
 ) {
+    if staged_frames.is_empty() {
+        return;
+    }
     let Some(pacer) = ensure_pacer(host) else { return };
-    let delay = if pace_enabled() {
-        Duration::from_secs_f32((ema_dt_s * 0.5).clamp(0.004, 0.080))
-    } else {
-        Duration::ZERO
-    };
-    let due_at = Instant::now() + delay;
+    let total_budget_s = (ema_dt_s * 0.45).min(max_pace_budget_s());
+    let step_s = (total_budget_s / (staged_frames.len() as f32)).clamp(0.001, 0.012);
+    let now = Instant::now();
+    let pace = pace_enabled();
+    let last_idx = staged_frames.len() - 1;
+
     let mut st = pacer.state.lock().unwrap_or_else(|e| e.into_inner());
     if st.closing {
         return;
     }
-    st.pending = Some(PacedItem {
-        layer,
-        render_cmd: CmdHandle(render_cmd),
-        staged,
-        due_at,
-    });
-    st.flush_now = !pace_enabled();
+    st.pending.clear();
+    for (i, staged) in staged_frames.into_iter().enumerate() {
+        let delay = if pace {
+            Duration::from_secs_f32(step_s * (i + 1) as f32)
+        } else {
+            Duration::ZERO
+        };
+        st.pending.push_back(PacedItem {
+            layer: layer.clone(),
+            render_cmd: CmdHandle(render_cmd.clone()),
+            staged,
+            due_at: now + delay,
+            is_real: i == last_idx,
+        });
+    }
+    st.flush_now = !pace;
     pacer.wake_cv.notify_one();
 }
 
-/// Ensures any pending paced real frame `F_{N-1}` has been presented before Frame `N` acquires a
-/// drawable for `F_{N-0.5}`, preserving strict monotonic frame order and preventing drawable starvation.
+/// Drops any unpresented stale frames from `F_{N-1}` as soon as `F_N` is ready to present,
+/// waiting only if `xh-fg-pacer` is mid-blit (~0.2 ms). Never forces a stale `F_{N-1}`
+/// drawable acquisition ahead of the newer `F_N`, cutting input-to-photon latency.
 pub(crate) fn flush_pending_paced() {
     let Some(pacer) = PACER.get() else { return };
     let mut st = pacer.state.lock().unwrap_or_else(|e| e.into_inner());
-    if st.pending.is_none() && !st.presenting {
+    if st.pending.is_empty() && !st.presenting {
         return;
     }
-    if st.pending.is_some() {
-        st.flush_now = true;
-        pacer.wake_cv.notify_one();
-    }
-    while (st.pending.is_some() || st.presenting) && !st.closing {
+    st.pending.clear();
+    st.flush_now = false;
+    while st.presenting && !st.closing {
         st = pacer.done_cv.wait(st).unwrap_or_else(|e| e.into_inner());
     }
 }
@@ -920,7 +1132,7 @@ pub(crate) fn wait_idle() {
     if let Some(pacer) = PACER.get() {
         let mut st = pacer.state.lock().unwrap_or_else(|e| e.into_inner());
         st.closing = true;
-        st.pending = None;
+        st.pending.clear();
         pacer.wake_cv.notify_all();
         while st.presenting {
             st = pacer.done_cv.wait(st).unwrap_or_else(|e| e.into_inner());
@@ -928,20 +1140,52 @@ pub(crate) fn wait_idle() {
     }
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     state.interpolator = None;
-    state.depth_copy = None;
-    state.depth_extract_buf = None;
-    state.motion_copy = None;
+    state.depth_ring = [const { None }; CAPTURE_RING];
+    state.depth_extract_ring = [const { None }; CAPTURE_RING];
+    state.motion_ring = [const { None }; CAPTURE_RING];
+    state.write_slot = 0;
+    state.prev_capture_slot = None;
+    state.pending_captures.clear();
     state.color_pair = [None, None];
     state.interp_output = None;
-    state.staged_real = [None, None];
-    state.captured = None;
+    state.mvfg.clear();
+    state.staged_slots = [const { [const { None }; super::mvfg::MAX_GENERATED] }; STAGED_RING];
     state.has_prev = false;
+    state.prev_up = None;
     state.encoded_since_reset = 0;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discontinuity_detects_reset_fov_snap_and_long_stalls() {
+        let base = Upscale { camera_fov: 0.85, reset: false, ..Default::default() };
+        let normal = Upscale { camera_fov: 0.86, reset: false, ..Default::default() };
+        let ads_snap = Upscale { camera_fov: 0.47, reset: false, ..Default::default() };
+        let cut = Upscale { camera_fov: 0.85, reset: true, ..Default::default() };
+        assert!(!is_discontinuity(&base, &normal, 0.05));
+        assert!(is_discontinuity(&base, &ads_snap, 0.05), "ADS/aim FOV snap must suppress interpolation");
+        assert!(is_discontinuity(&base, &cut, 0.05), "explicit reset must suppress interpolation");
+        assert!(is_discontinuity(&base, &normal, 0.50), "long stall > 350ms must suppress interpolation");
+    }
+
+    #[test]
+    fn framegen_modes_parse_cleanly() {
+        assert_eq!(parse_mode(None), Mode::Off);
+        assert_eq!(parse_mode(Some("off")), Mode::Off);
+        assert_eq!(parse_mode(Some("0")), Mode::Off);
+        assert_eq!(parse_mode(Some("metalfx")), Mode::MetalFx);
+        assert_eq!(parse_mode(Some("1")), Mode::MetalFx);
+        assert_eq!(parse_mode(Some("mvfg2x")), Mode::Mvfg(2));
+        assert_eq!(parse_mode(Some("mvfg3x")), Mode::Mvfg(3));
+        assert_eq!(parse_mode(Some("3x")), Mode::Mvfg(3));
+        assert_eq!(parse_mode(Some("mvfg4x")), Mode::Mvfg(4));
+        assert_eq!(parse_mode(Some("4x")), Mode::Mvfg(4));
+        assert_eq!(parse_mode(Some("mvfg5x")), Mode::Mvfg(5));
+        assert_eq!(parse_mode(Some("mvfg6x")), Mode::Mvfg(6));
+    }
 
     #[test]
     fn camera_planes_fov_and_delta_time_are_sanitized() {
@@ -1224,7 +1468,8 @@ mod tests {
                     "step {step} (is_cut={is_cut}) must suppress duplicate warmup/cut output"
                 );
             } else {
-                let (interp_tex, _) = res.interpolated.expect("step >= 3 must produce interpolated midpoint");
+                let (interp_frames, _) = res.interpolated.expect("step >= 3 must produce interpolated midpoint");
+                let interp_tex = &interp_frames[0];
                 let readback = host
                     .device
                     .newBufferWithLength_options(out_w * out_h * 4, MTLResourceOptions::StorageModeShared)

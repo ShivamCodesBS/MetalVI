@@ -2444,7 +2444,7 @@ impl<'a> Em<'a> {
                         }
                         17..=19 if !depth => {
                             depth = true;
-                            let how = ["any", "greater", "less"][usize::from(e.kind) - 17];
+                            let how = ["any", "less", "greater"][usize::from(e.kind) - 17];
                             outputs.push(format!(r#"!{{!"air.depth", !"air.depth_qualifier", !"air.{how}", {}}}"#, named("float", "depth")));
                             ret_types.push("float".to_owned());
                             ret_fields.push(RetField::Element(id, 1, "float"));

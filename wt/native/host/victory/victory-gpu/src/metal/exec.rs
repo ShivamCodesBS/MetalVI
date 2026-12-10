@@ -3317,12 +3317,70 @@ fn settler(host: &'static Host) {
             state.dead = keep;
             free.into_iter().map(|(_, dead)| dead).collect()
         };
-        autoreleasepool(|_| drop(dead));
         if let Some(cpu_started) = cpu_started {
             add(&C.settle_cpu_micros, thread_cpu_nanos().saturating_sub(cpu_started) / 1000);
         }
+        // Wake present/fence waiters BEFORE releasing retired Metal objects
+        // (`larp-amd` `LARP_OPT_RELEASE_HELD` / `larp-reaper` pattern).
         BEHIND_CHANGED.notify_all();
+        reap_dead(dead);
     }
+}
+
+/// `XH_GPU_REAPER` (default on; `0`/`off` disables): offloads settled
+/// `MTLBuffer`/`MTLTexture`/`MTLHeap` drops from the GPU settling thread onto
+/// a bounded background E-core reaper thread (`xh-reaper`), ported from
+/// `larp-amd`'s `LARP_OPT_RELEASE_HELD`.
+fn reaper_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !cfg!(test)
+            && std::env::var("XH_GPU_REAPER")
+                .map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false"))
+    })
+}
+
+pub(crate) static REAPED_BATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static REAPED_ITEMS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<Vec<Dead>>> {
+    static TX: std::sync::OnceLock<Option<std::sync::mpsc::SyncSender<Vec<Dead>>>> = std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        if !reaper_on() {
+            return None;
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<Dead>>(64);
+        std::thread::Builder::new()
+            .name("xh-reaper".to_owned())
+            .spawn(move || {
+                xenora_host::services::thread::qos::helper_thread("xh-reaper");
+                while let Ok(batch) = rx.recv() {
+                    let n = batch.len() as u64;
+                    autoreleasepool(|_| drop(batch));
+                    REAPED_BATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    REAPED_ITEMS.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                }
+            })
+            .ok()?;
+        Some(tx)
+    })
+    .as_ref()
+}
+
+fn reap_dead(dead: Vec<Dead>) {
+    if dead.is_empty() {
+        return;
+    }
+    if let Some(tx) = reaper_tx() {
+        match tx.try_send(dead) {
+            Ok(()) => return,
+            Err(std::sync::mpsc::TrySendError::Full(batch) | std::sync::mpsc::TrySendError::Disconnected(batch)) => {
+                autoreleasepool(|_| drop(batch));
+                return;
+            }
+        }
+    }
+    autoreleasepool(|_| drop(dead));
 }
 
 fn run_parts(host: &'static Host, lists: &mut std::collections::VecDeque<Part>, mut past: bool) {

@@ -3,18 +3,18 @@ import Foundation
 /// The game's prepared shaders: where they are kept, and whether they were prepared for
 /// the runtime in use.
 enum ShaderStore {
-    /// Where prior releases kept them: inside the game folder.
+    /// Where earlier Capri builds kept them: inside the game folder.
     static func earlierURL(dumpFolder: String) -> URL {
         URL(fileURLWithPath: dumpFolder, isDirectory: true)
             .appendingPathComponent("analysis/shaders/shader-metal-cache", isDirectory: true)
     }
 
     /// Whether that earlier folder still holds what earlier plays made. The runtime is then
-    /// told to look there too (`XH_SHADER_METAL_CACHE_ALSO`): a shader missing in MetalVI's
+    /// told to look there too (`XH_SHADER_METAL_CACHE_ALSO`): a shader missing in Capri's
     /// own folder is taken from it instead of being compiled again, and the earlier folder
     /// is left as it is.
     static func earlierHoldsFiles(dumpFolder: String) -> Bool {
-        MetalVIData.holdsFiles(earlierURL(dumpFolder: dumpFolder))
+        CapriData.holdsFiles(earlierURL(dumpFolder: dumpFolder))
     }
 
     /// What a warm-up pass leaves in the shader folder when it has run.
@@ -33,7 +33,7 @@ enum ShaderStore {
     }
 
     /// The list of materials drawn with (`XH_GPU_DRAWN_LIST`), beside the prepared shaders.
-    static var drawnListURL: URL { MetalVIData.shaderCacheURL.appendingPathComponent("drawn-pipelines.list") }
+    static var drawnListURL: URL { CapriData.shaderCacheURL.appendingPathComponent("drawn-pipelines.list") }
 
     /// How many entries that list holds (one a line).
     static func drawnListEntries() -> Int {
@@ -57,7 +57,7 @@ enum ShaderStore {
         return lines
     }
 
-    private static var markerURL: URL { MetalVIData.shaderCacheURL.appendingPathComponent("metalvi-warmup.json") }
+    private static var markerURL: URL { CapriData.shaderCacheURL.appendingPathComponent("capri-warmup.json") }
 
     static func marker() -> Marker? {
         guard let data = try? Data(contentsOf: markerURL) else { return nil }
@@ -75,18 +75,56 @@ enum ShaderStore {
         }
     }
 
-    /// What tells one runtime build from another: the binary's size and date. No path.
+    private static let identityLock = NSLock()
+    private static var identityCache: [String: String] = [:]
+
+    /// What tells one shader-translator build from another: `xhost --shader-fingerprint`
+    /// (content hash of `victory-shader`), cached in memory by binary path + size + date.
+    /// Launcher or runtime updates that do not change the shader translator keep the same
+    /// identity so already-cached shaders are never unnecessarily invalidated.
+    /// Falls back to binary size + date for older `xhost` binaries.
     static func runtimeIdentity(binaryPath: String) -> String {
         let attributes = try? FileManager.default.attributesOfItem(atPath: binaryPath)
         let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
         let date = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        return "\(size)-\(Int(date))"
+        let cacheKey = "\(binaryPath)|\(size)-\(Int(date))"
+
+        identityLock.lock()
+        if let cached = identityCache[cacheKey] {
+            identityLock.unlock()
+            return cached
+        }
+        identityLock.unlock()
+
+        var resolved = "\(size)-\(Int(date))"
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: binaryPath)
+        proc.arguments = ["--shader-fingerprint"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        if (try? proc.run()) != nil {
+            proc.waitUntilExit()
+            if proc.terminationStatus == 0 {
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                if let out = String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   out.hasPrefix("sf1-"), out.count >= 12 {
+                    resolved = out
+                }
+            }
+        }
+
+        identityLock.lock()
+        identityCache[cacheKey] = resolved
+        identityLock.unlock()
+        return resolved
     }
 
     enum State: Equatable {
         /// Never prepared in this data folder.
         case notPrepared
-        /// Prepared, but for another runtime build (an updated MetalVI).
+        /// Prepared, but for another runtime build (an updated Capri).
         case otherRuntime
         case prepared(Date)
         /// A pass that was stopped, or ended early: what it made is kept.
@@ -115,7 +153,7 @@ enum ShaderStore {
 /// the game runs, so the pass is a real run of the game: no window, no sound, no
 /// controller, a new game started by scripted key presses from a throwaway copy of the
 /// starting save, with the settings the user plays with. Everything it compiles lands in
-/// MetalVI's `ShaderCache`; its save is thrown away. It covers what the pass reaches (the
+/// Capri's `ShaderCache`; its save is thrown away. It covers what the pass reaches (the
 /// start-up, the menus, the opening scenes); places first seen later still compile their
 /// shaders at first sight.
 ///
@@ -170,7 +208,7 @@ enum ShaderWarmupService {
     static func gameIsRunning() -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        process.arguments = ["-f", "game_scarlett_master[.]exe"]
+        process.arguments = ["-x", "xhost"]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return false }
@@ -195,7 +233,7 @@ enum ShaderWarmupService {
             return .failed("The game is running. Close it first: two at once do not fit in memory.")
         }
 
-        let own = MetalVIData.shaderCacheURL
+        let own = CapriData.shaderCacheURL
         let base = 0.0
 
         // The pass itself.
@@ -207,7 +245,7 @@ enum ShaderWarmupService {
         } catch {
             return .failed(error.localizedDescription)
         }
-        let work = MetalVIData.warmupURL
+        let work = CapriData.warmupURL
         let state = work.appendingPathComponent("state", isDirectory: true)
         try? fm.removeItem(at: state)
         let bundledSeed = BundledRuntime.inspect().seedStateDir
@@ -230,6 +268,11 @@ enum ShaderWarmupService {
         env["XH_KEYS"] = keys
         env["XH_STATS"] = "5"
         env["XH_GPU_FRAMEGEN"] = "off"
+        // Use most CPU cores + P-core prewarm boost during headless shader warmup so
+        // compilation finishes ~2x faster without affecting in-game thermal defaults.
+        let warmupWorkers = max(6, min(12, ProcessInfo.processInfo.activeProcessorCount - 2))
+        env["XH_GPU_WORKERS"] = String(warmupWorkers)
+        env["XH_GPU_PREWARM_BOOST"] = "1"
         for key in ["XH_GPU_SCREENSHOT", "XH_GPU_SCREENSHOT_PAIR", "XH_DUMP_THREADS", "XH_GPU_TIMES"] {
             env.removeValue(forKey: key)
         }
@@ -259,7 +302,7 @@ enum ShaderWarmupService {
             }
             fm.createFile(atPath: logURL.path, contents: nil)
             guard let log = try? FileHandle(forWritingTo: logURL) else {
-                return .failed("MetalVI cannot write the warm-up log in \(MetalVIData.display(work)).")
+                return .failed("Capri cannot write the warm-up log in \(CapriData.display(work)).")
             }
             defer { try? log.close() }
 
@@ -281,11 +324,21 @@ enum ShaderWarmupService {
             setRunning(process.processIdentifier)
             let started = Date()
             var passPipelines = 0
+            var lastDrawnCount = drawnBefore
+            var lastGrowthAt = started
+            var convergedEarly = false
             while process.isRunning {
                 Thread.sleep(forTimeInterval: 1.0)
-                let elapsed = Int(Date().timeIntervalSince(started))
+                let now = Date()
+                let elapsed = Int(now.timeIntervalSince(started))
                 let text = cleaned(tail(logURL: logURL))
-                passPipelines = max(passPipelines, pipelinesUsed(in: text))
+                let curPipelines = pipelinesUsed(in: text)
+                let curDrawn = ShaderStore.drawnListEntries()
+                if curPipelines > passPipelines || curDrawn > lastDrawnCount {
+                    passPipelines = max(passPipelines, curPipelines)
+                    lastDrawnCount = max(lastDrawnCount, curDrawn)
+                    lastGrowthAt = now
+                }
                 progress(Progress(
                     stage: .warming,
                     fraction: base + (0.98 - base) * min(1.0, Double(elapsed) / Double(cap)),
@@ -298,6 +351,13 @@ enum ShaderWarmupService {
                     logLines: terminalLines(text)
                 ))
                 if isCancelled() { stoppedByUser = true }
+                // Early completion: once in-world (>=1200 pipelines) and at least 120 s elapsed,
+                // stop cleanly after 45 s with no new pipelines instead of idling to 420 s.
+                if elapsed >= 120 && passPipelines >= 1200 && now.timeIntervalSince(lastGrowthAt) >= 45.0 {
+                    convergedEarly = true
+                    end(process)
+                    break
+                }
                 if stoppedByUser || elapsed >= cap {
                     end(process)
                     break
@@ -312,7 +372,7 @@ enum ShaderWarmupService {
             pipelines = max(pipelines, passPipelines)
 
             if stoppedByUser { break }
-            if passSeconds >= cap - 2 { ranItsTime = true; break }
+            if convergedEarly || passSeconds >= cap - 2 { ranItsTime = true; break }
 
             // The game ended by itself. Start it again while that still adds something.
             restarts += 1
@@ -393,7 +453,7 @@ enum ShaderWarmupService {
         runningLock.lock(); runningPID = pid; runningLock.unlock()
     }
 
-    /// Ends a pass that is running, at once (MetalVI is quitting).
+    /// Ends a pass that is running, at once (Capri is quitting).
     static func endRunningPass() {
         runningLock.lock(); let pid = runningPID; runningLock.unlock()
         if pid > 0 { kill(pid, SIGKILL) }

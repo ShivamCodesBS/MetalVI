@@ -59,7 +59,19 @@ const DEVICES: usize = PADS + 2;
 
 /// Readings kept per device for next/previous lookups.
 const HISTORY: usize = 256;
-const POLL: Duration = Duration::from_millis(8);
+/// Default 2 ms (500 Hz) input poll interval (down from 8 ms / 125 Hz) to cut controller,
+/// keyboard, and mouse-look input latency by 4x; override via `XH_INPUT_POLL_MS` (1..=16).
+fn poll_interval() -> Duration {
+    static POLL: LazyLock<Duration> = LazyLock::new(|| {
+        let ms = std::env::var("XH_INPUT_POLL_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(2)
+            .clamp(1, 16);
+        Duration::from_millis(ms)
+    });
+    *POLL
+}
 
 /// The keyboard's stand-in gamepad (virtual key, button); README lists it.
 /// Sticks: W/A/S/D left, I/J/K/L right; triggers Z and C.
@@ -130,12 +142,13 @@ fn play_keys() -> bool {
 }
 
 /// Extra keys of `play_keys` (virtual key, button).
-const PLAY_BUTTONS: [(u8, u32); 5] = [
+const PLAY_BUTTONS: [(u8, u32); 6] = [
     (0x20, A), // Space
     (b'R', X),
     (b'F', Y),
     (b'G', LEFT_STICK),
     (b'P', MENU),
+    (b'M', VIEW),
 ];
 
 fn fallback(keys: &[KeyState]) -> PadState {
@@ -582,8 +595,9 @@ impl Hub {
         hub.poll();
         std::thread::spawn(move || {
             crate::title_thread();
+            let interval = poll_interval();
             loop {
-                std::thread::sleep(POLL);
+                std::thread::sleep(interval);
                 hub.poll();
             }
         });
@@ -1301,7 +1315,7 @@ mod mouse_look {
                 std::env::var(name).ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default)
             };
             let tuning = Self {
-                window: Duration::from_secs_f64(num("XH_MOUSE_WINDOW_MS", 70.0).clamp(8.0, 500.0) / 1000.0),
+                window: Duration::from_secs_f64(num("XH_MOUSE_WINDOW_MS", 28.0).clamp(4.0, 500.0) / 1000.0),
                 full: (num("XH_MOUSE_FULL", 1200.0) / num("XH_MOUSE_SENS", 1.0).clamp(0.05, 20.0)).max(1.0),
                 floor: num("XH_MOUSE_FLOOR", 0.2).min(0.9),
                 invert_y: std::env::var("XH_MOUSE_INVERT_Y").is_ok_and(|v| v.trim() == "1"),

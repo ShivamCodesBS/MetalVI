@@ -3879,8 +3879,13 @@ impl Run<'_> {
         if super::blame::skipped(&geometry.hash) {
             return Err("a program whose command buffer the GPU did not finish (skipped since)");
         }
-        // (`XH_GPU_SKIP_SHADERS` names pixel stages too.)
-        if !self.wireframe && let Some(Ok(pixel)) = &pipeline.pixel && super::blame::skipped(&pixel.hash) {
+        // (`XH_GPU_SKIP_SHADERS` names pixel stages too; `skip_remap_depth`
+        // skips `PS_RemapDepth_276d4131`, which otherwise zeros scene depth
+        // when opening the phone inside a vehicle.)
+        if !self.wireframe
+            && let Some(Ok(pixel)) = &pipeline.pixel
+            && (super::blame::skipped(&pixel.hash) || super::standin::skip_remap_depth(&pixel.hash))
+        {
             return Err("a pixel stage on the skip list");
         }
         for stage in pipeline.geometry.iter().chain(match &pipeline.pixel { Some(Ok(p)) if !self.wireframe => Some(p), _ => None }).filter(|s| !s.atomic_sites.is_empty()) {
@@ -5467,10 +5472,11 @@ impl Run<'_> {
         // (`XH_GPU_ZERO_OUTPUTS=<hash>,...`: what these programs write is
         // cleared to zero right after they run, an experiment.)
         let zeroed = pipeline.compute.as_ref().is_some_and(|(s, _)| super::standin::zeroed(&s.hash));
+        let sanitize_far_depth = !self.wireframe && pipeline.compute.as_ref().is_some_and(|(s, _)| super::standin::sanitize_far_depth_wanted(&s.hash));
         // (`XH_GPU_FILL_AFTER`: a test, see `lit::fill_after`. Taken with
         // the zeroing's path: both need what the program wrote.)
         let fill_after = pipeline.compute.as_ref().and_then(|(s, _)| super::lit::fill_after(&s.hash));
-        let zeroed_or_filled = zeroed || fill_after.is_some();
+        let zeroed_or_filled = zeroed || sanitize_far_depth || fill_after.is_some();
         // (`XH_GPU_WATCH_WRITES`: once a second, what these programs write.)
         let watched = pipeline.compute.as_ref().is_some_and(|(s, _)| super::dump::watch_due(&s.hash));
         // (`XH_GPU_WATCH_BUFFER`: once a second, the words of a buffer it reads.)
@@ -5724,6 +5730,12 @@ impl Run<'_> {
             let host = self.host;
             if let Some(commands) = self.commands_raw() {
                 super::standin::zero(host, commands, &written);
+            }
+        } else if sanitize_far_depth && ran.is_ok() {
+            self.end_pass();
+            let host = self.host;
+            if let Some(commands) = self.commands_raw() {
+                super::standin::sanitize_far_depth(host, commands, &written);
             }
         }
         if let Some(value) = shadow_fill

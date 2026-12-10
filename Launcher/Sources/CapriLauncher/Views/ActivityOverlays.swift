@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What covers the window while MetalVI is busy with something the user started: the game
+/// What covers the window while Capri is busy with something the user started: the game
 /// starting, the shader warm-up, a move of the data folder, and the questions and results
 /// that go with them.
 struct ActivityOverlays: View {
@@ -27,7 +27,7 @@ struct ActivityOverlays: View {
                     } else if let progress = appState.warmup {
                         WarmupCard(progress: progress)
                     } else if let text = appState.dataMoveText {
-                        BusyCard(title: "Moving MetalVI's data", text: text)
+                        BusyCard(title: "Moving Capri's data", text: text)
                     } else if let summary = appState.warmupSummary {
                         WarmupSummaryCard(summary: summary)
                     } else if appState.showWarmupPrompt {
@@ -97,7 +97,7 @@ private struct LaunchCard: View {
         if step < stage {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(VicePalette.emerald)
+                .foregroundStyle(CapriPalette.emerald)
         } else if step == stage {
             ProgressView()
                 .controlSize(.small)
@@ -117,11 +117,11 @@ private struct PulsingPlayMark: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(VicePalette.playGradient)
+                .fill(CapriPalette.playGradient)
                 .frame(width: 52, height: 52)
                 .scaleEffect(pulse && !done ? 1.12 : 1.0)
                 .opacity(pulse && !done ? 0.75 : 1.0)
-                .shadow(color: VicePalette.magenta.opacity(0.55), radius: pulse ? 18 : 8)
+                .shadow(color: CapriPalette.magenta.opacity(0.55), radius: pulse ? 18 : 8)
             Image(systemName: done ? "checkmark" : "play.fill")
                 .font(.system(size: 20, weight: .black))
                 .foregroundStyle(.white)
@@ -144,10 +144,10 @@ private struct SweepBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.10))
                 if done {
-                    Capsule().fill(VicePalette.emerald)
+                    Capsule().fill(CapriPalette.emerald)
                 } else {
                     Capsule()
-                        .fill(VicePalette.playGradient)
+                        .fill(CapriPalette.playGradient)
                         .frame(width: geo.size.width * 0.35)
                         .offset(x: geo.size.width * phase)
                 }
@@ -180,7 +180,7 @@ private struct WarmupCard: View {
             HStack(spacing: 12) {
                 Image(systemName: "flame.fill")
                     .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(VicePalette.amber)
+                    .foregroundStyle(CapriPalette.amber)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(progress.pass > 1 ? "Preparing the game's shaders (start \(progress.pass))" : "Preparing the game's shaders")
                         .font(.system(size: 18, weight: .heavy, design: .rounded))
@@ -197,7 +197,7 @@ private struct WarmupCard: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.10))
                         Capsule()
-                            .fill(VicePalette.playGradient)
+                            .fill(CapriPalette.playGradient)
                             .frame(width: max(8, geo.size.width * progress.fraction))
                             .animation(.linear(duration: 1.0), value: progress.fraction)
                     }
@@ -218,7 +218,7 @@ private struct WarmupCard: View {
             if !progress.note.isEmpty {
                 Text(progress.note)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(VicePalette.amber.opacity(0.95))
+                    .foregroundStyle(CapriPalette.amber.opacity(0.95))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -244,7 +244,7 @@ private struct WarmupCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 12)
                 Button("Stop") { appState.stopWarmup() }
-                    .buttonStyle(GlassActionButtonStyle(tint: VicePalette.crimson))
+                    .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.crimson))
             }
         }
         .padding(24)
@@ -263,20 +263,20 @@ private struct WarmupPromptCard: View {
             HStack(spacing: 12) {
                 Image(systemName: "flame.fill")
                     .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(VicePalette.amber)
+                    .foregroundStyle(CapriPalette.amber)
                 Text(prepared ? "Prepare shaders again?" : (again ? "Prepare shaders for this version?" : "Prepare shaders before the first play?"))
                     .font(.system(size: 18, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
             }
 
             Text(again
-                 ? "This version of MetalVI may make the game's shaders anew. MetalVI can run the opening of the game unseen for about \(ShaderWarmupService.defaultSeconds / 60) minutes so they are compiled before you play; without it the game compiles them while you play and stutters until it has."
-                 : "The game's shaders have to be compiled for this Mac once. MetalVI can run the opening of the game unseen for about \(ShaderWarmupService.defaultSeconds / 60) minutes so that is done before you play; without it the game compiles them while you play and stutters until it has.")
+                 ? "This version of Capri may make the game's shaders anew. Capri can run the opening of the game unseen for about \(ShaderWarmupService.defaultSeconds / 60) minutes so they are compiled before you play; without it the game compiles them while you play and stutters until it has."
+                 : "The game's shaders have to be compiled for this Mac once. Capri can run the opening of the game unseen for about \(ShaderWarmupService.defaultSeconds / 60) minutes so that is done before you play; without it the game compiles them while you play and stutters until it has.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.white.opacity(0.78))
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text("They are kept in \(MetalVIData.display(MetalVIData.shaderCacheURL)).")
+            Text("They are kept in \(CapriData.display(CapriData.shaderCacheURL)).")
                 .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.5))
                 .lineLimit(2)
@@ -295,7 +295,7 @@ private struct WarmupPromptCard: View {
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.white)
                 }
-                .buttonStyle(GlassActionButtonStyle(tint: VicePalette.amber))
+                .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.amber))
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -314,7 +314,7 @@ private struct WarmupSummaryCard: View {
             HStack(spacing: 12) {
                 Image(systemName: summary.isError ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
                     .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(summary.isError ? VicePalette.crimson : VicePalette.emerald)
+                    .foregroundStyle(summary.isError ? CapriPalette.crimson : CapriPalette.emerald)
                 Text(summary.title)
                     .font(.system(size: 18, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
@@ -337,7 +337,7 @@ private struct WarmupSummaryCard: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.white)
                     }
-                    .buttonStyle(GlassActionButtonStyle(tint: VicePalette.magenta))
+                    .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.magenta))
                     .keyboardShortcut(.defaultAction)
                 }
             }

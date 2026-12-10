@@ -30,6 +30,7 @@ struct DetectedBinary: Identifiable, Hashable {
 
 struct RomValidationReport {
     let folderPath: String
+    let executablePath: String?
     let gameTitle: String
     let gameVersion: String
     let items: [RomCheckItem]
@@ -59,6 +60,35 @@ struct RomValidationReport {
 }
 
 enum RomValidator {
+    /// Locate the main console game executable inside `folderPath`.
+    /// Checks `MicrosoftGame.Config` (`<Executable Name="..."/>`) first, then falls back
+    /// to the largest `.exe` file in the folder.
+    static func findExecutable(in folderPath: String) -> URL? {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: folderPath, isDirectory: true)
+        let configURL = root.appendingPathComponent("MicrosoftGame.Config")
+        if let xml = try? String(contentsOf: configURL, encoding: .utf8),
+           let exeName = extractExecutableName(from: xml) {
+            let candidate = root.appendingPathComponent(exeName)
+            if fm.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        guard let entries = try? fm.contentsOfDirectory(atPath: root.path) else { return nil }
+        var bestURL: URL?
+        var bestSize: Int64 = -1
+        for entry in entries where entry.lowercased().hasSuffix(".exe") {
+            let url = root.appendingPathComponent(entry)
+            if let attrs = try? fm.attributesOfItem(atPath: url.path),
+               let size = (attrs[.size] as? NSNumber)?.int64Value,
+               size > bestSize {
+                bestSize = size
+                bestURL = url
+            }
+        }
+        return bestURL
+    }
+
     static func validate(folderPath: String, customBinaryPath: String? = nil) -> RomValidationReport {
         let fm = FileManager.default
         let root = URL(fileURLWithPath: folderPath, isDirectory: true)
@@ -71,23 +101,23 @@ enum RomValidator {
             return size.int64Value
         }
 
-        // 1. Main Scarlett Executable (REQUIRED)
-        let exeURL = root.appendingPathComponent("game_scarlett_master.exe")
-        if fm.fileExists(atPath: exeURL.path), let sz = fileSize(exeURL), sz > 10_000_000 {
+        // 1. Main Game Executable (REQUIRED)
+        let detectedExeURL = findExecutable(in: folderPath)
+        if let exeURL = detectedExeURL, let sz = fileSize(exeURL), sz > 10_000_000 {
             totalBytes += sz
             items.append(RomCheckItem(
                 id: "exe",
-                label: "game_scarlett_master.exe",
-                detail: "Scarlett executable verified (\(ByteCountFormatter.string(fromByteCount: sz, countStyle: .file)))",
+                label: exeURL.lastPathComponent,
+                detail: "Game executable verified (\(ByteCountFormatter.string(fromByteCount: sz, countStyle: .file)))",
                 required: true,
                 severity: .ok,
                 sizeBytes: sz
             ))
-        } else if fm.fileExists(atPath: exeURL.path) {
+        } else if let exeURL = detectedExeURL {
             items.append(RomCheckItem(
                 id: "exe",
-                label: "game_scarlett_master.exe",
-                detail: "Found file, but size looks unexpectedly small or incomplete.",
+                label: exeURL.lastPathComponent,
+                detail: "Found executable, but size looks unexpectedly small or incomplete.",
                 required: true,
                 severity: .warning,
                 sizeBytes: fileSize(exeURL)
@@ -95,8 +125,8 @@ enum RomValidator {
         } else {
             items.append(RomCheckItem(
                 id: "exe",
-                label: "game_scarlett_master.exe",
-                detail: "Missing required Scarlett game executable in this folder.",
+                label: "Game Executable (.exe)",
+                detail: "Missing required game executable (.exe) in this folder.",
                 required: true,
                 severity: .missing,
                 sizeBytes: nil
@@ -171,30 +201,31 @@ enum RomValidator {
             sizeBytes: nil
         ))
 
-        // 4. Scarlett DLLs & MicrosoftGame.Config
-        let dlls = ["Bink2Scarlett.dll", "XboxBvhBuilder.dll", "amd_fidelityfx_upscaler_xbox.dll"]
-        let presentDlls = dlls.filter { fm.fileExists(atPath: root.appendingPathComponent($0).path) }
+        // 4. Runtime DLLs & MicrosoftGame.Config
+        let presentDlls = ((try? fm.contentsOfDirectory(atPath: root.path)) ?? [])
+            .filter { $0.lowercased().hasSuffix(".dll") }
+            .sorted()
         items.append(RomCheckItem(
             id: "dlls",
-            label: "Scarlett Runtime DLLs (\(presentDlls.count)/\(dlls.count))",
-            detail: presentDlls.count == dlls.count
-                ? "Bink2, XboxBvhBuilder & FidelityFX DLLs ready"
-                : "Some runtime DLLs missing: \(dlls.filter { !presentDlls.contains($0) }.joined(separator: ", "))",
+            label: "Runtime DLLs (\(presentDlls.count))",
+            detail: presentDlls.isEmpty
+                ? "No sidecar runtime DLLs found in folder."
+                : "Found \(presentDlls.count) runtime DLL\(presentDlls.count == 1 ? "" : "s") ready",
             required: false,
-            severity: presentDlls.count == dlls.count ? .ok : .warning,
+            severity: presentDlls.isEmpty ? .warning : .ok,
             sizeBytes: nil
         ))
 
         // 5. Parse MicrosoftGame.Config
-        var gameTitle = "Grand Theft Auto VI"
-        var gameVersion = "Scarlett"
+        var gameTitle = "Console Title"
+        var gameVersion = "Apple Silicon Metal"
         let configURL = root.appendingPathComponent("MicrosoftGame.Config")
         if let xml = try? String(contentsOf: configURL, encoding: .utf8) {
             if let name = extractXMLAttribute("DefaultDisplayName", from: xml) {
                 gameTitle = name
             }
             if let ver = extractXMLAttribute("Version", from: xml) {
-                gameVersion = "v\(ver) • Scarlett"
+                gameVersion = "v\(ver) • Apple Silicon Metal"
             }
             items.append(RomCheckItem(
                 id: "msconfig",
@@ -347,6 +378,7 @@ enum RomValidator {
 
         return RomValidationReport(
             folderPath: folderPath,
+            executablePath: detectedExeURL?.path,
             gameTitle: gameTitle,
             gameVersion: gameVersion,
             items: items,
@@ -398,6 +430,16 @@ enum RomValidator {
             }
             return lhs.modifiedAt > rhs.modifiedAt
         }
+    }
+
+    private static func extractExecutableName(from xml: String) -> String? {
+        let pattern = "<Executable[^>]*\\bName=\"([^\"]+)\""
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: xml, range: NSRange(xml.startIndex..., in: xml)),
+              let range = Range(match.range(at: 1), in: xml) else {
+            return nil
+        }
+        return String(xml[range])
     }
 
     private static func extractXMLAttribute(_ attr: String, from xml: String) -> String? {

@@ -49,6 +49,13 @@ kernel void xh_zero(texture2d<float, access::write> dst [[texture(0)]], uint2 at
     if (at.x >= dst.get_width() || at.y >= dst.get_height()) return;
     dst.write(float4(0.0), at);
 }
+kernel void xh_sanitize_far_depth(texture2d<float, access::read_write> dst [[texture(0)]], uint2 at [[thread_position_in_grid]]) {
+    if (at.x >= dst.get_width() || at.y >= dst.get_height()) return;
+    float4 v = dst.read(at);
+    if (!isfinite(v.x)) {
+        dst.write(float4(10000.0, v.y, v.z, v.w), at);
+    }
+}
 "#;
 
 /// `XH_GPU_ZERO_OUTPUTS=<hash>,...`: an experiment: the float textures these
@@ -80,6 +87,76 @@ pub(crate) fn zero(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>,
         );
     }
     encoder.endEncoding();
+}
+
+/// `XH_GPU_SANITIZE_FAR_DEPTH` (default `1`; `0`/`off` disables): sanitizes
+/// non-finite (`NaN`/`±Inf`) sentinels written by
+/// `CS_DownsampleFarDistanceTargetDepth` (`4e65e4280be47b4b`) and
+/// `CS_GenerateRayCoords` (`022eb4531da1421b`) into a finite far distance
+/// (`10000.0` m), preserving all finite depths. Prevents `NaN` propagation into
+/// `PS_BreakableGlassNoCrack` / `CS_AlphTransmissionPrefilterMip` (which
+/// otherwise turns dynamic glass panes such as doors and terrariums into black
+/// 8x8/16x16 blocks).
+pub(crate) fn sanitize_far_depth_wanted(hash: &str) -> bool {
+    if hash != "4e65e4280be47b4b" && hash != "022eb4531da1421b" {
+        return false;
+    }
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("XH_GPU_SANITIZE_FAR_DEPTH")
+            .map_or(true, |v| v.trim() != "0" && !v.trim().eq_ignore_ascii_case("off"))
+    })
+}
+
+/// Replaces non-finite (`NaN`/`±Inf`) texels in 2D `R32Float`/`R16Float` UAV
+/// textures among `written` with `10000.0`, leaving all finite values intact.
+pub(crate) fn sanitize_far_depth(host: &Host, commands: &ProtocolObject<dyn MTLCommandBuffer>, written: &[Texture]) {
+    static KERNEL: OnceLock<Option<Shared<ProtocolObject<dyn MTLComputePipelineState>>>> = OnceLock::new();
+    let kernel = KERNEL.get_or_init(|| {
+        let library: Retained<ProtocolObject<dyn MTLLibrary>> = host.device.newLibraryWithSource_options_error(&NSString::from_str(SOURCE), None).ok()?;
+        let function = library.newFunctionWithName(&NSString::from_str("xh_sanitize_far_depth"))?;
+        host.device.newComputePipelineStateWithFunction_error(&function).ok().map(Shared)
+    });
+    let Some(kernel) = kernel else { return };
+    let targets: Vec<&Texture> = written
+        .iter()
+        .filter(|t| {
+            t.0.textureType() == objc2_metal::MTLTextureType::Type2D
+                && matches!(t.0.pixelFormat(), objc2_metal::MTLPixelFormat::R32Float | objc2_metal::MTLPixelFormat::R16Float)
+                && t.0.usage().contains(objc2_metal::MTLTextureUsage::ShaderRead)
+                && t.0.usage().contains(objc2_metal::MTLTextureUsage::ShaderWrite)
+        })
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+    let Some(encoder) = commands.computeCommandEncoder() else { return };
+    encoder.setLabel(Some(&NSString::from_str("stand-in: sanitize far depth NaN")));
+    encoder.setComputePipelineState(&kernel.0);
+    for t in targets {
+        // SAFETY: live 2D R32Float/R16Float read-write texture the program just wrote.
+        unsafe { encoder.setTexture_atIndex(Some(&t.0), 0) };
+        encoder.dispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize { width: t.0.width().div_ceil(8), height: t.0.height().div_ceil(8), depth: 1 },
+            MTLSize { width: 8, height: 8, depth: 1 },
+        );
+    }
+    encoder.endEncoding();
+}
+
+/// Pixel programs (`PS_RemapDepth_*`) that attempt to remap the main depth
+/// buffer in-place (`DepthWrite=true, DepthFunc=ALWAYS`, 0 color targets)
+/// during first-person / in-car phone rendering, reading a `1x1` zeroed SRV
+/// on Metal and overwriting the entire `Depth32Float_Stencil8` scene depth
+/// with `0.0` (which causes `CS_DepthProcessingHBO` to classify every pixel
+/// as sky and blacks out the phone screen). Controlled by
+/// `XH_GPU_SKIP_REMAP_DEPTH` (default on; set `0` to disable).
+pub(crate) fn skip_remap_depth(hash: &str) -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    let on = *ENABLED.get_or_init(|| {
+        std::env::var("XH_GPU_SKIP_REMAP_DEPTH").map(|v| v.trim() != "0").unwrap_or(true)
+    });
+    on && matches!(hash, "f3860f1588999479")
 }
 
 /// `XH_GPU_STANDIN=0`: no stand-ins (the programs are skipped, as before).
@@ -205,6 +282,49 @@ mod tests {
         let v = unsafe { std::slice::from_raw_parts(out.contents().as_ptr().cast::<f32>(), 4096) };
         assert!(v.iter().all(|&x| x == -0.5));
     }
+
+    #[test]
+    fn sanitize_far_depth_replaces_nan_preserves_finite() {
+        use std::ptr::NonNull;
+        use objc2_metal::{MTLCommandQueue, MTLOrigin, MTLPixelFormat, MTLRegion, MTLStorageMode, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage};
+        let Some(host) = crate::metal::test_host() else { return };
+        let desc = MTLTextureDescriptor::new();
+        desc.setTextureType(MTLTextureType::Type2D);
+        desc.setPixelFormat(MTLPixelFormat::R32Float);
+        // SAFETY: positive texture dimensions.
+        unsafe {
+            desc.setWidth(4);
+            desc.setHeight(2);
+        }
+        desc.setStorageMode(MTLStorageMode::Shared);
+        desc.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
+        let tex = host.device.newTextureWithDescriptor(&desc).expect("R32Float texture");
+        let input: [f32; 8] = [1.287, f32::NAN, 380.7815, f32::INFINITY, 0.0, f32::NEG_INFINITY, 12.5, f32::NAN];
+        // SAFETY: 8 f32s = 32 bytes matching 4x2 R32Float region.
+        unsafe {
+            tex.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: 4, height: 2, depth: 1 } },
+                0,
+                NonNull::new(input.as_ptr() as *mut _).unwrap(),
+                16,
+            );
+        }
+        let commands = host.queue.commandBuffer().unwrap();
+        sanitize_far_depth(host, &commands, &[Shared(tex.clone())]);
+        commands.commit();
+        commands.waitUntilCompleted();
+        let mut out = [0.0f32; 8];
+        // SAFETY: reading 4x2 R32Float region into 8 f32s.
+        unsafe {
+            tex.getBytes_bytesPerRow_fromRegion_mipmapLevel(
+                NonNull::new(out.as_mut_ptr() as *mut _).unwrap(),
+                16,
+                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: 4, height: 2, depth: 1 } },
+                0,
+            );
+        }
+        assert_eq!(out, [1.287, 10000.0, 380.7815, 10000.0, 0.0, 10000.0, 12.5, 10000.0]);
+    }
 }
 
 #[cfg(test)]
@@ -248,5 +368,11 @@ mod dispatch_cost {
             let concurrent = time(host, 3000, MTLDispatchType::Concurrent, groups);
             println!("3000 dispatches of {groups} group(s) of 64: serial {serial:.2} ms ({:.2} us each), concurrent {concurrent:.2} ms ({:.2} us each)", serial * 1e3 / 3000.0, concurrent * 1e3 / 3000.0);
         }
+    }
+
+    #[test]
+    fn skip_remap_depth_matches_known_hash() {
+        assert!(skip_remap_depth("f3860f1588999479"));
+        assert!(!skip_remap_depth("0000000000000000"));
     }
 }

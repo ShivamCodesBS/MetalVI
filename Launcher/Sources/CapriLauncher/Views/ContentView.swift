@@ -17,7 +17,7 @@ struct ContentView: View {
                 VStack {
                     HStack(spacing: 10) {
                         Image(systemName: banner.isError ? "xmark.octagon.fill" : "checkmark.circle.fill")
-                            .foregroundStyle(banner.isError ? VicePalette.crimson : VicePalette.emerald)
+                            .foregroundStyle(banner.isError ? CapriPalette.crimson : CapriPalette.emerald)
                             .font(.system(size: 16, weight: .bold))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(banner.title)
@@ -73,8 +73,8 @@ struct ContentView: View {
         }
     }
 
-    private var metalviBrandImage: NSImage? {
-        if let url = Bundle.main.url(forResource: "MetalVILogo", withExtension: "png") {
+    private var capriBrandImage: NSImage? {
+        if let url = Bundle.main.url(forResource: "CapriLogo", withExtension: "png") {
             return NSImage(contentsOf: url)
         }
         return nil
@@ -85,7 +85,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 14) {
             // App Brand Header (clears traffic lights cleanly)
             HStack(spacing: 10) {
-                if let brandImg = metalviBrandImage {
+                if let brandImg = capriBrandImage {
                     Image(nsImage: brandImg)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
@@ -95,19 +95,19 @@ struct ContentView: View {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.9)
                         )
-                        .shadow(color: VicePalette.magenta.opacity(0.30), radius: 8, y: 2)
+                        .shadow(color: CapriPalette.magenta.opacity(0.30), radius: 8, y: 2)
                 } else {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(VicePalette.accentGradient)
+                            .fill(CapriPalette.accentGradient)
                             .frame(width: 36, height: 36)
-                        Text("M")
+                        Text("C")
                             .font(.system(size: 16, weight: .black, design: .rounded))
                             .foregroundStyle(.white)
                     }
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("MetalVI")
+                    Text("Capri")
                         .font(.system(size: 15, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
                     Text("Metal Launcher")
@@ -133,7 +133,7 @@ struct ContentView: View {
                         HStack(spacing: 10) {
                             Image(systemName: tab.icon)
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(isSelected ? VicePalette.cyan : .white.opacity(0.68))
+                                .foregroundStyle(isSelected ? CapriPalette.cyan : .white.opacity(0.68))
                                 .frame(width: 20)
                             Text(tab.rawValue)
                                 .font(.system(size: 13, weight: isSelected ? .bold : .medium, design: .rounded))
@@ -145,7 +145,7 @@ struct ContentView: View {
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(Capsule().fill(VicePalette.amber.opacity(0.75)))
+                                    .background(Capsule().fill(CapriPalette.amber.opacity(0.75)))
                             }
                         }
                         .padding(.horizontal, 12)
@@ -170,7 +170,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(appState.validationReport?.isPlayable == true ? VicePalette.emerald : VicePalette.crimson)
+                        .fill(appState.validationReport?.isPlayable == true ? CapriPalette.emerald : CapriPalette.crimson)
                         .frame(width: 8, height: 8)
                     Text(appState.validationReport?.isPlayable == true ? "ROM Ready" : "ROM Check Needed")
                         .font(.system(size: 11.5, weight: .bold))
@@ -188,7 +188,7 @@ struct ContentView: View {
                 } label: {
                     Text("Change / Verify ROM")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(VicePalette.cyan)
+                        .foregroundStyle(CapriPalette.cyan)
                 }
                 .buttonStyle(.plain)
             }

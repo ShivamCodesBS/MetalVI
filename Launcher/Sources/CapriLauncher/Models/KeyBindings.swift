@@ -54,7 +54,7 @@ enum KeyBindings {
             PadControl(id: "X", pad: "X", action: "Jump / Reload", defaults: ["X", "R"]),
             PadControl(id: "Y", pad: "Y", action: "Enter / Exit Vehicle", defaults: ["Y", "F"]),
             PadControl(id: "Menu", pad: "Menu", action: "Pause Menu", defaults: ["Esc", "P"]),
-            PadControl(id: "View", pad: "View", action: "Map / Camera", defaults: ["Tab"]),
+            PadControl(id: "View", pad: "View ⧉", action: "Open Map / Camera", defaults: ["Tab", "M"]),
             PadControl(id: "LS", pad: "L3", action: "Crouch / Horn", defaults: ["G"]),
             PadControl(id: "RS", pad: "R3", action: "Look Behind", defaults: ["H", "Mouse3"]),
         ]),

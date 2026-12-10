@@ -12,9 +12,8 @@ struct OnboardingView: View {
         let candidates = [
             bundleParent
         ]
-        let fm = FileManager.default
         for c in candidates {
-            if fm.fileExists(atPath: (c as NSString).appendingPathComponent("game_scarlett_master.exe")) {
+            if RomValidator.findExecutable(in: c) != nil {
                 return c
             }
         }
@@ -25,7 +24,7 @@ struct OnboardingView: View {
         VStack(spacing: 22) {
             // Header
             VStack(spacing: 10) {
-                if let url = Bundle.main.url(forResource: "MetalVILogo", withExtension: "png"),
+                if let url = Bundle.main.url(forResource: "CapriLogo", withExtension: "png"),
                    let logo = NSImage(contentsOf: url) {
                     Image(nsImage: logo)
                         .resizable()
@@ -36,24 +35,24 @@ struct OnboardingView: View {
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.38), lineWidth: 1.2)
                         )
-                        .shadow(color: VicePalette.magenta.opacity(0.45), radius: 18, y: 4)
+                        .shadow(color: CapriPalette.magenta.opacity(0.45), radius: 18, y: 4)
                 } else {
                     ZStack {
                         Circle()
-                            .fill(VicePalette.accentGradient.opacity(0.22))
+                            .fill(CapriPalette.accentGradient.opacity(0.22))
                             .frame(width: 68, height: 68)
                             .blur(radius: 10)
                         Image(systemName: "externaldrive.badge.checkmark")
                             .font(.system(size: 34, weight: .semibold))
-                            .foregroundStyle(VicePalette.accentGradient)
+                            .foregroundStyle(CapriPalette.accentGradient)
                     }
                 }
 
-                Text("Welcome to MetalVI")
+                Text("Welcome to Capri")
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
 
-                Text("Point MetalVI to your Scarlett dump folder. We'll verify `game_scarlett_master.exe`, core `.rpf` archives, and `data/`. The Metal host (`xhost`) and shader converter are built right into this app — no Rust or Xcode needed.")
+                Text("Point Capri to your game folder. We'll verify the game executable and data files. The Metal host (`xhost`) and shader converter are built right into this app — no Rust or Xcode needed.")
                     .font(.system(size: 13))
                     .foregroundStyle(.white.opacity(0.72))
                     .multilineTextAlignment(.center)
@@ -65,7 +64,7 @@ struct OnboardingView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "folder.fill")
                         .font(.system(size: 20))
-                        .foregroundStyle(VicePalette.cyan)
+                        .foregroundStyle(CapriPalette.cyan)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(appState.config.dumpFolderPath ?? "No dump folder selected yet")
@@ -87,7 +86,7 @@ struct OnboardingView: View {
                             Label("Use Detected", systemImage: "wand.and.stars")
                                 .font(.system(size: 12, weight: .semibold))
                         }
-                        .buttonStyle(GlassActionButtonStyle(tint: VicePalette.cyan))
+                        .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.cyan))
                     }
 
                     Button {
@@ -96,7 +95,7 @@ struct OnboardingView: View {
                         Label("Browse Folder…", systemImage: "folder.badge.plus")
                             .font(.system(size: 12.5, weight: .semibold))
                     }
-                    .buttonStyle(GlassActionButtonStyle(tint: VicePalette.magenta))
+                    .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.magenta))
                 }
                 .padding(16)
             }
@@ -104,7 +103,7 @@ struct OnboardingView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(
-                        isDropTargeted ? VicePalette.cyan : Color.clear,
+                        isDropTargeted ? CapriPalette.cyan : Color.clear,
                         style: StrokeStyle(lineWidth: 2, dash: [6, 4])
                     )
             )
@@ -124,7 +123,7 @@ struct OnboardingView: View {
                 HStack(spacing: 12) {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Inspecting Scarlett ROM files and data archives…")
+                    Text("Inspecting game files and data archives…")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white.opacity(0.85))
                 }
@@ -136,7 +135,7 @@ struct OnboardingView: View {
                     HStack {
                         HStack(spacing: 8) {
                             Image(systemName: report.isPlayable ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                                .foregroundStyle(report.isPlayable ? VicePalette.emerald : VicePalette.crimson)
+                                .foregroundStyle(report.isPlayable ? CapriPalette.emerald : CapriPalette.crimson)
                                 .font(.system(size: 18))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(report.isPlayable ? "Dump ROM Verified — Ready to Launch" : "Missing Required Game Files")
@@ -219,7 +218,7 @@ struct OnboardingView: View {
                     appState.showOnboarding = false
                 } label: {
                     HStack(spacing: 8) {
-                        Text("Enter MetalVI")
+                        Text("Enter Capri")
                             .font(.system(size: 14, weight: .bold, design: .rounded))
                         Image(systemName: "arrow.right")
                             .font(.system(size: 13, weight: .bold))
@@ -245,9 +244,9 @@ struct OnboardingView: View {
 
     private func color(for severity: CheckSeverity) -> Color {
         switch severity {
-        case .ok: return VicePalette.emerald
-        case .warning: return VicePalette.amber
-        case .missing: return VicePalette.crimson
+        case .ok: return CapriPalette.emerald
+        case .warning: return CapriPalette.amber
+        case .missing: return CapriPalette.crimson
         }
     }
 }

@@ -1,0 +1,91 @@
+name: Build & Release Capri.app
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    runs-on: macos-15 # Apple Silicon (arm64)
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache FEXCore build
+        id: cache-fexcore
+        uses: actions/cache@v4
+        with:
+          path: .fexcore
+          key: fexcore-arm64-${{ hashFiles('wt/native/host/fexbridge/build-fexcore.sh', 'wt/native/host/fexbridge/patches/**', 'wt/native/host/fexbridge/macos-compat/**') }}
+
+      - name: Build FEXCore static libraries
+        if: steps.cache-fexcore.outputs.cache-hit != 'true'
+        run: |
+          brew install cmake ninja
+          zsh wt/native/host/fexbridge/build-fexcore.sh "$PWD/.fexcore" "$(sysctl -n hw.ncpu)"
+
+      - name: Cache Cargo dependencies & build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            wt/native/host/target/
+          key: cargo-arm64-${{ hashFiles('wt/native/host/Cargo.lock') }}
+          restore-keys: |
+            cargo-arm64-
+
+      - name: Build, sign, verify, and zip Capri.app
+        env:
+          FEX_SPIKE_DIR: ${{ github.workspace }}/.fexcore
+        run: |
+          chmod +x ./build_capri.sh ./Launcher/build_app.sh
+          ./build_capri.sh --zip Capri.app.zip
+
+      - name: Determine release version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Capri ${{ steps.meta.outputs.tag }}"
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          body: |
+            ### Requirements (macOS 15+ Apple Silicon)
+            1. Download and unzip `Capri.app.zip`.
+            2. Install Apple's free **Metal Shader Converter** (`libmetalirconverter.dylib` → `/usr/local/lib/libmetalirconverter.dylib`) if not already installed.
+            3. If macOS blocks the ad-hoc signed app on first launch, run:
+               ```bash
+               xattr -dr com.apple.quarantine /path/to/Capri.app
+               ```
+          files: |
+            Capri.app.zip

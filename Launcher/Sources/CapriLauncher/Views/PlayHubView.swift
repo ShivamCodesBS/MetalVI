@@ -107,39 +107,39 @@ struct PlayHubView: View {
                                 text: report.isPlayable
                                     ? "ROM Verified • \(report.formattedTotalSize)"
                                     : "ROM Incomplete (\(report.missingRequiredCount) missing)",
-                                color: report.isPlayable ? VicePalette.emerald : VicePalette.crimson,
+                                color: report.isPlayable ? CapriPalette.emerald : CapriPalette.crimson,
                                 icon: report.isPlayable ? "checkmark.shield.fill" : "exclamationmark.triangle.fill"
                             )
                         } else {
-                            PillBadge(text: "Select Dump ROM", color: VicePalette.amber, icon: "folder.badge.questionmark")
+                            PillBadge(text: "Select Dump ROM", color: CapriPalette.amber, icon: "folder.badge.questionmark")
                         }
                     }
                     .buttonStyle(.plain)
 
-                    PillBadge(text: activeWorktreeLabel, color: VicePalette.cyan, icon: "cpu")
+                    PillBadge(text: activeWorktreeLabel, color: CapriPalette.cyan, icon: "cpu")
 
                     Spacer()
 
                     if appState.config.brotherLockEnabled {
-                        PillBadge(text: "Advanced Locked", color: VicePalette.amber, icon: "lock.fill")
+                        PillBadge(text: "Advanced Locked", color: CapriPalette.amber, icon: "lock.fill")
                     }
 
                     if let presetName = appState.activePresetName {
-                        PillBadge(text: presetName, color: VicePalette.emerald, icon: "laptopcomputer")
+                        PillBadge(text: presetName, color: CapriPalette.emerald, icon: "laptopcomputer")
                     } else if appState.modifiedEnvCount > 0 {
                         Button {
                             appState.resetAllToRecommended()
                         } label: {
                             PillBadge(
                                 text: "\(appState.modifiedEnvCount) Custom • Reset to M4 Air 16GB",
-                                color: VicePalette.magenta,
+                                color: CapriPalette.magenta,
                                 icon: "arrow.counterclockwise"
                             )
                         }
                         .buttonStyle(.plain)
                         .help("Restore all settings to the M4 Air 16GB preset")
                     } else {
-                        PillBadge(text: "M4 Air 16GB", color: VicePalette.emerald, icon: "laptopcomputer")
+                        PillBadge(text: "M4 Air 16GB", color: CapriPalette.emerald, icon: "laptopcomputer")
                     }
                 }
                 .padding(16)
@@ -162,22 +162,22 @@ struct PlayHubView: View {
                 } else {
                     ZStack {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(VicePalette.accentGradient)
+                            .fill(CapriPalette.accentGradient)
                             .frame(width: 74, height: 74)
-                        Text("VI")
+                        Text("C")
                             .font(.system(size: 32, weight: .black, design: .rounded))
                             .foregroundStyle(.white)
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(appState.validationReport?.gameTitle ?? "Grand Theft Auto VI")
+                    Text(appState.validationReport?.gameTitle ?? "Console Title")
                         .font(.system(size: 28, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.5), radius: 8, y: 2)
 
                     HStack(spacing: 10) {
-                        Text(appState.validationReport?.gameVersion ?? "Scarlett • Apple Silicon Metal")
+                        Text(appState.validationReport?.gameVersion ?? "Apple Silicon Metal")
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.82))
 
@@ -199,7 +199,7 @@ struct PlayHubView: View {
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(VicePalette.glassRimGradient, lineWidth: 1.2)
+                .strokeBorder(CapriPalette.glassRimGradient, lineWidth: 1.2)
         )
         .shadow(color: .black.opacity(0.35), radius: 22, y: 10)
     }
@@ -220,7 +220,7 @@ struct PlayHubView: View {
                         Image(systemName: "chevron.right")
                     }
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(VicePalette.cyan)
+                    .foregroundStyle(CapriPalette.cyan)
                 }
                 .buttonStyle(.plain)
             }
@@ -230,7 +230,7 @@ struct PlayHubView: View {
                 quickTile(
                     title: "Screen Resolution",
                     icon: "display",
-                    accent: VicePalette.cyan,
+                    accent: CapriPalette.cyan,
                     rec: "Rec: Automatic",
                     modified: appState.isModified("XH_TITLE_OUTPUT")
                 ) {
@@ -248,7 +248,7 @@ struct PlayHubView: View {
                 quickTile(
                     title: "Window Mode",
                     icon: "macwindow",
-                    accent: VicePalette.magenta,
+                    accent: CapriPalette.magenta,
                     rec: "Rec: Window",
                     modified: appState.isModified("XH_WINDOW_MODE")
                 ) {
@@ -265,7 +265,7 @@ struct PlayHubView: View {
                 quickTile(
                     title: "Render Scale",
                     icon: "aspectratio",
-                    accent: VicePalette.cyan,
+                    accent: CapriPalette.cyan,
                     rec: upscalerIsNative ? "Upscaler off: native" : "M4 Air: 44%",
                     modified: appState.isModified("XH_TITLE_RENDER_SCALE")
                 ) {
@@ -285,7 +285,7 @@ struct PlayHubView: View {
                 quickTile(
                     title: "Textures",
                     icon: "square.grid.3x3.topleft.filled",
-                    accent: VicePalette.magenta,
+                    accent: CapriPalette.magenta,
                     rec: "Rec: 256x",
                     modified: appState.isModified("XH_GPU_TEXTURE_MAX")
                 ) {
@@ -326,7 +326,7 @@ struct PlayHubView: View {
                 quickTile(
                     title: "Ray Tracing",
                     icon: "rays",
-                    accent: VicePalette.amber,
+                    accent: CapriPalette.amber,
                     rec: "Rec: Metal",
                     modified: appState.isModified("XH_GPU_RT")
                 ) {
@@ -347,7 +347,7 @@ struct PlayHubView: View {
                 quickTile(
                     title: "MetalFX Upscaler",
                     icon: "wand.and.rays",
-                    accent: VicePalette.emerald,
+                    accent: CapriPalette.emerald,
                     rec: "Rec: On",
                     modified: appState.isModified("XH_GPU_UPSCALER")
                 ) {
@@ -363,25 +363,32 @@ struct PlayHubView: View {
                     .controlSize(.small)
                 }
 
-                // 6. MetalFX Frame Generation
-                let fgOn = appState.envValue(for: "XH_GPU_FRAMEGEN") == "metalfx"
+                // 6. Frame Generation (MetalFX 2x / LARP MVFG 2x/3x/4x)
+                let fgVal = appState.envValue(for: "XH_GPU_FRAMEGEN")
+                let fgActive = fgVal != "off" && !fgVal.isEmpty
                 quickTile(
                     title: "Frame Gen",
                     icon: "hare.fill",
-                    accent: VicePalette.cyan,
-                    rec: "Rec: Off",
+                    accent: CapriPalette.cyan,
+                    rec: "3x = 30+ FPS",
                     modified: appState.isModified("XH_GPU_FRAMEGEN")
                 ) {
-                    Toggle(isOn: Binding(
-                        get: { fgOn },
-                        set: { appState.setEnvValue($0 ? "metalfx" : "off", for: "XH_GPU_FRAMEGEN") }
+                    Picker("", selection: Binding(
+                        get: { fgVal.isEmpty ? "off" : fgVal },
+                        set: { appState.setEnvValue($0, for: "XH_GPU_FRAMEGEN") }
                     )) {
-                        Text(fgOn ? "MetalFX 2x" : "Off")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(fgOn ? VicePalette.cyan : .white.opacity(0.6))
+                        Text("Off").tag("off")
+                        Text("MVFG 2x").tag("mvfg2x")
+                        Text("MVFG 3x").tag("mvfg3x")
+                        Text("MVFG 4x").tag("mvfg4x")
+                        Text("MVFG 5x").tag("mvfg5x")
+                        Text("MVFG 6x").tag("mvfg6x")
+                        Text("MetalFX 2x").tag("metalfx")
                     }
-                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .pickerStyle(.menu)
                     .controlSize(.small)
+                    .tint(fgActive ? CapriPalette.cyan : .white.opacity(0.6))
                 }
             }
         }
@@ -406,7 +413,7 @@ struct PlayHubView: View {
                 Spacer()
                 if modified {
                     Circle()
-                        .fill(VicePalette.amber)
+                        .fill(CapriPalette.amber)
                         .frame(width: 6, height: 6)
                 }
             }
@@ -441,7 +448,18 @@ struct PlayHubView: View {
                         Text(playButtonTitle)
                             .font(.system(size: 15, weight: .black, design: .rounded))
                             .tracking(0.6)
-                        Text("\(renderScaleLabel)\(outputLabel) • \(texLabel) • \(appState.config.renderMode.shortLabel)\(appState.envValue(for: "XH_GPU_FRAMEGEN") == "metalfx" ? " • FG 2x" : "")")
+                        let fgBadge: String = {
+                            switch appState.envValue(for: "XH_GPU_FRAMEGEN") {
+                            case "metalfx": return " • FG 2x"
+                            case "mvfg2x": return " • MVFG 2x"
+                            case "mvfg3x": return " • MVFG 3x"
+                            case "mvfg4x": return " • MVFG 4x"
+                            case "mvfg5x": return " • MVFG 5x"
+                            case "mvfg6x": return " • MVFG 6x"
+                            default: return ""
+                            }
+                        }()
+                        Text("\(renderScaleLabel)\(outputLabel) • \(texLabel) • \(appState.config.renderMode.shortLabel)\(fgBadge)")
                             .font(.system(size: 10.5, weight: .semibold))
                             .opacity(0.88)
                     }
@@ -461,7 +479,7 @@ struct PlayHubView: View {
                     } else {
                         Image(systemName: "archivebox.fill")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(VicePalette.cyan)
+                            .foregroundStyle(CapriPalette.cyan)
                     }
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Collect Data")
@@ -473,7 +491,7 @@ struct PlayHubView: View {
                     }
                 }
             }
-            .buttonStyle(GlassActionButtonStyle(tint: VicePalette.cyan))
+            .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.cyan))
             .help("Bundle logs, env vars, screenshots & RUN_SUMMARY.md into a dated zip file to send to the developer.")
 
             Spacer()
@@ -483,7 +501,7 @@ struct PlayHubView: View {
                 Toggle(isOn: $appState.config.recordNextRun) {
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(appState.config.recordNextRun ? VicePalette.crimson : .white.opacity(0.3))
+                            .fill(appState.config.recordNextRun ? CapriPalette.crimson : .white.opacity(0.3))
                             .frame(width: 7, height: 7)
                         Text("Record Test Run (Shots + Stats)")
                             .font(.system(size: 11.5, weight: .semibold))
@@ -527,7 +545,7 @@ struct PlayHubView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white)
             }
-            .buttonStyle(GlassActionButtonStyle(tint: VicePalette.emerald))
+            .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.emerald))
             .disabled(appState.isCollecting || appState.config.dumpFolderPath == nil)
 
             // Presets Menu
@@ -593,9 +611,9 @@ struct PlayHubView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.9))
             }
-            .buttonStyle(GlassActionButtonStyle(tint: shadersPrepared ? VicePalette.emerald : VicePalette.amber))
+            .buttonStyle(GlassActionButtonStyle(tint: shadersPrepared ? CapriPalette.emerald : CapriPalette.amber))
             .disabled(appState.validationReport?.isPlayable != true || appState.isLaunching || appState.warmup != nil)
-            .help("Runs the opening of the game unseen once, so its shaders are compiled before you play. Kept in MetalVI's data folder.")
+            .help("Runs the opening of the game unseen once, so its shaders are compiled before you play. Kept in Capri's data folder.")
 
             Spacer()
 

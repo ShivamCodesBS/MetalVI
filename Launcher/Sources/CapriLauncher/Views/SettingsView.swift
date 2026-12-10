@@ -150,9 +150,9 @@ struct SettingsView: View {
                     systemImage: appState.config.brotherLockEnabled ? "lock.fill" : "lock.open.fill"
                 )
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(appState.config.brotherLockEnabled ? VicePalette.amber : VicePalette.emerald)
+                .foregroundStyle(appState.config.brotherLockEnabled ? CapriPalette.amber : CapriPalette.emerald)
             }
-            .buttonStyle(GlassActionButtonStyle(tint: appState.config.brotherLockEnabled ? VicePalette.amber : VicePalette.emerald))
+            .buttonStyle(GlassActionButtonStyle(tint: appState.config.brotherLockEnabled ? CapriPalette.amber : CapriPalette.emerald))
 
             // Reset All
             Button {
@@ -165,7 +165,7 @@ struct SettingsView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white)
             }
-            .buttonStyle(GlassActionButtonStyle(tint: appState.modifiedEnvCount > 0 ? VicePalette.magenta : .white))
+            .buttonStyle(GlassActionButtonStyle(tint: appState.modifiedEnvCount > 0 ? CapriPalette.magenta : .white))
             .disabled(appState.modifiedEnvCount == 0 && appState.config.renderMode == .lit)
         }
         .padding(.horizontal, 22)
@@ -203,10 +203,10 @@ struct SettingsView: View {
             .padding(.vertical, 6.5)
             .background(
                 Capsule()
-                    .fill(isSelected ? VicePalette.magenta.opacity(0.32) : Color.white.opacity(0.08))
+                    .fill(isSelected ? CapriPalette.magenta.opacity(0.32) : Color.white.opacity(0.08))
                     .overlay(
                         Capsule().strokeBorder(
-                            isSelected ? VicePalette.magenta.opacity(0.85) : Color.white.opacity(0.14),
+                            isSelected ? CapriPalette.magenta.opacity(0.85) : Color.white.opacity(0.14),
                             lineWidth: 1
                         )
                     )
@@ -219,7 +219,7 @@ struct SettingsView: View {
     private var brotherLockBanner: some View {
         HStack(spacing: 10) {
             Image(systemName: "shield.lefthalf.filled")
-                .foregroundStyle(VicePalette.amber)
+                .foregroundStyle(CapriPalette.amber)
                 .font(.system(size: 15))
             Text("Brother-Proof Lock is ON — safe Display, Texture, RT, MetalFX & Audio controls are open, while deep engine flags are read-only.")
                 .font(.system(size: 12))
@@ -231,7 +231,7 @@ struct SettingsView: View {
                 showLockSheet = true
             }
             .font(.system(size: 11.5, weight: .bold))
-            .foregroundStyle(VicePalette.amber)
+            .foregroundStyle(CapriPalette.amber)
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
@@ -245,7 +245,7 @@ struct SettingsView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: category.icon)
-                    .foregroundStyle(VicePalette.cyan)
+                    .foregroundStyle(CapriPalette.cyan)
                     .font(.system(size: 13, weight: .bold))
                 Text(category.rawValue)
                     .font(.system(size: 14, weight: .bold, design: .rounded))
@@ -283,20 +283,20 @@ struct SettingsView: View {
 
                     Text(def.key)
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(VicePalette.cyan.opacity(0.9))
+                        .foregroundStyle(CapriPalette.cyan.opacity(0.9))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(VicePalette.cyan.opacity(0.12)))
+                        .background(Capsule().fill(CapriPalette.cyan.opacity(0.12)))
 
-                    PillBadge(text: "Rec: \(def.recommendedLabel)", color: VicePalette.emerald.opacity(0.95))
+                    PillBadge(text: "Rec: \(def.recommendedLabel)", color: CapriPalette.emerald.opacity(0.95))
 
                     if modified {
-                        PillBadge(text: "Modified", color: VicePalette.amber)
+                        PillBadge(text: "Modified", color: CapriPalette.amber)
                     }
                     if locked {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 10))
-                            .foregroundStyle(VicePalette.amber.opacity(0.8))
+                            .foregroundStyle(CapriPalette.amber.opacity(0.8))
                     }
                 }
 
@@ -322,9 +322,9 @@ struct SettingsView: View {
                         } label: {
                             Image(systemName: "arrow.counterclockwise")
                                 .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(VicePalette.amber)
+                                .foregroundStyle(CapriPalette.amber)
                                 .frame(width: 24, height: 24)
-                                .background(Circle().fill(VicePalette.amber.opacity(0.14)))
+                                .background(Circle().fill(CapriPalette.amber.opacity(0.14)))
                         }
                         .buttonStyle(.plain)
                         .help("Reset \(def.key) to recommended (\(def.recommendedLabel))")
@@ -459,14 +459,14 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     Image(systemName: bundled.isFullyBundled ? "shippingbox.fill" : "exclamationmark.triangle.fill")
                         .font(.system(size: 16))
-                        .foregroundStyle(bundled.isFullyBundled ? VicePalette.emerald : VicePalette.amber)
+                        .foregroundStyle(bundled.isFullyBundled ? CapriPalette.emerald : CapriPalette.amber)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(bundled.isFullyBundled ? "Standalone App Runtime Embedded" : "External Runtime Mode")
                                 .font(.system(size: 12.5, weight: .bold))
                                 .foregroundStyle(.white)
                             if bundled.isFullyBundled {
-                                PillBadge(text: "Zero Tooling Needed", color: VicePalette.emerald)
+                                PillBadge(text: "Zero Tooling Needed", color: CapriPalette.emerald)
                             }
                         }
                         Text(bundled.isFullyBundled
@@ -485,7 +485,7 @@ struct SettingsView: View {
                 // Dump ROM path
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Scarlett Dump ROM Folder")
+                        Text("Game Folder")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
                         Text(appState.config.dumpFolderPath ?? "Not configured")
@@ -496,9 +496,9 @@ struct SettingsView: View {
                     }
                     Spacer()
                     Button("Verify ROM…") { appState.showOnboarding = true }
-                        .buttonStyle(GlassActionButtonStyle(tint: VicePalette.emerald))
+                        .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.emerald))
                     Button("Change…") { appState.pickDumpFolderWithPanel() }
-                        .buttonStyle(GlassActionButtonStyle(tint: VicePalette.cyan))
+                        .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.cyan))
                         .disabled(locked)
                 }
 
@@ -511,7 +511,7 @@ struct SettingsView: View {
                             Text("Native Metal xhost Build")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.white)
-                            PillBadge(text: "Rec: Bundled native/metal", color: VicePalette.emerald)
+                            PillBadge(text: "Rec: Bundled native/metal", color: CapriPalette.emerald)
                         }
                         Text("Uses the packaged native/metal xhost build (or live wt/native on dev Mac).")
                             .font(.system(size: 11.5))
@@ -550,9 +550,9 @@ struct SettingsView: View {
                             Text("Save State Profile (XH_STATE_DIR)")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.white)
-                            PillBadge(text: "Rec: user_state", color: VicePalette.emerald)
+                            PillBadge(text: "Rec: user_state", color: CapriPalette.emerald)
                         }
-                        Text("Pick your main user_state or boot from a state_backup copy. Saves are kept in MetalVI's data folder (below).")
+                        Text("Pick your main user_state or boot from a state_backup copy. Saves are kept in Capri's data folder (below).")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.white.opacity(0.6))
                     }
@@ -569,16 +569,16 @@ struct SettingsView: View {
 
                 Divider().overlay(Color.white.opacity(0.08))
 
-                // MetalVI's data folder
+                // Capri's data folder
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text("MetalVI Data Folder")
+                            Text("Capri Data Folder")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.white)
                             PillBadge(
                                 text: appState.dataFolderIsDefault ? "Default" : "Chosen",
-                                color: appState.dataFolderIsDefault ? VicePalette.emerald : VicePalette.cyan
+                                color: appState.dataFolderIsDefault ? CapriPalette.emerald : CapriPalette.cyan
                             )
                         }
                         Text(appState.dataFolderDisplay)
@@ -591,7 +591,7 @@ struct SettingsView: View {
                             .foregroundStyle(.white.opacity(0.5))
                     }
                     Spacer()
-                    Button("Show") { NSWorkspace.shared.open(MetalVIData.rootURL) }
+                    Button("Show") { NSWorkspace.shared.open(CapriData.rootURL) }
                         .buttonStyle(GlassActionButtonStyle())
                     if !appState.dataFolderIsDefault {
                         Button("Use Default") { appState.resetDataFolderToDefault() }
@@ -599,7 +599,7 @@ struct SettingsView: View {
                             .disabled(locked)
                     }
                     Button("Change…") { appState.pickDataFolderWithPanel() }
-                        .buttonStyle(GlassActionButtonStyle(tint: VicePalette.cyan))
+                        .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.cyan))
                         .disabled(locked)
                 }
 
@@ -614,14 +614,14 @@ struct SettingsView: View {
                         Text(shaderStateText)
                             .font(.system(size: 11.5))
                             .foregroundStyle(.white.opacity(0.6))
-                        Text("MetalVI runs the opening of the game unseen and unheard for about \(ShaderWarmupService.defaultSeconds / 60) minutes, so its shaders are compiled before you play. Kept in ShaderCache in the data folder.")
+                        Text("Capri runs the opening of the game unseen and unheard for about \(ShaderWarmupService.defaultSeconds / 60) minutes, so its shaders are compiled before you play. Kept in ShaderCache in the data folder.")
                             .font(.system(size: 11))
                             .foregroundStyle(.white.opacity(0.5))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     Button(shaderStateIsPrepared ? "Prepare Again" : "Prepare Now") { appState.startWarmup() }
-                        .buttonStyle(GlassActionButtonStyle(tint: VicePalette.amber))
+                        .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.amber))
                         .disabled(appState.validationReport?.isPlayable != true || appState.warmup != nil || appState.isLaunching)
                 }
 
@@ -686,7 +686,7 @@ struct SettingsView: View {
                             appState.config.customEnvVars.removeAll { $0.id == item.id }
                         } label: {
                             Image(systemName: "trash")
-                                .foregroundStyle(VicePalette.crimson)
+                                .foregroundStyle(CapriPalette.crimson)
                         }
                         .buttonStyle(.plain)
                     }
@@ -711,7 +711,7 @@ struct SettingsView: View {
                         Label("Add", systemImage: "plus")
                             .font(.system(size: 12, weight: .semibold))
                     }
-                    .buttonStyle(GlassActionButtonStyle(tint: VicePalette.cyan))
+                    .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.cyan))
                 }
                 .disabled(locked)
             }
@@ -725,7 +725,7 @@ struct SettingsView: View {
         VStack(spacing: 16) {
             Image(systemName: appState.config.brotherLockEnabled ? "lock.shield.fill" : "lock.open.fill")
                 .font(.system(size: 32))
-                .foregroundStyle(VicePalette.amber)
+                .foregroundStyle(CapriPalette.amber)
 
             Text(appState.config.brotherLockEnabled ? "Unlock Advanced Engine Settings" : "Lock Advanced Settings (Brother-Proof)")
                 .font(.system(size: 17, weight: .bold, design: .rounded))
@@ -749,7 +749,7 @@ struct SettingsView: View {
                 if let pinError {
                     Text(pinError)
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(VicePalette.crimson)
+                        .foregroundStyle(CapriPalette.crimson)
                 }
                 HStack(spacing: 12) {
                     Button("Cancel") { showLockSheet = false }
@@ -762,7 +762,7 @@ struct SettingsView: View {
                             pinError = "Incorrect PIN. Try again."
                         }
                     }
-                    .buttonStyle(GlassActionButtonStyle(tint: VicePalette.emerald))
+                    .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.emerald))
                 }
             } else {
                 SecureField("Optional PIN (leave blank for simple toggle)", text: $newPinInput)
@@ -776,7 +776,7 @@ struct SettingsView: View {
                         appState.config.brotherLockEnabled = true
                         showLockSheet = false
                     }
-                    .buttonStyle(GlassActionButtonStyle(tint: VicePalette.amber))
+                    .buttonStyle(GlassActionButtonStyle(tint: CapriPalette.amber))
                 }
             }
         }

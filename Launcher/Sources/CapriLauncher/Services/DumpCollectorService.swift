@@ -62,8 +62,8 @@ enum DumpCollectorService {
             let envFile = runDirURL.appendingPathComponent("run.env").path
             sources.append(DiscoveredRunSource(
                 id: "last_launcher:\(last.runName)",
-                label: "Latest MetalVI Run (\(last.runName))",
-                subtitle: "Recorded via MetalVI",
+                label: "Latest Capri Run (\(last.runName))",
+                subtitle: "Recorded via Capri",
                 modifiedAt: last.startedAt,
                 logPath: last.logPath,
                 envPath: fm.fileExists(atPath: envFile) ? envFile : nil,
@@ -196,7 +196,7 @@ enum DumpCollectorService {
             text = text.replacingOccurrences(of: "\(user)@", with: "user@", options: .caseInsensitive)
         }
         // Redact any GitHub owner handle configured in local git remotes
-        let gitCfgPath = URL(fileURLWithPath: rootPath).appendingPathComponent("MetalVI/.git/config").path
+        let gitCfgPath = URL(fileURLWithPath: rootPath).appendingPathComponent("xenora/.git/config").path
         if let gitCfg = try? String(contentsOfFile: gitCfgPath, encoding: .utf8),
            let rx = try? NSRegularExpression(pattern: "github\\.com[:/]([A-Za-z0-9_.-]+)", options: [.caseInsensitive]) {
             let ns = gitCfg as NSString
@@ -225,7 +225,7 @@ enum DumpCollectorService {
         try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
         let cleanName = sanitizeFileName(options.runName.isEmpty ? GameLauncherService.generateRunName(config: config) : options.runName)
-        let stagingBase = fm.temporaryDirectory.appendingPathComponent("gta-collector-\(UUID().uuidString)", isDirectory: true)
+        let stagingBase = fm.temporaryDirectory.appendingPathComponent("capri-collector-\(UUID().uuidString)", isDirectory: true)
         let bundleDir = stagingBase.appendingPathComponent(cleanName, isDirectory: true)
         try fm.createDirectory(at: bundleDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: stagingBase) }
@@ -562,7 +562,7 @@ enum DumpCollectorService {
         # Run Dump Bundle: `\(runName)`
 
         - **Collected:** \(ISO8601DateFormatter().string(from: Date()))
-        - **Title:** \(report?.gameTitle ?? "Grand Theft Auto VI") (\(report?.gameVersion ?? "Scarlett"))
+        - **Title:** \(report?.gameTitle ?? "Console Title") (\(report?.gameVersion ?? "Apple Silicon Metal"))
         - **Source:** \(options.source?.label ?? "Manual")
         - **Render Mode:** `\(config.renderMode.rawValue)`
         - **Screen Resolution:** `\((config.envValues["XH_TITLE_OUTPUT"] ?? "").isEmpty ? "1920x1080" : config.envValues["XH_TITLE_OUTPUT"]!)` | **Window Mode:** `\(config.envValues["XH_WINDOW_MODE"] ?? "window")`

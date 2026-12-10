@@ -2319,7 +2319,7 @@ impl<'a> Em<'a> {
                             }
                             17..=19 if !depth => {
                                 depth = true;
-                                let how = ["any", "greater", "less"][usize::from(e.kind) - 17];
+                                let how = ["any", "less", "greater"][usize::from(e.kind) - 17];
                                 let _ = writeln!(out, "    float depth [[depth({how})]];");
                             }
                             20 => out.push_str("    uint stencil [[stencil]];\n"),
