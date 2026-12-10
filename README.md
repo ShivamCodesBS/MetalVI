@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="Launcher/Assets/CapriLogo.png" alt="Capri launcher artwork used by the MetalVI (Capri) source build" width="112" />
+<img src="Launcher/Assets/MetalVILogo.svg" alt="MetalVI cyan and violet M emblem with a copper VI accent" width="180" />
 
 # MetalVI (Capri)
 
@@ -13,9 +13,6 @@
 [Build](#build-from-source) · [Architecture](#how-the-pieces-connect) · [Progress](#progress--evidence) · [Known issues](#known-issues) · [Licensing](#licensing--attribution)
 
 </div>
-
-> [!IMPORTANT]
-> **Naming in this source snapshot:** MetalVI (Capri) is the name of this repository's current source project. The supplied v0.3.1 source still names its Swift package `CapriLauncher` and builds **`Capri.app`** via `build_capri.sh`; it has **not** been renamed to a `MetalVI.app` executable. The [published v0.3.1 app](https://github.com/ShivamCodesBS/MetalVI/releases/tag/v0.3.1) was reported to retain a prologue crash/hang. This branch does not claim to fix it.
 
 ## At a glance
 
