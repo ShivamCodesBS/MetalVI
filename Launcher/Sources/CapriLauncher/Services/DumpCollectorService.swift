@@ -3,7 +3,7 @@ import AppKit
 
 enum ScreenshotCollectionMode: String, CaseIterable, Identifiable {
     case aiOptimized = "Compact (Sampled JPG + Contact Sheet)"
-    case rawAll = "Raw Original BMP/PNG Files"
+    case rawAll = "Raw Originals (up to 12 files, 8 MiB each)"
     case none = "Skip Screenshots (Logs Only)"
 
     var id: String { rawValue }
@@ -36,6 +36,7 @@ struct CollectionOptions {
 enum CollectorError: LocalizedError {
     case invalidDumpFolder
     case zipFailed(String)
+    case invalidSource
 
     var errorDescription: String? {
         switch self {
@@ -43,11 +44,76 @@ enum CollectorError: LocalizedError {
             return "Select a valid game dump folder before collecting data."
         case .zipFailed(let reason):
             return "Failed to create zip archive: \(reason)"
+        case .invalidSource:
+            return "Select a run log inside this dump folder before collecting data."
         }
     }
 }
 
 enum DumpCollectorService {
+    private static let maxTextBytes = 2 * 1024 * 1024
+    private static let maxExcerptBytes = 512 * 1024
+    private static let maxScreenshotBytes = 8 * 1024 * 1024
+    private static let maxRawScreenshots = 12
+
+    private static func diagnosticLine(_ line: String) -> String {
+        let lower = line.lowercased()
+        let category: String
+        if lower.contains("shader") || lower.contains("pipeline") || lower.contains("unsupportedwavesize") {
+            category = "shader/pipeline"
+        } else if lower.contains("fatal") || lower.contains("sigsegv") || lower.contains("fault_addr") {
+            category = "fault"
+        } else {
+            category = "performance"
+        }
+        let pattern = "(?i)\\b(?:hash|slot|fps|shown_fps|frame_times_ms|fault_addr|pc|skipped|interpolated|frames|world|front_end|swap_used_mb|metal_allocated_mb)=(world\\[[A-Za-z0-9_.= ]{1,120}\\]|[A-Za-z0-9_.+:-]{1,80}|\\[[A-Za-z0-9_.= ]{1,120}\\])"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return "diagnostic parser unavailable" }
+        let ns = line as NSString
+        let fields = regex.matches(in: line, range: NSRange(location: 0, length: ns.length))
+            .prefix(24).map { ns.substring(with: $0.range) }
+        let timestamp = line.range(of: "\\b[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.+-]+Z?\\b", options: .regularExpression)
+            .map { String(line[$0]) } ?? "timestamp unavailable"
+        let markers = ["UnsupportedWaveSize", "SIGSEGV", "Metal frame times", "Metal frames (since the last line)", "shader not translated", "pipeline creation"]
+            .filter { lower.contains($0.lowercased()) }.joined(separator: ", ")
+        return "\(timestamp) \(category) \(markers) \(fields.joined(separator: " "))"
+    }
+
+    private static func isInside(_ path: String, directory: URL) -> Bool {
+        let candidate = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+        let base = directory.resolvingSymlinksInPath().standardizedFileURL.path
+        return candidate.hasPrefix(base + "/")
+    }
+
+    private static func belongsToRun(_ path: String, logPath: String) -> Bool {
+        let logURL = URL(fileURLWithPath: logPath).resolvingSymlinksInPath().standardizedFileURL
+        let candidate = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+        let dir = logURL.deletingLastPathComponent()
+        guard candidate.deletingLastPathComponent() == dir else { return false }
+        let stem = logURL.deletingPathExtension().lastPathComponent
+        if dir.deletingLastPathComponent().lastPathComponent == "launcher_runs" {
+            return ["run.env", "run.metrics.txt", "run.footprint.txt", "run.wired.txt"].contains(candidate.lastPathComponent)
+        }
+        return candidate.lastPathComponent.hasPrefix(stem + ".") &&
+            candidate.lastPathComponent != "user_run.prev.log"
+    }
+
+    private static func boundedText(at path: String, maximum: Int) -> String? {
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: path),
+              let size = attrs[.size] as? NSNumber, size.int64Value <= maximum,
+              let data = fm.contents(atPath: path), data.count <= maximum else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func scrubEnvironment(_ text: String) -> String {
+        text.components(separatedBy: .newlines).compactMap { line -> String? in
+            guard let equals = line.firstIndex(of: "=") else { return nil }
+            let key = String(line[..<equals]).trimmingCharacters(in: .whitespaces)
+            guard !key.isEmpty, key.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_")).contains($0) }) else { return nil }
+            return "\(key)=<redacted>"
+        }.joined(separator: "\n") + "\n"
+    }
+
     static func discoverSources(dumpFolderPath: String, lastRun: RunRecord?) -> [DiscoveredRunSource] {
         let fm = FileManager.default
         let root = URL(fileURLWithPath: dumpFolderPath, isDirectory: true)
@@ -76,11 +142,7 @@ enum DumpCollectorService {
         if fm.fileExists(atPath: userLog.path) {
             let mod = (try? fm.attributesOfItem(atPath: userLog.path)[.modificationDate] as? Date) ?? .distantPast
             let sz = (try? fm.attributesOfItem(atPath: userLog.path)[.size] as? NSNumber)?.int64Value ?? 0
-            let prevLog = hostDir.appendingPathComponent("user_run.prev.log").path
-            let unimpl = hostDir.appendingPathComponent("unimplemented_all.txt").path
-            var sidecars: [String] = []
-            if fm.fileExists(atPath: unimpl) { sidecars.append(unimpl) }
-            if fm.fileExists(atPath: prevLog) { sidecars.append(prevLog) }
+            let sidecars: [String] = []
             sources.append(DiscoveredRunSource(
                 id: "user_run_log",
                 label: "Current Session (user_run.log)",
@@ -221,13 +283,26 @@ enum DumpCollectorService {
         }
         let fm = FileManager.default
         let rootURL = URL(fileURLWithPath: rootPath, isDirectory: true)
+        let hostURL = rootURL.appendingPathComponent("analysis/host", isDirectory: true)
+        guard let source = options.source, let log = source.logPath,
+              isInside(log, directory: hostURL), fm.fileExists(atPath: log) else {
+            throw CollectorError.invalidSource
+        }
+        let canonicalLog = URL(fileURLWithPath: log).resolvingSymlinksInPath().standardizedFileURL
+        let logDirectory = canonicalLog.deletingLastPathComponent()
+        let recorded = logDirectory.deletingLastPathComponent().lastPathComponent == "launcher_runs" && canonicalLog.lastPathComponent == "run.log"
+        let drawRun = logDirectory.lastPathComponent == "draw_run" && canonicalLog.pathExtension == "log"
+        let shared = canonicalLog == hostURL.resolvingSymlinksInPath().standardizedFileURL.appendingPathComponent("user_run.log")
+        guard recorded || drawRun || shared else { throw CollectorError.invalidSource }
         let outputDir = rootURL.appendingPathComponent("collected_runs", isDirectory: true)
         try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
-        let cleanName = sanitizeFileName(options.runName.isEmpty ? GameLauncherService.generateRunName(config: config) : options.runName)
+        let suggestedName = sanitizeFileName(options.runName.isEmpty ? GameLauncherService.generateRunName(config: config) : options.runName)
+        let cleanName = String(suggestedName.prefix(100))
+        guard !cleanName.isEmpty else { throw CollectorError.invalidSource }
         let stagingBase = fm.temporaryDirectory.appendingPathComponent("capri-collector-\(UUID().uuidString)", isDirectory: true)
         let bundleDir = stagingBase.appendingPathComponent(cleanName, isDirectory: true)
-        try fm.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: bundleDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? fm.removeItem(at: stagingBase) }
 
         var includedFiles: [String] = []
@@ -236,70 +311,45 @@ enum DumpCollectorService {
         // 1. Environment & Repro script
         if options.includeEnvAndRepro {
             progress("Saving environment & reproduction script...")
-            if let srcEnv = options.source?.envPath, fm.fileExists(atPath: srcEnv),
-               let srcText = try? String(contentsOfFile: srcEnv, encoding: .utf8) {
+            if let srcEnv = options.source?.envPath, isInside(srcEnv, directory: hostURL),
+               (belongsToRun(srcEnv, logPath: log) || srcEnv == URL(fileURLWithPath: log).deletingPathExtension().appendingPathExtension("env").path),
+               let srcText = boundedText(at: srcEnv, maximum: maxTextBytes) {
                 let dst = bundleDir.appendingPathComponent("source_run.env")
-                try? redactIdentifiers(srcText, rootPath: rootPath).write(to: dst, atomically: true, encoding: .utf8)
-                includedFiles.append("source_run.env")
+                try scrubEnvironment(srcText).write(to: dst, atomically: true, encoding: .utf8)
+                includedFiles.append("source_run.env (values redacted)")
             }
             if let plan = try? GameLauncherService.buildPlan(config: config, report: report, runNameOverride: cleanName) {
-                let envText = redactIdentifiers(
-                    plan.environment.keys.sorted().map { "\($0)=\(plan.environment[$0] ?? "")" }.joined(separator: "\n") + "\n",
-                    rootPath: rootPath
-                )
-                try? envText.write(to: bundleDir.appendingPathComponent("launcher_config.env"), atomically: true, encoding: .utf8)
-                includedFiles.append("launcher_config.env")
-
-                let repro = redactIdentifiers(
-                    "#!/bin/sh\n# Auto-generated reproduction script for \(cleanName)\nset -e\ncd \"\(plan.workingDirectory)\"\n\(plan.cliPreview)\n",
-                    rootPath: rootPath
-                )
-                let reproURL = bundleDir.appendingPathComponent("reproduce.sh")
-                try? repro.write(to: reproURL, atomically: true, encoding: .utf8)
-                try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: reproURL.path)
-                includedFiles.append("reproduce.sh")
+                let envText = plan.environment.keys.sorted().map { "\($0)=<redacted>" }.joined(separator: "\n") + "\n"
+                try envText.write(to: bundleDir.appendingPathComponent("launcher_config.env"), atomically: true, encoding: .utf8)
+                includedFiles.append("launcher_config.env (values redacted)")
             }
         }
 
-        // 2. Logs + Smart AI Extracts
-        if options.includeLogs, let logPath = options.source?.logPath, fm.fileExists(atPath: logPath) {
+        // 2. Bounded, redacted diagnostics from this run's log only.
+        if options.includeLogs {
             progress("Analyzing & packaging run logs...")
-            let logURL = URL(fileURLWithPath: logPath)
-            let attrs = try? fm.attributesOfItem(atPath: logPath)
-            let logBytes = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-
-            if let rawText = try? String(contentsOf: logURL, encoding: .utf8) {
-                let text = redactIdentifiers(rawText, rootPath: rootPath)
-                if logBytes <= 40 * 1024 * 1024 {
-                    let dst = bundleDir.appendingPathComponent("run.log")
-                    try? text.write(to: dst, atomically: true, encoding: .utf8)
-                    includedFiles.append("run.log (\(ByteCountFormatter.string(fromByteCount: logBytes, countStyle: .file)))")
-                }
-                logDigest = analyzeLog(text)
-                let lines = text.components(separatedBy: .newlines)
-                let tailLines = lines.suffix(500).joined(separator: "\n")
-                try? tailLines.write(to: bundleDir.appendingPathComponent("log_tail_500.txt"), atomically: true, encoding: .utf8)
-                includedFiles.append("log_tail_500.txt")
-
-                if !logDigest.interestingLines.isEmpty {
-                    let errs = logDigest.interestingLines.joined(separator: "\n") + "\n"
-                    try? errs.write(to: bundleDir.appendingPathComponent("log_highlights.txt"), atomically: true, encoding: .utf8)
-                    includedFiles.append("log_highlights.txt")
-                }
-
-                if logBytes > 40 * 1024 * 1024 {
-                    let headTail = (lines.prefix(2000) + ["\n... [TRUNCATED MIDDLE OF LARGE LOG] ...\n"] + lines.suffix(4000)).joined(separator: "\n")
-                    try? headTail.write(to: bundleDir.appendingPathComponent("run_excerpt.log"), atomically: true, encoding: .utf8)
-                    includedFiles.append("run_excerpt.log")
-                }
+            let handle = try FileHandle(forReadingFrom: canonicalLog)
+            defer { try? handle.close() }
+            let size = (try? fm.attributesOfItem(atPath: canonicalLog.path)[.size] as? NSNumber)?.int64Value ?? 0
+            let first = try handle.read(upToCount: maxExcerptBytes) ?? Data()
+            var excerpts = [String(decoding: first, as: UTF8.self)]
+            if size > maxExcerptBytes {
+                try handle.seek(toOffset: UInt64(max(0, size - Int64(maxExcerptBytes))))
+                let last = try handle.read(upToCount: maxExcerptBytes) ?? Data()
+                excerpts.append(String(decoding: last, as: UTF8.self))
             }
+            let text = excerpts.joined(separator: "\n[Middle of log omitted.]\n")
+            logDigest = analyzeLog(text)
+            logDigest.truncated = size > maxExcerptBytes
+            let diagnostics = logDigest.report
+            try diagnostics.write(to: bundleDir.appendingPathComponent("run_diagnostics.txt"), atomically: true, encoding: .utf8)
+            includedFiles.append("run_diagnostics.txt (redacted first/last 512 KiB samples)")
         }
 
         // 3. System, Metal & Git info
-        let sysInfo = redactIdentifiers(
-            collectSystemInfo(rootURL: rootURL, binaryPath: config.xhostBinaryPath ?? report?.defaultBinaryPath),
-            rootPath: rootPath
-        )
+        let sysInfo = options.includeSystemInfo
+            ? redactIdentifiers(collectSystemInfo(rootURL: rootURL, binaryPath: config.xhostBinaryPath ?? report?.defaultBinaryPath), rootPath: rootPath)
+            : "Not collected"
         if options.includeSystemInfo {
             progress("Capturing macOS, Apple Silicon & git info...")
             try? sysInfo.write(to: bundleDir.appendingPathComponent("system_info.txt"), atomically: true, encoding: .utf8)
@@ -307,10 +357,17 @@ enum DumpCollectorService {
         }
 
         // 4. Screenshots (AI-Optimized Sampled JPG + Contact Sheet OR Raw)
-        if options.screenshotMode != .none, let shotDir = options.source?.screenshotDir, fm.fileExists(atPath: shotDir) {
+        let expectedShots = recorded ? logDirectory.appendingPathComponent("screenshots").path
+            : drawRun ? logDirectory.appendingPathComponent(canonicalLog.deletingPathExtension().lastPathComponent).path : ""
+        if options.screenshotMode != .none, let shotDir = options.source?.screenshotDir,
+           !expectedShots.isEmpty,
+           URL(fileURLWithPath: shotDir).resolvingSymlinksInPath().standardizedFileURL.path == expectedShots,
+           isInside(shotDir, directory: hostURL), fm.fileExists(atPath: shotDir) {
             let shotURL = URL(fileURLWithPath: shotDir, isDirectory: true)
             let allImages = (try? fm.contentsOfDirectory(at: shotURL, includingPropertiesForKeys: nil))?
-                .filter { ["bmp", "png", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) }
+                .filter { ["bmp", "png", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) &&
+                    isInside($0.path, directory: shotURL) &&
+                    ((try? fm.attributesOfItem(atPath: $0.path)[.size] as? NSNumber)?.intValue ?? Int.max) <= maxScreenshotBytes }
                 .sorted { $0.lastPathComponent < $1.lastPathComponent } ?? []
 
             if !allImages.isEmpty {
@@ -320,30 +377,31 @@ enum DumpCollectorService {
                 switch options.screenshotMode {
                 case .aiOptimized:
                     progress("Compressing sampled screenshots & building contact sheet...")
-                    let sampled = sampleEvenly(allImages, maxCount: max(2, options.maxSampledScreenshots))
+                    let sampled = sampleEvenly(allImages, maxCount: min(12, max(2, options.maxSampledScreenshots)))
                     var loadedForSheet: [(String, NSImage)] = []
-                    for imgURL in sampled {
+                    for (index, imgURL) in sampled.enumerated() {
                         if let img = NSImage(contentsOf: imgURL),
-                           let jpegData = encodeJPEG(image: img, maxWidth: 1280, quality: 0.80) {
-                            let baseName = imgURL.deletingPathExtension().lastPathComponent + ".jpg"
+                           let jpegData = encodeJPEG(image: img, maxWidth: 1280, quality: 0.80),
+                           jpegData.count <= maxScreenshotBytes {
+                            let baseName = "frame-\(index + 1).jpg"
                             let outURL = dstShots.appendingPathComponent(baseName)
-                            try? jpegData.write(to: outURL)
+                            try jpegData.write(to: outURL)
                             includedFiles.append("screenshots/\(baseName)")
-                            loadedForSheet.append((imgURL.deletingPathExtension().lastPathComponent, img))
+                            loadedForSheet.append(("Frame \(index + 1)", img))
                         }
                     }
-                    if let sheetData = buildContactSheet(frames: loadedForSheet) {
+                    if let sheetData = buildContactSheet(frames: loadedForSheet), sheetData.count <= maxScreenshotBytes {
                         let sheetURL = bundleDir.appendingPathComponent("contact_sheet.jpg")
-                        try? sheetData.write(to: sheetURL)
+                        try sheetData.write(to: sheetURL)
                         includedFiles.append("contact_sheet.jpg (\(loadedForSheet.count) frames)")
                     }
                 case .rawAll:
-                    progress("Copying \(allImages.count) raw screenshot files...")
-                    for imgURL in allImages {
-                        let outURL = dstShots.appendingPathComponent(imgURL.lastPathComponent)
-                        try? fm.copyItem(at: imgURL, to: outURL)
+                    progress("Copying up to \(maxRawScreenshots) raw screenshot files...")
+                    for (index, imgURL) in allImages.prefix(maxRawScreenshots).enumerated() {
+                        let outURL = dstShots.appendingPathComponent("frame-\(index + 1).\(imgURL.pathExtension.lowercased())")
+                        try fm.copyItem(at: imgURL, to: outURL)
+                        includedFiles.append("screenshots/\(outURL.lastPathComponent)")
                     }
-                    includedFiles.append("screenshots/ (\(allImages.count) raw files)")
                 case .none:
                     break
                 }
@@ -356,41 +414,21 @@ enum DumpCollectorService {
             let diagDir = bundleDir.appendingPathComponent("telemetry", isDirectory: true)
             var diagAdded = false
 
-            for p in (options.source?.sidecarPaths ?? []) where fm.fileExists(atPath: p) {
+            for p in (options.source?.sidecarPaths ?? []).prefix(8)
+                where isInside(p, directory: hostURL) && belongsToRun(p, logPath: log) {
+                guard let content = boundedText(at: p, maximum: maxTextBytes) else { continue }
+                let sample = analyzeLog(content).report
                 if !diagAdded {
-                    try? fm.createDirectory(at: diagDir, withIntermediateDirectories: true)
+                    try fm.createDirectory(at: diagDir, withIntermediateDirectories: true)
                     diagAdded = true
                 }
-                let name = URL(fileURLWithPath: p).lastPathComponent
-                try? fm.copyItem(atPath: p, toPath: diagDir.appendingPathComponent(name).path)
-                includedFiles.append("telemetry/\(name)")
+                let name = sanitizeFileName(URL(fileURLWithPath: p).lastPathComponent)
+                let dst = diagDir.appendingPathComponent(name + ".summary.txt")
+                try sample.write(to: dst, atomically: true, encoding: .utf8)
+                includedFiles.append("telemetry/\(dst.lastPathComponent)")
             }
-
-            // Recent xhost crash reports from ~/Library/Logs/DiagnosticReports (last 24h)
-            let crashRoot = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports")
-            if let crashEntries = try? fm.contentsOfDirectory(at: crashRoot, includingPropertiesForKeys: [.contentModificationDateKey]) {
-                let cutoff = Date().addingTimeInterval(-86400)
-                let matching = crashEntries.filter { url in
-                    let n = url.lastPathComponent.lowercased()
-                    guard n.contains("xhost") else { return false }
-                    let mod = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                    return mod > cutoff
-                }.sorted { $0.lastPathComponent > $1.lastPathComponent }.prefix(3)
-
-                for crashURL in matching {
-                    if !diagAdded {
-                        try? fm.createDirectory(at: diagDir, withIntermediateDirectories: true)
-                        diagAdded = true
-                    }
-                    let dst = diagDir.appendingPathComponent(crashURL.lastPathComponent)
-                    if let crashText = try? String(contentsOf: crashURL, encoding: .utf8) {
-                        try? redactIdentifiers(crashText, rootPath: rootPath).write(to: dst, atomically: true, encoding: .utf8)
-                    } else {
-                        try? fm.copyItem(at: crashURL, to: dst)
-                    }
-                    includedFiles.append("telemetry/\(crashURL.lastPathComponent)")
-                }
-            }
+            // A recent machine-wide xhost crash report cannot be attributed to this run.
+            // Its fault context must instead come from the selected run's own log.
         }
 
         // 6. RUN_SUMMARY.md
@@ -399,8 +437,6 @@ enum DumpCollectorService {
             let summary = redactIdentifiers(
                 buildAISummaryMarkdown(
                     runName: cleanName,
-                    config: config,
-                    report: report,
                     options: options,
                     sysInfo: sysInfo,
                     logDigest: logDigest,
@@ -414,9 +450,13 @@ enum DumpCollectorService {
 
         // 7. Create zip with ditto
         progress("Creating zip archive...")
-        let zipURL = outputDir.appendingPathComponent("\(cleanName).zip")
-        if fm.fileExists(atPath: zipURL.path) {
-            try? fm.removeItem(at: zipURL)
+        var archiveName = cleanName
+        var zipURL = outputDir.appendingPathComponent("\(archiveName).zip")
+        var suffix = 2
+        while fm.fileExists(atPath: zipURL.path) {
+            archiveName = "\(cleanName)-\(suffix)"
+            zipURL = outputDir.appendingPathComponent("\(archiveName).zip")
+            suffix += 1
         }
 
         let proc = Process()
@@ -433,7 +473,7 @@ enum DumpCollectorService {
         }
 
         let zipSize = (try? fm.attributesOfItem(atPath: zipURL.path)[.size] as? NSNumber)?.int64Value ?? 0
-        progress("Done! Created \(cleanName).zip")
+        progress("Done! Created \(archiveName).zip")
 
         return CollectedZipRecord(
             runName: cleanName,
@@ -444,38 +484,51 @@ enum DumpCollectorService {
         )
     }
 
-    private struct LogDigest {
+    struct LogDigest {
         var totalLines: Int = 0
         var warningCount: Int = 0
         var errorCount: Int = 0
-        var statsLines: [String] = []
-        var gpuTimeLines: [String] = []
-        var interestingLines: [String] = []
+        var shaderLines: [String] = []
+        var performanceLines: [String] = []
+        var crashLines: [String] = []
+        var truncated: Bool = false
+
+        var report: String {
+            let state = totalLines == 0 ? "empty log" : truncated ? "partial (first/last 512 KiB)" : "complete excerpt"
+            func section(_ name: String, _ lines: [String]) -> String {
+                "\(name): \(lines.isEmpty ? "not observed in sampled text" : "\(lines.count) selected samples")\n" + lines.joined(separator: "\n")
+            }
+            return "Log telemetry: \(state)\nAnalyzed lines: \(totalLines)\nThese are bounded samples, not counts for the entire run. Native FPS is distinct from shown/interpolated FPS.\n\n" +
+                section("Shader / pipeline failures", shaderLines) + "\n\n" +
+                section("Frame-time / FPS windows", performanceLines) + "\n\n" +
+                section("Run-end / crash context", crashLines) + "\n"
+        }
     }
 
-    private static func analyzeLog(_ text: String) -> LogDigest {
+    static func analyzeLog(_ text: String) -> LogDigest {
         var digest = LogDigest()
+        guard !text.isEmpty else { return digest }
         let lines = text.components(separatedBy: .newlines)
         digest.totalLines = lines.count
 
         for line in lines {
             let lower = line.lowercased()
-            if lower.contains("stats at") {
-                digest.statsLines.append(line)
-            }
-            if lower.contains("gpu time by pass") || lower.contains("pass_times") {
-                digest.gpuTimeLines.append(line)
-            }
+            let sample = diagnosticLine(line)
+            let shader = lower.contains("shader not translated") || lower.contains("pipeline state: draws") ||
+                lower.contains("pipeline creation") || lower.contains("unsupportedwavesize") ||
+                lower.contains("recorded but not run") || lower.contains("shader skipped")
+            let performance = lower.contains("metal frame times") || lower.contains("metal frames (since") ||
+                lower.contains("stats at") || lower.contains("gpu time by pass") ||
+                lower.contains("memory pressure")
+            let crash = lower.contains("sigsegv") || lower.contains("fatal") || lower.contains("panic") ||
+                lower.contains("fault_addr") || lower.contains("thread dump")
+            if shader { digest.shaderLines = Array((digest.shaderLines + [sample]).suffix(100)) }
+            if performance { digest.performanceLines = Array((digest.performanceLines + [sample]).suffix(30)) }
+            if crash { digest.crashLines = Array((digest.crashLines + [sample]).suffix(30)) }
             if lower.contains("error") || lower.contains("fault") || lower.contains("panic") || lower.contains("assert") {
                 digest.errorCount += 1
-                if digest.interestingLines.count < 200 {
-                    digest.interestingLines.append(line)
-                }
             } else if lower.contains("warn") {
                 digest.warningCount += 1
-                if digest.interestingLines.count < 200 {
-                    digest.interestingLines.append(line)
-                }
             }
         }
         return digest
@@ -538,52 +591,35 @@ enum DumpCollectorService {
 
     private static func buildAISummaryMarkdown(
         runName: String,
-        config: LauncherConfig,
-        report: RomValidationReport?,
         options: CollectionOptions,
         sysInfo: String,
         logDigest: LogDigest,
         includedFiles: [String]
     ) -> String {
-        let modifiedVars = EnvCatalog.all.compactMap { def -> String? in
-            let current = config.envValues[def.key] ?? def.recommendedValue
-            guard current != def.recommendedValue else { return nil }
-            return "- `\(def.key)`: `\(current.isEmpty ? "(unset)" : current)` (recommended: `\(def.recommendedValue.isEmpty ? "(unset)" : def.recommendedValue)`)"
-        }
-
         let notesSection = options.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "_None provided._"
-            : options.notes
-
-        let statsSample = logDigest.statsLines.suffix(10).joined(separator: "\n")
-        let gpuSample = logDigest.gpuTimeLines.suffix(6).joined(separator: "\n")
+            : "Notes omitted from shared diagnostics; review them locally before sharing."
 
         return """
         # Run Dump Bundle: `\(runName)`
 
         - **Collected:** \(ISO8601DateFormatter().string(from: Date()))
-        - **Title:** \(report?.gameTitle ?? "Console Title") (\(report?.gameVersion ?? "Apple Silicon Metal"))
-        - **Source:** \(options.source?.label ?? "Manual")
-        - **Render Mode:** `\(config.renderMode.rawValue)`
-        - **Screen Resolution:** `\((config.envValues["XH_TITLE_OUTPUT"] ?? "").isEmpty ? "1920x1080" : config.envValues["XH_TITLE_OUTPUT"]!)` | **Window Mode:** `\(config.envValues["XH_WINDOW_MODE"] ?? "window")`
-        - **Texture Max:** `\(config.envValues["XH_GPU_TEXTURE_MAX"] ?? "256")` | **Metal RT:** `\(config.envValues["XH_GPU_RT"] ?? "metal")` | **Upscaler:** `\(config.envValues["XH_GPU_UPSCALER"] ?? "metalfx")` | **Frame Gen:** `\(config.envValues["XH_GPU_FRAMEGEN"] ?? "off")`
+        - **Source:** Selected run log (see run_diagnostics.txt)
+        - **Run settings:** Values omitted; the current launcher settings may differ from this recorded run.
 
         ## User Notes
         \(notesSection)
 
-        ## Settings Diff vs Recommended (`play.sh`)
-        \(modifiedVars.isEmpty ? "_All catalog variables match recommended defaults._" : modifiedVars.joined(separator: "\n"))
-
-        ## Shader Warm-up
-        \(ShaderStore.summaryLines(binaryPath: config.dumpFolderPath.map { GameLauncherService.runtimePath(config: config, report: report, rootURL: URL(fileURLWithPath: $0, isDirectory: true)) }).joined(separator: "\n"))
+        ## Settings
+        The run's environment keys, when available, are listed in `source_run.env` with values redacted. No current-session shader warm-up state is attributed to this run.
 
         ## Log Overview
-        - Total lines: **\(logDigest.totalLines)**
-        - Error / fault / panic mentions: **\(logDigest.errorCount)**
-        - Warning mentions: **\(logDigest.warningCount)**
+        - Analyzed excerpt lines: **\(logDigest.totalLines)**
+        - Error / fault / panic mentions in sampled text: **\(logDigest.errorCount)**
+        - Warning mentions in sampled text: **\(logDigest.warningCount)**
 
-        \(statsSample.isEmpty ? "" : "### Latest Stats Lines\n```text\n\(statsSample)\n```\n")
-        \(gpuSample.isEmpty ? "" : "### GPU Pass Times\n```text\n\(gpuSample)\n```\n")
+        ## Run-Specific Diagnostics
+        See `run_diagnostics.txt` for bounded shader/pipeline, frame-time and crash samples. Missing log telemetry is not a zero-failure result.
 
         ## System & Build
         ```text

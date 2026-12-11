@@ -1,5 +1,13 @@
 # Capri Changelog
 
+## [Unreleased]
+
+### Added
+- Recorded runs collect bounded shader/pipeline failures, frame-time/FPS windows, and run-end fault samples from their selected log, with synthetic parser and archive tests.
+
+### Changed
+- Collector exports only bounded, allowlisted log and sidecar diagnostic fields, redacts environment values, limits screenshots, preserves existing archives with the same run name, and excludes machine-wide crash reports that cannot be tied to the selected run. Recorded launches enable two-second stats and per-pass timing without per-program GPU timing.
+
 All notable changes ported from `larp-amd-main` and `larpcity/larp` into Capri (`xhost` / `victory-gpu` + `Capri.app` SwiftUI Launcher) for Apple Silicon (M4 16 GB).
 
 ## [2026-12-08] — MVFG Artifact Fixes & Gun-Aim / Mission Shader Glitch Fixes
